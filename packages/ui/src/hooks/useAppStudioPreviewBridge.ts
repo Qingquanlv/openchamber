@@ -1,10 +1,16 @@
 import React from 'react';
 import { z } from 'zod';
-import { useFilesViewTabsStore } from '@/stores/useFilesViewTabsStore';
+import {
+  getDisplayPath,
+  isAbsolutePath,
+  isPathWithinRoot,
+  normalizePath,
+} from '@/components/views/files/view/fileViewPaths';
+import type { FilesAPI } from '@/lib/api/files-api';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
 import {
+  buildPreviewIframeSrc,
   useAppStudioStageStore,
-  type CodeDrawerMode,
   type PreviewRuntimeErrorState,
 } from '@/stores/useAppStudioStageStore';
 
@@ -57,6 +63,12 @@ export type HostToPreviewMessage =
     }
   | { source: 'oc-app-preview-host'; type: 'apply-theme-css'; payload: { cssText: string } };
 
+function normalizePreviewRoutePath(path: string): string {
+  const trimmed = path.trim();
+  if (!trimmed) return '/';
+  return trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+}
+
 export function postMessageToPreviewFrame(
   iframe: HTMLIFrameElement | null,
   message: HostToPreviewMessage,
@@ -68,7 +80,7 @@ export function postMessageToPreviewFrame(
 }
 
 export function writePreviewPathQueryParam(path: string): void {
-  const normalized = path.trim().startsWith('/') ? path.trim() : `/${path.trim()}`;
+  const normalized = normalizePreviewRoutePath(path);
   const url = new URL(window.location.href);
   if (url.searchParams.get('preview-path') === normalized) return;
   url.searchParams.set('preview-path', normalized);
@@ -79,6 +91,7 @@ export function useUrlPreviewPathSync(enabled: boolean): void {
   const previewPath = useAppStudioStore((state) => state.previewPath);
   const setPreviewPath = useAppStudioStore((state) => state.setPreviewPath);
   const initialSyncedRef = React.useRef(false);
+  const pendingInitialUrlPathRef = React.useRef<string | null>(null);
 
   React.useEffect(() => {
     if (!enabled) return;
@@ -86,14 +99,19 @@ export function useUrlPreviewPathSync(enabled: boolean): void {
       initialSyncedRef.current = true;
       const fromUrl = new URLSearchParams(window.location.search).get('preview-path');
       if (fromUrl && fromUrl.trim()) {
-        setPreviewPath(fromUrl);
+        const normalizedUrlPath = normalizePreviewRoutePath(fromUrl);
+        if (useAppStudioStore.getState().previewPath !== normalizedUrlPath) {
+          pendingInitialUrlPathRef.current = normalizedUrlPath;
+          setPreviewPath(normalizedUrlPath);
+        }
       }
     }
 
     const handlePopState = () => {
       const fromUrl = new URLSearchParams(window.location.search).get('preview-path');
       if (fromUrl && fromUrl.trim()) {
-        setPreviewPath(fromUrl);
+        pendingInitialUrlPathRef.current = null;
+        setPreviewPath(normalizePreviewRoutePath(fromUrl));
       }
     };
     window.addEventListener('popstate', handlePopState);
@@ -104,8 +122,113 @@ export function useUrlPreviewPathSync(enabled: boolean): void {
 
   React.useEffect(() => {
     if (!enabled) return;
+    const pendingInitial = pendingInitialUrlPathRef.current;
+    if (pendingInitial !== null) {
+      if (previewPath === pendingInitial) {
+        pendingInitialUrlPathRef.current = null;
+      } else {
+        return;
+      }
+    }
     writePreviewPathQueryParam(previewPath);
   }, [enabled, previewPath]);
+}
+
+export function usePreviewIframeNavigation(options: {
+  enabled: boolean;
+  workspaceKey: string;
+  previewReloadNonce: number;
+  previewPath: string;
+  iframeRef: React.RefObject<HTMLIFrameElement | null>;
+}) {
+  const { enabled, workspaceKey, previewReloadNonce, previewPath, iframeRef } = options;
+  const [frameSrc, setFrameSrc] = React.useState(() =>
+    buildPreviewIframeSrc(workspaceKey, previewPath),
+  );
+  const [routeDraft, setRouteDraft] = React.useState(previewPath);
+
+  const hasIframeLoadedRef = React.useRef(false);
+  const iframeReportedRouteRef = React.useRef(false);
+  const lastBridgeReportedPathRef = React.useRef<string | null>(null);
+  const prevWorkspaceKeyRef = React.useRef(workspaceKey);
+  const prevReloadNonceRef = React.useRef(previewReloadNonce);
+  const prevPreviewPathRef = React.useRef(previewPath);
+
+  React.useEffect(() => {
+    if (!enabled) return;
+    if (
+      prevWorkspaceKeyRef.current !== workspaceKey ||
+      prevReloadNonceRef.current !== previewReloadNonce
+    ) {
+      prevWorkspaceKeyRef.current = workspaceKey;
+      prevReloadNonceRef.current = previewReloadNonce;
+      prevPreviewPathRef.current = previewPath;
+      hasIframeLoadedRef.current = false;
+      iframeReportedRouteRef.current = false;
+      lastBridgeReportedPathRef.current = null;
+      setRouteDraft(previewPath);
+      setFrameSrc(buildPreviewIframeSrc(workspaceKey, previewPath));
+      return;
+    }
+
+    if (prevPreviewPathRef.current !== previewPath) {
+      prevPreviewPathRef.current = previewPath;
+      setRouteDraft(previewPath);
+      if (lastBridgeReportedPathRef.current === previewPath) {
+        lastBridgeReportedPathRef.current = null;
+        return;
+      }
+      const canNavigateInFrame =
+        (hasIframeLoadedRef.current || iframeReportedRouteRef.current) &&
+        Boolean(iframeRef.current?.contentWindow);
+      if (canNavigateInFrame) {
+        postMessageToPreviewFrame(iframeRef.current, {
+          source: 'oc-app-preview-host',
+          type: 'navigate',
+          payload: { path: previewPath },
+        });
+      } else {
+        setFrameSrc(buildPreviewIframeSrc(workspaceKey, previewPath));
+      }
+    }
+  }, [enabled, iframeRef, previewPath, previewReloadNonce, workspaceKey]);
+
+  const markIframeLoaded = React.useCallback(() => {
+    hasIframeLoadedRef.current = true;
+  }, []);
+
+  const markRouteChangedFromIframe = React.useCallback((nextPath: string) => {
+    hasIframeLoadedRef.current = true;
+    iframeReportedRouteRef.current = true;
+    lastBridgeReportedPathRef.current = nextPath;
+    setRouteDraft(nextPath);
+  }, []);
+
+  const commitManualRouteNavigation = React.useCallback(
+    (normalizedPath: string) => {
+      prevPreviewPathRef.current = normalizedPath;
+      lastBridgeReportedPathRef.current = null;
+      setRouteDraft(normalizedPath);
+      const posted = postMessageToPreviewFrame(iframeRef.current, {
+        source: 'oc-app-preview-host',
+        type: 'navigate',
+        payload: { path: normalizedPath },
+      });
+      if (!posted) {
+        setFrameSrc(buildPreviewIframeSrc(workspaceKey, normalizedPath));
+      }
+    },
+    [iframeRef, workspaceKey],
+  );
+
+  return {
+    frameSrc,
+    routeDraft,
+    setRouteDraft,
+    markIframeLoaded,
+    markRouteChangedFromIframe,
+    commitManualRouteNavigation,
+  };
 }
 
 export function usePreviewPostMessageBridge(options: {
@@ -167,12 +290,10 @@ export function usePreviewPostMessageBridge(options: {
       if (type === 'route-changed') {
         const parsed = routeChangedPayloadSchema.safeParse(payload);
         if (!parsed.success) return;
-        const nextPath = parsed.data.path.trim().startsWith('/')
-          ? parsed.data.path.trim()
-          : `/${parsed.data.path.trim()}`;
+        const nextPath = normalizePreviewRoutePath(parsed.data.path);
+        onRouteSyncRef.current?.(nextPath);
         useAppStudioStore.getState().setPreviewPath(nextPath);
         writePreviewPathQueryParam(nextPath);
-        onRouteSyncRef.current?.(nextPath);
         return;
       }
 
@@ -223,20 +344,147 @@ export function useAppStudioRuntimeBootstrap(options: {
   }, [enabled, includePreviewActors, targetDirectory]);
 }
 
-export function useSyncCodeDrawerFileSelection(options: {
-  open: boolean;
-  mode: CodeDrawerMode;
+export type ScopedFileResolution =
+  | { ok: true; rootDirectory: string; resolvedPath: string; relativePath: string }
+  | { ok: false; rootDirectory: string; reason: string };
+
+export function resolveFilePathWithinDirectory(
+  targetDirectory: string | null,
+  filePath: string | null,
+): ScopedFileResolution {
+  const rootDirectory = normalizePath((targetDirectory ?? '').trim());
+  const rawFile = (filePath ?? '').trim().replace(/\\/g, '/');
+  if (!rootDirectory || !rawFile) {
+    return { ok: false, rootDirectory, reason: '缺少目标工作区或文件路径' };
+  }
+
+  if (isAbsolutePath(rawFile)) {
+    const normalizedAbsolute = normalizePath(rawFile);
+    if (!isPathWithinRoot(normalizedAbsolute, rootDirectory)) {
+      return {
+        ok: false,
+        rootDirectory,
+        reason: `文件路径超出当前工作区范围：${rawFile}`,
+      };
+    }
+    return {
+      ok: true,
+      rootDirectory,
+      resolvedPath: normalizedAbsolute,
+      relativePath: getDisplayPath(rootDirectory, normalizedAbsolute),
+    };
+  }
+
+  const stripped = rawFile.replace(/^(?:\.\/)+/, '');
+  const segments = stripped.split('/').filter(Boolean);
+  if (segments.length === 0 || segments.some((seg) => seg === '..' || seg === '.')) {
+    return {
+      ok: false,
+      rootDirectory,
+      reason: `非法的相对路径：${rawFile}`,
+    };
+  }
+  const relativePath = segments.join('/');
+  const resolvedPath = rootDirectory === '/' ? `/${relativePath}` : `${rootDirectory}/${relativePath}`;
+  return { ok: true, rootDirectory, resolvedPath, relativePath };
+}
+
+export interface ReadOnlyScopedFileState {
+  status: 'idle' | 'loading' | 'loaded' | 'error' | 'unavailable';
+  rootDirectory: string;
+  resolvedPath: string;
+  relativePath: string;
+  content: string;
+  errorMessage: string | null;
+}
+
+export function useReadOnlyScopedFileContent(options: {
+  enabled: boolean;
   targetDirectory: string | null;
   filePath: string | null;
-}): void {
-  const { open, mode, targetDirectory, filePath } = options;
+  readFile?: FilesAPI['readFile'];
+}): ReadOnlyScopedFileState {
+  const { enabled, targetDirectory, filePath, readFile } = options;
+  const resolution = React.useMemo(
+    () => resolveFilePathWithinDirectory(targetDirectory, filePath),
+    [filePath, targetDirectory],
+  );
 
-  React.useLayoutEffect(() => {
-    if (!open || mode !== 'file' || !targetDirectory || !filePath) return;
-    useFilesViewTabsStore
-      .getState()
-      .setSelectedPath(targetDirectory, filePath, { allowOutsideRoot: true });
-  }, [filePath, mode, open, targetDirectory]);
+  const [state, setState] = React.useState<ReadOnlyScopedFileState>({
+    status: 'idle',
+    rootDirectory: resolution.rootDirectory,
+    resolvedPath: resolution.ok ? resolution.resolvedPath : '',
+    relativePath: resolution.ok ? resolution.relativePath : filePath ?? '',
+    content: '',
+    errorMessage: resolution.ok ? null : resolution.reason,
+  });
+
+  React.useEffect(() => {
+    if (!enabled) return;
+    if (!resolution.ok) {
+      setState({
+        status: 'error',
+        rootDirectory: resolution.rootDirectory,
+        resolvedPath: '',
+        relativePath: filePath ?? '',
+        content: '',
+        errorMessage: resolution.reason,
+      });
+      return;
+    }
+    if (!readFile) {
+      setState({
+        status: 'unavailable',
+        rootDirectory: resolution.rootDirectory,
+        resolvedPath: resolution.resolvedPath,
+        relativePath: resolution.relativePath,
+        content: '',
+        errorMessage: null,
+      });
+      return;
+    }
+
+    let cancelled = false;
+    setState({
+      status: 'loading',
+      rootDirectory: resolution.rootDirectory,
+      resolvedPath: resolution.resolvedPath,
+      relativePath: resolution.relativePath,
+      content: '',
+      errorMessage: null,
+    });
+
+    void readFile(resolution.resolvedPath, { directory: resolution.rootDirectory })
+      .then((res) => {
+        if (cancelled) return;
+        setState({
+          status: 'loaded',
+          rootDirectory: resolution.rootDirectory,
+          resolvedPath: res.path || resolution.resolvedPath,
+          relativePath: resolution.relativePath,
+          content: res.content,
+          errorMessage: null,
+        });
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        const msg = error instanceof Error ? error.message : String(error);
+        setState({
+          status: 'error',
+          rootDirectory: resolution.rootDirectory,
+          resolvedPath: resolution.resolvedPath,
+          relativePath: resolution.relativePath,
+          content: '',
+          errorMessage: msg || '读取源文件失败',
+        });
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [enabled, filePath, readFile, resolution]);
+
+  return state;
 }
 
 export function useDismissOnOutsideOrEscape(
@@ -273,4 +521,3 @@ export function useDismissOnOutsideOrEscape(
     };
   }, [containerRef, open]);
 }
-

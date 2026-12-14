@@ -164,7 +164,6 @@ export const MainLayout: React.FC = () => {
     const { isMobile } = useDeviceInfo();
     const { isAppStudioMode } = useActiveProjectLayoutMode();
     const showAppStudioDesktop = isAppStudioMode && !isMobile;
-    const showAppStudioSplit = showAppStudioDesktop && !isSurfacePageOpen;
 
     useUpdatePolling();
     useGuestUpdateNotice();
@@ -238,12 +237,8 @@ export const MainLayout: React.FC = () => {
                                 <div className="relative flex flex-1 min-h-0 overflow-hidden" data-page-scroll-lock="true" data-workspace-row="true">
                                     {contextPanelDetached || showAppStudioDesktop ? null : <ContextPanel zone="left" />}
                                     <div className="relative flex flex-1 min-h-0 min-w-0 overflow-hidden" data-page-scroll-lock="true" data-chat-area="true">
-                                        {showAppStudioSplit ? (
-                                            <AppStudioMainSplit>{mainElement}</AppStudioMainSplit>
-                                        ) : showAppStudioDesktop ? (
-                                            <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" data-workspace-chat="true">
-                                                {mainElement}
-                                            </div>
+                                        {showAppStudioDesktop ? (
+                                            <AppStudioMainSplit hideStage={isSurfacePageOpen}>{mainElement}</AppStudioMainSplit>
                                         ) : (
                                             <>
                                                 <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" data-workspace-chat="true">

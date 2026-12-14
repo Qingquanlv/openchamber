@@ -5,6 +5,7 @@ import {
   postMessageToPreviewFrame,
   useAppStudioRuntimeBootstrap,
   useDismissOnOutsideOrEscape,
+  usePreviewIframeNavigation,
   usePreviewPostMessageBridge,
   useUrlPreviewPathSync,
   writePreviewPathQueryParam,
@@ -12,7 +13,6 @@ import {
 import { cn } from '@/lib/utils';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
 import {
-  buildPreviewIframeSrc,
   extractStorageAuthEntries,
   resolvePreviewWorkspaceKey,
   useAppStudioStageStore,
@@ -54,8 +54,6 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({ enabled = true
   const selectedActorIdByDir = useAppStudioStageStore((state) => state.selectedActorIdByDir);
   const selectPreviewActor = useAppStudioStageStore((state) => state.selectPreviewActor);
 
-  const [routeDraft, setRouteDraft] = React.useState(previewPath);
-  const [syncedPreviewPath, setSyncedPreviewPath] = React.useState(previewPath);
   const [roleMenuOpen, setRoleMenuOpen] = React.useState(false);
   const [themeMenuOpen, setThemeMenuOpen] = React.useState(false);
   const [portPopoverOpen, setPortPopoverOpen] = React.useState(false);
@@ -64,28 +62,25 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({ enabled = true
   const roleMenuRef = React.useRef<HTMLDivElement | null>(null);
   const themeMenuRef = React.useRef<HTMLDivElement | null>(null);
   const portMenuRef = React.useRef<HTMLDivElement | null>(null);
-  const hasIframeReportedRouteRef = React.useRef(false);
 
   const workspaceKey = resolvePreviewWorkspaceKey(activeSliceId, activeTargetDir);
   const matchedTarget = previewTargets.find((item) => item.workspaceKey === workspaceKey) ?? null;
-  const targetIframeSrc = buildPreviewIframeSrc(workspaceKey, previewPath);
-  const [frameSrc, setFrameSrc] = React.useState(targetIframeSrc);
-  const [frameWorkspaceKey, setFrameWorkspaceKey] = React.useState(workspaceKey);
-  const [frameReloadNonce, setFrameReloadNonce] = React.useState(previewReloadNonce);
 
-  if (syncedPreviewPath !== previewPath) {
-    setSyncedPreviewPath(previewPath);
-    setRouteDraft(previewPath);
-    if (!hasIframeReportedRouteRef.current) {
-      setFrameSrc(targetIframeSrc);
-    }
-  }
-  if (frameWorkspaceKey !== workspaceKey || frameReloadNonce !== previewReloadNonce) {
-    hasIframeReportedRouteRef.current = false;
-    setFrameWorkspaceKey(workspaceKey);
-    setFrameReloadNonce(previewReloadNonce);
-    setFrameSrc(targetIframeSrc);
-  }
+  useUrlPreviewPathSync(enabled);
+  const {
+    frameSrc,
+    routeDraft,
+    setRouteDraft,
+    markIframeLoaded,
+    markRouteChangedFromIframe,
+    commitManualRouteNavigation,
+  } = usePreviewIframeNavigation({
+    enabled,
+    workspaceKey,
+    previewReloadNonce,
+    previewPath,
+    iframeRef,
+  });
   const iframeSrc = frameSrc;
 
   const activeSettings = activeTargetDir ? settingsByDir[activeTargetDir] : undefined;
@@ -98,7 +93,6 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({ enabled = true
   const activeActorLabel =
     actors.find((actor) => actor.actor_id === selectedActorId)?.label ?? '预览角色';
 
-  useUrlPreviewPathSync(enabled);
   useAppStudioRuntimeBootstrap({
     enabled,
     targetDirectory: activeTargetDir,
@@ -110,10 +104,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({ enabled = true
     targetDirectory: activeTargetDir,
     sessionId: currentSessionId,
     previewPath,
-    onRouteSync: (nextPath) => {
-      hasIframeReportedRouteRef.current = true;
-      setRouteDraft(nextPath);
-    },
+    onRouteSync: markRouteChangedFromIframe,
   });
 
   useDismissOnOutsideOrEscape(roleMenuOpen, roleMenuRef, () => setRoleMenuOpen(false));
@@ -144,17 +135,9 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({ enabled = true
     event.preventDefault();
     const trimmed = routeDraft.trim() || '/';
     const normalized = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
-    setRouteDraft(normalized);
+    commitManualRouteNavigation(normalized);
     setPreviewPath(normalized);
     writePreviewPathQueryParam(normalized);
-    const posted = postMessageToPreviewFrame(iframeRef.current, {
-      source: 'oc-app-preview-host',
-      type: 'navigate',
-      payload: { path: normalized },
-    });
-    if (!posted) {
-      setFrameSrc(buildPreviewIframeSrc(workspaceKey, normalized));
-    }
   };
 
   const handleSelectActor = async (actorId: string) => {
@@ -485,6 +468,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({ enabled = true
             title="App Studio Live Preview"
             data-app-preview-iframe="true"
             src={iframeSrc}
+            onLoad={markIframeLoaded}
             className="h-full w-full border-0 bg-background"
           />
         </div>

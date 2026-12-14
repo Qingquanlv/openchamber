@@ -63,6 +63,7 @@ export function useNativeAssistantEnvironment(sessionId: string) {
             sessionId: string | null;
             messageId: string;
             turnId?: string;
+            commitSha?: string;
             paths?: string[];
         }) => useAppStudioStageStore.getState().revertTurn({
             sliceId: activeSliceId,
@@ -71,8 +72,33 @@ export function useNativeAssistantEnvironment(sessionId: string) {
             sessionId: input.sessionId,
             messageId: input.messageId,
             turnId: input.turnId,
+            commitSha: input.commitSha,
             paths: input.paths,
         }),
+        subscribeRevertState: (
+            key: string,
+            onChange: (state: { pending: boolean; error: string | null }) => void,
+        ) => {
+            const emit = () => {
+                const state = useAppStudioStageStore.getState();
+                onChange({
+                    pending: Boolean(state.revertPendingByKey[key]),
+                    error: state.revertErrorByKey[key] ?? null,
+                });
+            };
+            emit();
+            return useAppStudioStageStore.subscribe((next, prev) => {
+                if (
+                    next.revertPendingByKey[key] !== prev.revertPendingByKey[key] ||
+                    next.revertErrorByKey[key] !== prev.revertErrorByKey[key]
+                ) {
+                    onChange({
+                        pending: Boolean(next.revertPendingByKey[key]),
+                        error: next.revertErrorByKey[key] ?? null,
+                    });
+                }
+            });
+        },
     }), [activeProject?.path, activeSliceId, activeTargetDirectory, isAppStudioMode]);
     return useMemo(() => ({ providers, currentAgent, savedAgent, surface, theme, guestLinks, openTurnDiff, expandReasoningWhileStreaming,
         repositoryUrls, openNoticeLink, openAttachment, sourceControlDescriptorOf, controls, appStudio }),

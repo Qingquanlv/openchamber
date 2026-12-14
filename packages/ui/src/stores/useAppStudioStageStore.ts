@@ -17,6 +17,7 @@ import {
   findProjectDirForTarget,
   MAX_CHAT_PANEL_RATIO,
   MIN_CHAT_PANEL_RATIO,
+  normalizeRevertPaths,
   parseLineNumberFromFileLine,
   reduceBuildStreamEvent,
   reduceDeepAcceptanceEvent,
@@ -39,6 +40,9 @@ import {
 export {
   buildPreviewIframeSrc,
   extractStorageAuthEntries,
+  normalizeRevertPaths,
+  reduceBuildStreamEvent,
+  reduceDeepAcceptanceEvent,
   resolvePreviewWorkspaceKey,
   type BlockedGlobalEditState,
   type BuildStageEntry,
@@ -54,6 +58,7 @@ export {
 };
 
 const inFlightSettingsLoads = new Map<string, Promise<StudioSettingsData | null>>();
+const restorableChipsByDraftId = new Map<string, PickedPreviewElementChip>();
 
 interface AppStudioStageState {
   codeDrawerOpen: boolean;
@@ -84,6 +89,7 @@ interface AppStudioStageState {
   blockedGlobalEdit: BlockedGlobalEditState | null;
   contractDriftBySlice: { [sliceId: string]: string[] };
   revertPendingByKey: { [key: string]: boolean };
+  revertErrorByKey: { [key: string]: string | null };
 
   openCodeDrawer: (options?: {
     mode?: CodeDrawerMode;
@@ -106,6 +112,7 @@ interface AppStudioStageState {
   attachPickedElement: (input: AttachPickedElementInput) => PickedPreviewElementChip;
   removePickedElement: (id: string) => void;
   clearPickedElements: () => void;
+  clearPickedElementsForDirectory: (directory: string | null) => void;
   setPreviewRuntimeError: (error: PreviewRuntimeErrorState | null) => void;
   dispatchAiFix: (error: PreviewRuntimeErrorState) => string;
   loadSettings: (targetDir: string, options?: { force?: boolean }) => Promise<StudioSettingsData | null>;
@@ -166,6 +173,7 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
   blockedGlobalEdit: null,
   contractDriftBySlice: {},
   revertPendingByKey: {},
+  revertErrorByKey: {},
 
   openCodeDrawer: (options) => {
     const activeTargetDirectory = useAppStudioStore.getState().activeTargetDirectory;
@@ -293,16 +301,37 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
 
   removePickedElement: (id) => {
     const existing = get().previewPickedChips.find((chip) => chip.id === id);
-    if (existing?.inlineDraftId && existing.inlineTarget) {
-      useInlineCommentDraftStore.getState().removeDraft(existing.inlineTarget, existing.inlineDraftId);
+    if (existing?.inlineDraftId) {
+      restorableChipsByDraftId.delete(existing.inlineDraftId);
     }
     set((state) => ({
       previewPickedChips: state.previewPickedChips.filter((chip) => chip.id !== id),
     }));
+    if (existing?.inlineDraftId && existing.inlineTarget) {
+      useInlineCommentDraftStore.getState().removeDraft(existing.inlineTarget, existing.inlineDraftId);
+    }
   },
 
   clearPickedElements: () => {
+    restorableChipsByDraftId.clear();
     set({ previewPickedChips: [] });
+  },
+
+  clearPickedElementsForDirectory: (directory) => {
+    const normTarget = normalizeStudioDirectory(directory);
+    for (const [draftId, chip] of restorableChipsByDraftId.entries()) {
+      const chipDir = normalizeStudioDirectory(chip.inlineTarget?.directory ?? null);
+      if (!normTarget || chipDir === normTarget) {
+        restorableChipsByDraftId.delete(draftId);
+      }
+    }
+    set((state) => ({
+      previewPickedChips: state.previewPickedChips.filter((chip) => {
+        if (!normTarget) return false;
+        const chipDir = normalizeStudioDirectory(chip.inlineTarget?.directory ?? null);
+        return chipDir !== normTarget;
+      }),
+    }));
   },
 
   setPreviewRuntimeError: (error) => {
@@ -441,7 +470,7 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
         [sliceId]: {
           status: 'building',
           stages: [
-            { stage: 'ignite', status: 'running' },
+            { stage: 'ignite', status: 'pending' },
             { stage: 'clarify', status: 'pending' },
             { stage: 'implement', status: 'pending' },
             { stage: 'fast_api', status: 'pending' },
@@ -497,11 +526,7 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
         ...state.deepAcceptanceBySlice,
         [sliceId]: {
           status: 'running',
-          stages: [
-            { stage: 'e2e', status: 'running' },
-            { stage: 'fuzz', status: 'pending' },
-            { stage: 'exploratory', status: 'pending' },
-          ],
+          stages: [],
           summary: '正在执行全栈 E2E 与模糊深度验收...',
           errors: [],
         },
@@ -594,43 +619,71 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
     const key = input.messageId || input.turnId || input.sliceId || 'turn';
     set((state) => ({
       revertPendingByKey: { ...state.revertPendingByKey, [key]: true },
+      revertErrorByKey: { ...state.revertErrorByKey, [key]: null },
     }));
     const targetDir = input.targetDir || useAppStudioStore.getState().activeTargetDirectory;
+    const commitSha = input.commitSha?.trim() || undefined;
+    const hasActiveSession = Boolean(
+      input.sessionId &&
+        (input.turnId || input.messageId) &&
+        useGlobalSessionsStore.getState().entityById.has(input.sessionId),
+    );
+    const shouldCallRevertCheckpoint =
+      Boolean(input.sliceId && targetDir) && (Boolean(commitSha) || !hasActiveSession);
     let ok = false;
     try {
-      if (input.sliceId && targetDir) {
+      if (shouldCallRevertCheckpoint && input.sliceId && targetDir) {
+        const normalizedPaths = normalizeRevertPaths(input.paths, targetDir);
+        if (input.paths && input.paths.length > 0 && normalizedPaths.length === 0 && !commitSha) {
+          throw new Error('仅包含受保护或超出工作区的路径，无法执行检查点回退');
+        }
         const res = await appStudioApi.revertCheckpoint(input.sliceId, {
           targetDir,
-          paths: input.paths,
+          commitSha,
+          paths: normalizedPaths.length > 0 ? normalizedPaths : undefined,
         });
-        ok = res.ok;
+        if (!res.ok) {
+          throw new Error('检查点回退未能生效');
+        }
+        ok = true;
         if (res.contract_drifted && res.drift_reasons.length > 0) {
           const sliceId = input.sliceId;
           set((state) => ({
             contractDriftBySlice: { ...state.contractDriftBySlice, [sliceId]: res.drift_reasons },
           }));
         }
-        const resolvedProjectDir = input.projectDir ?? findProjectDirForTarget(targetDir);
-        if (resolvedProjectDir) {
-          await useAppStudioStore.getState().loadProjectRequirements(resolvedProjectDir, { force: true });
-        }
       }
 
-      if (input.sessionId && (input.turnId || input.messageId)) {
-        const hasSession = useGlobalSessionsStore.getState().entityById.has(input.sessionId);
-        if (hasSession) {
-          await useSessionUIStore
-            .getState()
-            .revertToMessage(input.sessionId, input.turnId || input.messageId || '');
-          ok = true;
-        }
+      if (hasActiveSession && input.sessionId) {
+        await useSessionUIStore
+          .getState()
+          .revertToMessage(input.sessionId, input.turnId || input.messageId || '');
+        ok = true;
+      }
+
+      if (!shouldCallRevertCheckpoint && !hasActiveSession) {
+        throw new Error('未找到可回退的检查点或活动会话');
+      }
+
+      const resolvedProjectDir = input.projectDir ?? findProjectDirForTarget(targetDir);
+      if (ok && resolvedProjectDir) {
+        await useAppStudioStore.getState().loadProjectRequirements(resolvedProjectDir, { force: true });
       }
 
       if (ok) {
         get().bumpPreviewReload();
       }
       return ok;
-    } catch {
+    } catch (error) {
+      const msg =
+        error instanceof AppStudioApiError
+          ? error.message
+          : error instanceof Error
+            ? error.message
+            : String(error);
+      set((state) => ({
+        revertErrorByKey: { ...state.revertErrorByKey, [key]: msg || '回退失败' },
+      }));
       return false;
     } finally {
       set((state) => ({
@@ -641,6 +694,7 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
 
   resetStageStateForTests: () => {
     inFlightSettingsLoads.clear();
+    restorableChipsByDraftId.clear();
     set({
       codeDrawerOpen: false,
       codeDrawerMode: 'walkthrough',
@@ -670,6 +724,58 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
       blockedGlobalEdit: null,
       contractDriftBySlice: {},
       revertPendingByKey: {},
+      revertErrorByKey: {},
     });
   },
 }));
+
+function syncPickedChipsWithDraftStore(): void {
+  const chips = useAppStudioStageStore.getState().previewPickedChips;
+  const draftState = useInlineCommentDraftStore.getState();
+  const remaining: PickedPreviewElementChip[] = [];
+  const presentIds = new Set<string>();
+  let changed = false;
+
+  for (const chip of chips) {
+    if (!chip.inlineDraftId || !chip.inlineTarget) {
+      remaining.push(chip);
+      continue;
+    }
+    const exists = draftState
+      .getDrafts(chip.inlineTarget)
+      .some((draft) => draft.id === chip.inlineDraftId);
+    if (exists) {
+      presentIds.add(chip.inlineDraftId);
+      remaining.push(chip);
+    } else {
+      restorableChipsByDraftId.set(chip.inlineDraftId, chip);
+      if (restorableChipsByDraftId.size > 20) {
+        const oldestKey = restorableChipsByDraftId.keys().next().value;
+        if (oldestKey) restorableChipsByDraftId.delete(oldestKey);
+      }
+      changed = true;
+    }
+  }
+
+  for (const [draftId, stashed] of restorableChipsByDraftId.entries()) {
+    if (presentIds.has(draftId) || !stashed.inlineTarget) continue;
+    const restored = draftState
+      .getDrafts(stashed.inlineTarget)
+      .some((draft) => draft.id === draftId);
+    if (restored) {
+      remaining.push(stashed);
+      restorableChipsByDraftId.delete(draftId);
+      changed = true;
+    }
+  }
+
+  if (changed) {
+    useAppStudioStageStore.setState({ previewPickedChips: remaining });
+  }
+}
+
+useInlineCommentDraftStore.subscribe((state, prevState) => {
+  if (state.drafts !== prevState.drafts) {
+    syncPickedChipsWithDraftStore();
+  }
+});

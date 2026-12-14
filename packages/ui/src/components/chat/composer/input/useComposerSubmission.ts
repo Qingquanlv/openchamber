@@ -77,6 +77,7 @@ import { handleComposerSendFailure } from './handleComposerSendFailure';
 import { createComposerSubmitErrorMessage } from './createComposerSubmitErrorMessage';
 import { saveAttachmentsHeldForSend } from './saveAttachmentsHeldForSend';
 import { checkGlobalChatEditBeforeSend } from '@/components/app-studio/chat-cards/globalChatGuardCheck';
+import { useAppStudioStageStore } from '@/stores/useAppStudioStageStore';
 
 type Dependencies = {
     i18n: Pick<ReturnType<typeof useI18n>, 't'>;
@@ -582,6 +583,7 @@ export function useComposerSubmission({
             if (attachedFiles.length > 0) {
                 clearAttachedFiles(chatDraftIdentity);
             }
+            useAppStudioStageStore.getState().clearPickedElementsForDirectory(consumedDraftTarget?.directory ?? currentDirectory);
             if (!isBtwActive) setExpandedInput(false);
         }
 

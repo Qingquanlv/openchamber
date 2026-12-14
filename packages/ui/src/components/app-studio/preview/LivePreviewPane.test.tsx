@@ -4,6 +4,7 @@ import type { Root } from 'react-dom/client';
 import { Window } from 'happy-dom';
 import { z } from 'zod';
 import type { JsonValue } from '@/lib/app-studio/apiSchemas';
+import type { RuntimeAPIs } from '@/lib/api/types';
 
 const dom = new Window({ url: 'https://local.test/?preview-path=%2Forders' });
 const globals = {
@@ -58,6 +59,7 @@ const settingsReqSchema = z.object({
 
 const revertReqSchema = z.object({
   target_dir: z.string(),
+  commit_sha: z.string().optional(),
   paths: z.array(z.string()).optional(),
 });
 
@@ -101,6 +103,8 @@ interface RecordedFetchState {
   deepAcceptancePassed: boolean;
   missingEnvKeys: string[];
   themePreset: string | null;
+  revertErrorMessage: string | null;
+  deepAcceptanceStreamEvents: Array<{ event: string; data: { [key: string]: string | boolean | number | string[] } }> | null;
 }
 
 const stateRecord: RecordedFetchState = {
@@ -119,6 +123,8 @@ const stateRecord: RecordedFetchState = {
   deepAcceptancePassed: false,
   missingEnvKeys: ['STRIPE_SECRET_KEY'],
   themePreset: 'editorial',
+  revertErrorMessage: null,
+  deepAcceptanceStreamEvents: null,
 };
 
 function resetFetchState(): void {
@@ -137,6 +143,8 @@ function resetFetchState(): void {
   stateRecord.deepAcceptancePassed = false;
   stateRecord.missingEnvKeys = ['STRIPE_SECRET_KEY'];
   stateRecord.themePreset = 'editorial';
+  stateRecord.revertErrorMessage = null;
+  stateRecord.deepAcceptanceStreamEvents = null;
 }
 
 function makeSseResponse(
@@ -327,12 +335,14 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
     stateRecord.deepAcceptanceRequests += 1;
     stateRecord.deepAcceptancePassed = true;
     stateRecord.previewDirty = false;
-    return makeSseResponse([
-      { event: 'deep_acceptance_started', data: { slice_id: 'cart-coupon' } },
-      { event: 'stage_started', data: { stage: 'e2e' } },
-      { event: 'stage_finished', data: { stage: 'e2e', status: 'passed' } },
-      { event: 'deep_acceptance_finished', data: { passed: true, deep_acceptance_passed: true, summary: 'E2E + Fuzz 全部通过' } },
-    ]);
+    return makeSseResponse(
+      stateRecord.deepAcceptanceStreamEvents ?? [
+        { event: 'deep_acceptance_started', data: { slice_id: 'cart-coupon' } },
+        { event: 'stage_started', data: { stage: 'deep_acceptance' } },
+        { event: 'stage_finished', data: { stage: 'deep_acceptance', passed: true } },
+        { event: 'deep_acceptance_finished', data: { passed: true, deep_acceptance_passed: true, summary: 'E2E + Fuzz 全部通过' } },
+      ],
+    );
   }
 
   if (url.pathname.endsWith('/finalize')) {
@@ -350,11 +360,14 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
   if (url.pathname.endsWith('/revert-checkpoint')) {
     const parsed = revertReqSchema.parse(JSON.parse(String(init?.body ?? '{}')));
     stateRecord.revertRequests.push(parsed);
+    if (stateRecord.revertErrorMessage) {
+      return Response.json({ error: stateRecord.revertErrorMessage }, { status: 500 });
+    }
     return Response.json({
       ok: true,
       slice_id: 'cart-coupon',
       worktree_dir: '/workspace/.worktrees/shop-app/cart-coupon',
-      reverted_to: 'abc1234',
+      reverted_to: parsed.commit_sha ?? 'abc1234',
       reverted_paths: parsed.paths ?? ['frontend/src/Cart.tsx'],
       preview_dirty: true,
       deep_acceptance_passed: false,
@@ -391,10 +404,17 @@ const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input, ini
 const { createRoot } = await import('react-dom/client');
 const { I18nProvider } = await import('@/lib/i18n');
 const { TooltipProvider } = await import('@/components/ui/tooltip');
+const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
 const { useAppStudioStore } = await import('@/stores/useAppStudioStore');
-const { useAppStudioStageStore } = await import('@/stores/useAppStudioStageStore');
+const {
+  normalizeRevertPaths,
+  reduceBuildStreamEvent,
+  useAppStudioStageStore,
+} = await import('@/stores/useAppStudioStageStore');
+const { useGlobalSessionsStore } = await import('@/stores/useGlobalSessionsStore');
 const { useInlineCommentDraftStore } = await import('@/stores/useInlineCommentDraftStore');
 const { useInputStore } = await import('@/sync/input-store');
+const { useSessionUIStore } = await import('@/sync/session-ui-store');
 const { useProjectsStore } = await import('@/stores/useProjectsStore');
 const { createProjectIdFromPath } = await import('@/lib/projectId');
 testProjectId = createProjectIdFromPath('/workspace/shop-app') ?? 'proj-shop';
@@ -971,5 +991,367 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     await waitForCondition(() => stateRecord.intakeRequests === 1);
     expect(stateRecord.intakeRequests).toBe(1);
     expect(useAppStudioStore.getState().activeSliceId).toBe('coupon-schema');
+  });
+
+  test('preserves initial ?preview-path=%2Forders when store starts at /, and popstate navigates already-loaded iframe', async () => {
+    useAppStudioStore.setState({ previewPath: '/' });
+    dom.history.replaceState(null, '', 'https://local.test/?preview-path=%2Forders');
+
+    mount(<LivePreviewPane />);
+    await waitForCondition(() => useAppStudioStore.getState().previewPath === '/orders');
+    expect(new URLSearchParams(window.location.search).get('preview-path')).toBe('/orders');
+
+    const iframe = queryIframe(container, 'iframe[data-app-preview-iframe="true"]');
+    expect(iframe).not.toBeNull();
+    if (!iframe) return;
+    await waitForCondition(
+      () => iframe.getAttribute('src') === '/__app_preview/cart-coupon/orders',
+    );
+    expect(iframe.getAttribute('src')).toBe('/__app_preview/cart-coupon/orders');
+
+    const { frameWindow, posted } = attachIframeMockWindow(iframe);
+    await act(async () => {
+      dispatchBridgeMessage(window.location.origin, frameWindow, {
+        source: 'oc-app-preview',
+        type: 'route-changed',
+        payload: { path: '/checkout' },
+      });
+    });
+    expect(useAppStudioStore.getState().previewPath).toBe('/checkout');
+    expect(posted.some((m) => m.type === 'navigate')).toBe(false);
+
+    dom.history.replaceState(null, '', 'https://local.test/?preview-path=%2Forders');
+    await act(async () => {
+      dom.window.dispatchEvent(new dom.Event('popstate'));
+    });
+    await waitForCondition(
+      () => posted.some((m) => m.type === 'navigate' && m.payload?.path === '/orders'),
+    );
+    expect(useAppStudioStore.getState().previewPath).toBe('/orders');
+    expect(posted.some((m) => m.type === 'navigate' && m.payload?.path === '/orders')).toBe(true);
+  });
+
+  test('clears previewPickedChips on draft removal and message send, and restores on draft recovery', async () => {
+    mount(<LivePreviewPane />);
+    await flushMicrotasks();
+
+    const iframe = queryIframe(container, 'iframe[data-app-preview-iframe="true"]');
+    expect(iframe).not.toBeNull();
+    if (!iframe) return;
+    const { frameWindow } = attachIframeMockWindow(iframe);
+
+    await act(async () => {
+      dispatchBridgeMessage(window.location.origin, frameWindow, {
+        source: 'oc-app-preview',
+        type: 'element-picked',
+        payload: {
+          selector: 'button.pay',
+          tag: 'button',
+          classes: 'pay',
+          text: 'Pay Now',
+          outerHTML: '<button class="pay">Pay Now</button>',
+          fileLine: 'src/Pay.tsx:12',
+        },
+      });
+    });
+    const inlineTarget = { directory: '/workspace/.worktrees/shop-app/cart-coupon', sessionKey: 'ses-cart-main' };
+    const firstChip = useAppStudioStageStore.getState().previewPickedChips[0];
+    expect(firstChip?.inlineDraftId).toBeTruthy();
+    expect(container?.querySelector('[data-preview-picked-strip="true"]')).not.toBeNull();
+
+    await act(async () => {
+      if (firstChip?.inlineDraftId) {
+        useInlineCommentDraftStore.getState().removeDraft(inlineTarget, firstChip.inlineDraftId);
+      }
+    });
+    expect(useAppStudioStageStore.getState().previewPickedChips).toEqual([]);
+    expect(container?.querySelector('[data-preview-picked-strip="true"]')).toBeNull();
+
+    await act(async () => {
+      dispatchBridgeMessage(window.location.origin, frameWindow, {
+        source: 'oc-app-preview',
+        type: 'element-picked',
+        payload: {
+          selector: 'div.summary',
+          tag: 'div',
+          classes: 'summary',
+          text: 'Total Summary',
+          outerHTML: '<div class="summary">Total Summary</div>',
+          fileLine: 'src/Summary.tsx:5',
+        },
+      });
+    });
+    expect(useAppStudioStageStore.getState().previewPickedChips.length).toBe(1);
+
+    let consumedDrafts: ReturnType<ReturnType<typeof useInlineCommentDraftStore.getState>['consumeDrafts']> = [];
+    await act(async () => {
+      consumedDrafts = useInlineCommentDraftStore.getState().consumeDrafts(inlineTarget);
+    });
+    expect(useAppStudioStageStore.getState().previewPickedChips).toEqual([]);
+
+    await act(async () => {
+      useInlineCommentDraftStore.getState().restoreDrafts(inlineTarget, consumedDrafts);
+    });
+    expect(useAppStudioStageStore.getState().previewPickedChips.length).toBe(1);
+
+    await act(async () => {
+      useAppStudioStageStore.getState().clearPickedElementsForDirectory('/workspace/.worktrees/shop-app/cart-coupon');
+    });
+    expect(useAppStudioStageStore.getState().previewPickedChips).toEqual([]);
+  });
+
+  test('CodeWalkthroughDrawer views files read-only scoped to targetDirectory and rejects path traversal', async () => {
+    const readCalls: Array<{ path: string; directory?: string }> = [];
+    const unavailable = (): never => {
+      throw new Error('Unexpected runtime call');
+    };
+    const mockRuntime: RuntimeAPIs = {
+      runtime: { platform: 'web', isDesktop: false, isVSCode: false },
+      get terminal() {
+        return unavailable();
+      },
+      get git() {
+        return unavailable();
+      },
+      files: {
+        listDirectory: unavailable,
+        search: unavailable,
+        createDirectory: unavailable,
+        readFile: async (path, options) => {
+          readCalls.push({ path, directory: options?.directory });
+          return { path, content: 'export const couponRate = 0.2;\nreturn couponRate;' };
+        },
+      },
+      get settings() {
+        return unavailable();
+      },
+      get permissions() {
+        return unavailable();
+      },
+      get notifications() {
+        return unavailable();
+      },
+      get sourceControl() {
+        return unavailable();
+      },
+    };
+
+    mount(
+      <RuntimeAPIContext.Provider value={mockRuntime}>
+        <CodeWalkthroughDrawer />
+      </RuntimeAPIContext.Provider>,
+    );
+
+    await act(async () => {
+      useAppStudioStageStore.getState().openCodeDrawer({
+        mode: 'file',
+        filePath: 'frontend/src/Cart.tsx',
+        targetDirectory: '/workspace/.worktrees/shop-app/cart-coupon',
+      });
+    });
+
+    await waitForCondition(
+      () => container?.querySelector('[data-code-drawer-file-viewer="true"]') !== null,
+    );
+    expect(readCalls).toEqual([
+      {
+        path: '/workspace/.worktrees/shop-app/cart-coupon/frontend/src/Cart.tsx',
+        directory: '/workspace/.worktrees/shop-app/cart-coupon',
+      },
+    ]);
+    const viewer = container?.querySelector('[data-code-drawer-file-viewer="true"]');
+    expect(viewer?.getAttribute('data-code-drawer-readonly')).toBe('true');
+    expect(viewer?.getAttribute('data-code-drawer-resolved-path')).toBe(
+      '/workspace/.worktrees/shop-app/cart-coupon/frontend/src/Cart.tsx',
+    );
+    expect(viewer?.textContent).toContain('只读预览');
+    expect(viewer?.textContent).toContain('export const couponRate = 0.2;');
+    expect(viewer?.querySelector('textarea')).toBeNull();
+
+    await act(async () => {
+      useAppStudioStageStore.getState().openCodeDrawer({
+        mode: 'file',
+        filePath: '../../etc/passwd',
+        targetDirectory: '/workspace/.worktrees/shop-app/cart-coupon',
+      });
+    });
+    await waitForCondition(
+      () => container?.querySelector('[data-code-drawer-file-error="true"]') !== null,
+    );
+    expect(readCalls.length).toBe(1);
+    expect(container?.querySelector('[data-code-drawer-file-error="true"]')?.textContent).toContain('非法');
+  });
+
+  test('revertTurn normalizes paths, gates revertCheckpoint on commitSha for active sessions, and surfaces errors', async () => {
+    expect(
+      normalizeRevertPaths(
+        [
+          '/workspace/.worktrees/shop-app/cart-coupon/frontend/src/Cart.tsx',
+          './backend/app/routes.py',
+          '.fda/drafts/cart-coupon/intent.json',
+          'qa/.fda-run/state.json',
+          '/outside/repo/secret.ts',
+        ],
+        '/workspace/.worktrees/shop-app/cart-coupon',
+      ),
+    ).toEqual(['frontend/src/Cart.tsx', 'backend/app/routes.py']);
+
+    const previousSessions = useGlobalSessionsStore.getState().entityById;
+    const revertCalls: Array<{ sessionId: string; messageId: string }> = [];
+    const revertSpy = spyOn(useSessionUIStore.getState(), 'revertToMessage').mockImplementation(
+      async (sessionId, messageId) => {
+        revertCalls.push({ sessionId, messageId });
+        return { filesUnchanged: false };
+      },
+    );
+
+    try {
+      useGlobalSessionsStore.setState({
+        entityById: new Map(previousSessions).set('ses-cart-main', {
+          id: 'ses-cart-main',
+          projectID: testProjectId,
+          directory: '/workspace/.worktrees/shop-app/cart-coupon',
+          title: 'Cart Session',
+          cost: 0,
+          tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+          time: { created: 1, updated: 2 },
+          metadata: {},
+        }),
+      });
+
+      const sessionOnlyOk = await useAppStudioStageStore.getState().revertTurn({
+        sliceId: 'cart-coupon',
+        targetDir: '/workspace/.worktrees/shop-app/cart-coupon',
+        projectDir: '/workspace/shop-app',
+        sessionId: 'ses-cart-main',
+        messageId: 'msg-2',
+        turnId: 'turn-2',
+        paths: ['/workspace/.worktrees/shop-app/cart-coupon/frontend/src/Cart.tsx'],
+      });
+      expect(sessionOnlyOk).toBe(true);
+      expect(revertCalls).toEqual([{ sessionId: 'ses-cart-main', messageId: 'turn-2' }]);
+      expect(stateRecord.revertRequests.length).toBe(0);
+
+      const commitOk = await useAppStudioStageStore.getState().revertTurn({
+        sliceId: 'cart-coupon',
+        targetDir: '/workspace/.worktrees/shop-app/cart-coupon',
+        projectDir: '/workspace/shop-app',
+        sessionId: 'ses-cart-main',
+        messageId: 'msg-3',
+        turnId: 'turn-3',
+        commitSha: 'deadbeef1234',
+        paths: [
+          '/workspace/.worktrees/shop-app/cart-coupon/frontend/src/Cart.tsx',
+          '.fda/drafts/cart-coupon/intent.json',
+          'qa/.fda-run/state.json',
+        ],
+      });
+      expect(commitOk).toBe(true);
+      expect(stateRecord.revertRequests).toEqual([
+        {
+          target_dir: '/workspace/.worktrees/shop-app/cart-coupon',
+          commit_sha: 'deadbeef1234',
+          paths: ['frontend/src/Cart.tsx'],
+        },
+      ]);
+
+      useGlobalSessionsStore.setState({ entityById: previousSessions });
+      stateRecord.revertErrorMessage = 'Checkpoint commit deadbeef not found';
+      mount(
+        <AppStudioTurnActionBar
+          directory="/workspace/.worktrees/shop-app/cart-coupon"
+          sessionId="ses-cart-main"
+          messageId="msg-err"
+          turnId="turn-err"
+          commitSha="deadbeef"
+          changedFilesCount={1}
+          changedPaths={['/workspace/.worktrees/shop-app/cart-coupon/frontend/src/Cart.tsx']}
+        />,
+      );
+      const revertBtn = queryButton(container, '[data-app-studio-turn-revert="true"]');
+      await act(async () => {
+        revertBtn?.click();
+      });
+      await waitForCondition(
+        () => container?.querySelector('[data-app-studio-turn-revert-error="true"]') !== null,
+      );
+      expect(
+        container?.querySelector('[data-app-studio-turn-revert-error="true"]')?.textContent,
+      ).toContain('Checkpoint commit deadbeef not found');
+    } finally {
+      revertSpy.mockRestore();
+      useGlobalSessionsStore.setState({ entityById: previousSessions });
+    }
+  });
+
+  test('SSE reducers handle real fda boolean stage_finished, singular error, deep_acceptance stage, and AppStudioMainSplit preserves mounted preview on hideStage', async () => {
+    let buildState = reduceBuildStreamEvent(undefined, {
+      event: 'stage_started',
+      data: { stage: 'ignite' },
+    });
+    buildState = reduceBuildStreamEvent(buildState, {
+      event: 'stage_finished',
+      data: { stage: 'ignite', ready: true, errors: [] },
+    });
+    buildState = reduceBuildStreamEvent(buildState, {
+      event: 'stage_started',
+      data: { stage: 'clarify' },
+    });
+    buildState = reduceBuildStreamEvent(buildState, {
+      event: 'stage_finished',
+      data: { stage: 'clarify', valid: true, sealed: false, errors: ['Missing contract route'] },
+    });
+    expect(buildState.stages).toEqual([
+      { stage: 'ignite', status: 'passed', detail: undefined },
+      { stage: 'clarify', status: 'failed', detail: 'Missing contract route' },
+    ]);
+
+    const erroredBuild = reduceBuildStreamEvent(buildState, {
+      event: 'build_finished',
+      data: { status: 'error', passed: false, error: 'No active state ledger for slice' },
+    });
+    expect(erroredBuild.status).toBe('failed');
+    expect(erroredBuild.errors).toEqual(['No active state ledger for slice']);
+    expect(erroredBuild.summary).toBe('No active state ledger for slice');
+
+    const fastApiFailed = reduceBuildStreamEvent(buildState, {
+      event: 'stage_finished',
+      data: { stage: 'fast_api', passed: false, errors: ['Healthcheck 500'] },
+    });
+    expect(fastApiFailed.stages.find((item) => item.stage === 'fast_api')?.status).toBe('failed');
+
+    await act(async () => {
+      await useAppStudioStageStore
+        .getState()
+        .runDeepAcceptance('cart-coupon', '/workspace/.worktrees/shop-app/cart-coupon', '/workspace/shop-app');
+    });
+    const deepState = useAppStudioStageStore.getState().deepAcceptanceBySlice['cart-coupon'];
+    expect(deepState?.status).toBe('passed');
+    expect(deepState?.stages).toEqual([{ stage: 'deep_acceptance', status: 'passed', detail: undefined }]);
+
+    mount(
+      <AppStudioMainSplit hideStage={false}>
+        <div data-test-chat-child="true">Chat</div>
+      </AppStudioMainSplit>,
+    );
+    await flushMicrotasks();
+    const initialIframe = queryIframe(container, 'iframe[data-app-preview-iframe="true"]');
+    expect(initialIframe).not.toBeNull();
+
+    mount(
+      <AppStudioMainSplit hideStage>
+        <div data-test-chat-child="true">Chat</div>
+      </AppStudioMainSplit>,
+    );
+    expect(container?.querySelector('[data-app-studio-stage-hidden="true"]')).not.toBeNull();
+    expect(queryIframe(container, 'iframe[data-app-preview-iframe="true"]')).toBe(initialIframe);
+
+    mount(
+      <AppStudioMainSplit hideStage={false}>
+        <div data-test-chat-child="true">Chat</div>
+      </AppStudioMainSplit>,
+    );
+    expect(container?.querySelector('[data-app-studio-stage-hidden="true"]')).toBeNull();
+    expect(queryIframe(container, 'iframe[data-app-preview-iframe="true"]')).toBe(initialIframe);
   });
 });

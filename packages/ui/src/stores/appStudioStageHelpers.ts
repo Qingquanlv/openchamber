@@ -85,6 +85,7 @@ export interface RevertTurnInput {
   sessionId: string | null;
   messageId: string | null;
   turnId?: string;
+  commitSha?: string;
   paths?: string[];
 }
 
@@ -116,6 +117,78 @@ function readSseBool(data: AppStudioSseEvent['data'], key: string): boolean {
 function readSseStrings(data: AppStudioSseEvent['data'], key: string): string[] {
   const parsed = sseStringArraySchema.safeParse(data[key]);
   return parsed.success ? parsed.data : [];
+}
+
+function hasSseKey(data: AppStudioSseEvent['data'], key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(data, key);
+}
+
+function readSseErrors(data: AppStudioSseEvent['data']): string[] {
+  const list = readSseStrings(data, 'errors');
+  const single = readSseString(data, 'error');
+  const combined = single && !list.includes(single) ? [...list, single] : list;
+  return combined.filter((entry) => entry.trim().length > 0);
+}
+
+function resolveStageFinishedOutcome(data: AppStudioSseEvent['data']): 'passed' | 'failed' {
+  const stageStatus = readSseString(data, 'status');
+  if (stageStatus === 'failed' || stageStatus === 'error') {
+    return 'failed';
+  }
+  if (hasSseKey(data, 'ready') && !readSseBool(data, 'ready')) {
+    return 'failed';
+  }
+  if (hasSseKey(data, 'valid') && !readSseBool(data, 'valid')) {
+    return 'failed';
+  }
+  if (hasSseKey(data, 'sealed') && !readSseBool(data, 'sealed')) {
+    return 'failed';
+  }
+  if (hasSseKey(data, 'passed') && !readSseBool(data, 'passed')) {
+    return 'failed';
+  }
+  return 'passed';
+}
+
+export function normalizeRevertPaths(
+  rawPaths: readonly string[] | undefined,
+  targetDir: string | null,
+): string[] {
+  if (!rawPaths || rawPaths.length === 0) return [];
+  const normTarget = normalizeStudioDirectory(targetDir).replace(/\\/g, '/').replace(/\/+$/, '');
+  const targetPrefix = normTarget ? `${normTarget}/` : '';
+  const result: string[] = [];
+  const seen = new Set<string>();
+
+  for (const rawEntry of rawPaths) {
+    let rel = rawEntry.trim().replace(/\\/g, '/');
+    if (!rel) continue;
+    if (targetPrefix && rel.startsWith(targetPrefix)) {
+      rel = rel.slice(targetPrefix.length);
+    }
+    rel = rel.replace(/^(?:\.\/)+/, '').replace(/\/+$/, '');
+    if (!rel || rel.startsWith('/') || rel.startsWith('//') || /^[A-Za-z]:\//.test(rel)) {
+      continue;
+    }
+    const segments = rel.split('/').filter(Boolean);
+    if (segments.length === 0 || segments.some((seg) => seg === '..' || seg === '.')) {
+      continue;
+    }
+    const normalizedRel = segments.join('/');
+    if (
+      normalizedRel === '.fda' ||
+      normalizedRel === 'qa' ||
+      normalizedRel.startsWith('.fda/') ||
+      normalizedRel.startsWith('qa/')
+    ) {
+      continue;
+    }
+    if (!seen.has(normalizedRel)) {
+      seen.add(normalizedRel);
+      result.push(normalizedRel);
+    }
+  }
+  return result;
 }
 
 function upsertStage(
@@ -229,14 +302,14 @@ export function reduceBuildStreamEvent(
     if (stage) stages = upsertStage(stages, stage, 'running');
   } else if (event.event === 'stage_finished') {
     const stage = readSseString(event.data, 'stage');
-    const stageStatus = readSseString(event.data, 'status');
+    const outcome = resolveStageFinishedOutcome(event.data);
+    const stageErrors = readSseErrors(event.data);
+    const detail = readSseString(event.data, 'detail') || readSseString(event.data, 'summary') || (outcome === 'failed' ? stageErrors[0] ?? '' : '');
     if (stage) {
-      stages = upsertStage(
-        stages,
-        stage,
-        stageStatus === 'failed' ? 'failed' : 'passed',
-        readSseString(event.data, 'detail') || undefined,
-      );
+      stages = upsertStage(stages, stage, outcome, detail || undefined);
+    }
+    if (outcome === 'failed' && stageErrors.length > 0) {
+      errors = stageErrors;
     }
   } else if (event.event === 'stage_progress') {
     const blocking = readSseString(event.data, 'blocking_step');
@@ -247,10 +320,16 @@ export function reduceBuildStreamEvent(
   } else if (event.event === 'build_finished') {
     const finishStatus = readSseString(event.data, 'status');
     const previewReady = readSseBool(event.data, 'preview_ready');
+    const hasPassed = hasSseKey(event.data, 'passed');
+    const passed = readSseBool(event.data, 'passed');
     const finishSummary = readSseString(event.data, 'summary');
-    const finishErrors = readSseStrings(event.data, 'errors');
-    if (finishSummary) summary = finishSummary;
+    const finishErrors = readSseErrors(event.data);
     if (finishErrors.length > 0) errors = finishErrors;
+    if (finishSummary) {
+      summary = finishSummary;
+    } else if (finishErrors.length > 0) {
+      summary = finishErrors.join('；');
+    }
     if (previewReady || finishStatus === 'preview_ready') {
       status = 'preview_ready';
       stages = upsertStage(stages, 'fast_api', 'passed');
@@ -258,7 +337,7 @@ export function reduceBuildStreamEvent(
       status = 'awaiting_agent_stage';
       blockingStep = readSseString(event.data, 'blocking_step') || blockingStep || 'implement';
       stages = upsertStage(stages, blockingStep, 'waiting');
-    } else if (finishStatus === 'failed' || finishStatus === 'error') {
+    } else if (finishStatus === 'failed' || finishStatus === 'error' || (hasPassed && !passed)) {
       status = 'failed';
     }
   }
@@ -283,18 +362,29 @@ export function reduceDeepAcceptanceEvent(
     if (stage) stages = upsertStage(stages, stage, 'running');
   } else if (event.event === 'stage_finished') {
     const stage = readSseString(event.data, 'stage');
-    const stageStatus = readSseString(event.data, 'status');
+    const outcome = resolveStageFinishedOutcome(event.data);
+    const stageErrors = readSseErrors(event.data);
     if (stage) {
-      stages = upsertStage(stages, stage, stageStatus === 'failed' ? 'failed' : 'passed');
+      stages = upsertStage(stages, stage, outcome, stageErrors[0] || undefined);
+    }
+    if (outcome === 'failed' && stageErrors.length > 0) {
+      errors = stageErrors;
     }
   } else if (event.event === 'deep_acceptance_finished') {
     const passed =
       readSseBool(event.data, 'passed') || readSseBool(event.data, 'deep_acceptance_passed');
     const finishSummary = readSseString(event.data, 'summary');
-    const finishErrors = readSseStrings(event.data, 'errors');
-    if (finishSummary) summary = finishSummary;
+    const finishErrors = readSseErrors(event.data);
     if (finishErrors.length > 0) errors = finishErrors;
+    if (finishSummary) {
+      summary = finishSummary;
+    } else if (!passed && finishErrors.length > 0) {
+      summary = finishErrors.join('；');
+    }
     status = passed ? 'passed' : 'failed';
+    stages = stages.map((entry) =>
+      entry.status === 'running' ? { ...entry, status: passed ? 'passed' : 'failed' } : entry,
+    );
   }
 
   return { status, stages, summary, errors };

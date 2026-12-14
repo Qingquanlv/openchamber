@@ -3,10 +3,10 @@ import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
 import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
-import { useSyncCodeDrawerFileSelection } from '@/hooks/useAppStudioPreviewBridge';
 import { cn } from '@/lib/utils';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
 import { useAppStudioStageStore, type CodeDrawerMode } from '@/stores/useAppStudioStageStore';
+import { CodeDrawerFileViewer } from './CodeDrawerFileViewer';
 
 const LazyWalkthroughView = React.lazy(() =>
   import('@/components/views/walkthrough/WalkthroughView').then((mod) => ({
@@ -16,11 +16,6 @@ const LazyWalkthroughView = React.lazy(() =>
 const LazyDiffView = React.lazy(() =>
   import('@/components/views/DiffView').then((mod) => ({
     default: mod.DiffView,
-  })),
-);
-const LazyFilesView = React.lazy(() =>
-  import('@/components/views/FilesView').then((mod) => ({
-    default: mod.FilesView,
   })),
 );
 
@@ -41,13 +36,6 @@ export const CodeWalkthroughDrawer: React.FC = () => {
   const runtimeApis = React.useContext(RuntimeAPIContext);
 
   const targetDirectory = drawerTargetDir ?? activeTargetDir ?? '';
-
-  useSyncCodeDrawerFileSelection({
-    open,
-    mode,
-    targetDirectory: targetDirectory || null,
-    filePath,
-  });
 
   if (!open) {
     return null;
@@ -113,20 +101,23 @@ export const CodeWalkthroughDrawer: React.FC = () => {
       </div>
 
       <div className="relative min-h-0 flex-1 overflow-hidden">
-        {!runtimeApis || !targetDirectory ? (
+        {mode === 'file' ? (
+          <ErrorBoundary>
+            <CodeDrawerFileViewer
+              visible={open}
+              targetDirectory={targetDirectory}
+              filePath={filePath}
+              readFile={runtimeApis?.files?.readFile}
+            />
+          </ErrorBoundary>
+        ) : !runtimeApis || !targetDirectory ? (
           <div
             data-code-drawer-fallback="true"
             className="flex h-full flex-col items-start justify-start gap-2 p-4 text-xs text-muted-foreground"
           >
             <div className="flex items-center gap-2 font-medium text-foreground">
               <Icon name="file-code" className="size-4 text-primary" />
-              <span>
-                {mode === 'file'
-                  ? filePath || '只读源文件视图'
-                  : mode === 'diff'
-                    ? '工作区 Diff 视图'
-                    : '改动走查视图'}
-              </span>
+              <span>{mode === 'diff' ? '工作区 Diff 视图' : '改动走查视图'}</span>
             </div>
             <div className="font-mono text-[0.6875rem] text-muted-foreground">
               工作区：{targetDirectory || '未选择工作区'}
@@ -143,16 +134,14 @@ export const CodeWalkthroughDrawer: React.FC = () => {
               }
             >
               {mode === 'walkthrough' ? (
-                <WalkthroughViewPlaceholderSafe directory={targetDirectory} visible={open} />
-              ) : mode === 'diff' ? (
+                <LazyWalkthroughView directory={targetDirectory} visible={open} />
+              ) : (
                 <LazyDiffView
                   directory={targetDirectory}
                   visible={open}
                   showOpenInEditorAction
                   flushContent
                 />
-              ) : (
-                <LazyFilesView visible={open} onCloseFile={closeCodeDrawer} />
               )}
             </React.Suspense>
           </ErrorBoundary>
@@ -161,8 +150,3 @@ export const CodeWalkthroughDrawer: React.FC = () => {
     </aside>
   );
 };
-
-const WalkthroughViewPlaceholderSafe: React.FC<{ directory: string; visible: boolean }> = ({
-  directory,
-  visible,
-}) => <LazyWalkthroughView directory={directory} visible={visible} />;
