@@ -1231,4 +1231,82 @@ describe('TestsHubPane (Tab 3 接口与验证)', () => {
     expect(mockState.getCalls.length).toBe(getsBeforeRun + 1);
     expect(container?.querySelector('[data-tests-error-banner="true"]')).toBeNull();
   });
+
+  test('does not mix logs between sibling test items sharing the same case_id when itemId is present', async () => {
+    mockState.cartItems = [
+      {
+        id: 'api:shared_coupon_case:0',
+        case_id: 'shared_coupon_case',
+        title: '优惠券接口用例',
+        family: 'api',
+        module: 'orders',
+        outcome: 'passed',
+        source_path: 'qa/slices/cart-coupon/orders.case.yaml:10',
+        execution_digest: DIGEST_API_PASS,
+        first_divergence: null,
+        evidence_summary: 'steps=1/1',
+        promoted: false,
+        run_count: 1,
+      },
+      {
+        id: 'e2e:shared_coupon_case:1',
+        case_id: 'shared_coupon_case',
+        title: '优惠券页面用例',
+        family: 'e2e',
+        module: 'checkout',
+        outcome: 'failed',
+        source_path: 'qa/slices/cart-coupon/checkout.fe.case.yaml:12',
+        execution_digest: DIGEST_E2E_FAIL,
+        first_divergence: 'mismatch',
+        evidence_summary: 'steps=1/2',
+        promoted: false,
+        run_count: 1,
+      },
+    ];
+    mockState.autoSseEvents = [
+      {
+        event: 'run_started',
+        data: { type: 'run_started', run_id: 'run-sibling-logs', slice_id: 'cart-coupon', family: 'all', case_id: null, total: 2 },
+      },
+      {
+        event: 'case_log',
+        data: {
+          type: 'case_log',
+          id: 'api:shared_coupon_case:0',
+          case_id: 'shared_coupon_case',
+          level: 'info',
+          message: 'API-ONLY LOG LINE',
+        },
+      },
+      {
+        event: 'case_log',
+        data: {
+          type: 'case_log',
+          id: 'e2e:shared_coupon_case:1',
+          case_id: 'shared_coupon_case',
+          level: 'error',
+          message: 'E2E-ONLY LOG LINE',
+        },
+      },
+      {
+        event: 'run_finished',
+        data: { type: 'run_finished', run_id: 'run-sibling-logs', status: 'completed', stopped: false, passed: 1, failed: 1, total: 2, returncode: 0 },
+      },
+    ];
+
+    mount(<TestsHubPane />);
+    await waitForCondition(() => Boolean(container?.querySelector('[data-test-row="e2e:shared_coupon_case:1"]')));
+
+    await act(async () => {
+      container?.querySelector('[data-tests-run-batch="true"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await waitForCondition(() => Boolean(container?.querySelector('[data-tests-run-batch="true"]')));
+
+    await act(async () => {
+      container?.querySelector('[data-test-row="e2e:shared_coupon_case:1"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    const logsText = container?.querySelector('[data-tests-live-logs="true"]')?.textContent ?? '';
+    expect(logsText).toContain('E2E-ONLY LOG LINE');
+    expect(logsText).not.toContain('API-ONLY LOG LINE');
+  });
 });

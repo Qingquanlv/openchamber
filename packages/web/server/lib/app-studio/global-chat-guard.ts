@@ -38,7 +38,7 @@ const SQL_FILE = /\.sql$/i;
 const ALEMBIC_OR_MIGRATION_PATH = /(?:^|\/)(?:alembic\.ini|alembic\/.+|migrations\/.+\.(?:py|sql))$/i;
 const PRISMA_SCHEMA = /(?:^|\/)prisma\/schema\.prisma$/i;
 const API_SCHEMA_FILE = /(?:^|\/)(?:openapi|swagger|[^/]*api[-_.]?schema[^/]*)\.(?:json|ya?ml)$/i;
-const BACKEND_SCRIPT_ROUTE_OR_MODEL = /^(?:backend|server|api)\/.*(?:route|router|controller|model|schema|migration|endpoint|handler).*\.[cm]?[jt]s$/i;
+const BACKEND_SCRIPT_ROUTE_OR_MODEL = /(?:^|\/)(?:backend|server|api)\/.*(?:route|router|controller|model|schema|migration|endpoint|handler).*\.[cm]?[jt]s$/i;
 
 const normalizeCandidatePath = (rawPath: string): string =>
   rawPath.trim().replaceAll('\\', '/').replace(/^\.\//, '').replace(/^\/+/, '');

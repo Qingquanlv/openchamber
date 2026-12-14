@@ -20,7 +20,7 @@ import {
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { DESIGN_THEME_PRESETS, resolveThemeCssText } from './designThemePresets';
 
-export interface LivePreviewPaneProps {
+interface LivePreviewPaneProps {
   enabled?: boolean;
   defaultPort?: number;
 }

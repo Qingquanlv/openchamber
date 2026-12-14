@@ -39,11 +39,12 @@ export const TestsHubDetailPanel: React.FC<TestsHubDetailPanelProps> = ({
   const isRunActive = runState.status === 'running';
   const isThisItemRunning =
     item.running || (isRunActive && runState.targetItemId === item.id);
-  const relevantLogs = runState.logs.filter(
-    (entry) =>
-      entry.itemId === item.id ||
-      entry.caseId === item.case_id ||
-      (!entry.itemId && !entry.caseId),
+  const relevantLogs = runState.logs.filter((entry) =>
+    entry.itemId
+      ? entry.itemId === item.id
+      : entry.caseId
+        ? entry.caseId === item.case_id
+        : true,
   );
 
   const handleOpenSource = () => {

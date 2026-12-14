@@ -219,7 +219,7 @@ export const EvalMetricsView: React.FC<EvalMetricsViewProps> = ({
                     <span>{option.label}</span>
                     <span
                       className={cn(
-                        'rounded-full px-1.5 py-0.2 font-mono text-[0.625rem] tabular-nums',
+                        'rounded-full px-1.5 py-0.5 font-mono text-[0.625rem] tabular-nums',
                         active ? 'bg-primary-foreground/20' : 'bg-muted',
                       )}
                     >

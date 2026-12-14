@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { normalizeStudioDirectory } from '@/components/app-studio/sidebar/projectRequirementModel';
 import { appStudioApi, AppStudioApiError } from '@/lib/app-studio/apiClient';
 
-export const stepOutputRefSchema = z.object({
+const stepOutputRefSchema = z.object({
   output_id: z.string(),
   kind: z.string(),
   logical_path: z.string(),
@@ -11,9 +11,7 @@ export const stepOutputRefSchema = z.object({
   step_number: z.number(),
 });
 
-export type WorkflowStepOutputRef = z.infer<typeof stepOutputRefSchema>;
-
-export const workflowStepStatusSchema = z.enum([
+const workflowStepStatusSchema = z.enum([
   'pending',
   'running',
   'passed',
@@ -26,7 +24,7 @@ export const workflowStepStatusSchema = z.enum([
 
 export type WorkflowStepStatus = z.infer<typeof workflowStepStatusSchema>;
 
-export const workflowStepViewSchema = z.object({
+const workflowStepViewSchema = z.object({
   step_number: z.number(),
   stage: z.string(),
   label_zh: z.string().default(''),
@@ -50,7 +48,7 @@ export const workflowStepViewSchema = z.object({
 
 export type WorkflowStepView = z.infer<typeof workflowStepViewSchema>;
 
-export const evalMetricGroupSchema = z.enum([
+const evalMetricGroupSchema = z.enum([
   'readiness',
   'spec_quality',
   'implementation',
@@ -60,7 +58,7 @@ export const evalMetricGroupSchema = z.enum([
 
 export type EvalMetricGroup = z.infer<typeof evalMetricGroupSchema>;
 
-export const evalMetricStatusSchema = z.enum([
+const evalMetricStatusSchema = z.enum([
   'measured',
   'not_applicable',
   'unavailable',
@@ -68,13 +66,11 @@ export const evalMetricStatusSchema = z.enum([
 
 export type EvalMetricStatus = z.infer<typeof evalMetricStatusSchema>;
 
-export const evalMetricKindSchema = z.enum(['rate', 'count', 'duration']);
-export type EvalMetricKind = z.infer<typeof evalMetricKindSchema>;
+const evalMetricKindSchema = z.enum(['rate', 'count', 'duration']);
 
-export const evalMetricUnitSchema = z.enum(['ratio', 'operations', 'seconds']);
-export type EvalMetricUnit = z.infer<typeof evalMetricUnitSchema>;
+const evalMetricUnitSchema = z.enum(['ratio', 'operations', 'seconds']);
 
-export const evalMetricSchema = z.object({
+const evalMetricSchema = z.object({
   key: z.string(),
   group: evalMetricGroupSchema,
   kind: evalMetricKindSchema,
@@ -90,7 +86,7 @@ export const evalMetricSchema = z.object({
 
 export type EvalMetric = z.infer<typeof evalMetricSchema>;
 
-export const evalIssueBreakdownSchema = z.object({
+const evalIssueBreakdownSchema = z.object({
   l0_env: z.number().default(0),
   l1_adapter: z.number().default(0),
   l2_spec: z.number().default(0),
@@ -98,9 +94,7 @@ export const evalIssueBreakdownSchema = z.object({
   unknown: z.number().default(0),
 });
 
-export type EvalIssueBreakdown = z.infer<typeof evalIssueBreakdownSchema>;
-
-export const evalSummarySchema = z.object({
+const evalSummarySchema = z.object({
   schema_version: z.string().default('1'),
   eval_version: z.string().default('fda-eval-tier1-v1'),
   slice_id: z.string(),
@@ -128,7 +122,7 @@ export const evalSummarySchema = z.object({
 
 export type EvalSummary = z.infer<typeof evalSummarySchema>;
 
-export const retroLayerSchema = z.enum([
+const retroLayerSchema = z.enum([
   'sut_knowledge',
   'agent_skill',
   'platform_engine',
@@ -136,7 +130,7 @@ export const retroLayerSchema = z.enum([
 
 export type RetroLayer = z.infer<typeof retroLayerSchema>;
 
-export const retroStateSchema = z.enum([
+const retroStateSchema = z.enum([
   'proposed',
   'applied_observing',
   'verified_keep',
@@ -149,7 +143,7 @@ export const retroStateSchema = z.enum([
 
 export type RetroState = z.infer<typeof retroStateSchema>;
 
-export const retroCandidateSchema = z.object({
+const retroCandidateSchema = z.object({
   id: z.string(),
   layer: retroLayerSchema,
   state: retroStateSchema.default('proposed'),
@@ -184,16 +178,14 @@ export const retroCandidateSchema = z.object({
 
 export type RetroCandidate = z.infer<typeof retroCandidateSchema>;
 
-export const retroCooldownSchema = z.object({
+const retroCooldownSchema = z.object({
   fingerprint: z.string(),
   candidate_id: z.string(),
   resume_after_slice_count: z.number(),
   reason: z.string().default(''),
 });
 
-export type RetroCooldown = z.infer<typeof retroCooldownSchema>;
-
-export const retroLedgerSchema = z.object({
+const retroLedgerSchema = z.object({
   schema_version: z.string().default('1'),
   candidates: z.array(retroCandidateSchema).default([]),
   rejected_cooldowns: z.array(retroCooldownSchema).default([]),
@@ -203,7 +195,7 @@ export const retroLedgerSchema = z.object({
 
 export type RetroLedger = z.infer<typeof retroLedgerSchema>;
 
-export type RawRunInsightsData = Awaited<ReturnType<typeof appStudioApi.getInsights>>;
+type RawRunInsightsData = Awaited<ReturnType<typeof appStudioApi.getInsights>>;
 export type RunAttemptSummary = RawRunInsightsData['attempts'][number];
 
 export interface ParsedRunInsights {
@@ -231,7 +223,7 @@ function isAbortCause(cause: unknown): boolean {
   return cause instanceof Error && cause.name === 'AbortError';
 }
 
-export function parseRunInsightsPayload(raw: RawRunInsightsData): ParsedRunInsights {
+function parseRunInsightsPayload(raw: RawRunInsightsData): ParsedRunInsights {
   const workflowSteps: WorkflowStepView[] = [];
   for (const item of raw.workflow_steps) {
     const parsed = workflowStepViewSchema.safeParse(item);

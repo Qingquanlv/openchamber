@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
@@ -19,7 +20,7 @@ import { createTunnelAuth, hubBearerCheck } from '../tunnels/tunnel-auth.js';
 import { createUiAuth } from '../ui-auth/ui-auth.js';
 import { createFdaDaemonManager } from './fda-daemon.js';
 import { evaluateGlobalChatEditGuard } from './global-chat-guard.js';
-import { createPreviewTargetRegistry } from './preview-proxy.js';
+import { createPreviewProxy, createPreviewTargetRegistry } from './preview-proxy.js';
 import { isAppStudioRawBodyPath, isAppStudioUncompressedPath, registerAppStudioRoutes } from './routes.js';
 
 interface RunningServer {
@@ -286,6 +287,20 @@ describe('App Studio server routes and proxies', () => {
       startupTimeoutMs: 5_000,
     });
 
+    const monorepoBackendBlocked = evaluateGlobalChatEditGuard({
+      paths: [
+        'packages/backend/routes/orders.ts',
+        'apps/api/controllers/checkout.mjs',
+        'frontend/src/api/client.ts',
+      ],
+      mode: 'global-chat',
+    });
+    expect(monorepoBackendBlocked.allowed).toBe(false);
+    expect(monorepoBackendBlocked.blockedPaths).toEqual([
+      'packages/backend/routes/orders.ts',
+      'apps/api/controllers/checkout.mjs',
+    ]);
+
     const app = express();
     app.use(
       compression({
@@ -398,6 +413,20 @@ describe('App Studio server routes and proxies', () => {
       fdaArgsPrefix: ['-e', 'process.stderr.write("boom"); process.exit(1)'],
       startupTimeoutMs: 2_000,
     });
+    const monorepoBackendBlocked = evaluateGlobalChatEditGuard({
+      paths: [
+        'packages/backend/routes/orders.ts',
+        'apps/api/controllers/checkout.mjs',
+        'frontend/src/api/client.ts',
+      ],
+      mode: 'global-chat',
+    });
+    expect(monorepoBackendBlocked.allowed).toBe(false);
+    expect(monorepoBackendBlocked.blockedPaths).toEqual([
+      'packages/backend/routes/orders.ts',
+      'apps/api/controllers/checkout.mjs',
+    ]);
+
     const app = express();
     const httpServer = http.createServer(app);
     const studio = registerAppStudioRoutes(app, httpServer, {
@@ -504,6 +533,20 @@ describe('App Studio server routes and proxies', () => {
     const previewTargets = createPreviewTargetRegistry();
     expect(() => previewTargets.register('bad-host', { host: '10.0.0.5', port: 5173 })).toThrow();
     expect(() => previewTargets.register('bad-domain', { host: 'example.com', port: 5173 })).toThrow();
+
+    const monorepoBackendBlocked = evaluateGlobalChatEditGuard({
+      paths: [
+        'packages/backend/routes/orders.ts',
+        'apps/api/controllers/checkout.mjs',
+        'frontend/src/api/client.ts',
+      ],
+      mode: 'global-chat',
+    });
+    expect(monorepoBackendBlocked.allowed).toBe(false);
+    expect(monorepoBackendBlocked.blockedPaths).toEqual([
+      'packages/backend/routes/orders.ts',
+      'apps/api/controllers/checkout.mjs',
+    ]);
 
     const app = express();
     const httpServer = http.createServer(app);
@@ -796,6 +839,20 @@ describe('App Studio server routes and proxies', () => {
     });
     expect(allowedInSlice.allowed).toBe(true);
 
+    const monorepoBackendBlocked = evaluateGlobalChatEditGuard({
+      paths: [
+        'packages/backend/routes/orders.ts',
+        'apps/api/controllers/checkout.mjs',
+        'frontend/src/api/client.ts',
+      ],
+      mode: 'global-chat',
+    });
+    expect(monorepoBackendBlocked.allowed).toBe(false);
+    expect(monorepoBackendBlocked.blockedPaths).toEqual([
+      'packages/backend/routes/orders.ts',
+      'apps/api/controllers/checkout.mjs',
+    ]);
+
     const app = express();
     const httpServer = http.createServer(app);
     const studio = registerAppStudioRoutes(app, httpServer, {
@@ -840,7 +897,9 @@ describe('App Studio server routes and proxies', () => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-app-studio-auth-'));
     cleanups.push(async () => fs.rmSync(tempDir, { recursive: true, force: true }));
 
-    const upstreamServer = http.createServer((_req, res) => {
+    const seenUpstreamCookies: Array<string | undefined> = [];
+    const upstreamServer = http.createServer((req, res) => {
+      seenUpstreamCookies.push(req.headers.cookie);
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
       res.end('<html><head></head><body>ok</body></html>');
     });
@@ -932,7 +991,21 @@ describe('App Studio server routes and proxies', () => {
       });
       cleanups.push(async () => uiAuthController.dispose());
 
-      const app = express();
+      const monorepoBackendBlocked = evaluateGlobalChatEditGuard({
+      paths: [
+        'packages/backend/routes/orders.ts',
+        'apps/api/controllers/checkout.mjs',
+        'frontend/src/api/client.ts',
+      ],
+      mode: 'global-chat',
+    });
+    expect(monorepoBackendBlocked.allowed).toBe(false);
+    expect(monorepoBackendBlocked.blockedPaths).toEqual([
+      'packages/backend/routes/orders.ts',
+      'apps/api/controllers/checkout.mjs',
+    ]);
+
+    const app = express();
       app.use((req, _res, next) => {
         consumeRelayProof(req);
         next();
@@ -989,9 +1062,13 @@ describe('App Studio server routes and proxies', () => {
     expect(unauthTunnelHttp.status).toBe(401);
 
     const cookieTunnelHttp = await requestRaw(`${passwordlessProxy.baseUrl}/__app_preview/ws-auth/`, {
-      headers: { host: 'preview.example.test', cookie: tunnelCookie },
+      headers: {
+        host: 'preview.example.test',
+        cookie: `${tunnelCookie}; oc_ui_session_3000=ui-secret; app_session=keep-me`,
+      },
     });
     expect(cookieTunnelHttp.status).toBe(200);
+    expect(seenUpstreamCookies.at(-1)).toBe('app_session=keep-me');
 
     const hubTunnelHttp = await requestRaw(`${passwordlessProxy.baseUrl}/__app_preview/ws-auth/`, {
       headers: { host: 'preview.example.test', authorization: `Bearer ${hubClient.token}` },
@@ -1066,5 +1143,140 @@ describe('App Studio server routes and proxies', () => {
       origin: tunnelOrigin,
     });
     expect(pwTunnelNoCookieWs).toEqual({ ok: false, status: 401 });
+  });
+
+  it('uses https.request for https preview targets and releases auth when upgrade socket is destroyed mid-flight', async () => {
+    let sawTlsClientHello = false;
+    let firstUpstreamByte: number | undefined;
+    const tlsProbeServer = net.createServer((socket) => {
+      socket.once('data', (chunk) => {
+        firstUpstreamByte = chunk[0];
+        if (chunk[0] === 0x16) {
+          sawTlsClientHello = true;
+        }
+        socket.destroy();
+      });
+    });
+    const tlsProbe = await new Promise<{ port: number; close: () => Promise<void> }>((resolve, reject) => {
+      tlsProbeServer.once('error', reject);
+      tlsProbeServer.listen(0, '127.0.0.1', () => {
+        const addr = tlsProbeServer.address();
+        if (!addr || isString(addr)) {
+          reject(new Error('Expected TCP address'));
+          return;
+        }
+        resolve({
+          port: addr.port,
+          close: () => new Promise((done) => tlsProbeServer.close(() => done())),
+        });
+      });
+    });
+    cleanups.push(tlsProbe.close);
+
+    const previewTargets = createPreviewTargetRegistry();
+    previewTargets.register('https-ws', {
+      host: '127.0.0.1',
+      port: tlsProbe.port,
+      protocol: 'https',
+    });
+
+    const app = express();
+    const httpServer = http.createServer(app);
+    const studio = registerAppStudioRoutes(app, httpServer, {
+      express,
+      previewTargets,
+      fdaDaemon: createFdaDaemonManager({
+        fdaBin: process.execPath,
+        fdaArgsPrefix: ['-e', 'process.exit(0)'],
+      }),
+    });
+    cleanups.push(async () => studio.dispose());
+    const proxyRunning = await listenLoopback(httpServer);
+    cleanups.push(proxyRunning.close);
+
+    const httpsResp = await requestRaw(`${proxyRunning.baseUrl}/__app_preview/https-ws/api/health`);
+    expect(httpsResp.status).toBe(502);
+    expect(firstUpstreamByte).toBe(0x16);
+    expect(sawTlsClientHello).toBe(true);
+
+    const runDestroyedUpgradeCase = async (destroyDuring: 'auth' | 'resolve') => {
+      let releaseCount = 0;
+      let resolveTargetCount = 0;
+      let releaseResolve: (() => void) | null = null;
+      const released = new Promise<void>((resolve) => {
+        releaseResolve = resolve;
+      });
+      let authSocket: net.Socket | null = null;
+      let serverSocketRef: import('node:stream').Duplex | null = null;
+      let markAuthEntered: (() => void) | null = null;
+      const authEntered = new Promise<void>((resolve) => {
+        markAuthEntered = resolve;
+      });
+
+      const directProxy = createPreviewProxy({
+        previewTargets: createPreviewTargetRegistry(),
+        authorizePreviewUpgrade: async () => {
+          markAuthEntered?.();
+          if (destroyDuring === 'auth') {
+            serverSocketRef?.destroy();
+          }
+          return {
+            ok: true,
+            release: () => {
+              releaseCount += 1;
+              releaseResolve?.();
+            },
+            bind: () => {
+              if (destroyDuring === 'auth') {
+                throw new Error('bind should not run on already-destroyed socket');
+              }
+              return true;
+            },
+          };
+        },
+        resolvePreviewTarget: async () => {
+          resolveTargetCount += 1;
+          if (destroyDuring === 'resolve') {
+            serverSocketRef?.destroy();
+          }
+          return { host: '127.0.0.1', port: 5173 };
+        },
+      });
+
+      const rawHttpServer = http.createServer();
+      rawHttpServer.on('upgrade', (req, socket, head) => {
+        serverSocketRef = socket;
+        if (destroyDuring === 'resolve') {
+          socket.once('close', () => {
+            releaseCount += 1;
+            releaseResolve?.();
+          });
+        }
+        directProxy.handleUpgrade(req, socket, head);
+      });
+      const srv = await listenLoopback(rawHttpServer);
+      cleanups.push(srv.close);
+
+      authSocket = net.connect({ host: '127.0.0.1', port: srv.port });
+      await new Promise<void>((resolve, reject) => {
+        authSocket?.once('connect', () => resolve());
+        authSocket?.once('error', reject);
+      });
+      authSocket.write(
+        'GET /__app_preview/ws-dead/ HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n',
+      );
+      await authEntered;
+      await released;
+      authSocket.destroy();
+      return { releaseCount, resolveTargetCount };
+    };
+
+    const authCase = await runDestroyedUpgradeCase('auth');
+    expect(authCase.releaseCount).toBe(1);
+    expect(authCase.resolveTargetCount).toBe(0);
+
+    const resolveCase = await runDestroyedUpgradeCase('resolve');
+    expect(resolveCase.releaseCount).toBeGreaterThanOrEqual(1);
+    expect(resolveCase.resolveTargetCount).toBe(1);
   });
 });

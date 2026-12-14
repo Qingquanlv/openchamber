@@ -133,7 +133,7 @@ export function stripSourceLineSuffix(sourcePath: string): string {
   return sourcePath.trim().replace(/(?::\d+)+$/, '');
 }
 
-export function buildTestAiFixPrompt(target: TestAiFixTarget): string {
+function buildTestAiFixPrompt(target: TestAiFixTarget): string {
   const failureText = target.firstDivergence?.trim() || '无数据';
   const evidenceText = target.evidenceSummary?.trim() || '无数据';
   return [
@@ -173,7 +173,7 @@ export function dispatchTestAiFix(target: TestAiFixTarget): string {
   return prompt;
 }
 
-export function resolveEffectiveTestItem(
+function resolveEffectiveTestItem(
   item: UnifiedTestItem,
   override: LiveCaseOverride | undefined,
 ): ResolvedTestItem {

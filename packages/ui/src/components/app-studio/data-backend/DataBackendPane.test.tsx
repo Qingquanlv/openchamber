@@ -98,7 +98,7 @@ interface MockDataBackendState {
   tryItCalls: Array<{ path: string; method: string; body: string | null }>;
   rawTryItOrRootApiCalls: string[];
   registeredTargets: Array<{ workspaceKey: string; port: number }>;
-  orderRows: Array<{ id: number; status: string; total_cents: number; coupon_id: number | null }>;
+  orderRows: Array<{ id: number; status: string; total_cents: number; discount_amount?: string; coupon_id: number | null }>;
   totalOrderCount: number | null;
   emptyPreviewTargets: boolean;
   stallCouponsDiagram: boolean;
@@ -498,6 +498,7 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
             { name: 'id', type: 'INTEGER', nullable: false, primary_key: true, unique: true, foreign_key: null },
             { name: 'status', type: 'VARCHAR(32)', nullable: false, primary_key: false, unique: false, foreign_key: null },
             { name: 'total_cents', type: 'INTEGER', nullable: false, primary_key: false, unique: false, foreign_key: null },
+            { name: 'discount_amount', type: 'NUMERIC(10,2)', nullable: false, primary_key: false, unique: false, foreign_key: null },
             { name: 'coupon_id', type: 'INTEGER', nullable: true, primary_key: false, unique: false, foreign_key: 'coupons.id' },
           ],
         },
@@ -560,9 +561,10 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
         { name: 'id', type: 'INTEGER', nullable: false, primary_key: true, unique: true, foreign_key: null },
         { name: 'status', type: 'VARCHAR(32)', nullable: false, primary_key: false, unique: false, foreign_key: null },
         { name: 'total_cents', type: 'INTEGER', nullable: false, primary_key: false, unique: false, foreign_key: null },
+        { name: 'discount_amount', type: 'NUMERIC(10,2)', nullable: false, primary_key: false, unique: false, foreign_key: null },
         { name: 'coupon_id', type: 'INTEGER', nullable: true, primary_key: false, unique: false, foreign_key: 'coupons.id' },
       ],
-      rows: mockState.orderRows,
+      rows: mockState.orderRows.map((row) => ({ discount_amount: '10.50', ...row })),
       total_count: mockState.totalOrderCount ?? mockState.orderRows.length,
       limit,
       offset,
@@ -583,11 +585,12 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
       );
     }
     const targetId = Number(parsed.pk_values.id);
-    const updated = mockState.orderRows.map((row) =>
-      row.id === targetId && parsed.column === 'status'
-        ? { ...row, status: String(parsed.value ?? '') }
-        : row,
-    );
+    const updated = mockState.orderRows.map((row) => {
+      if (row.id !== targetId) return row;
+      if (parsed.column === 'status') return { ...row, status: String(parsed.value ?? '') };
+      if (parsed.column === 'discount_amount') return { ...row, discount_amount: String(parsed.value ?? '0.00') };
+      return row;
+    });
     mockState.orderRows = updated;
     const matched = updated.find((row) => row.id === targetId) ?? updated[0];
     return Response.json({
@@ -1083,6 +1086,42 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
 
     await waitForCondition(() => Boolean(container?.querySelector('[data-db-cell="1:status"]')));
 
+    const pkCell = container?.querySelector('[data-db-cell="1:id"]');
+    await act(async () => {
+      pkCell?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    });
+    expect(container?.querySelector('[data-db-cell-input="1:id"]')).toBeNull();
+
+    const decimalCell = container?.querySelector('[data-db-cell="1:discount_amount"]');
+    await act(async () => {
+      decimalCell?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    });
+    const badDecimalInput = container?.querySelector('[data-db-cell-input="1:discount_amount"]');
+    expect(badDecimalInput instanceof HTMLInputElement).toBe(true);
+    if (badDecimalInput instanceof HTMLInputElement) {
+      setInputValue(badDecimalInput, 'not-a-number');
+      await act(async () => {
+        badDecimalInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      });
+    }
+    await waitForCondition(() => Boolean(container?.querySelector('[data-db-cell-error="true"]')));
+    expect(container?.querySelector('[data-db-cell-error="true"]')?.textContent).toContain('无效的数值格式');
+
+    await act(async () => {
+      container
+        ?.querySelector('[data-db-cell="1:discount_amount"]')
+        ?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    });
+    const validDecimalInput = container?.querySelector('[data-db-cell-input="1:discount_amount"]');
+    if (validDecimalInput instanceof HTMLInputElement) {
+      setInputValue(validDecimalInput, '19.90');
+      await act(async () => {
+        validDecimalInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      });
+    }
+    await waitForCondition(() => mockState.cellUpdates.some((entry) => entry.column === 'discount_amount'));
+    expect(mockState.cellUpdates.at(-1)?.value).toBe('19.90');
+
     const statusCell = container?.querySelector('[data-db-cell="1:status"]');
     expect(statusCell?.textContent).toContain('pending');
 
@@ -1467,6 +1506,42 @@ views {
         mockState.rowCalls.at(-1)?.offset === 0 &&
         (container?.textContent ?? '').includes('1-2 / 30'),
     );
+
+    const pkCell = container?.querySelector('[data-db-cell="1:id"]');
+    await act(async () => {
+      pkCell?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    });
+    expect(container?.querySelector('[data-db-cell-input="1:id"]')).toBeNull();
+
+    const decimalCell = container?.querySelector('[data-db-cell="1:discount_amount"]');
+    await act(async () => {
+      decimalCell?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    });
+    const badDecimalInput = container?.querySelector('[data-db-cell-input="1:discount_amount"]');
+    expect(badDecimalInput instanceof HTMLInputElement).toBe(true);
+    if (badDecimalInput instanceof HTMLInputElement) {
+      setInputValue(badDecimalInput, 'not-a-number');
+      await act(async () => {
+        badDecimalInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      });
+    }
+    await waitForCondition(() => Boolean(container?.querySelector('[data-db-cell-error="true"]')));
+    expect(container?.querySelector('[data-db-cell-error="true"]')?.textContent).toContain('无效的数值格式');
+
+    await act(async () => {
+      container
+        ?.querySelector('[data-db-cell="1:discount_amount"]')
+        ?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    });
+    const validDecimalInput = container?.querySelector('[data-db-cell-input="1:discount_amount"]');
+    if (validDecimalInput instanceof HTMLInputElement) {
+      setInputValue(validDecimalInput, '19.90');
+      await act(async () => {
+        validDecimalInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      });
+    }
+    await waitForCondition(() => mockState.cellUpdates.some((entry) => entry.column === 'discount_amount'));
+    expect(mockState.cellUpdates.at(-1)?.value).toBe('19.90');
 
     const statusCell = container?.querySelector('[data-db-cell="1:status"]');
     await act(async () => {

@@ -17,7 +17,7 @@ export const TEST_CATEGORY_TABS: ReadonlyArray<{
   { id: 'exploratory', label: '探索性测试' },
 ];
 
-export const TEST_FAMILY_BADGE_MAP = new Map<
+const TEST_FAMILY_BADGE_MAP = new Map<
   TestFamily,
   { label: string; className: string }
 >([
@@ -27,7 +27,7 @@ export const TEST_FAMILY_BADGE_MAP = new Map<
   ['exploratory', { label: '探索性测试', className: 'border-violet-500/30 bg-violet-500/10 text-violet-700' }],
 ]);
 
-export const TEST_OUTCOME_BADGE_MAP = new Map<EffectiveTestOutcome, OutcomeBadgeStyle>([
+const TEST_OUTCOME_BADGE_MAP = new Map<EffectiveTestOutcome, OutcomeBadgeStyle>([
   [
     'passed',
     {

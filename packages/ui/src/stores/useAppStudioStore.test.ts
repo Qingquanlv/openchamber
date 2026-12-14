@@ -305,4 +305,53 @@ describe('useAppStudioStore', () => {
     expect(useAppStudioStore.getState().activeProjectId).toBeNull();
     expect(useAppStudioStore.getState().activeRequirementTitle).toBeNull();
   });
+
+  test('isolates previewPathByScope across different projects sharing the same sliceId', () => {
+    useProjectsStore.setState({
+      projects: [
+        { id: 'proj-a', path: '/workspace/app-a', label: 'app-a' },
+        { id: 'proj-b', path: '/workspace/app-b', label: 'app-b' },
+      ],
+      activeProjectId: 'proj-a',
+    });
+
+    const store = useAppStudioStore.getState();
+    const makeReq = (projectId: string, projectDirectory: string, worktreeDir: string) => ({
+      kind: 'requirement' as const,
+      sliceId: 'cart-coupon',
+      title: '购物车优惠券',
+      requirement: '优惠券',
+      track: 'feature' as const,
+      scope: 'fullstack' as const,
+      status: 'preview_ready' as const,
+      lifecycle: 'verified',
+      projectId,
+      projectDirectory,
+      worktreeDir,
+      branch: 'slice/cart-coupon',
+      sessionId: null,
+      previewReady: true,
+      previewDirty: false,
+      fastVerifyPassed: true,
+      deepAcceptancePassed: false,
+      startedAt: null,
+      terminalAt: null,
+      archived: false,
+    });
+
+    const reqA = makeReq('proj-a', '/workspace/app-a', '/workspace/.worktrees/app-a/cart-coupon');
+    const reqB = makeReq('proj-b', '/workspace/app-b', '/workspace/.worktrees/app-b/cart-coupon');
+
+    store.selectRequirement(reqA);
+    store.setPreviewPath('/orders/alpha');
+    expect(useAppStudioStore.getState().previewPath).toBe('/orders/alpha');
+
+    store.selectRequirement(reqB);
+    expect(useAppStudioStore.getState().previewPath).toBe('/');
+    store.setPreviewPath('/checkout/beta');
+    expect(useAppStudioStore.getState().previewPath).toBe('/checkout/beta');
+
+    store.selectRequirement(reqA);
+    expect(useAppStudioStore.getState().previewPath).toBe('/orders/alpha');
+  });
 });

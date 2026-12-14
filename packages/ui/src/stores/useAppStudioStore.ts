@@ -117,8 +117,11 @@ const inFlightWarmups = new Map<string, Promise<void>>();
 const inFlightProbes = new Map<string, Promise<ProjectLayoutSignals>>();
 
 function scopeKeyFor(targetDirectory: string | null, sliceId: string | null): string {
-  if (sliceId) return `slice:${sliceId}`;
-  return targetDirectory ? `dir:${targetDirectory}` : 'global';
+  const normalizedDir = targetDirectory ? normalizeStudioDirectory(targetDirectory) || targetDirectory : '';
+  if (sliceId) {
+    return normalizedDir ? `${normalizedDir}::slice:${sliceId}` : `slice:${sliceId}`;
+  }
+  return normalizedDir ? `dir:${normalizedDir}` : 'global';
 }
 
 function normalizePreviewPath(rawPath: string): string {

@@ -177,14 +177,30 @@ export const RetroLedgerView: React.FC<RetroLedgerViewProps> = ({
                               {chip}
                             </span>
                           ))}
-                          {deltaEntries.map(([metricKey, deltaVal]) => (
-                            <span
-                              key={metricKey}
-                              className="rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-emerald-700"
-                            >
-                              {metricKey}: {deltaVal > 0 ? `+${Math.round(deltaVal * 100)}%` : String(deltaVal)}
-                            </span>
-                          ))}
+                          {deltaEntries.map(([metricKey, deltaVal]) => {
+                            const roundedPct = Math.round(deltaVal * 100);
+                            const displayPct =
+                              deltaVal > 0
+                                ? `+${roundedPct}%`
+                                : deltaVal < 0
+                                  ? `${roundedPct === 0 ? Math.round(deltaVal * 1000) / 10 : roundedPct}%`
+                                  : '0%';
+                            const badgeStyle =
+                              deltaVal > 0
+                                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700'
+                                : deltaVal < 0
+                                  ? 'border-rose-500/30 bg-rose-500/10 text-rose-700'
+                                  : 'border-border/70 bg-muted text-muted-foreground';
+                            return (
+                              <span
+                                key={metricKey}
+                                data-retro-delta-metric={metricKey}
+                                className={cn('rounded border px-1.5 py-0.5 font-mono', badgeStyle)}
+                              >
+                                {metricKey}: {displayPct}
+                              </span>
+                            );
+                          })}
                         </div>
 
                         {cand.baseline_regressions.length > 0 ? (

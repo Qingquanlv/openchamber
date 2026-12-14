@@ -43,7 +43,7 @@ const STATUS_META = {
     title: '需求澄清中',
   },
   building: {
-    dotClass: 'bg-sky-500 animate-pulse',
+    dotClass: 'bg-sky-500',
     badge: '构建',
     title: '自动构建中',
   },

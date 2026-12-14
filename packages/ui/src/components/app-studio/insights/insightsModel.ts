@@ -12,7 +12,7 @@ export type InsightsSectionId = 'workflow' | 'eval' | 'retro';
 
 export type EvalMetricStatusFilter = 'all' | EvalMetricStatus;
 
-export interface InsightsNavItem {
+interface InsightsNavItem {
   id: InsightsSectionId;
   label: string;
   icon: IconName;
@@ -24,7 +24,7 @@ export const INSIGHTS_NAV_ITEMS: ReadonlyArray<InsightsNavItem> = [
   { id: 'retro', label: 'Retro 复盘指标', icon: 'sparkling' },
 ];
 
-export interface BadgeMeta {
+interface BadgeMeta {
   label: string;
   className: string;
   dotClassName: string;
@@ -181,7 +181,7 @@ export const EVAL_STATUS_META = new Map<
   ['unavailable', { label: '数据缺失', className: 'border-amber-500/40 bg-amber-500/10 text-amber-700' }],
 ]);
 
-export interface RetroLayerMeta {
+interface RetroLayerMeta {
   id: RetroLayer;
   title: string;
   subtitle: string;

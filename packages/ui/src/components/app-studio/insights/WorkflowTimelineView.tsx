@@ -45,7 +45,9 @@ export const WorkflowTimelineView: React.FC<WorkflowTimelineViewProps> = ({
   };
 
   const activeIssueStep =
-    steps.find((step) => step.status === 'failed' || step.status === 'blocked' || step.status === 'waiting') ??
+    steps.find((step) => step.status === 'failed') ??
+    steps.find((step) => step.status === 'blocked') ??
+    steps.find((step) => step.status === 'waiting') ??
     null;
 
   return (

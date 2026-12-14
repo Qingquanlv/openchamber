@@ -24,7 +24,6 @@ import {
   resolvePreviewWorkspaceKey,
   type AttachPickedElementInput,
   type BlockedGlobalEditState,
-  type BuildStageEntry,
   type CodeDrawerMode,
   type DeepAcceptanceProgressState,
   type PickedPreviewElementChip,
@@ -42,19 +41,9 @@ export {
   extractStorageAuthEntries,
   normalizeRevertPaths,
   reduceBuildStreamEvent,
-  reduceDeepAcceptanceEvent,
   resolvePreviewWorkspaceKey,
-  type BlockedGlobalEditState,
-  type BuildStageEntry,
   type CodeDrawerMode,
-  type DeepAcceptanceProgressState,
-  type PickedPreviewElementChip,
-  type PreviewAuthData,
   type PreviewRuntimeErrorState,
-  type PreviewTargetEntry,
-  type PreviewViewportMode,
-  type SliceBuildProgressState,
-  type StudioSettingsData,
 };
 
 const inFlightSettingsLoads = new Map<string, Promise<StudioSettingsData | null>>();

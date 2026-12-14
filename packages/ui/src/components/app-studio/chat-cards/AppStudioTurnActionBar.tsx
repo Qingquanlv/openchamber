@@ -4,7 +4,7 @@ import { useActiveProjectLayoutMode } from '@/hooks/useAppStudioSync';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
 import { useAppStudioStageStore } from '@/stores/useAppStudioStageStore';
 
-export interface AppStudioTurnActionBarProps {
+interface AppStudioTurnActionBarProps {
   directory: string | null | undefined;
   sessionId: string | null | undefined;
   messageId: string;

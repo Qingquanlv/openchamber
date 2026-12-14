@@ -23,6 +23,22 @@ export const CodeDrawerFileViewer: React.FC<CodeDrawerFileViewerProps> = ({
     readFile,
   });
 
+  if (!filePath || !filePath.trim()) {
+    return (
+      <div
+        data-code-drawer-empty="true"
+        data-code-drawer-readonly="true"
+        className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-xs text-muted-foreground"
+      >
+        <Icon name="file-code" className="size-6 text-muted-foreground/70" />
+        <div className="font-medium text-foreground">暂未选择要查看的源文件</div>
+        <p className="max-w-sm text-muted-foreground">
+          请从工作区 Git Diff、架构图节点或测试列表详情中点击任意文件，即可在此只读预览源码。
+        </p>
+      </div>
+    );
+  }
+
   if (fileState.status === 'error') {
     return (
       <div

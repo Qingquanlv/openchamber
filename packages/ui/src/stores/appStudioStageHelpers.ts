@@ -38,7 +38,7 @@ export interface PreviewRuntimeErrorState {
   aiFixDispatched?: boolean;
 }
 
-export interface BuildStageEntry {
+interface BuildStageEntry {
   stage: string;
   status: 'pending' | 'running' | 'passed' | 'waiting' | 'failed';
   detail?: string;

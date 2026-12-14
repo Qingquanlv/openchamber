@@ -1,4 +1,5 @@
 import http, { type IncomingHttpHeaders, type IncomingMessage } from 'node:http';
+import https from 'node:https';
 import net from 'node:net';
 import tls from 'node:tls';
 import type { Duplex } from 'node:stream';
@@ -207,7 +208,12 @@ const stripOpenChamberCookies = (cookieHeader: string): string =>
   cookieHeader
     .split(';')
     .map((segment) => segment.trim())
-    .filter((segment) => segment.length > 0 && !segment.startsWith('oc_ui_session'))
+    .filter((segment) => {
+      if (segment.length === 0) return false;
+      const eqIdx = segment.indexOf('=');
+      const name = (eqIdx >= 0 ? segment.slice(0, eqIdx) : segment).trim().toLowerCase();
+      return !name.startsWith('oc_ui_session') && !name.startsWith('oc_tunnel_session');
+    })
     .join('; ');
 
 interface DecodedHtmlResult {
@@ -355,7 +361,8 @@ export function createPreviewProxy({
         resolve();
       };
 
-      const upstreamReq = http.request({
+      const requestImpl = target.protocol === 'https' ? https.request : http.request;
+      const upstreamReq = requestImpl({
         host: target.host,
         port: target.port,
         path: parsed.upstreamPath,
@@ -508,11 +515,19 @@ export function createPreviewProxy({
   const handleUpgrade = (req: IncomingMessage, socket: Duplex, head: Buffer) => {
     const parsed = parsePreviewRequestPath(req.url ?? '');
     if (!parsed) return;
+    if (socket.destroyed) return;
 
     socket.on('error', () => undefined);
 
     let bound = false;
     let authRelease: (() => void) | undefined;
+    const releaseUnboundAuth = () => {
+      if (!bound && authRelease) {
+        const release = authRelease;
+        authRelease = undefined;
+        release();
+      }
+    };
 
     void (async () => {
       if (authorizePreviewUpgrade) {
@@ -522,21 +537,32 @@ export function createPreviewProxy({
           return;
         }
         authRelease = auth.release;
+        if (socket.destroyed) {
+          releaseUnboundAuth();
+          return;
+        }
         if (auth.bind) {
           const admitted = auth.bind({
             terminate: () => socket.destroy(),
             once: (event, listener) => socket.once(event, listener),
           });
           if (!admitted) {
+            releaseUnboundAuth();
             rejectWebSocketUpgrade(socket, 401, 'Session closed');
             return;
           }
           bound = true;
+          authRelease = undefined;
         }
       }
 
       const target = await resolveTarget(parsed.workspaceKey);
+      if (socket.destroyed) {
+        releaseUnboundAuth();
+        return;
+      }
       if (!target) {
+        releaseUnboundAuth();
         rejectWebSocketUpgrade(socket, 404, 'Preview workspace not found');
         return;
       }
@@ -608,7 +634,7 @@ export function createPreviewProxy({
       socket.once('close', teardown);
       socket.once('error', teardown);
     })().catch((error) => {
-      if (!bound) authRelease?.();
+      releaseUnboundAuth();
       logger.warn?.('[app-studio] preview WebSocket upgrade failed:', error instanceof Error ? error.message : String(error));
       rejectWebSocketUpgrade(socket, 500, 'Upgrade failed');
     });

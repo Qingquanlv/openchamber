@@ -456,7 +456,7 @@ function defaultRetroCandidates(): MockRetroCandidate[] {
       observe_runs: 2,
       artifact: null,
       note: 'Record coupon minimum spend invariant in domain KB.',
-      expected_delta: { strict_span_match_rate: 0.15 },
+      expected_delta: { strict_span_match_rate: 0.15, env_interruption_count: -0.15 },
     },
     {
       id: `improvement-${'b'.repeat(24)}`,
@@ -507,10 +507,25 @@ function defaultRetroCandidates(): MockRetroCandidate[] {
   ];
 }
 
+interface MockWorkflowStep {
+  step_number: number;
+  stage: string;
+  label_zh: string;
+  label_en: string;
+  execution_kind: 'command' | 'agent' | 'gate';
+  status: string;
+  attempt_count: number;
+  summary: string;
+  error_summary?: string;
+  route_decision?: string;
+  output_refs: never[];
+}
+
 interface MockInsightsState {
   getCalls: Array<{ targetDir: string | null; sliceId: string | null }>;
   decideCalls: Array<{ candidateId: string; body: z.infer<typeof retroDecideBodySchema> }>;
   candidates: MockRetroCandidate[];
+  customSteps: MockWorkflowStep[] | null;
   holdInsightsUntilRelease: boolean;
   releaseInsights: (() => void) | null;
   abortedSignalsCount: number;
@@ -524,6 +539,7 @@ const mockState: MockInsightsState = {
   getCalls: [],
   decideCalls: [],
   candidates: defaultRetroCandidates(),
+  customSteps: null,
   holdInsightsUntilRelease: false,
   releaseInsights: null,
   abortedSignalsCount: 0,
@@ -537,6 +553,7 @@ function resetMockState(): void {
   mockState.getCalls = [];
   mockState.decideCalls = [];
   mockState.candidates = defaultRetroCandidates();
+  mockState.customSteps = null;
   mockState.holdInsightsUntilRelease = false;
   mockState.releaseInsights = null;
   mockState.abortedSignalsCount = 0;
@@ -560,7 +577,7 @@ function buildInsightsResponse(sliceId: string | null, targetDir: string | null)
       schema_version: '1',
       slice_id: 'billing-ws',
       lifecycle: 'finalized',
-      workflow_steps: [
+      workflow_steps: mockState.customSteps ?? [
         {
           step_number: 1,
           stage: 'ignite',
@@ -618,7 +635,7 @@ function buildInsightsResponse(sliceId: string | null, targetDir: string | null)
     schema_version: '1',
     slice_id: sliceId ?? 'cart-coupon',
     lifecycle: 'paused',
-    workflow_steps: [
+    workflow_steps: mockState.customSteps ?? [
       {
         step_number: 1,
         stage: 'ignite',
@@ -1706,6 +1723,56 @@ describe('RunInsightsPane (Tab 4 运行洞察)', () => {
         mountedRoot = null;
       }
       childStores.disposeAll();
+    }
+  });
+
+  test('prioritizes failed/blocked workflow steps over earlier waiting gates and formats negative retro deltas without emerald styling', async () => {
+    const origGetInsights = mockState.customSteps;
+    mockState.customSteps = [
+      {
+        step_number: 1,
+        stage: 'clarify',
+        label_zh: '需求澄清',
+        label_en: 'Clarify',
+        execution_kind: 'gate',
+        status: 'waiting',
+        attempt_count: 0,
+        summary: 'Waiting for secondary check',
+        error_summary: 'Waiting gate notice should not shadow failed step',
+        output_refs: [],
+      },
+      {
+        step_number: 2,
+        stage: 'verify',
+        label_zh: '跑封存用例',
+        label_en: 'Independent verification',
+        execution_kind: 'command',
+        status: 'failed',
+        attempt_count: 1,
+        summary: 'Verify failed',
+        error_summary: 'Actual failed step diagnostic',
+        route_decision: 'fix_code',
+        output_refs: [],
+      },
+    ];
+    try {
+      mount(<RunInsightsPane initialSection="workflow" />);
+      await flushMicrotasks();
+      await waitForCondition(() => Boolean(container?.querySelector('[data-workflow-gate-notice="true"]')));
+      const noticeText = container?.querySelector('[data-workflow-gate-notice="true"]')?.textContent ?? '';
+      expect(noticeText).toContain('Actual failed step diagnostic');
+      expect(noticeText).not.toContain('Waiting gate notice should not shadow failed step');
+
+      await act(async () => {
+        container?.querySelector('[data-run-insights-nav-item="retro"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      });
+      await waitForCondition(() => Boolean(container?.querySelector('[data-retro-delta-metric="env_interruption_count"]')));
+      const negBadge = container?.querySelector('[data-retro-delta-metric="env_interruption_count"]');
+      expect(negBadge?.textContent).toContain('-15%');
+      expect(negBadge?.className).toContain('rose');
+      expect(negBadge?.className).not.toContain('emerald');
+    } finally {
+      mockState.customSteps = origGetInsights;
     }
   });
 });

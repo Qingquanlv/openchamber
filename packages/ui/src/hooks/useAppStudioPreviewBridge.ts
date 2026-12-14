@@ -344,11 +344,11 @@ export function useAppStudioRuntimeBootstrap(options: {
   }, [enabled, includePreviewActors, targetDirectory]);
 }
 
-export type ScopedFileResolution =
+type ScopedFileResolution =
   | { ok: true; rootDirectory: string; resolvedPath: string; relativePath: string }
   | { ok: false; rootDirectory: string; reason: string };
 
-export function resolveFilePathWithinDirectory(
+function resolveFilePathWithinDirectory(
   targetDirectory: string | null,
   filePath: string | null,
 ): ScopedFileResolution {
@@ -359,7 +359,16 @@ export function resolveFilePathWithinDirectory(
   }
 
   if (isAbsolutePath(rawFile)) {
-    const normalizedAbsolute = normalizePath(rawFile);
+    const rawSegments = rawFile.split('/');
+    if (rawSegments.some((seg) => seg === '..')) {
+      return {
+        ok: false,
+        rootDirectory,
+        reason: `非法的绝对路径：${rawFile}`,
+      };
+    }
+    const cleanAbsolute = rawFile.replace(/\/\.(?=\/|$)/g, '') || '/';
+    const normalizedAbsolute = normalizePath(cleanAbsolute);
     if (!isPathWithinRoot(normalizedAbsolute, rootDirectory)) {
       return {
         ok: false,
@@ -405,6 +414,7 @@ export function useReadOnlyScopedFileContent(options: {
   readFile?: FilesAPI['readFile'];
 }): ReadOnlyScopedFileState {
   const { enabled, targetDirectory, filePath, readFile } = options;
+  const hasFilePath = Boolean((filePath ?? '').trim());
   const resolution = React.useMemo(
     () => resolveFilePathWithinDirectory(targetDirectory, filePath),
     [filePath, targetDirectory],
@@ -416,11 +426,22 @@ export function useReadOnlyScopedFileContent(options: {
     resolvedPath: resolution.ok ? resolution.resolvedPath : '',
     relativePath: resolution.ok ? resolution.relativePath : filePath ?? '',
     content: '',
-    errorMessage: resolution.ok ? null : resolution.reason,
+    errorMessage: hasFilePath && !resolution.ok ? resolution.reason : null,
   });
 
   React.useEffect(() => {
     if (!enabled) return;
+    if (!hasFilePath) {
+      setState({
+        status: 'idle',
+        rootDirectory: resolution.rootDirectory,
+        resolvedPath: '',
+        relativePath: '',
+        content: '',
+        errorMessage: null,
+      });
+      return;
+    }
     if (!resolution.ok) {
       setState({
         status: 'error',
@@ -482,7 +503,7 @@ export function useReadOnlyScopedFileContent(options: {
     return () => {
       cancelled = true;
     };
-  }, [enabled, filePath, readFile, resolution]);
+  }, [enabled, filePath, hasFilePath, readFile, resolution]);
 
   return state;
 }

@@ -40,25 +40,42 @@ function parseEditedCellValue(draft: string, isNull: boolean, columnType: string
   const trimmed = draft.trim();
   const normalizedType = columnType.trim().toLowerCase();
   if (
-    (normalizedType.startsWith('int') ||
-      normalizedType.startsWith('bigint') ||
-      normalizedType.startsWith('smallint') ||
-      normalizedType.startsWith('serial')) &&
-    /^-?\d+$/.test(trimmed)
+    normalizedType.startsWith('int') ||
+    normalizedType.startsWith('bigint') ||
+    normalizedType.startsWith('smallint') ||
+    normalizedType.startsWith('serial')
   ) {
-    return Number(trimmed);
+    if (/^-?\d+$/.test(trimmed)) {
+      const parsed = Number(trimmed);
+      return Number.isSafeInteger(parsed) ? parsed : trimmed;
+    }
+    throw new Error(`无效的整数格式（${columnType}）：${draft}`);
   }
   if (normalizedType.startsWith('bool')) {
     if (trimmed.toLowerCase() === 'true') return true;
     if (trimmed.toLowerCase() === 'false') return false;
   }
+  if (normalizedType.startsWith('numeric') || normalizedType.startsWith('decimal')) {
+    if (/^[+-]?\d+(?:\.\d+)?$/.test(trimmed)) {
+      const normalized = trimmed.replace(/^\+/, '');
+      if (Number.isFinite(Number(normalized))) {
+        return normalized;
+      }
+    }
+    throw new Error(`无效的数值格式（${columnType}）：${draft}`);
+  }
   if (
-    (normalizedType.startsWith('float') ||
-      normalizedType.startsWith('double') ||
-      normalizedType.startsWith('real')) &&
-    /^-?\d+(?:\.\d+)?$/.test(trimmed)
+    normalizedType.startsWith('float') ||
+    normalizedType.startsWith('double') ||
+    normalizedType.startsWith('real')
   ) {
-    return Number(trimmed);
+    if (/^[+-]?\d+(?:\.\d+)?$/.test(trimmed)) {
+      const parsed = Number(trimmed);
+      if (Number.isFinite(parsed)) {
+        return parsed;
+      }
+    }
+    throw new Error(`无效的浮点数值（${columnType}）：${draft}`);
   }
   return draft;
 }
@@ -137,6 +154,8 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
     nullable: boolean,
   ) => {
     if (!page || page.primary_keys.length === 0) return;
+    const colMeta = page.columns.find((c) => c.name === columnName);
+    if (colMeta?.primary_key || page.primary_keys.includes(columnName)) return;
     const rawVal = row[columnName];
     setCellError(null);
     setEditingCell({
@@ -154,12 +173,12 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
     if (!editingCell || !effectiveTable || savingCell) return;
     setSavingCell(true);
     setCellError(null);
-    const nextValue = parseEditedCellValue(
-      editingCell.draftValue,
-      editingCell.isNull,
-      editingCell.columnType,
-    );
     try {
+      const nextValue = parseEditedCellValue(
+        editingCell.draftValue,
+        editingCell.isNull,
+        editingCell.columnType,
+      );
       const updated = await appStudioApi.updateTableCell({
         targetDir: targetDirectory,
         table: effectiveTable,
@@ -446,7 +465,9 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
                                 const cellDisplay = formatCellValue(row[col.name]);
                                 const isNullVal =
                                   row[col.name] === null || row[col.name] === undefined;
-                                const canEdit = page.primary_keys.length > 0;
+                                const isPrimaryKey =
+                                  col.primary_key || page.primary_keys.includes(col.name);
+                                const canEdit = page.primary_keys.length > 0 && !isPrimaryKey;
 
                                 return (
                                   <td
@@ -463,7 +484,13 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
                                         );
                                       }
                                     }}
-                                    title={canEdit ? '双击编辑单元格' : '该表缺少主键，不支持在线编辑'}
+                                    title={
+                                      page.primary_keys.length === 0
+                                        ? '该表缺少主键，不支持在线编辑'
+                                        : isPrimaryKey
+                                          ? '主键列不支持在线编辑'
+                                          : '双击编辑单元格'
+                                    }
                                     className={cn(
                                       'max-w-[16rem] border-e border-border/50 px-2.5 py-1.5 font-mono text-[0.6875rem] last:border-e-0',
                                       canEdit && 'cursor-pointer',

@@ -1196,6 +1196,31 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     await act(async () => {
       useAppStudioStageStore.getState().openCodeDrawer({
         mode: 'file',
+        filePath: null,
+        targetDirectory: '/workspace/.worktrees/shop-app/cart-coupon',
+      });
+    });
+    await waitForCondition(
+      () => container?.querySelector('[data-code-drawer-empty="true"]') !== null,
+    );
+    expect(container?.querySelector('[role="alert"]')).toBeNull();
+    expect(container?.querySelector('[data-code-drawer-empty="true"]')?.textContent).toContain('Git Diff');
+
+    await act(async () => {
+      useAppStudioStageStore.getState().openCodeDrawer({
+        mode: 'file',
+        filePath: '/workspace/.worktrees/shop-app/cart-coupon/../../etc/passwd',
+        targetDirectory: '/workspace/.worktrees/shop-app/cart-coupon',
+      });
+    });
+    await waitForCondition(
+      () => container?.querySelector('[data-code-drawer-file-error="true"]') !== null,
+    );
+    expect(readCalls.length).toBe(1);
+
+    await act(async () => {
+      useAppStudioStageStore.getState().openCodeDrawer({
+        mode: 'file',
         filePath: '../../etc/passwd',
         targetDirectory: '/workspace/.worktrees/shop-app/cart-coupon',
       });
