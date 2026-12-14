@@ -76,6 +76,7 @@ import { recordLinkedReferences } from './recordLinkedReferences';
 import { handleComposerSendFailure } from './handleComposerSendFailure';
 import { createComposerSubmitErrorMessage } from './createComposerSubmitErrorMessage';
 import { saveAttachmentsHeldForSend } from './saveAttachmentsHeldForSend';
+import { checkGlobalChatEditBeforeSend } from '@/components/app-studio/chat-cards/globalChatGuardCheck';
 
 type Dependencies = {
     i18n: Pick<ReturnType<typeof useI18n>, 't'>;
@@ -536,6 +537,17 @@ export function useComposerSubmission({
         const { primaryAttachments, additionalParts, agentMentionName, skillNames } = outgoing;
 
         if (outgoing.isEmpty) return;
+
+        if (!queuedOnly && !isBtwActive) {
+            const guardAllowed = await checkGlobalChatEditBeforeSend({
+                primaryText,
+                attachments: primaryAttachments,
+            });
+            if (!guardAllowed) {
+                restoreConsumedInput();
+                return;
+            }
+        }
 
         const actionsNote = isBtwActive ? null : planRunningActionsNote(currentSessionId ?? null, collectRunningActions(projectActionsRef.current));
         if (actionsNote?.text) additionalParts.push({ text: actionsNote.text, synthetic: true });

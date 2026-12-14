@@ -150,6 +150,7 @@ export const ComposerSlot: React.FC<{
     sessionStatusType: string;
     active: boolean;
     scrollToBottomOnSend: () => void;
+    topExtra?: React.ReactNode;
 }> = ({
     attachComposerSlot,
     floatingComposer,
@@ -173,6 +174,7 @@ export const ComposerSlot: React.FC<{
     sessionStatusType,
     active,
     scrollToBottomOnSend,
+    topExtra,
 }) => {
     const recordingSlot = React.useId();
     const { pinned } = useChatColumnActions();
@@ -184,7 +186,7 @@ export const ComposerSlot: React.FC<{
             data-composer-slot={floatingComposer ? 'floating' : 'flow'}
             className={cn(
                 'z-10 flex min-h-0',
-                showConnectionNotice && 'flex-col',
+                (showConnectionNotice || Boolean(topExtra)) && 'flex-col',
                 floatingComposer
                     ? 'absolute inset-x-0 bottom-0'
                     : 'relative',
@@ -202,6 +204,7 @@ export const ComposerSlot: React.FC<{
                     onStatusOverlayNode={onStatusOverlayNode}
                 />
             )}
+            {topExtra ? <div className="chat-input-column mb-3 w-full">{topExtra}</div> : null}
             {active && !pinned ? <ConnectionNoticeHost /> : null}
             {promptReadOnly && messageSelectionActive && currentSessionId ? (
                 <div className="chat-input-column w-full pb-4">

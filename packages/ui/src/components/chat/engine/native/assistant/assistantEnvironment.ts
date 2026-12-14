@@ -26,6 +26,9 @@ import { useChatSurfaceMode } from '../../../useChatSurfaceMode';
 import { useOpenChatLink } from '../../../useOpenChatLink';
 import { useOpenAttachment } from '../../../message/useOpenAttachment';
 import { useOpenTurnDiff } from '../../../message/useOpenTurnDiff';
+import { useActiveProjectLayoutMode } from '@/hooks/useAppStudioSync';
+import { useAppStudioStore } from '@/stores/useAppStudioStore';
+import { useAppStudioStageStore } from '@/stores/useAppStudioStageStore';
 
 export function useNativeAssistantEnvironment(sessionId: string) {
     const providers = useConfigStore((state) => state.providers);
@@ -41,10 +44,40 @@ export function useNativeAssistantEnvironment(sessionId: string) {
     const openAttachment = useOpenAttachment(undefined);
     const sourceControlDescriptorOf = useSourceControlDescriptorOf();
     const controls = useAssistantActionsEnvironment(sessionId, theme);
+    const { activeProject, isAppStudioMode } = useActiveProjectLayoutMode();
+    const activeSliceId = useAppStudioStore((state) => state.activeSliceId);
+    const activeTargetDirectory = useAppStudioStore((state) => state.activeTargetDirectory);
+    const appStudio = useMemo(() => ({
+        isAppStudioMode,
+        activeSliceId,
+        activeTargetDirectory,
+        activeProjectDirectory: activeProject?.path ?? null,
+        openWalkthrough: (targetDir: string | null) => {
+            useAppStudioStageStore.getState().openCodeDrawer({
+                mode: 'walkthrough',
+                targetDirectory: targetDir,
+            });
+        },
+        revertTurn: (input: {
+            targetDir: string | null;
+            sessionId: string | null;
+            messageId: string;
+            turnId?: string;
+            paths?: string[];
+        }) => useAppStudioStageStore.getState().revertTurn({
+            sliceId: activeSliceId,
+            targetDir: input.targetDir ?? activeTargetDirectory,
+            projectDir: activeProject?.path ?? null,
+            sessionId: input.sessionId,
+            messageId: input.messageId,
+            turnId: input.turnId,
+            paths: input.paths,
+        }),
+    }), [activeProject?.path, activeSliceId, activeTargetDirectory, isAppStudioMode]);
     return useMemo(() => ({ providers, currentAgent, savedAgent, surface, theme, guestLinks, openTurnDiff, expandReasoningWhileStreaming,
-        repositoryUrls, openNoticeLink, openAttachment, sourceControlDescriptorOf, controls }),
+        repositoryUrls, openNoticeLink, openAttachment, sourceControlDescriptorOf, controls, appStudio }),
         [providers, currentAgent, savedAgent, surface, theme, guestLinks, openTurnDiff, expandReasoningWhileStreaming,
-            repositoryUrls, openNoticeLink, openAttachment, sourceControlDescriptorOf, controls]);
+            repositoryUrls, openNoticeLink, openAttachment, sourceControlDescriptorOf, controls, appStudio]);
 }
 
 function useAssistantActionsEnvironment(sessionId: string, theme: Theme | undefined) {

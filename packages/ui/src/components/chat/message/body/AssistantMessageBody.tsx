@@ -357,6 +357,9 @@ export const AssistantMessageBody = React.memo(({
     </>;
     const footer = shouldShowTurnFooter && (
         <AssistantTurnFooter
+            sessionId={sessionId}
+            messageId={messageId}
+            effectiveDirectory={effectiveDirectory}
             footerFactsRef={footerFactsRef}
             footerModelName={footerModelName}
             footerProviderID={footerProviderID}

@@ -1,0 +1,301 @@
+import { z } from 'zod';
+import type { appStudioApi, AppStudioSseEvent } from '@/lib/app-studio/apiClient';
+import { normalizeStudioDirectory } from '@/components/app-studio/sidebar/projectRequirementModel';
+import { useAppStudioStore } from '@/stores/useAppStudioStore';
+import type { InlineCommentDraftTarget } from '@/stores/useInlineCommentDraftStore';
+
+export type CodeDrawerMode = 'walkthrough' | 'diff' | 'file';
+export type PreviewViewportMode = 'desktop' | 'mobile';
+
+export type StudioSettingsData = Awaited<ReturnType<typeof appStudioApi.getSettings>>;
+export type PreviewAuthData = Awaited<ReturnType<typeof appStudioApi.mintPreviewAuth>>;
+export type PreviewTargetEntry = Awaited<ReturnType<typeof appStudioApi.listPreviewTargets>>['targets'][number];
+
+export interface PickedPreviewElementChip {
+  id: string;
+  selector: string;
+  fileLine: string | null;
+  snippet: string;
+  previewPath: string;
+  tag: string;
+  classes: string;
+  outerHTML: string;
+  inlineDraftId: string | null;
+  inlineTarget: InlineCommentDraftTarget | null;
+}
+
+export interface PreviewRuntimeErrorState {
+  kind: string;
+  message: string;
+  filename?: string;
+  lineno?: number;
+  colno?: number;
+  stack?: string;
+  status?: number;
+  url?: string;
+  previewPath: string;
+  occurredAt: number;
+  aiFixDispatched?: boolean;
+}
+
+export interface BuildStageEntry {
+  stage: string;
+  status: 'pending' | 'running' | 'passed' | 'waiting' | 'failed';
+  detail?: string;
+}
+
+export interface SliceBuildProgressState {
+  status: 'idle' | 'building' | 'preview_ready' | 'awaiting_agent_stage' | 'failed';
+  stages: BuildStageEntry[];
+  summary: string;
+  blockingStep: string | null;
+  errors: string[];
+}
+
+export interface DeepAcceptanceProgressState {
+  status: 'idle' | 'running' | 'passed' | 'failed';
+  stages: BuildStageEntry[];
+  summary: string;
+  errors: string[];
+}
+
+export interface BlockedGlobalEditState {
+  prompt: string;
+  blockedPaths: string[];
+  suggestedSliceTitle: string;
+  reason: string;
+}
+
+export interface AttachPickedElementInput {
+  selector: string;
+  tag: string;
+  classes: string;
+  text: string;
+  outerHTML: string;
+  fileLine: string | null;
+  previewPath: string;
+  targetDirectory: string | null;
+  sessionId: string | null;
+}
+
+export interface RevertTurnInput {
+  sliceId: string | null;
+  targetDir: string | null;
+  projectDir: string | null;
+  sessionId: string | null;
+  messageId: string | null;
+  turnId?: string;
+  paths?: string[];
+}
+
+export const DEFAULT_CHAT_PANEL_RATIO = 0.34;
+export const MIN_CHAT_PANEL_RATIO = 0.24;
+export const MAX_CHAT_PANEL_RATIO = 0.56;
+
+const sseStringSchema = z.string();
+const sseBoolSchema = z.boolean();
+const sseStringArraySchema = z.array(z.string());
+const storageLocalEntrySchema = z.object({
+  name: z.string(),
+  value: z.string(),
+});
+const storageStateLocalSchema = z.object({
+  localStorage: z.array(storageLocalEntrySchema).optional(),
+});
+
+function readSseString(data: AppStudioSseEvent['data'], key: string): string {
+  const parsed = sseStringSchema.safeParse(data[key]);
+  return parsed.success ? parsed.data : '';
+}
+
+function readSseBool(data: AppStudioSseEvent['data'], key: string): boolean {
+  const parsed = sseBoolSchema.safeParse(data[key]);
+  return parsed.success ? parsed.data : false;
+}
+
+function readSseStrings(data: AppStudioSseEvent['data'], key: string): string[] {
+  const parsed = sseStringArraySchema.safeParse(data[key]);
+  return parsed.success ? parsed.data : [];
+}
+
+function upsertStage(
+  stages: readonly BuildStageEntry[],
+  stage: string,
+  status: BuildStageEntry['status'],
+  detail?: string,
+): BuildStageEntry[] {
+  const index = stages.findIndex((item) => item.stage === stage);
+  if (index === -1) {
+    return [...stages, { stage, status, detail }];
+  }
+  return stages.map((item, idx) =>
+    idx === index ? { ...item, status, detail: detail ?? item.detail } : item,
+  );
+}
+
+function normalizePathSlashes(rawPath: string): string {
+  const trimmed = rawPath.trim();
+  if (!trimmed) return '/';
+  return trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+}
+
+export function resolvePreviewWorkspaceKey(
+  sliceId: string | null,
+  targetDirectory: string | null,
+): string {
+  const raw = sliceId?.trim() || normalizeStudioDirectory(targetDirectory) || 'default';
+  const sanitized = raw
+    .replace(/^.*\//, '')
+    .replace(/[^A-Za-z0-9._-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 120);
+  if (/^[A-Za-z0-9._-]{1,128}$/.test(sanitized)) {
+    return sanitized;
+  }
+  return 'default';
+}
+
+export function buildPreviewIframeSrc(workspaceKey: string, previewPath: string): string {
+  const cleanKey = /^[A-Za-z0-9._-]{1,128}$/.test(workspaceKey) ? workspaceKey : 'default';
+  const normalizedPath = normalizePathSlashes(previewPath);
+  return `/__app_preview/${encodeURIComponent(cleanKey)}${normalizedPath}`;
+}
+
+export function extractStorageAuthEntries(
+  auth: PreviewAuthData,
+): Array<{ name: string; value: string }> {
+  const parsed = storageStateLocalSchema.safeParse(auth.storage_state);
+  if (parsed.success && parsed.data.localStorage && parsed.data.localStorage.length > 0) {
+    return parsed.data.localStorage;
+  }
+  const token = auth.access_token ?? '';
+  return [{ name: 'access_token', value: token }];
+}
+
+export function findProjectDirForTarget(targetDir: string | null): string | null {
+  const studio = useAppStudioStore.getState();
+  const normalizedTarget = normalizeStudioDirectory(targetDir);
+  for (const [projectDir, tree] of Object.entries(studio.requirementsByProject)) {
+    if (normalizeStudioDirectory(projectDir) === normalizedTarget) {
+      return projectDir;
+    }
+    if (
+      [...tree.active, ...tree.archived].some(
+        (item) => normalizeStudioDirectory(item.worktree_dir) === normalizedTarget,
+      )
+    ) {
+      return projectDir;
+    }
+  }
+  return studio.activeProjectId ? normalizedTarget || null : null;
+}
+
+export function parseLineNumberFromFileLine(fileLine: string | null): number {
+  if (!fileLine) return 0;
+  const match = /:(\d+)$/.exec(fileLine);
+  if (!match) return 0;
+  const parsed = Number(match[1]);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+}
+
+export function buildAiFixPromptText(error: PreviewRuntimeErrorState): string {
+  const headline = error.status ? `HTTP ${error.status} ${error.url ?? ''}`.trim() : error.kind;
+  return [
+    `请修复实时预览中的运行时报错（${headline}）：`,
+    `- 路由：${error.previewPath || '/'}`,
+    `- 错误详情：${error.message}`,
+    error.filename ? `- 源码位置：${error.filename}${error.lineno ? `:${error.lineno}` : ''}` : null,
+    error.url ? `- 请求地址：${error.url}` : null,
+  ]
+    .filter((line): line is string => line !== null)
+    .join('\n');
+}
+
+export function reduceBuildStreamEvent(
+  prev: SliceBuildProgressState | undefined,
+  event: AppStudioSseEvent,
+): SliceBuildProgressState {
+  const base: SliceBuildProgressState = prev ?? {
+    status: 'building',
+    stages: [],
+    summary: '',
+    blockingStep: null,
+    errors: [],
+  };
+  let { stages, status, summary, blockingStep, errors } = base;
+
+  if (event.event === 'stage_started') {
+    const stage = readSseString(event.data, 'stage');
+    if (stage) stages = upsertStage(stages, stage, 'running');
+  } else if (event.event === 'stage_finished') {
+    const stage = readSseString(event.data, 'stage');
+    const stageStatus = readSseString(event.data, 'status');
+    if (stage) {
+      stages = upsertStage(
+        stages,
+        stage,
+        stageStatus === 'failed' ? 'failed' : 'passed',
+        readSseString(event.data, 'detail') || undefined,
+      );
+    }
+  } else if (event.event === 'stage_progress') {
+    const blocking = readSseString(event.data, 'blocking_step');
+    if (blocking) {
+      blockingStep = blocking;
+      stages = upsertStage(stages, blocking, 'waiting');
+    }
+  } else if (event.event === 'build_finished') {
+    const finishStatus = readSseString(event.data, 'status');
+    const previewReady = readSseBool(event.data, 'preview_ready');
+    const finishSummary = readSseString(event.data, 'summary');
+    const finishErrors = readSseStrings(event.data, 'errors');
+    if (finishSummary) summary = finishSummary;
+    if (finishErrors.length > 0) errors = finishErrors;
+    if (previewReady || finishStatus === 'preview_ready') {
+      status = 'preview_ready';
+      stages = upsertStage(stages, 'fast_api', 'passed');
+    } else if (finishStatus === 'awaiting_agent_stage') {
+      status = 'awaiting_agent_stage';
+      blockingStep = readSseString(event.data, 'blocking_step') || blockingStep || 'implement';
+      stages = upsertStage(stages, blockingStep, 'waiting');
+    } else if (finishStatus === 'failed' || finishStatus === 'error') {
+      status = 'failed';
+    }
+  }
+
+  return { status, stages, summary, blockingStep, errors };
+}
+
+export function reduceDeepAcceptanceEvent(
+  prev: DeepAcceptanceProgressState | undefined,
+  event: AppStudioSseEvent,
+): DeepAcceptanceProgressState {
+  const base: DeepAcceptanceProgressState = prev ?? {
+    status: 'running',
+    stages: [],
+    summary: '',
+    errors: [],
+  };
+  let { stages, status, summary, errors } = base;
+
+  if (event.event === 'stage_started') {
+    const stage = readSseString(event.data, 'stage');
+    if (stage) stages = upsertStage(stages, stage, 'running');
+  } else if (event.event === 'stage_finished') {
+    const stage = readSseString(event.data, 'stage');
+    const stageStatus = readSseString(event.data, 'status');
+    if (stage) {
+      stages = upsertStage(stages, stage, stageStatus === 'failed' ? 'failed' : 'passed');
+    }
+  } else if (event.event === 'deep_acceptance_finished') {
+    const passed =
+      readSseBool(event.data, 'passed') || readSseBool(event.data, 'deep_acceptance_passed');
+    const finishSummary = readSseString(event.data, 'summary');
+    const finishErrors = readSseStrings(event.data, 'errors');
+    if (finishSummary) summary = finishSummary;
+    if (finishErrors.length > 0) errors = finishErrors;
+    status = passed ? 'passed' : 'failed';
+  }
+
+  return { status, stages, summary, errors };
+}

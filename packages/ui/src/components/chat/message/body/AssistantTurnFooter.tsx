@@ -11,9 +11,13 @@ import { builtinAgentLabel } from '@/lib/agentLabel';
 import { AgentModelIcon } from './AgentModelIcon';
 import { MESSAGE_FOOTER_CONTAINER_STYLE } from './messageBodyStyles';
 import { TurnChangedFilePills } from './TurnChangedFilePills';
+import { AppStudioTurnActionBar } from '@/components/app-studio/chat-cards/AppStudioTurnActionBar';
 import type { FooterSheetAction } from './useFooterSheetActions';
 
 export const AssistantTurnFooter = ({
+    sessionId,
+    messageId,
+    effectiveDirectory,
     footerFactsRef,
     footerModelName,
     footerProviderID,
@@ -32,6 +36,9 @@ export const AssistantTurnFooter = ({
     turnGroupingContext,
     footerSheetActions,
 }: {
+    sessionId?: string;
+    messageId?: string;
+    effectiveDirectory?: string | null;
     footerFactsRef: React.RefObject<HTMLDivElement | null>;
     footerModelName: string | undefined;
     footerProviderID: string | null | undefined;
@@ -145,13 +152,23 @@ export const AssistantTurnFooter = ({
                 )}
             </div>
             {!isMiniChatSurface && isLastAssistantInTurn && hasStopFinish ? (
-                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                    <TurnChangedFilePills
-                        files={turnGroupingContext?.changedFiles}
-                        turnId={turnGroupingContext?.snapshotTurnId}
-                        isLatestTurn={turnGroupingContext?.isLatestTurn === true}
+                <>
+                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                        <TurnChangedFilePills
+                            files={turnGroupingContext?.changedFiles}
+                            turnId={turnGroupingContext?.snapshotTurnId}
+                            isLatestTurn={turnGroupingContext?.isLatestTurn === true}
+                        />
+                    </div>
+                    <AppStudioTurnActionBar
+                        directory={effectiveDirectory}
+                        sessionId={sessionId}
+                        messageId={messageId ?? turnGroupingContext?.turnId ?? ''}
+                        turnId={turnGroupingContext?.turnId}
+                        changedFilesCount={turnGroupingContext?.changedFiles?.length ?? 0}
+                        changedPaths={turnGroupingContext?.changedFiles?.map((file) => file.file)}
                     />
-                </div>
+                </>
             ) : null}
             {sheet}
         </div>
