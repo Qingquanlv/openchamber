@@ -9,6 +9,7 @@ import { useAppStudioStageStore } from '@/stores/useAppStudioStageStore';
 import { normalizeStudioDirectory, type ActiveStageTab, type RequirementRowNode } from './sidebar/projectRequirementModel';
 import { DataBackendPane } from './data-backend/DataBackendPane';
 import { LivePreviewPane } from './preview/LivePreviewPane';
+import { TestsHubPane } from './tests-hub/TestsHubPane';
 
 const STAGE_TABS: ReadonlyArray<{ id: ActiveStageTab; label: string; icon: IconName }> = [
   { id: 'preview', label: '🌐 Preview', icon: 'global' },
@@ -57,19 +58,12 @@ function findActiveRequirement(
   return null;
 }
 
-const StagePlaceholderPane: React.FC<{ tab: Exclude<ActiveStageTab, 'preview' | 'data-backend'> }> = ({ tab }) => {
-  const details =
-    tab === 'tests'
-      ? {
-          title: '接口与验证',
-          description: 'API、E2E、Fuzz 与探索性测试联合验证中心，支持查看 Trace 与源文件。',
-          icon: 'flask' as const,
-        }
-      : {
-          title: '运行洞察',
-          description: 'Workflow 阶段步骤记录、Eval 评测得分与三层 Retro 改进看板。',
-          icon: 'bar-chart-box' as const,
-        };
+const StagePlaceholderPane: React.FC<{ tab: Exclude<ActiveStageTab, 'preview' | 'data-backend' | 'tests'> }> = ({ tab }) => {
+  const details = {
+    title: '运行洞察',
+    description: 'Workflow 阶段步骤记录、Eval 评测得分与三层 Retro 改进看板。',
+    icon: 'bar-chart-box' as const,
+  };
 
   return (
     <div
@@ -266,6 +260,8 @@ export const AppStudioStage: React.FC = () => {
           <LivePreviewPane enabled />
         ) : activeStageTab === 'data-backend' ? (
           <DataBackendPane />
+        ) : activeStageTab === 'tests' ? (
+          <TestsHubPane />
         ) : (
           <StagePlaceholderPane tab={activeStageTab} />
         )}

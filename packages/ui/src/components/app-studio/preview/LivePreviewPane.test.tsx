@@ -659,7 +659,12 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     await act(async () => {
       testsTab?.click();
     });
-    expect(container?.querySelector('[data-stage-placeholder="tests"]')).not.toBeNull();
+    expect(container?.querySelector('[data-tests-hub-pane="true"]')).not.toBeNull();
+    const insightsTab = queryButton(container, '[data-stage-tab="insights"]');
+    await act(async () => {
+      insightsTab?.click();
+    });
+    expect(container?.querySelector('[data-stage-placeholder="insights"]')).not.toBeNull();
     const previewTab = queryButton(container, '[data-stage-tab="preview"]');
     await act(async () => {
       previewTab?.click();
