@@ -1108,4 +1108,127 @@ describe('TestsHubPane (Tab 3 接口与验证)', () => {
     expect(resetOutcome instanceof HTMLSelectElement && resetOutcome.value).toBe('all');
     expect(container?.querySelector('[data-test-row="e2e:checkout_coupon_flow:1"]')).toBeNull();
   });
+
+  test('surfaces run_finished status failed or non-zero returncode in error banner even when no row is selected', async () => {
+    mockState.autoSseEvents = [
+      {
+        event: 'run_started',
+        data: {
+          type: 'run_started',
+          run_id: 'run-crash-1',
+          slice_id: 'cart-coupon',
+          family: 'all',
+          case_id: null,
+          total: 4,
+        },
+      },
+      {
+        event: 'case_log',
+        data: {
+          type: 'case_log',
+          run_id: 'run-crash-1',
+          level: 'error',
+          message: 'ModuleNotFoundError: No module named fastapi_dev_agent',
+        },
+      },
+      {
+        event: 'run_finished',
+        data: {
+          type: 'run_finished',
+          run_id: 'run-crash-1',
+          status: 'failed',
+          stopped: false,
+          passed: 0,
+          failed: 0,
+          total: 4,
+          returncode: 1,
+        },
+      },
+    ];
+
+    mount(<TestsHubPane />);
+    await waitForCondition(() => Boolean(container?.querySelector('[data-test-row="api:apply_coupon_happy:0"]')));
+    expect(container?.querySelector('[data-tests-split]')?.getAttribute('data-tests-split')).toBe('closed');
+
+    await act(async () => {
+      container
+        ?.querySelector('[data-tests-run-batch="true"]')
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+
+    await waitForCondition(() => Boolean(container?.querySelector('[data-tests-error-banner="true"]')));
+    expect(container?.querySelector('[data-tests-error-banner="true"]')?.textContent).toContain(
+      'ModuleNotFoundError: No module named fastapi_dev_agent',
+    );
+    expect(container?.querySelector('[data-tests-run-batch="true"]')).not.toBeNull();
+
+    mockState.autoSseEvents = [
+      {
+        event: 'run_started',
+        data: {
+          type: 'run_started',
+          run_id: 'run-crash-2',
+          slice_id: 'cart-coupon',
+          family: 'all',
+          case_id: null,
+          total: 4,
+        },
+      },
+      {
+        event: 'run_finished',
+        data: {
+          type: 'run_finished',
+          run_id: 'run-crash-2',
+          status: 'completed',
+          stopped: false,
+          passed: 0,
+          failed: 0,
+          total: 4,
+          returncode: 2,
+        },
+      },
+    ];
+
+    await act(async () => {
+      container
+        ?.querySelector('[data-tests-run-batch="true"]')
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await waitForCondition(() =>
+      (container?.querySelector('[data-tests-error-banner="true"]')?.textContent ?? '').includes('退出码 2'),
+    );
+  });
+
+  test('stopping before run_started arrives aborts the SSE stream and triggers at most one post-run refresh', async () => {
+    mockState.holdStreamUntilManualClose = true;
+    mount(<TestsHubPane />);
+    await waitForCondition(() => Boolean(container?.querySelector('[data-test-row="api:apply_coupon_happy:0"]')));
+
+    const getsBeforeRun = mockState.getCalls.length;
+    await act(async () => {
+      container
+        ?.querySelector('[data-tests-run-batch="true"]')
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await waitForCondition(() => Boolean(mockState.latestStreamController));
+
+    await act(async () => {
+      container
+        ?.querySelector('[data-tests-stop-batch="true"]')
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await flushMicrotasks();
+
+    await waitForCondition(
+      () =>
+        Boolean(mockState.latestStreamController?.aborted()) &&
+        Boolean(container?.querySelector('[data-tests-run-batch="true"]')) &&
+        mockState.getCalls.length === getsBeforeRun + 1,
+    );
+    await flushMicrotasks();
+
+    expect(mockState.stopCalls).toEqual([]);
+    expect(mockState.getCalls.length).toBe(getsBeforeRun + 1);
+    expect(container?.querySelector('[data-tests-error-banner="true"]')).toBeNull();
+  });
 });
