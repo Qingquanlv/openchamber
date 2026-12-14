@@ -7,6 +7,7 @@ import { cn } from '@/lib/utils';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
 import { useAppStudioStageStore } from '@/stores/useAppStudioStageStore';
 import { normalizeStudioDirectory, type ActiveStageTab, type RequirementRowNode } from './sidebar/projectRequirementModel';
+import { DataBackendPane } from './data-backend/DataBackendPane';
 import { LivePreviewPane } from './preview/LivePreviewPane';
 
 const STAGE_TABS: ReadonlyArray<{ id: ActiveStageTab; label: string; icon: IconName }> = [
@@ -56,25 +57,19 @@ function findActiveRequirement(
   return null;
 }
 
-const StagePlaceholderPane: React.FC<{ tab: Exclude<ActiveStageTab, 'preview'> }> = ({ tab }) => {
+const StagePlaceholderPane: React.FC<{ tab: Exclude<ActiveStageTab, 'preview' | 'data-backend'> }> = ({ tab }) => {
   const details =
-    tab === 'data-backend'
+    tab === 'tests'
       ? {
-          title: '数据与后台',
-          description: 'OpenAPI 接口文档、PG 数据与 ER 图、需求流程图与环境配置视图。',
-          icon: 'database-2' as const,
+          title: '接口与验证',
+          description: 'API、E2E、Fuzz 与探索性测试联合验证中心，支持查看 Trace 与源文件。',
+          icon: 'flask' as const,
         }
-      : tab === 'tests'
-        ? {
-            title: '接口与验证',
-            description: 'API、E2E、Fuzz 与探索性测试联合验证中心，支持查看 Trace 与源文件。',
-            icon: 'flask' as const,
-          }
-        : {
-            title: '运行洞察',
-            description: 'Workflow 阶段步骤记录、Eval 评测得分与三层 Retro 改进看板。',
-            icon: 'bar-chart-box' as const,
-          };
+      : {
+          title: '运行洞察',
+          description: 'Workflow 阶段步骤记录、Eval 评测得分与三层 Retro 改进看板。',
+          icon: 'bar-chart-box' as const,
+        };
 
   return (
     <div
@@ -269,6 +264,8 @@ export const AppStudioStage: React.FC = () => {
       <div className="relative min-h-0 flex-1 overflow-hidden">
         {activeStageTab === 'preview' ? (
           <LivePreviewPane enabled />
+        ) : activeStageTab === 'data-backend' ? (
+          <DataBackendPane />
         ) : (
           <StagePlaceholderPane tab={activeStageTab} />
         )}
