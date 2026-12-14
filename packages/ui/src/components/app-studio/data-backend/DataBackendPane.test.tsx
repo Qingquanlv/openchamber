@@ -20,6 +20,8 @@ const globals = {
   HTMLButtonElement: dom.HTMLButtonElement,
   SVGElement: dom.SVGElement,
   Node: dom.Node,
+  DOMParser: dom.DOMParser,
+  XMLSerializer: dom.XMLSerializer,
   Event: dom.Event,
   CustomEvent: dom.CustomEvent,
   KeyboardEvent: dom.KeyboardEvent,
@@ -87,14 +89,20 @@ const couponApplyBodySchema = z.object({
 });
 
 interface MockDataBackendState {
-  openApiCalls: Array<{ onlyChanged: boolean; sliceId: string | null }>;
-  diagramCalls: Array<{ sliceId: string | null; featureId: string | null }>;
+  openApiCalls: Array<{ targetDir: string | null; onlyChanged: boolean; sliceId: string | null }>;
+  diagramCalls: Array<{ targetDir: string | null; sliceId: string | null; featureId: string | null }>;
+  rowCalls: Array<{ targetDir: string | null; table: string; limit: number; offset: number }>;
   cellUpdates: Array<z.infer<typeof cellUpdateReqSchema>>;
   resetBaselineCalls: Array<z.infer<typeof baselineResetReqSchema>>;
   settingsUpdates: Array<z.infer<typeof settingsPostReqSchema>>;
   tryItCalls: Array<{ path: string; method: string; body: string | null }>;
+  rawTryItOrRootApiCalls: string[];
   registeredTargets: Array<{ workspaceKey: string; port: number }>;
   orderRows: Array<{ id: number; status: string; total_cents: number; coupon_id: number | null }>;
+  totalOrderCount: number | null;
+  emptyPreviewTargets: boolean;
+  stallCouponsDiagram: boolean;
+  releaseCouponsDiagram: (() => void) | null;
   envVars: { [key: string]: string };
   missingEnvKeys: string[];
   mockSandbox: { [key: string]: string | number | boolean | string[] | null };
@@ -104,15 +112,21 @@ interface MockDataBackendState {
 const mockState: MockDataBackendState = {
   openApiCalls: [],
   diagramCalls: [],
+  rowCalls: [],
   cellUpdates: [],
   resetBaselineCalls: [],
   settingsUpdates: [],
   tryItCalls: [],
+  rawTryItOrRootApiCalls: [],
   registeredTargets: [],
   orderRows: [
     { id: 1, status: 'pending', total_cents: 4200, coupon_id: 10 },
     { id: 2, status: 'paid', total_cents: 8900, coupon_id: null },
   ],
+  totalOrderCount: null,
+  emptyPreviewTargets: false,
+  stallCouponsDiagram: false,
+  releaseCouponsDiagram: null,
   envVars: {
     DATABASE_URL: 'postgresql://postgres:postgres@127.0.0.1:5432/shop',
     OPENAI_API_KEY: 'sk-test-secret-1234',
@@ -125,15 +139,21 @@ const mockState: MockDataBackendState = {
 function resetMockState(): void {
   mockState.openApiCalls = [];
   mockState.diagramCalls = [];
+  mockState.rowCalls = [];
   mockState.cellUpdates = [];
   mockState.resetBaselineCalls = [];
   mockState.settingsUpdates = [];
   mockState.tryItCalls = [];
+  mockState.rawTryItOrRootApiCalls = [];
   mockState.registeredTargets = [];
   mockState.orderRows = [
     { id: 1, status: 'pending', total_cents: 4200, coupon_id: 10 },
     { id: 2, status: 'paid', total_cents: 8900, coupon_id: null },
   ];
+  mockState.totalOrderCount = null;
+  mockState.emptyPreviewTargets = false;
+  mockState.stallCouponsDiagram = false;
+  mockState.releaseCouponsDiagram = null;
   mockState.envVars = {
     DATABASE_URL: 'postgresql://postgres:postgres@127.0.0.1:5432/shop',
     OPENAI_API_KEY: 'sk-test-secret-1234',
@@ -175,7 +195,12 @@ model {
     }
     db = datastore "PostgreSQL" { #existing }
   }
-  stripe_pay = system "http:stripe" { #added }
+  stripe_pay = system "http:stripe" { #added
+    metadata {
+      fda_id "outbound:http:stripe"
+      source "backend/app/outbounds.py:24"
+    }
+  }
   app.web.ui_orders -> app.api.orders "Calls HTTP API" { #modified }
   app.api.orders -> app.db "Accesses data"
   app.api.orders -> stripe_pay "Calls external" { #added }
@@ -326,10 +351,39 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
     });
   }
 
+  if (url.pathname === '/api/v1/orders' || url.pathname === '/api/v1/coupons/apply' || url.pathname === '/api/v1/billing/invoices') {
+    mockState.rawTryItOrRootApiCalls.push(url.pathname);
+  }
+
   if (url.pathname === '/api/fda/studio/openapi') {
+    const targetDir = url.searchParams.get('targetDir');
     const onlyChanged = url.searchParams.get('onlyChanged') === 'true';
     const sliceId = url.searchParams.get('sliceId');
-    mockState.openApiCalls.push({ onlyChanged, sliceId });
+    mockState.openApiCalls.push({ targetDir, onlyChanged, sliceId });
+    if (targetDir?.includes('billing-ws')) {
+      return Response.json({
+        schema_version: '1',
+        slice_id: sliceId,
+        only_changed: onlyChanged,
+        changed_route_signatures: ['GET /api/v1/billing/invoices'],
+        source: 'asgi',
+        openapi: {
+          openapi: '3.1.0',
+          info: { title: 'Billing FastAPI', version: '2.0.0' },
+          paths: {
+            '/api/v1/billing/invoices': {
+              get: {
+                operationId: 'list_invoices',
+                summary: '查询账单发票',
+                tags: ['billing'],
+                responses: { '200': { description: 'OK' } },
+              },
+            },
+          },
+          components: { schemas: {} },
+        },
+      });
+    }
     const allPaths = {
       '/api/v1/orders': {
         get: {
@@ -412,6 +466,25 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
   }
 
   if (url.pathname === '/api/fda/studio/data/tables') {
+    const targetDir = url.searchParams.get('targetDir');
+    if (targetDir?.includes('billing-ws')) {
+      return Response.json({
+        schema_version: '1',
+        tables: [
+          {
+            table_name: 'invoices',
+            model_name: 'Invoice',
+            source_kind: 'orm_ast',
+            source_file: 'backend/app/billing.py',
+            primary_keys: ['id'],
+            columns: [
+              { name: 'id', type: 'INTEGER', nullable: false, primary_key: true, unique: true, foreign_key: null },
+              { name: 'amount_cents', type: 'INTEGER', nullable: false, primary_key: false, unique: false, foreign_key: null },
+            ],
+          },
+        ],
+      });
+    }
     return Response.json({
       schema_version: '1',
       tables: [
@@ -444,9 +517,26 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
   }
 
   if (url.pathname === '/api/fda/studio/data/rows') {
+    const targetDir = url.searchParams.get('targetDir');
     const table = url.searchParams.get('table') ?? 'orders';
     const limit = Number(url.searchParams.get('limit') ?? '25');
     const offset = Number(url.searchParams.get('offset') ?? '0');
+    mockState.rowCalls.push({ targetDir, table, limit, offset });
+    if (targetDir?.includes('billing-ws') || table === 'invoices') {
+      return Response.json({
+        schema_version: '1',
+        table_name: 'invoices',
+        primary_keys: ['id'],
+        columns: [
+          { name: 'id', type: 'INTEGER', nullable: false, primary_key: true, unique: true, foreign_key: null },
+          { name: 'amount_cents', type: 'INTEGER', nullable: false, primary_key: false, unique: false, foreign_key: null },
+        ],
+        rows: [{ id: 901, amount_cents: 12900 }],
+        total_count: 1,
+        limit,
+        offset,
+      });
+    }
     if (table === 'coupons') {
       return Response.json({
         schema_version: '1',
@@ -473,7 +563,7 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
         { name: 'coupon_id', type: 'INTEGER', nullable: true, primary_key: false, unique: false, foreign_key: 'coupons.id' },
       ],
       rows: mockState.orderRows,
-      total_count: mockState.orderRows.length,
+      total_count: mockState.totalOrderCount ?? mockState.orderRows.length,
       limit,
       offset,
     });
@@ -565,9 +655,35 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
   }
 
   if (url.pathname === '/api/fda/studio/diagrams') {
+    const targetDir = url.searchParams.get('targetDir');
     const sliceId = url.searchParams.get('sliceId');
     const featureId = url.searchParams.get('featureId');
-    mockState.diagramCalls.push({ sliceId, featureId });
+    mockState.diagramCalls.push({ targetDir, sliceId, featureId });
+    if (targetDir?.includes('billing-ws')) {
+      return Response.json({
+        schema_version: '1',
+        slice_id: sliceId,
+        features: [
+          {
+            feature_id: 'invoices',
+            title: '账单开票',
+            change: 'added',
+            route_ids: ['GET /api/v1/billing/invoices'],
+            table_ids: ['table:invoices'],
+            ui_routes: ['ui-route:/invoices'],
+            case_count: 0,
+          },
+        ],
+        selected_feature_id: 'invoices',
+        component_c4_dsl: '',
+        cases: [],
+      });
+    }
+    if (featureId === 'coupons' && mockState.stallCouponsDiagram) {
+      await new Promise<void>((resolve) => {
+        mockState.releaseCouponsDiagram = resolve;
+      });
+    }
     const selectedFeature = featureId ?? 'orders';
     return Response.json({
       schema_version: '1',
@@ -599,6 +715,7 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
   }
 
   if (url.pathname === '/api/fda/studio/settings') {
+    const queryTargetDir = url.searchParams.get('targetDir');
     let deliveries: Array<{ attempt: number; target_url: string; status_code: number; body: string }> = [];
     if (method === 'POST') {
       const parsed = settingsPostReqSchema.parse(JSON.parse(String(init?.body ?? '{}')));
@@ -623,16 +740,17 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
         ];
       }
     }
+    const isBilling = queryTargetDir?.includes('billing-ws');
     return Response.json({
       schema_version: '1',
-      env_path: '.env',
-      env_vars: mockState.envVars,
-      env_entries: Object.entries(mockState.envVars).map(([key, value]) => ({
+      env_path: isBilling ? '.env.billing' : '.env',
+      env_vars: isBilling ? { BILLING_KEY: 'bill-live' } : mockState.envVars,
+      env_entries: Object.entries(isBilling ? { BILLING_KEY: 'bill-live' } : mockState.envVars).map(([key, value]) => ({
         key,
         value,
         is_secret: key.includes('KEY') || key.includes('SECRET'),
       })),
-      missing_env_keys: mockState.missingEnvKeys,
+      missing_env_keys: isBilling ? ['BILLING_WEBHOOK_SECRET'] : mockState.missingEnvKeys,
       design_md_path: 'knowledge/ui/DESIGN.md',
       tokens_css_path: 'knowledge/ui/tokens.css',
       theme_preset: 'editorial',
@@ -680,7 +798,9 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
       });
     }
     return Response.json({
-      targets: [{ workspaceKey: 'cart-coupon', port: 5173, host: '127.0.0.1', protocol: 'http' }],
+      targets: mockState.emptyPreviewTargets
+        ? []
+        : [{ workspaceKey: 'cart-coupon', port: 5173, host: '127.0.0.1', protocol: 'http' }],
     });
   }
 
@@ -721,6 +841,7 @@ const { ProjectActionsRunnerContext } = await import('@/components/layout/projec
 testProjectId = createProjectIdFromPath('/workspace/shop-app') ?? 'proj-shop';
 const { DataBackendPane } = await import('./DataBackendPane');
 const { AppStudioStage } = await import('../AppStudioStage');
+const { buildComponentC4Layout, sanitizeInlineSvg } = await import('./componentC4Parser');
 
 let mountedRoot: Root | null = null;
 let container: HTMLDivElement | null = null;
@@ -1167,5 +1288,300 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
       startBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
     expect(runnerCalls).toContain('run');
+  });
+
+  test('sanitizeInlineSvg uses DOM allowlist to block XSS bypasses while preserving valid vertical SVG', () => {
+    expect(sanitizeInlineSvg('<svg/onload=alert(1)>')).toBe('');
+    expect(sanitizeInlineSvg('</script ><svg onload="alert(1)"><rect width="10" height="10"/></svg>')).toBe('');
+
+    const hostileSvg = [
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100" onload="alert(1)">',
+      '<script>alert(2)</script>',
+      '<foreignObject width="100" height="50"><div>injected</div></foreignObject>',
+      '<style>@import url("https://evil.test/x.css");</style>',
+      '<animate attributeName="href" values="javascript:alert(3)"/>',
+      '<set attributeName="href" to="javascript:alert(4)"/>',
+      '<use href="data:image/svg+xml;base64,PHN2Zy8+"/>',
+      '<rect x="10" y="10" width="40" height="20" fill="x"onload="alert(5)"/>',
+      '<a xlink:href="&#x6a;avascript:alert(6)"><text x="12" y="24">blocked</text></a>',
+      '<a href="https://docs.example.com/trace"><text x="12" y="44">safe</text></a>',
+      '</svg>',
+    ].join('');
+
+    const cleaned = sanitizeInlineSvg(hostileSvg);
+    expect(cleaned).not.toBe('');
+    expect(cleaned.toLowerCase()).not.toContain('javascript:');
+    expect(cleaned.toLowerCase()).not.toContain('onload');
+
+    const parsedClean = new DOMParser().parseFromString(cleaned, 'image/svg+xml');
+    expect(parsedClean.querySelector('script, foreignObject, style, animate, set, use')).toBeNull();
+    expect(parsedClean.documentElement?.hasAttribute('onload')).toBe(false);
+    expect(parsedClean.querySelector('rect')?.hasAttribute('onload')).toBe(false);
+    const anchors = Array.from(parsedClean.querySelectorAll('a'));
+    expect(anchors.length).toBe(2);
+    expect(anchors[0]?.hasAttribute('href')).toBe(false);
+    expect(anchors[0]?.hasAttribute('xlink:href')).toBe(false);
+    expect(anchors[1]?.getAttribute('href')).toBe('https://docs.example.com/trace');
+
+    const validVerticalSvg = [
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 260" width="680" height="260" role="img" aria-label="Vertical trace scenario sc-1">',
+      '<defs>',
+      '<pattern id="fda-grid-4" width="4" height="4" patternUnits="userSpaceOnUse"><path d="M 4 0 L 0 0 0 4" fill="none" stroke="#e5e5e5" stroke-width="0.5"/></pattern>',
+      '<marker id="fda-arrow-down" viewBox="0 0 10 10" refX="5" refY="8" markerWidth="7" markerHeight="7" orient="auto"><path d="M 1 1 L 5 8 L 9 1" fill="none" stroke="#737373" stroke-width="1.6"/></marker>',
+      '</defs>',
+      '<rect x="0" y="0" width="680" height="260" fill="url(#fda-grid-4)"/>',
+      '<line x1="340" y1="96" x2="340" y2="126" stroke="#737373" stroke-width="1.5" marker-end="url(#fda-arrow-down)"/>',
+      '<g data-step-id="s1" data-step-kind="api"><rect x="64" y="64" width="552" height="96" rx="6" fill="#ffffff" stroke="#16a34a" stroke-width="1.2"/><text x="80" y="90">POST /api/v1/orders</text></g>',
+      '</svg>',
+    ].join('');
+
+    const sanitizedValid = sanitizeInlineSvg(validVerticalSvg);
+    const parsedValid = new DOMParser().parseFromString(sanitizedValid, 'image/svg+xml');
+    expect(parsedValid.querySelector('defs')).not.toBeNull();
+    expect(parsedValid.querySelector('pattern#fda-grid-4')).not.toBeNull();
+    expect(parsedValid.querySelector('marker#fda-arrow-down')).not.toBeNull();
+    expect(parsedValid.querySelector('rect[fill="url(#fda-grid-4)"]')).not.toBeNull();
+    expect(parsedValid.querySelector('line[marker-end="url(#fda-arrow-down)"]')).not.toBeNull();
+    expect(parsedValid.querySelector('g[data-step-id="s1"]')).not.toBeNull();
+  });
+
+  test('buildComponentC4Layout keeps included c4_levels.py containers as group boxes rather than leaf nodes', () => {
+    const realStyleDsl = `specification {
+  element actor { style { shape person } }
+  element system
+  element container
+  element datastore { style { shape storage } }
+  element component
+}
+model {
+  app = system "shop-app" { #existing
+    web = container "React Web" { #existing
+      ui_orders = component "/orders" { #modified
+        metadata {
+          fda_id "ui-route:/orders"
+          source "frontend/src/pages/OrdersPage.tsx"
+        }
+      }
+    }
+    api = container "FastAPI" { #existing
+      orders = component "Orders" { #modified
+        metadata {
+          fda_id "domain:orders"
+          source "backend/app/routes/orders.py"
+        }
+      }
+    }
+    db = datastore "PostgreSQL" { #existing }
+  }
+  stripe_pay = system "http:stripe" { #added
+    metadata {
+      fda_id "outbound:http:stripe"
+      source "backend/app/outbounds.py:24"
+    }
+  }
+  app.web -> app.api.orders "Calls HTTP API"
+  app.web.ui_orders -> app.api.orders "Calls HTTP API"
+  app.api.orders -> app.db "Accesses data"
+  app.api.orders -> stripe_pay "Calls external"
+}
+views {
+  view component {
+    title "shop-app · Components"
+    include app.web
+    include app.web.ui_orders
+    include app.api
+    include app.api.orders
+    include app.db
+    include stripe_pay
+  }
+}`;
+
+    const layout = buildComponentC4Layout(realStyleDsl);
+    expect(layout.nodes.map((node) => node.id)).toEqual([
+      'app.web.ui_orders',
+      'app.api.orders',
+      'app.db',
+      'stripe_pay',
+    ]);
+    expect(layout.groups.map((group) => group.id)).toEqual(['app.web', 'app.api']);
+    expect(layout.edges.some((edge) => edge.id === 'app.web->app.api.orders')).toBe(true);
+    expect(layout.edges.some((edge) => edge.id === 'app.web.ui_orders->app.api.orders')).toBe(true);
+  });
+
+  test('OpenAPI Try-It blocks empty effectiveBaseUrl with inline error and component node strips file:line before openCodeDrawer', async () => {
+    mockState.emptyPreviewTargets = true;
+    mount(<DataBackendPane />);
+    await flushMicrotasks();
+
+    await waitForCondition(() => Boolean(container?.querySelector('[data-openapi-try-toggle="true"]')));
+    await act(async () => {
+      container?.querySelector('[data-openapi-try-toggle="true"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await waitForCondition(() => Boolean(container?.querySelector('[data-openapi-try-form="true"]')));
+
+    const baseInput = container?.querySelector('[data-openapi-try-base="true"]');
+    expect(baseInput instanceof HTMLInputElement && baseInput.value).toBe('');
+
+    await act(async () => {
+      container?.querySelector('[data-openapi-try-send="true"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await waitForCondition(() => Boolean(container?.querySelector('[data-openapi-try-error="true"]')));
+    expect(mockState.tryItCalls.length).toBe(0);
+    expect(mockState.rawTryItOrRootApiCalls.length).toBe(0);
+
+    const diagramsNav = container?.querySelector('[data-data-backend-nav-item="diagrams"]');
+    await act(async () => {
+      diagramsNav?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await waitForCondition(() => Boolean(container?.querySelector('[data-c4-component-node="stripe_pay"]')));
+
+    await act(async () => {
+      container?.querySelector('[data-c4-component-node="stripe_pay"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    const drawerState = useAppStudioStageStore.getState();
+    expect(drawerState.codeDrawerOpen).toBe(true);
+    expect(drawerState.codeDrawerFilePath).toBe('backend/app/outbounds.py');
+  });
+
+  test('seed0 reset resets pagination offset to 0, stale component diagrams do not flash, and workspace switch resets local state', async () => {
+    mockState.totalOrderCount = 30;
+    mount(<DataBackendPane initialSection="database" />);
+    await flushMicrotasks();
+
+    await waitForCondition(() => Boolean(container?.querySelector('[data-db-cell="1:status"]')));
+    const nextPageBtn = Array.from(container?.querySelectorAll('button') ?? []).find((btn) =>
+      btn.textContent?.includes('下一页'),
+    );
+    expect(nextPageBtn instanceof HTMLButtonElement).toBe(true);
+    await act(async () => {
+      nextPageBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await waitForCondition(() => mockState.rowCalls.some((call) => call.offset === 25));
+
+    await act(async () => {
+      container?.querySelector('[data-db-reset-seed0="true"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await waitForCondition(
+      () =>
+        mockState.resetBaselineCalls.length === 1 &&
+        mockState.rowCalls.at(-1)?.offset === 0 &&
+        (container?.textContent ?? '').includes('1-2 / 30'),
+    );
+
+    const statusCell = container?.querySelector('[data-db-cell="1:status"]');
+    await act(async () => {
+      statusCell?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    });
+    expect(container?.querySelector('[data-db-cell-input="1:status"]')).not.toBeNull();
+
+    await act(async () => {
+      useAppStudioStore.setState({
+        activeTargetDirectory: '/workspace/.worktrees/shop-app/billing-ws',
+        activeSliceId: 'billing-ws',
+      });
+    });
+    await waitForCondition(() => Boolean(container?.querySelector('[data-db-cell="901:amount_cents"]')));
+    expect(container?.querySelector('[data-db-cell-input="1:status"]')).toBeNull();
+    expect(container?.querySelector('[role="status"]')).toBeNull();
+
+    await act(async () => {
+      useAppStudioStore.setState({
+        activeTargetDirectory: '/workspace/.worktrees/shop-app/cart-coupon',
+        activeSliceId: 'cart-coupon',
+      });
+      container?.querySelector('[data-data-backend-nav-item="diagrams"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await waitForCondition(() => Boolean(container?.querySelector('[data-c4-component-node="app.api.orders"]')));
+
+    mockState.stallCouponsDiagram = true;
+    await act(async () => {
+      container?.querySelector('[data-feature-node="coupons"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await flushMicrotasks();
+    expect(container?.querySelector('[data-c4-component-node="app.api.orders"]')).toBeNull();
+    expect(container?.textContent).toContain('正在编译 Component 组件图');
+
+    await act(async () => {
+      mockState.releaseCouponsDiagram?.();
+      mockState.releaseCouponsDiagram = null;
+    });
+    await waitForCondition(() => Boolean(container?.querySelector('[data-c4-component-node="app.api.coupons"]')));
+
+    await act(async () => {
+      container?.querySelector('[data-data-backend-nav-item="openapi"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await waitForCondition(() => Boolean(container?.querySelector('[data-openapi-try-toggle="true"]')));
+    await act(async () => {
+      container?.querySelector('[data-openapi-try-toggle="true"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    const baseInput = container?.querySelector('[data-openapi-try-base="true"]');
+    if (baseInput instanceof HTMLInputElement) {
+      setInputValue(baseInput, 'http://127.0.0.1:9999');
+    }
+
+    await act(async () => {
+      useAppStudioStore.setState({
+        activeTargetDirectory: '/workspace/.worktrees/shop-app/billing-ws',
+        activeSliceId: 'billing-ws',
+      });
+    });
+    await waitForCondition(() => Boolean(container?.querySelector('[data-openapi-endpoint="GET /api/v1/billing/invoices"]')));
+    expect(container?.querySelector('[data-openapi-try-form="true"]')).toBeNull();
+
+    await act(async () => {
+      container?.querySelector('[data-data-backend-nav-item="settings"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await waitForCondition(() => Boolean(container?.querySelector('[data-env-input="BILLING_WEBHOOK_SECRET"]')));
+
+    const billingEnvInput = container?.querySelector('[data-env-input="BILLING_WEBHOOK_SECRET"]');
+    if (billingEnvInput instanceof HTMLInputElement) {
+      setInputValue(billingEnvInput, 'unsaved_dirty_draft');
+    }
+    await act(async () => {
+      container?.querySelector('[data-settings-send-webhook="true"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await waitForCondition(() => Boolean(container?.querySelector('[data-settings-webhook-deliveries="true"]')));
+
+    await act(async () => {
+      useAppStudioStore.setState({
+        activeTargetDirectory: '/workspace/.worktrees/shop-app/cart-coupon',
+        activeSliceId: 'cart-coupon',
+      });
+    });
+    await waitForCondition(() => Boolean(container?.querySelector('[data-env-input="STRIPE_WEBHOOK_SECRET"]')));
+    expect(container?.querySelector('[data-settings-webhook-deliveries="true"]')).toBeNull();
+    const stripeInput = container?.querySelector('[data-env-input="STRIPE_WEBHOOK_SECRET"]');
+    expect(stripeInput instanceof HTMLInputElement && stripeInput.value).toBe('');
+  });
+
+  test('normalizes trailing-slash targetDirectory keys across AppSettingsView and OpenApiDocView store lookups', async () => {
+    useAppStudioStore.setState({
+      activeTargetDirectory: '/workspace/.worktrees/shop-app/cart-coupon/',
+      activeSliceId: 'cart-coupon',
+    });
+
+    mount(<DataBackendPane initialSection="settings" />);
+    await flushMicrotasks();
+
+    await waitForCondition(() => Boolean(container?.querySelector('[data-env-missing-key="STRIPE_WEBHOOK_SECRET"]')));
+    const stageAfterSettings = useAppStudioStageStore.getState();
+    expect(stageAfterSettings.settingsByDir['/workspace/.worktrees/shop-app/cart-coupon']).toBeDefined();
+    expect(stageAfterSettings.settingsByDir['/workspace/.worktrees/shop-app/cart-coupon/']).toBeUndefined();
+
+    await act(async () => {
+      container?.querySelector('[data-settings-save-mock="true"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await waitForCondition(() => mockState.settingsUpdates.some((entry) => Boolean(entry.mock_sandbox)));
+    expect(useAppStudioStageStore.getState().settingsByDir['/workspace/.worktrees/shop-app/cart-coupon/']).toBeUndefined();
+
+    await act(async () => {
+      container?.querySelector('[data-data-backend-nav-item="openapi"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await waitForCondition(() => Boolean(container?.querySelector('[data-openapi-try-toggle="true"]')));
+    await act(async () => {
+      container?.querySelector('[data-openapi-try-toggle="true"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await waitForCondition(() => Boolean(container?.querySelector('[data-openapi-try-form="true"]')));
+    expect(container?.textContent).toContain('填入预览 Token');
   });
 });

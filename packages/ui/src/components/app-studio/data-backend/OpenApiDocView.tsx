@@ -8,6 +8,7 @@ import {
   resolvePreviewWorkspaceKey,
   useAppStudioStageStore,
 } from '@/stores/useAppStudioStageStore';
+import { normalizeStudioDirectory } from '../sidebar/projectRequirementModel';
 import {
   buildSampleValue,
   describeSchemaType,
@@ -110,7 +111,7 @@ function buildTryItRequestUrl(
   return fullPath.includes('?') ? `${fullPath}&${qs}` : `${fullPath}?${qs}`;
 }
 
-export const OpenApiDocView: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sliceId }) => {
+const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sliceId }) => {
   const [onlyChanged, setOnlyChanged] = React.useState(false);
   const [searchQuery, setSearchQuery] = React.useState('');
   const [selectedEndpointId, setSelectedEndpointId] = React.useState<string | null>(null);
@@ -137,6 +138,7 @@ export const OpenApiDocView: React.FC<OpenApiDocViewProps> = ({ targetDirectory,
   const hasRegisteredTarget = previewTargets.some((item) => item.workspaceKey === workspaceKey);
   const defaultBaseUrl = hasRegisteredTarget ? `/__app_preview/${encodeURIComponent(workspaceKey)}` : '';
   const effectiveBaseUrl = baseUrlOverride ?? defaultBaseUrl;
+  const cleanBaseUrl = effectiveBaseUrl.trim().replace(/\/+$/, '');
 
   const { status, data, error, refresh } = useOpenApiDocument({
     enabled: true,
@@ -196,9 +198,14 @@ export const OpenApiDocView: React.FC<OpenApiDocViewProps> = ({ targetDirectory,
   const handleSendTryIt = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!activeEndpoint) return;
+    if (!cleanBaseUrl) {
+      setTryResponse(null);
+      setTryError('请先在“应用设置”中绑定 Preview 端口，或在上方填写目标服务 Base URL 后再发送请求。');
+      return;
+    }
     setSending(true);
     setTryError(null);
-    const requestUrl = buildTryItRequestUrl(effectiveBaseUrl, activeEndpoint, activeParamDrafts);
+    const requestUrl = buildTryItRequestUrl(cleanBaseUrl, activeEndpoint, activeParamDrafts);
     const headers = new Headers({ Accept: 'application/json' });
     if (bearerToken.trim()) {
       headers.set('Authorization', `Bearer ${bearerToken.trim()}`);
@@ -447,11 +454,19 @@ export const OpenApiDocView: React.FC<OpenApiDocViewProps> = ({ targetDirectory,
                       <input
                         type="text"
                         value={effectiveBaseUrl}
-                        onChange={(event) => setBaseUrlOverride(event.target.value)}
+                        onChange={(event) => {
+                          setBaseUrlOverride(event.target.value);
+                          setTryError(null);
+                        }}
                         data-openapi-try-base="true"
                         placeholder="http://127.0.0.1:8000 或 /__app_preview/..."
                         className="h-7 rounded border border-border bg-background px-2 font-mono text-xs text-foreground"
                       />
+                      {!cleanBaseUrl ? (
+                        <span className="text-[0.6875rem] text-amber-700">
+                          尚未绑定 Preview 端口，请先在应用设置绑定或手动输入 Base URL。
+                        </span>
+                      ) : null}
                     </label>
                     <label className="flex flex-col gap-1">
                       <div className="flex items-center justify-between gap-2">
@@ -547,7 +562,11 @@ export const OpenApiDocView: React.FC<OpenApiDocViewProps> = ({ targetDirectory,
                   </div>
 
                   {tryError ? (
-                    <div role="alert" className="rounded border border-destructive/40 bg-destructive/10 p-2 text-destructive">
+                    <div
+                      role="alert"
+                      data-openapi-try-error="true"
+                      className="rounded border border-destructive/40 bg-destructive/10 p-2 text-destructive"
+                    >
                       {tryError}
                     </div>
                   ) : null}
@@ -639,5 +658,17 @@ export const OpenApiDocView: React.FC<OpenApiDocViewProps> = ({ targetDirectory,
         </div>
       </div>
     </div>
+  );
+};
+
+export const OpenApiDocView: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sliceId }) => {
+  const normalizedTargetDirectory = normalizeStudioDirectory(targetDirectory) || targetDirectory;
+  const scopeKey = `${normalizedTargetDirectory}::${sliceId ?? ''}`;
+  return (
+    <OpenApiDocContent
+      key={scopeKey}
+      targetDirectory={normalizedTargetDirectory}
+      sliceId={sliceId}
+    />
   );
 };

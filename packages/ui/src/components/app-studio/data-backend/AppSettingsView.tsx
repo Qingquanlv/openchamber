@@ -1,12 +1,8 @@
 import React from 'react';
 import { z } from 'zod';
 import { Icon } from '@/components/icon/Icon';
-import {
-  useObserveProjectActionRuns,
-  useProjectActions,
-} from '@/components/layout/projectActionsRunnerContext';
 import { Button } from '@/components/ui/button';
-import { useAppSettingsRuntime, useDeferredActionRestart } from '@/hooks/useAppStudioDataBackend';
+import { useAppSettingsRuntime } from '@/hooks/useAppStudioDataBackend';
 import { appStudioApi } from '@/lib/app-studio/apiClient';
 import type { JsonValue } from '@/lib/app-studio/apiSchemas';
 import { cn } from '@/lib/utils';
@@ -14,6 +10,8 @@ import {
   resolvePreviewWorkspaceKey,
   useAppStudioStageStore,
 } from '@/stores/useAppStudioStageStore';
+import { normalizeStudioDirectory } from '../sidebar/projectRequirementModel';
+import { SettingsDevServerSection } from './SettingsDevServerSection';
 
 interface AppSettingsViewProps {
   targetDirectory: string;
@@ -49,7 +47,7 @@ const jsonValueSchema: z.ZodType<JsonValue> = z.lazy(() =>
 );
 const jsonObjectSchema = z.record(z.string(), jsonValueSchema);
 
-export const AppSettingsView: React.FC<AppSettingsViewProps> = ({
+const AppSettingsContent: React.FC<AppSettingsViewProps> = ({
   targetDirectory,
   sliceId,
 }) => {
@@ -59,12 +57,7 @@ export const AppSettingsView: React.FC<AppSettingsViewProps> = ({
   );
   const settingsSaving = useAppStudioStageStore((state) => state.settingsSaving);
   const saveEnvUpdates = useAppStudioStageStore((state) => state.saveEnvUpdates);
-  const previewTargets = useAppStudioStageStore((state) => state.previewTargets);
-  const registerPreviewTarget = useAppStudioStageStore((state) => state.registerPreviewTarget);
   const openCodeDrawer = useAppStudioStageStore((state) => state.openCodeDrawer);
-
-  const runner = useProjectActions();
-  useObserveProjectActionRuns(Boolean(runner?.available));
 
   const { discovery, refreshDevServers } = useAppSettingsRuntime({
     enabled: true,
@@ -95,10 +88,6 @@ export const AppSettingsView: React.FC<AppSettingsViewProps> = ({
   const [sendingWebhook, setSendingWebhook] = React.useState(false);
   const [webhookError, setWebhookError] = React.useState<string | null>(null);
   const [deliveries, setDeliveries] = React.useState<Array<z.infer<typeof webhookDeliverySchema>>>([]);
-
-  const [portInput, setPortInput] = React.useState('5173');
-  const [portError, setPortError] = React.useState<string | null>(null);
-  const [pendingRestartActionId, setPendingRestartActionId] = React.useState<string | null>(null);
 
   const missingSet = React.useMemo(
     () => new Set(settings?.missing_env_keys ?? []),
@@ -158,22 +147,6 @@ export const AppSettingsView: React.FC<AppSettingsViewProps> = ({
   }, [disabledOutboundDraft, serverSandbox.disabled_ids]);
 
   const workspaceKey = resolvePreviewWorkspaceKey(sliceId, targetDirectory);
-  const boundTarget = previewTargets.find((item) => item.workspaceKey === workspaceKey) ?? null;
-
-  const devAction = runner?.available ? (runner.shown ?? runner.actions[0] ?? null) : null;
-  const devActionRun = devAction && runner ? runner.runOf(devAction) : null;
-
-  const clearPendingRestart = React.useCallback(() => {
-    setPendingRestartActionId(null);
-  }, []);
-
-  useDeferredActionRestart({
-    pendingActionId: pendingRestartActionId,
-    action: devAction,
-    activeRun: devActionRun,
-    runner,
-    clearPending: clearPendingRestart,
-  });
 
   const handleSaveEnv = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -286,18 +259,14 @@ export const AppSettingsView: React.FC<AppSettingsViewProps> = ({
     }
   };
 
-  const handleRegisterManualPort = async (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    setPortError(null);
-    const parsedPort = Number(portInput.trim());
-    if (!Number.isInteger(parsedPort) || parsedPort < 1 || parsedPort > 65535) {
-      setPortError('请输入 1–65535 之间的有效端口号。');
-      return;
-    }
-    const ok = await registerPreviewTarget({ workspaceKey, port: parsedPort });
-    if (!ok) {
-      setPortError('绑定预览端口失败。');
-    }
+  const handleOpenOutboundSource = (rawSourceFile: string) => {
+    const cleanedPath = rawSourceFile.trim().replace(/(?::\d+)+$/, '');
+    if (!cleanedPath) return;
+    openCodeDrawer({
+      mode: 'file',
+      filePath: cleanedPath,
+      targetDirectory,
+    });
   };
 
   return (
@@ -528,13 +497,7 @@ export const AppSettingsView: React.FC<AppSettingsViewProps> = ({
                         {ob.source_file ? (
                           <button
                             type="button"
-                            onClick={() =>
-                              openCodeDrawer({
-                                mode: 'file',
-                                filePath: ob.source_file,
-                                targetDirectory,
-                              })
-                            }
+                            onClick={() => handleOpenOutboundSource(ob.source_file)}
                             className="text-[0.6875rem] text-primary hover:underline"
                           >
                             查看源码
@@ -640,149 +603,27 @@ export const AppSettingsView: React.FC<AppSettingsViewProps> = ({
           </form>
         </section>
 
-        <section
-          data-settings-devserver-section="true"
-          className="rounded-xl border border-border/80 bg-card p-4 shadow-xs"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-2.5">
-            <div className="flex items-center gap-2">
-              <Icon name="terminal-box" className="size-4 text-primary" />
-              <h3 className="text-xs font-semibold text-foreground">
-                开发服务启停与 Preview 代理端口
-              </h3>
-            </div>
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              onClick={refreshDevServers}
-              className="h-7 gap-1 px-2 text-xs"
-            >
-              <Icon name="refresh" className="size-3.5" />
-              <span>刷新探测</span>
-            </Button>
-          </div>
-
-          <div className="mt-3 flex flex-col gap-3 text-xs">
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border/60 bg-background px-3 py-2">
-              <div className="flex flex-col gap-0.5">
-                <span className="font-medium text-foreground">
-                  {devAction ? `${devAction.name} (${devAction.command})` : '未配置托管启动脚本'}
-                </span>
-                <span className="text-[0.6875rem] text-muted-foreground">
-                  状态：{devActionRun ? devActionRun.status : '未运行'} · Workspace Key：
-                  <code className="ms-1 font-mono">{workspaceKey}</code>
-                  {boundTarget ? ` · 已绑定 :${boundTarget.port}` : ''}
-                </span>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-1.5">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  data-devserver-start="true"
-                  disabled={!devAction || Boolean(devActionRun)}
-                  onClick={() => {
-                    if (devAction && runner) runner.run(devAction);
-                  }}
-                  className="h-7 gap-1 px-2.5 text-xs"
-                >
-                  <Icon name="play" className="size-3.5" />
-                  <span>启动</span>
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  data-devserver-restart="true"
-                  disabled={!devAction}
-                  onClick={() => {
-                    if (!devAction || !runner) return;
-                    if (devActionRun) {
-                      runner.stop(devAction);
-                      if (!runner.runOf(devAction)) {
-                        runner.run(devAction);
-                      } else {
-                        setPendingRestartActionId(devAction.id);
-                      }
-                    } else {
-                      runner.run(devAction);
-                    }
-                  }}
-                  className="h-7 gap-1 px-2.5 text-xs"
-                >
-                  <Icon name="restart" className="size-3.5" />
-                  <span>重启</span>
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  data-devserver-stop="true"
-                  disabled={!devAction || !devActionRun || devActionRun.status === 'stopping'}
-                  onClick={() => {
-                    if (devAction && runner) runner.stop(devAction);
-                  }}
-                  className="h-7 gap-1 px-2.5 text-xs"
-                >
-                  <Icon name="stop" className="size-3.5" />
-                  <span>停止</span>
-                </Button>
-              </div>
-            </div>
-
-            <form
-              onSubmit={(event) => void handleRegisterManualPort(event)}
-              className="flex flex-wrap items-center gap-2"
-            >
-              <span className="text-[0.6875rem] text-muted-foreground">手动绑定 Preview 端口</span>
-              <input
-                type="text"
-                inputMode="numeric"
-                value={portInput}
-                onChange={(event) => setPortInput(event.target.value)}
-                aria-label="Preview 端口号"
-                className="h-7 w-24 rounded border border-border bg-background px-2 font-mono text-xs"
-              />
-              <Button type="submit" size="sm" variant="outline" className="h-7 px-2.5 text-xs">
-                绑定端口
-              </Button>
-              {portError ? <span className="text-destructive">{portError}</span> : null}
-            </form>
-
-            {discovery.kind === 'ready' && discovery.servers.length > 0 ? (
-              <div className="flex flex-col gap-1.5">
-                <span className="text-[0.6875rem] font-medium text-muted-foreground">
-                  本地探测到的监听服务 ({discovery.servers.length})
-                </span>
-                {discovery.servers.map((srv) => (
-                  <div
-                    key={`${srv.port}-${srv.command}`}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded border border-border/60 bg-muted/20 px-2.5 py-1.5 text-[0.6875rem]"
-                  >
-                    <div className="flex min-w-0 items-center gap-2">
-                      <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono font-semibold text-emerald-700">
-                        :{srv.port}
-                      </span>
-                      <span className="truncate font-mono text-foreground">{srv.command}</span>
-                    </div>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => void registerPreviewTarget({ workspaceKey, port: srv.port })}
-                      className="h-6 px-2 text-[0.6875rem]"
-                    >
-                      设为预览目标
-                    </Button>
-                  </div>
-                ))}
-              </div>
-            ) : null}
-          </div>
-        </section>
+        <SettingsDevServerSection
+          key={workspaceKey}
+          workspaceKey={workspaceKey}
+          discovery={discovery}
+          refreshDevServers={refreshDevServers}
+        />
       </div>
     </div>
+  );
+};
+
+export const AppSettingsView: React.FC<AppSettingsViewProps> = ({
+  targetDirectory,
+  sliceId,
+}) => {
+  const normalizedTargetDirectory = normalizeStudioDirectory(targetDirectory) || targetDirectory;
+  return (
+    <AppSettingsContent
+      key={normalizedTargetDirectory}
+      targetDirectory={normalizedTargetDirectory}
+      sliceId={sliceId}
+    />
   );
 };

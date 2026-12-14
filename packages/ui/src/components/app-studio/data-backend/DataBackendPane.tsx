@@ -3,6 +3,7 @@ import { Icon } from '@/components/icon/Icon';
 import type { IconName } from '@/components/icon/icons';
 import { cn } from '@/lib/utils';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
+import { normalizeStudioDirectory } from '../sidebar/projectRequirementModel';
 import { AppSettingsView } from './AppSettingsView';
 import { DatabaseGridAndErdView } from './DatabaseGridAndErdView';
 import { FeatureDiagramHubView } from './FeatureDiagramHubView';
@@ -31,6 +32,9 @@ export const DataBackendPane: React.FC<DataBackendPaneProps> = ({
   const [activeSection, setActiveSection] = React.useState<DataBackendSectionId>(initialSection);
   const activeTargetDirectory = useAppStudioStore((state) => state.activeTargetDirectory);
   const activeSliceId = useAppStudioStore((state) => state.activeSliceId);
+  const normalizedTargetDirectory = activeTargetDirectory
+    ? normalizeStudioDirectory(activeTargetDirectory) || activeTargetDirectory
+    : null;
 
   return (
     <div
@@ -72,19 +76,19 @@ export const DataBackendPane: React.FC<DataBackendPaneProps> = ({
       </nav>
 
       <div className="min-h-0 flex-1 overflow-hidden">
-        {!activeTargetDirectory ? (
+        {!normalizedTargetDirectory ? (
           <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-muted-foreground">
             <Icon name="database-2" className="size-8 text-primary/60" />
             <p className="text-xs">请先在左侧选择项目或需求工作区以加载数据与后台视图。</p>
           </div>
         ) : activeSection === 'openapi' ? (
-          <OpenApiDocView targetDirectory={activeTargetDirectory} sliceId={activeSliceId} />
+          <OpenApiDocView targetDirectory={normalizedTargetDirectory} sliceId={activeSliceId} />
         ) : activeSection === 'database' ? (
-          <DatabaseGridAndErdView targetDirectory={activeTargetDirectory} sliceId={activeSliceId} />
+          <DatabaseGridAndErdView targetDirectory={normalizedTargetDirectory} sliceId={activeSliceId} />
         ) : activeSection === 'diagrams' ? (
-          <FeatureDiagramHubView targetDirectory={activeTargetDirectory} sliceId={activeSliceId} />
+          <FeatureDiagramHubView targetDirectory={normalizedTargetDirectory} sliceId={activeSliceId} />
         ) : (
-          <AppSettingsView targetDirectory={activeTargetDirectory} sliceId={activeSliceId} />
+          <AppSettingsView targetDirectory={normalizedTargetDirectory} sliceId={activeSliceId} />
         )}
       </div>
     </div>

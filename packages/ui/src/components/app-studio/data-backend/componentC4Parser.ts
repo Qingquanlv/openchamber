@@ -293,9 +293,17 @@ function resolveNodeLayer(node: ComponentC4Node, byId: Map<string, ComponentC4No
   if (node.kind === 'actor') return 0;
   if (node.kind === 'datastore') return 2;
   if (node.kind === 'system') return 2;
+  if (node.fdaId?.startsWith('frontend:') || node.ident === 'web' || node.ident.startsWith('frontend')) {
+    return 0;
+  }
   const parent = node.parentId ? byId.get(node.parentId) : undefined;
   const parentIdent = parent?.ident ?? '';
-  if (node.fdaId?.startsWith('ui-route:') || parentIdent === 'web' || parentIdent.startsWith('frontend')) {
+  if (
+    node.fdaId?.startsWith('ui-route:') ||
+    parentIdent === 'web' ||
+    parentIdent.startsWith('frontend') ||
+    parent?.fdaId?.startsWith('frontend:')
+  ) {
     return 0;
   }
   if (node.kind === 'component' || node.kind === 'container') {
@@ -307,25 +315,33 @@ function resolveNodeLayer(node: ComponentC4Node, byId: Map<string, ComponentC4No
 export function buildComponentC4Layout(dsl: string): ComponentC4Layout {
   const parsed = parseComponentC4Dsl(dsl);
   const byId = new Map(parsed.nodes.map((node) => [node.id, node]));
-  const childrenByParent = new Map<string, ComponentC4Node[]>();
-  for (const node of parsed.nodes) {
-    if (!node.parentId) continue;
-    const list = childrenByParent.get(node.parentId) ?? [];
-    list.push(node);
-    childrenByParent.set(node.parentId, list);
-  }
 
   const includeSet = new Set(parsed.includedRefs);
-  const leafCandidates = parsed.nodes.filter((node) => {
-    const hasChildren = (childrenByParent.get(node.id)?.length ?? 0) > 0;
-    if (includeSet.size > 0) {
-      return includeSet.has(node.id);
+  const candidateNodes =
+    includeSet.size > 0
+      ? parsed.nodes.filter((node) => includeSet.has(node.id))
+      : parsed.nodes;
+  const candidateSet = new Set(candidateNodes.map((node) => node.id));
+
+  const hasVisibleDescendantSet = new Set<string>();
+  for (const node of candidateNodes) {
+    let cursor = node.parentId;
+    while (cursor) {
+      if (candidateSet.has(cursor)) {
+        hasVisibleDescendantSet.add(cursor);
+      }
+      cursor = byId.get(cursor)?.parentId ?? null;
     }
-    return !hasChildren;
+  }
+
+  const visibleNodes = candidateNodes.filter((node) => {
+    if ((node.kind === 'container' || node.kind === 'system') && hasVisibleDescendantSet.has(node.id)) {
+      return false;
+    }
+    return true;
   });
 
-  const visibleNodeSet = new Set<string>(leafCandidates.map((n) => n.id));
-  const visibleNodes = parsed.nodes.filter((n) => visibleNodeSet.has(n.id));
+  const visibleNodeSet = new Set<string>(visibleNodes.map((n) => n.id));
 
   const layers: ComponentC4Node[][] = [[], [], []];
   for (const node of visibleNodes) {
@@ -333,12 +349,26 @@ export function buildComponentC4Layout(dsl: string): ComponentC4Layout {
     layers[layer].push(node);
   }
 
+  for (const layerItems of layers) {
+    const groupOrder = new Map<string, number>();
+    layerItems.forEach((node, idx) => {
+      const groupKey = node.parentId ?? '';
+      if (!groupOrder.has(groupKey)) groupOrder.set(groupKey, idx);
+    });
+    layerItems.sort((a, b) => {
+      const orderA = groupOrder.get(a.parentId ?? '') ?? 0;
+      const orderB = groupOrder.get(b.parentId ?? '') ?? 0;
+      return orderA - orderB;
+    });
+  }
+
   const NODE_W = 210;
   const NODE_H = 66;
-  const COL_GAP = 86;
   const ROW_GAP = 22;
+  const GROUP_SWITCH_GAP = 46;
+  const COL_GAP = 86;
   const PAD_X = 32;
-  const PAD_Y = 38;
+  const PAD_Y = 44;
 
   const nonEmptyLayers = layers
     .map((items, idx) => ({ idx, items }))
@@ -350,22 +380,28 @@ export function buildComponentC4Layout(dsl: string): ComponentC4Layout {
   let maxBottom = 220;
   nonEmptyLayers.forEach((layerEntry, colIndex) => {
     const x = PAD_X + colIndex * (NODE_W + COL_GAP);
+    let currentY = PAD_Y;
     layerEntry.items.forEach((node, rowIdx) => {
-      const y = PAD_Y + rowIdx * (NODE_H + ROW_GAP);
+      if (rowIdx > 0) {
+        const prevNode = layerEntry.items[rowIdx - 1];
+        const sameParent = prevNode && prevNode.parentId === node.parentId;
+        currentY += NODE_H + (sameParent ? ROW_GAP : GROUP_SWITCH_GAP);
+      }
       const placed: ComponentC4PositionedNode = {
         ...node,
         x,
-        y,
+        y: currentY,
         width: NODE_W,
         height: NODE_H,
       };
       positionedNodes.push(placed);
       positionedById.set(node.id, placed);
-      maxBottom = Math.max(maxBottom, y + NODE_H + PAD_Y);
+      maxBottom = Math.max(maxBottom, currentY + NODE_H + PAD_Y);
     });
   });
 
   const groups: ComponentC4GroupBox[] = [];
+  const groupById = new Map<string, ComponentC4GroupBox>();
   for (const node of parsed.nodes) {
     if (node.kind !== 'container' || visibleNodeSet.has(node.id)) continue;
     const childPositions = positionedNodes.filter((child) => child.parentId === node.id);
@@ -374,7 +410,7 @@ export function buildComponentC4Layout(dsl: string): ComponentC4Layout {
     const minY = Math.min(...childPositions.map((c) => c.y)) - 26;
     const maxX = Math.max(...childPositions.map((c) => c.x + c.width)) + 14;
     const maxY = Math.max(...childPositions.map((c) => c.y + c.height)) + 14;
-    groups.push({
+    const box: ComponentC4GroupBox = {
       id: node.id,
       title: node.title,
       kind: 'container',
@@ -383,12 +419,15 @@ export function buildComponentC4Layout(dsl: string): ComponentC4Layout {
       y: minY,
       width: maxX - minX,
       height: maxY - minY,
-    });
+    };
+    groups.push(box);
+    groupById.set(node.id, box);
+    maxBottom = Math.max(maxBottom, maxY + 24);
   }
 
   const edges = parsed.edges.flatMap((edge) => {
-    const src = positionedById.get(edge.source);
-    const dst = positionedById.get(edge.target);
+    const src = positionedById.get(edge.source) ?? groupById.get(edge.source);
+    const dst = positionedById.get(edge.target) ?? groupById.get(edge.target);
     if (!src || !dst) return [];
     const srcRight = src.x <= dst.x;
     const x1 = srcRight ? src.x + src.width : src.x;
@@ -413,10 +452,239 @@ export function buildComponentC4Layout(dsl: string): ComponentC4Layout {
   };
 }
 
+const SVG_NAMESPACE = 'http://www.w3.org/2000/svg';
+
+const ALLOWED_SVG_TAGS = new Map<string, string>([
+  ['svg', 'svg'],
+  ['defs', 'defs'],
+  ['pattern', 'pattern'],
+  ['marker', 'marker'],
+  ['g', 'g'],
+  ['rect', 'rect'],
+  ['line', 'line'],
+  ['path', 'path'],
+  ['text', 'text'],
+  ['tspan', 'tspan'],
+  ['circle', 'circle'],
+  ['ellipse', 'ellipse'],
+  ['polygon', 'polygon'],
+  ['polyline', 'polyline'],
+  ['title', 'title'],
+  ['desc', 'desc'],
+  ['a', 'a'],
+]);
+
+const TEXT_ONLY_SVG_TAGS = new Set<string>(['title', 'desc']);
+
+const ALLOWED_SVG_ATTRS = new Map<string, string>([
+  ['viewbox', 'viewBox'],
+  ['width', 'width'],
+  ['height', 'height'],
+  ['x', 'x'],
+  ['y', 'y'],
+  ['x1', 'x1'],
+  ['y1', 'y1'],
+  ['x2', 'x2'],
+  ['y2', 'y2'],
+  ['dx', 'dx'],
+  ['dy', 'dy'],
+  ['cx', 'cx'],
+  ['cy', 'cy'],
+  ['r', 'r'],
+  ['rx', 'rx'],
+  ['ry', 'ry'],
+  ['d', 'd'],
+  ['points', 'points'],
+  ['transform', 'transform'],
+  ['id', 'id'],
+  ['class', 'class'],
+  ['role', 'role'],
+  ['aria-label', 'aria-label'],
+  ['aria-hidden', 'aria-hidden'],
+  ['patternunits', 'patternUnits'],
+  ['markerwidth', 'markerWidth'],
+  ['markerheight', 'markerHeight'],
+  ['refx', 'refX'],
+  ['refy', 'refY'],
+  ['orient', 'orient'],
+  ['markerunits', 'markerUnits'],
+  ['fill', 'fill'],
+  ['fill-opacity', 'fill-opacity'],
+  ['fill-rule', 'fill-rule'],
+  ['stroke', 'stroke'],
+  ['stroke-opacity', 'stroke-opacity'],
+  ['stroke-width', 'stroke-width'],
+  ['stroke-dasharray', 'stroke-dasharray'],
+  ['stroke-dashoffset', 'stroke-dashoffset'],
+  ['stroke-linecap', 'stroke-linecap'],
+  ['stroke-linejoin', 'stroke-linejoin'],
+  ['opacity', 'opacity'],
+  ['clip-rule', 'clip-rule'],
+  ['marker-end', 'marker-end'],
+  ['marker-start', 'marker-start'],
+  ['marker-mid', 'marker-mid'],
+  ['font-family', 'font-family'],
+  ['font-size', 'font-size'],
+  ['font-weight', 'font-weight'],
+  ['font-style', 'font-style'],
+  ['text-anchor', 'text-anchor'],
+  ['dominant-baseline', 'dominant-baseline'],
+  ['alignment-baseline', 'alignment-baseline'],
+  ['letter-spacing', 'letter-spacing'],
+]);
+
+const PAINT_REF_ATTRS = new Set<string>(['fill', 'stroke', 'marker-end', 'marker-start', 'marker-mid']);
+const FRAGMENT_ID_PATTERN = /^#[A-Za-z0-9_.:-]+$/;
+const PAINT_URL_FRAGMENT_PATTERN = /^url\(\s*#[A-Za-z0-9_.:-]+\s*\)$/i;
+const DATA_ATTR_PATTERN = /^data-[a-z0-9-]+$/;
+
+function stripControlAndWhitespace(value: string): string {
+  let result = '';
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code > 32 && code !== 127) {
+      result += value[i];
+    }
+  }
+  return result;
+}
+
+function isSafeSvgHref(rawValue: string): boolean {
+  const compact = stripControlAndWhitespace(rawValue);
+  if (!compact) return false;
+  if (FRAGMENT_ID_PATTERN.test(compact)) return true;
+  try {
+    const parsed = new URL(compact);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+function isSafeSvgAttributeValue(attrLowerName: string, rawValue: string): boolean {
+  const compactLower = stripControlAndWhitespace(rawValue).toLowerCase();
+  if (
+    compactLower.includes('javascript:') ||
+    compactLower.includes('vbscript:') ||
+    compactLower.includes('data:')
+  ) {
+    return false;
+  }
+  if (PAINT_URL_FRAGMENT_PATTERN.test(rawValue.trim())) {
+    return PAINT_REF_ATTRS.has(attrLowerName);
+  }
+  if (/url\s*\(/i.test(rawValue)) {
+    return false;
+  }
+  return true;
+}
+
+function copySafeSvgAttributes(sourceEl: Element, targetEl: Element, canonicalTag: string): void {
+  for (const attr of Array.from(sourceEl.attributes)) {
+    const rawName = attr.name.toLowerCase();
+    const localLower = (attr.localName || attr.name).toLowerCase();
+    if (rawName.startsWith('on') || localLower.startsWith('on') || rawName.startsWith('xmlns')) {
+      continue;
+    }
+    if (
+      canonicalTag === 'a' &&
+      (rawName === 'href' || rawName === 'xlink:href' || localLower === 'href')
+    ) {
+      if (isSafeSvgHref(attr.value)) {
+        targetEl.setAttribute('href', attr.value.trim());
+      }
+      continue;
+    }
+    if (DATA_ATTR_PATTERN.test(rawName)) {
+      targetEl.setAttribute(rawName, attr.value);
+      continue;
+    }
+    if (rawName.includes(':')) {
+      continue;
+    }
+    const canonicalAttr = ALLOWED_SVG_ATTRS.get(localLower);
+    if (!canonicalAttr) continue;
+    if (isSafeSvgAttributeValue(localLower, attr.value)) {
+      targetEl.setAttribute(canonicalAttr, attr.value);
+    }
+  }
+}
+
+function copySafeSvgChildren(
+  sourceParent: Element,
+  cleanParent: Element,
+  outputDoc: Document,
+  parentCanonicalTag: string,
+): void {
+  const allowOnlyText = TEXT_ONLY_SVG_TAGS.has(parentCanonicalTag);
+  for (const child of Array.from(sourceParent.childNodes)) {
+    if (child.nodeType === 3) {
+      const text = child.textContent ?? '';
+      if (text) {
+        cleanParent.appendChild(outputDoc.createTextNode(text));
+      }
+      continue;
+    }
+    if (allowOnlyText || !(child instanceof Element)) {
+      continue;
+    }
+    if (child.namespaceURI && child.namespaceURI !== SVG_NAMESPACE) {
+      continue;
+    }
+    const localLower = (child.localName || child.nodeName).toLowerCase();
+    const canonicalTag = ALLOWED_SVG_TAGS.get(localLower);
+    if (!canonicalTag || canonicalTag === 'svg') {
+      continue;
+    }
+    const cleanChild = outputDoc.createElementNS(SVG_NAMESPACE, canonicalTag);
+    copySafeSvgAttributes(child, cleanChild, canonicalTag);
+    copySafeSvgChildren(child, cleanChild, outputDoc, canonicalTag);
+    cleanParent.appendChild(cleanChild);
+  }
+}
+
 export function sanitizeInlineSvg(rawSvg: string): string {
-  return rawSvg
-    .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, '')
-    .replace(/<foreignObject[\s\S]*?>[\s\S]*?<\/foreignObject>/gi, '')
-    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-    .replace(/javascript:/gi, '');
+  const trimmed = rawSvg.trim();
+  if (!trimmed) return '';
+
+  const ParserCtor = globalThis.DOMParser;
+  const SerializerCtor = globalThis.XMLSerializer;
+  if (!ParserCtor || !SerializerCtor) return '';
+
+  let parsedDoc: Document;
+  try {
+    parsedDoc = new ParserCtor().parseFromString(trimmed, 'image/svg+xml');
+  } catch {
+    return '';
+  }
+
+  if (parsedDoc.getElementsByTagName('parsererror').length > 0) {
+    return '';
+  }
+
+  const sourceRoot = parsedDoc.documentElement;
+  if (!sourceRoot || (sourceRoot.localName || sourceRoot.nodeName).toLowerCase() !== 'svg') {
+    return '';
+  }
+  if (sourceRoot.namespaceURI && sourceRoot.namespaceURI !== SVG_NAMESPACE) {
+    return '';
+  }
+
+  let outputDoc: Document;
+  try {
+    outputDoc = new ParserCtor().parseFromString(`<svg xmlns="${SVG_NAMESPACE}"/>`, 'image/svg+xml');
+  } catch {
+    return '';
+  }
+  const cleanRoot = outputDoc.documentElement;
+  if (!cleanRoot) return '';
+
+  copySafeSvgAttributes(sourceRoot, cleanRoot, 'svg');
+  copySafeSvgChildren(sourceRoot, cleanRoot, outputDoc, 'svg');
+
+  try {
+    return new SerializerCtor().serializeToString(cleanRoot);
+  } catch {
+    return '';
+  }
 }

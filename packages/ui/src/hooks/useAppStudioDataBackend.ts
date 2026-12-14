@@ -1,5 +1,6 @@
 import React from 'react';
 import { z } from 'zod';
+import { normalizeStudioDirectory } from '@/components/app-studio/sidebar/projectRequirementModel';
 import type { ProjectActionRun, ProjectActionsRunner } from '@/components/layout/useProjectActionsRunner';
 import { appStudioApi, AppStudioApiError } from '@/lib/app-studio/apiClient';
 import type { JsonValue } from '@/lib/app-studio/apiSchemas';
@@ -35,38 +36,49 @@ export function useOpenApiDocument(options: {
   onlyChanged: boolean;
 }) {
   const { enabled, targetDirectory, sliceId, onlyChanged } = options;
+  const normalizedTargetDir = targetDirectory
+    ? normalizeStudioDirectory(targetDirectory) || targetDirectory
+    : null;
+  const scopeKey = enabled && normalizedTargetDir ? `${normalizedTargetDir}::${sliceId ?? ''}` : '';
   const [nonce, setNonce] = React.useState(0);
   const [state, setState] = React.useState<{
+    scopeKey: string;
     status: 'idle' | 'loading' | 'loaded' | 'error';
     data: StudioOpenApiData | null;
     error: string | null;
-  }>({ status: 'idle', data: null, error: null });
+  }>({ scopeKey: '', status: 'idle', data: null, error: null });
 
   React.useEffect(() => {
-    if (!enabled || !targetDirectory) {
-      setState({ status: 'idle', data: null, error: null });
+    if (!enabled || !normalizedTargetDir || !scopeKey) {
+      setState({ scopeKey: '', status: 'idle', data: null, error: null });
       return;
     }
     const controller = new AbortController();
-    setState((prev) => ({ status: 'loading', data: prev.data, error: null }));
+    setState((prev) => ({
+      scopeKey,
+      status: 'loading',
+      data: prev.scopeKey === scopeKey ? prev.data : null,
+      error: null,
+    }));
     void useAppStudioStageStore.getState().loadPreviewTargets();
-    void useAppStudioStageStore.getState().loadPreviewActors(targetDirectory);
+    void useAppStudioStageStore.getState().loadPreviewActors(normalizedTargetDir);
 
     void appStudioApi
-      .getOpenApi(targetDirectory, {
+      .getOpenApi(normalizedTargetDir, {
         sliceId: sliceId ?? undefined,
         onlyChanged,
         signal: controller.signal,
       })
       .then((data) => {
         if (controller.signal.aborted) return;
-        setState({ status: 'loaded', data, error: null });
+        setState({ scopeKey, status: 'loaded', data, error: null });
       })
       .catch((cause: unknown) => {
         if (controller.signal.aborted || isAbortCause(cause)) return;
         setState((prev) => ({
+          scopeKey,
           status: 'error',
-          data: prev.data,
+          data: prev.scopeKey === scopeKey ? prev.data : null,
           error: formatCaughtError(cause, '加载 OpenAPI 文档失败'),
         }));
       });
@@ -74,13 +86,17 @@ export function useOpenApiDocument(options: {
     return () => {
       controller.abort();
     };
-  }, [enabled, nonce, onlyChanged, sliceId, targetDirectory]);
+  }, [enabled, nonce, normalizedTargetDir, onlyChanged, scopeKey, sliceId]);
 
   const refresh = React.useCallback(() => {
     setNonce((prev) => prev + 1);
   }, []);
 
-  return { ...state, refresh };
+  const scopedData = state.scopeKey === scopeKey ? state.data : null;
+  const scopedStatus = state.scopeKey === scopeKey ? state.status : enabled && normalizedTargetDir ? 'loading' : 'idle';
+  const scopedError = state.scopeKey === scopeKey ? state.error : null;
+
+  return { status: scopedStatus, data: scopedData, error: scopedError, refresh };
 }
 
 function samePkValues(
@@ -100,14 +116,19 @@ export function useStudioTablesAndRows(options: {
   offset: number;
 }) {
   const { enabled, targetDirectory, selectedTable, limit, offset } = options;
+  const normalizedTargetDir = targetDirectory
+    ? normalizeStudioDirectory(targetDirectory) || targetDirectory
+    : null;
+  const tablesScopeKey = enabled && normalizedTargetDir ? normalizedTargetDir : '';
   const [tablesNonce, setTablesNonce] = React.useState(0);
   const [rowsNonce, setRowsNonce] = React.useState(0);
 
   const [tablesState, setTablesState] = React.useState<{
+    key: string;
     status: 'idle' | 'loading' | 'loaded' | 'error';
     tables: StudioTableSchema[];
     error: string | null;
-  }>({ status: 'idle', tables: [], error: null });
+  }>({ key: '', status: 'idle', tables: [], error: null });
 
   const [rowsState, setRowsState] = React.useState<{
     key: string;
@@ -117,22 +138,28 @@ export function useStudioTablesAndRows(options: {
   }>({ key: '', status: 'idle', page: null, error: null });
 
   React.useEffect(() => {
-    if (!enabled || !targetDirectory) {
-      setTablesState({ status: 'idle', tables: [], error: null });
+    if (!enabled || !normalizedTargetDir || !tablesScopeKey) {
+      setTablesState({ key: '', status: 'idle', tables: [], error: null });
       return;
     }
     const controller = new AbortController();
-    setTablesState((prev) => ({ status: 'loading', tables: prev.tables, error: null }));
+    setTablesState((prev) => ({
+      key: tablesScopeKey,
+      status: 'loading',
+      tables: prev.key === tablesScopeKey ? prev.tables : [],
+      error: null,
+    }));
 
     void appStudioApi
-      .listTables(targetDirectory, controller.signal)
+      .listTables(normalizedTargetDir, controller.signal)
       .then((res) => {
         if (controller.signal.aborted) return;
-        setTablesState({ status: 'loaded', tables: res.tables, error: null });
+        setTablesState({ key: tablesScopeKey, status: 'loaded', tables: res.tables, error: null });
       })
       .catch((cause: unknown) => {
         if (controller.signal.aborted || isAbortCause(cause)) return;
         setTablesState({
+          key: tablesScopeKey,
           status: 'error',
           tables: [],
           error: formatCaughtError(cause, '读取数据表清单失败'),
@@ -142,27 +169,35 @@ export function useStudioTablesAndRows(options: {
     return () => {
       controller.abort();
     };
-  }, [enabled, tablesNonce, targetDirectory]);
+  }, [enabled, normalizedTargetDir, tablesNonce, tablesScopeKey]);
+
+  const scopedTables = React.useMemo(
+    () => (tablesState.key === tablesScopeKey ? tablesState.tables : []),
+    [tablesScopeKey, tablesState.key, tablesState.tables],
+  );
+  const scopedTablesStatus =
+    tablesState.key === tablesScopeKey ? tablesState.status : enabled && normalizedTargetDir ? 'loading' : 'idle';
+  const scopedTablesError = tablesState.key === tablesScopeKey ? tablesState.error : null;
 
   const effectiveTable = React.useMemo(() => {
-    if (tablesState.tables.length === 0) return null;
-    if (selectedTable && tablesState.tables.some((tbl) => tbl.table_name === selectedTable)) {
+    if (scopedTables.length === 0) return null;
+    if (selectedTable && scopedTables.some((tbl) => tbl.table_name === selectedTable)) {
       return selectedTable;
     }
-    return tablesState.tables[0]?.table_name ?? null;
-  }, [selectedTable, tablesState.tables]);
+    return scopedTables[0]?.table_name ?? null;
+  }, [scopedTables, selectedTable]);
 
   const currentQueryKey =
-    enabled && targetDirectory && effectiveTable
-      ? `${targetDirectory}::${effectiveTable}::${limit}::${offset}`
+    enabled && normalizedTargetDir && effectiveTable
+      ? `${normalizedTargetDir}::${effectiveTable}::${limit}::${offset}`
       : '';
 
   React.useEffect(() => {
-    if (!enabled || !targetDirectory || !effectiveTable) {
+    if (!enabled || !normalizedTargetDir || !effectiveTable) {
       setRowsState({ key: '', status: 'idle', page: null, error: null });
       return;
     }
-    const queryKey = `${targetDirectory}::${effectiveTable}::${limit}::${offset}`;
+    const queryKey = `${normalizedTargetDir}::${effectiveTable}::${limit}::${offset}`;
     const controller = new AbortController();
     setRowsState((prev) => ({
       key: queryKey,
@@ -172,7 +207,7 @@ export function useStudioTablesAndRows(options: {
     }));
 
     void appStudioApi
-      .queryTableRows(targetDirectory, effectiveTable, {
+      .queryTableRows(normalizedTargetDir, effectiveTable, {
         limit,
         offset,
         signal: controller.signal,
@@ -194,7 +229,7 @@ export function useStudioTablesAndRows(options: {
     return () => {
       controller.abort();
     };
-  }, [effectiveTable, enabled, limit, offset, rowsNonce, targetDirectory]);
+  }, [effectiveTable, enabled, limit, normalizedTargetDir, offset, rowsNonce]);
 
   const applyUpdatedRow = React.useCallback(
     (pkValues: { [key: string]: JsonValue }, updatedRow: { [key: string]: JsonValue }) => {
@@ -223,15 +258,22 @@ export function useStudioTablesAndRows(options: {
   }, []);
 
   const activePage = rowsState.key === currentQueryKey ? rowsState.page : null;
+  const activeRowsStatus =
+    rowsState.key === currentQueryKey
+      ? rowsState.status
+      : enabled && normalizedTargetDir && effectiveTable
+        ? 'loading'
+        : 'idle';
+  const activeRowsError = rowsState.key === currentQueryKey ? rowsState.error : null;
 
   return {
-    tablesStatus: tablesState.status,
-    tables: tablesState.tables,
-    tablesError: tablesState.error,
+    tablesStatus: scopedTablesStatus,
+    tables: scopedTables,
+    tablesError: scopedTablesError,
     effectiveTable,
-    rowsStatus: rowsState.status,
+    rowsStatus: activeRowsStatus,
     page: activePage,
-    rowsError: rowsState.error,
+    rowsError: activeRowsError,
     applyUpdatedRow,
     reloadTables,
     reloadRows,
@@ -244,32 +286,43 @@ export function useStudioErd(options: {
   sliceId: string | null;
 }) {
   const { enabled, targetDirectory, sliceId } = options;
+  const normalizedTargetDir = targetDirectory
+    ? normalizeStudioDirectory(targetDirectory) || targetDirectory
+    : null;
+  const scopeKey = enabled && normalizedTargetDir ? `${normalizedTargetDir}::${sliceId ?? ''}` : '';
   const [nonce, setNonce] = React.useState(0);
   const [state, setState] = React.useState<{
+    scopeKey: string;
     status: 'idle' | 'loading' | 'loaded' | 'error';
     data: StudioErdData | null;
     error: string | null;
-  }>({ status: 'idle', data: null, error: null });
+  }>({ scopeKey: '', status: 'idle', data: null, error: null });
 
   React.useEffect(() => {
-    if (!enabled || !targetDirectory) {
-      setState({ status: 'idle', data: null, error: null });
+    if (!enabled || !normalizedTargetDir || !scopeKey) {
+      setState({ scopeKey: '', status: 'idle', data: null, error: null });
       return;
     }
     const controller = new AbortController();
-    setState((prev) => ({ status: 'loading', data: prev.data, error: null }));
+    setState((prev) => ({
+      scopeKey,
+      status: 'loading',
+      data: prev.scopeKey === scopeKey ? prev.data : null,
+      error: null,
+    }));
 
     void appStudioApi
-      .getErd(targetDirectory, sliceId ?? undefined, controller.signal)
+      .getErd(normalizedTargetDir, sliceId ?? undefined, controller.signal)
       .then((data) => {
         if (controller.signal.aborted) return;
-        setState({ status: 'loaded', data, error: null });
+        setState({ scopeKey, status: 'loaded', data, error: null });
       })
       .catch((cause: unknown) => {
         if (controller.signal.aborted || isAbortCause(cause)) return;
         setState((prev) => ({
+          scopeKey,
           status: 'error',
-          data: prev.data,
+          data: prev.scopeKey === scopeKey ? prev.data : null,
           error: formatCaughtError(cause, '加载字段级 ER 图失败'),
         }));
       });
@@ -277,13 +330,18 @@ export function useStudioErd(options: {
     return () => {
       controller.abort();
     };
-  }, [enabled, nonce, sliceId, targetDirectory]);
+  }, [enabled, nonce, normalizedTargetDir, scopeKey, sliceId]);
 
   const refresh = React.useCallback(() => {
     setNonce((prev) => prev + 1);
   }, []);
 
-  return { ...state, refresh };
+  return {
+    status: state.scopeKey === scopeKey ? state.status : enabled && normalizedTargetDir ? 'loading' : 'idle',
+    data: state.scopeKey === scopeKey ? state.data : null,
+    error: state.scopeKey === scopeKey ? state.error : null,
+    refresh,
+  };
 }
 
 export function useFeatureDiagramHub(options: {
@@ -293,36 +351,47 @@ export function useFeatureDiagramHub(options: {
   selectedFeatureId: string | null;
 }) {
   const { enabled, targetDirectory, sliceId, selectedFeatureId } = options;
+  const normalizedTargetDir = targetDirectory
+    ? normalizeStudioDirectory(targetDirectory) || targetDirectory
+    : null;
+  const scopeKey = enabled && normalizedTargetDir ? `${normalizedTargetDir}::${sliceId ?? ''}` : '';
   const [nonce, setNonce] = React.useState(0);
   const [state, setState] = React.useState<{
+    scopeKey: string;
     status: 'idle' | 'loading' | 'loaded' | 'error';
     data: FeatureDiagramHubData | null;
     error: string | null;
-  }>({ status: 'idle', data: null, error: null });
+  }>({ scopeKey: '', status: 'idle', data: null, error: null });
 
   React.useEffect(() => {
-    if (!enabled || !targetDirectory) {
-      setState({ status: 'idle', data: null, error: null });
+    if (!enabled || !normalizedTargetDir || !scopeKey) {
+      setState({ scopeKey: '', status: 'idle', data: null, error: null });
       return;
     }
     const controller = new AbortController();
-    setState((prev) => ({ status: 'loading', data: prev.data, error: null }));
+    setState((prev) => ({
+      scopeKey,
+      status: 'loading',
+      data: prev.scopeKey === scopeKey ? prev.data : null,
+      error: null,
+    }));
 
     void appStudioApi
-      .getDiagrams(targetDirectory, {
+      .getDiagrams(normalizedTargetDir, {
         sliceId: sliceId ?? undefined,
         featureId: selectedFeatureId ?? undefined,
         signal: controller.signal,
       })
       .then((data) => {
         if (controller.signal.aborted) return;
-        setState({ status: 'loaded', data, error: null });
+        setState({ scopeKey, status: 'loaded', data, error: null });
       })
       .catch((cause: unknown) => {
         if (controller.signal.aborted || isAbortCause(cause)) return;
         setState((prev) => ({
+          scopeKey,
           status: 'error',
-          data: prev.data,
+          data: prev.scopeKey === scopeKey ? prev.data : null,
           error: formatCaughtError(cause, '加载组件图与流程图失败'),
         }));
       });
@@ -330,13 +399,18 @@ export function useFeatureDiagramHub(options: {
     return () => {
       controller.abort();
     };
-  }, [enabled, nonce, selectedFeatureId, sliceId, targetDirectory]);
+  }, [enabled, nonce, normalizedTargetDir, scopeKey, selectedFeatureId, sliceId]);
 
   const refresh = React.useCallback(() => {
     setNonce((prev) => prev + 1);
   }, []);
 
-  return { ...state, refresh };
+  return {
+    status: state.scopeKey === scopeKey ? state.status : enabled && normalizedTargetDir ? 'loading' : 'idle',
+    data: state.scopeKey === scopeKey ? state.data : null,
+    error: state.scopeKey === scopeKey ? state.error : null,
+    refresh,
+  };
 }
 
 export function useAppSettingsRuntime(options: {
@@ -344,23 +418,26 @@ export function useAppSettingsRuntime(options: {
   targetDirectory: string | null;
 }) {
   const { enabled, targetDirectory } = options;
+  const normalizedTargetDir = targetDirectory
+    ? normalizeStudioDirectory(targetDirectory) || targetDirectory
+    : null;
   const [devServerNonce, setDevServerNonce] = React.useState(0);
   const [discovery, setDiscovery] = React.useState<DevServerDiscovery>({ kind: 'loading' });
 
   React.useEffect(() => {
-    if (!enabled || !targetDirectory) return;
-    void useAppStudioStageStore.getState().loadSettings(targetDirectory, { force: true });
+    if (!enabled || !normalizedTargetDir) return;
+    void useAppStudioStageStore.getState().loadSettings(normalizedTargetDir, { force: true });
     void useAppStudioStageStore.getState().loadPreviewTargets();
-  }, [enabled, targetDirectory]);
+  }, [enabled, normalizedTargetDir]);
 
   React.useEffect(() => {
-    if (!enabled || !targetDirectory) {
+    if (!enabled || !normalizedTargetDir) {
       setDiscovery({ kind: 'unavailable' });
       return;
     }
     const controller = new AbortController();
     setDiscovery({ kind: 'loading' });
-    void fetchDevServers(controller.signal, targetDirectory).then((result) => {
+    void fetchDevServers(controller.signal, normalizedTargetDir).then((result) => {
       if (!controller.signal.aborted) {
         setDiscovery(result);
       }
@@ -368,7 +445,7 @@ export function useAppSettingsRuntime(options: {
     return () => {
       controller.abort();
     };
-  }, [devServerNonce, enabled, targetDirectory]);
+  }, [devServerNonce, enabled, normalizedTargetDir]);
 
   const refreshDevServers = React.useCallback(() => {
     setDevServerNonce((prev) => prev + 1);

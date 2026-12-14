@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { useFeatureDiagramHub, type FlatCaseFlowItem } from '@/hooks/useAppStudioDataBackend';
 import { cn } from '@/lib/utils';
 import { useAppStudioStageStore } from '@/stores/useAppStudioStageStore';
+import { normalizeStudioDirectory } from '../sidebar/projectRequirementModel';
 import {
   buildComponentC4Layout,
   sanitizeInlineSvg,
@@ -48,7 +49,7 @@ function truncateLabel(text: string, maxLen: number): string {
   return text.length > maxLen ? `${text.slice(0, maxLen - 1)}…` : text;
 }
 
-export const FeatureDiagramHubView: React.FC<FeatureDiagramHubViewProps> = ({
+const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps> = ({
   targetDirectory,
   sliceId,
 }) => {
@@ -75,15 +76,18 @@ export const FeatureDiagramHubView: React.FC<FeatureDiagramHubViewProps> = ({
   const activeFeature =
     features.find((feat) => feat.feature_id === activeFeatureId) ?? null;
 
+  const isStaleFeaturePayload = Boolean(
+    activeFeatureId &&
+      data?.selected_feature_id &&
+      data.selected_feature_id !== activeFeatureId,
+  );
+
   const flatCases = React.useMemo(() => {
-    if (!data) return [];
-    if (activeFeatureId && data.selected_feature_id && data.selected_feature_id !== activeFeatureId) {
-      return [];
-    }
+    if (!data || isStaleFeaturePayload) return [];
     const all = data.cases;
     if (!activeFeatureId) return all;
     return all.filter((item) => !item.feature_id || item.feature_id === activeFeatureId);
-  }, [activeFeatureId, data]);
+  }, [activeFeatureId, data, isStaleFeaturePayload]);
 
   const activeCase = React.useMemo(() => {
     if (flatCases.length === 0) return null;
@@ -91,9 +95,10 @@ export const FeatureDiagramHubView: React.FC<FeatureDiagramHubViewProps> = ({
   }, [flatCases, selectedCaseId]);
 
   const componentLayout = React.useMemo(() => {
+    if (isStaleFeaturePayload) return null;
     const dsl = data?.component_c4_dsl ?? '';
     return dsl.trim() ? buildComponentC4Layout(dsl) : null;
-  }, [data?.component_c4_dsl]);
+  }, [data?.component_c4_dsl, isStaleFeaturePayload]);
 
   const sanitizedVerticalSvg = React.useMemo(
     () => (activeCase?.vertical_svg ? sanitizeInlineSvg(activeCase.vertical_svg) : ''),
@@ -106,10 +111,11 @@ export const FeatureDiagramHubView: React.FC<FeatureDiagramHubViewProps> = ({
   };
 
   const handleOpenSourceFile = (sourcePath: string) => {
-    if (!sourcePath.trim()) return;
+    const cleanedPath = sourcePath.trim().replace(/(?::\d+)+$/, '');
+    if (!cleanedPath) return;
     openCodeDrawer({
       mode: 'file',
-      filePath: sourcePath,
+      filePath: cleanedPath,
       targetDirectory,
     });
   };
@@ -174,7 +180,7 @@ export const FeatureDiagramHubView: React.FC<FeatureDiagramHubViewProps> = ({
             </button>
           </div>
 
-          {diagramMode === 'component' && data?.component_c4_dsl ? (
+          {diagramMode === 'component' && !isStaleFeaturePayload && data?.component_c4_dsl ? (
             <Button
               type="button"
               size="sm"
@@ -298,7 +304,7 @@ export const FeatureDiagramHubView: React.FC<FeatureDiagramHubViewProps> = ({
               </div>
             </div>
 
-            {showRawDsl && data?.component_c4_dsl ? (
+            {showRawDsl && !isStaleFeaturePayload && data?.component_c4_dsl ? (
               <pre className="max-h-48 shrink-0 overflow-auto border-b border-border/70 bg-muted/30 p-3 font-mono text-[0.6875rem] text-foreground">
                 {data.component_c4_dsl}
               </pre>
@@ -675,5 +681,20 @@ export const FeatureDiagramHubView: React.FC<FeatureDiagramHubViewProps> = ({
         )}
       </div>
     </div>
+  );
+};
+
+export const FeatureDiagramHubView: React.FC<FeatureDiagramHubViewProps> = ({
+  targetDirectory,
+  sliceId,
+}) => {
+  const normalizedTargetDirectory = normalizeStudioDirectory(targetDirectory) || targetDirectory;
+  const scopeKey = `${normalizedTargetDirectory}::${sliceId ?? ''}`;
+  return (
+    <FeatureDiagramHubContent
+      key={scopeKey}
+      targetDirectory={normalizedTargetDirectory}
+      sliceId={sliceId}
+    />
   );
 };

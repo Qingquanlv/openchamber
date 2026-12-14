@@ -6,6 +6,7 @@ import { useStudioErd, useStudioTablesAndRows } from '@/hooks/useAppStudioDataBa
 import { appStudioApi, AppStudioApiError } from '@/lib/app-studio/apiClient';
 import type { JsonValue } from '@/lib/app-studio/apiSchemas';
 import { cn } from '@/lib/utils';
+import { normalizeStudioDirectory } from '../sidebar/projectRequirementModel';
 import { DatabaseErdCanvas } from './DatabaseErdCanvas';
 
 interface DatabaseGridAndErdViewProps {
@@ -78,7 +79,7 @@ function buildRowKey(
   return primaryKeys.map((pk) => formatCellValue(row[pk])).join(':');
 }
 
-export const DatabaseGridAndErdView: React.FC<DatabaseGridAndErdViewProps> = ({
+const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
   targetDirectory,
   sliceId,
 }) => {
@@ -189,6 +190,9 @@ export const DatabaseGridAndErdView: React.FC<DatabaseGridAndErdViewProps> = ({
     setEditingCell(null);
     try {
       const res = await appStudioApi.resetBaseline(targetDirectory, { baselineId: 'seed0' });
+      if (res.ok) {
+        setOffset(0);
+      }
       setResetBanner({
         ok: res.ok,
         message: res.ok
@@ -579,5 +583,19 @@ export const DatabaseGridAndErdView: React.FC<DatabaseGridAndErdViewProps> = ({
         />
       )}
     </div>
+  );
+};
+
+export const DatabaseGridAndErdView: React.FC<DatabaseGridAndErdViewProps> = ({
+  targetDirectory,
+  sliceId,
+}) => {
+  const normalizedTargetDirectory = normalizeStudioDirectory(targetDirectory) || targetDirectory;
+  return (
+    <DatabaseGridAndErdContent
+      key={normalizedTargetDirectory}
+      targetDirectory={normalizedTargetDirectory}
+      sliceId={sliceId}
+    />
   );
 };
