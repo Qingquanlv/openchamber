@@ -1,0 +1,341 @@
+import { afterAll, afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import React, { act } from 'react';
+import type { Root } from 'react-dom/client';
+import { Window } from 'happy-dom';
+import { z } from 'zod';
+
+const dom = new Window({ url: 'https://local.test/' });
+const globals = {
+  window: dom,
+  document: dom.document,
+  navigator: dom.navigator,
+  location: dom.location,
+  localStorage: dom.localStorage,
+  Element: dom.Element,
+  HTMLElement: dom.HTMLElement,
+  HTMLInputElement: dom.HTMLInputElement,
+  Node: dom.Node,
+  Event: dom.Event,
+  CustomEvent: dom.CustomEvent,
+  KeyboardEvent: dom.KeyboardEvent,
+  MouseEvent: dom.MouseEvent,
+  MutationObserver: dom.MutationObserver,
+  ResizeObserver: dom.ResizeObserver,
+  getComputedStyle: dom.getComputedStyle.bind(dom),
+  requestAnimationFrame: dom.requestAnimationFrame.bind(dom),
+  cancelAnimationFrame: dom.cancelAnimationFrame.bind(dom),
+  IS_REACT_ACT_ENVIRONMENT: true,
+};
+
+const previous = new Map<string, PropertyDescriptor | undefined>();
+for (const [key, value] of Object.entries(globals)) {
+  previous.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+  Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+}
+
+for (const prop of ['offsetHeight', 'offsetWidth', 'clientHeight', 'clientWidth'] as const) {
+  Object.defineProperty(dom.HTMLElement.prototype, prop, {
+    configurable: true,
+    get: () => 400,
+  });
+}
+
+const intakeBodySchema = z.object({
+  project_dir: z.string(),
+  first_message: z.string(),
+  main_session_id: z.string().optional(),
+});
+
+let intakeCalls: Array<z.infer<typeof intakeBodySchema>> = [];
+
+const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+  const rawUrl = input instanceof Request ? input.url : String(input);
+  const url = new URL(rawUrl, 'https://local.test/');
+
+  if (url.pathname === '/api/fs/list') {
+    const dir = url.searchParams.get('path') ?? '';
+    if (dir === '/workspace/shop-app') {
+      return Response.json({
+        entries: [
+          { name: 'frontend', isDirectory: true },
+          { name: '.fda', isDirectory: true },
+        ],
+      });
+    }
+    if (dir === '/workspace/shop-app/frontend') {
+      return Response.json({ entries: [{ name: 'package.json', isFile: true }] });
+    }
+    return Response.json({ entries: [] });
+  }
+
+  if (url.pathname === '/api/fda/projects/requirements') {
+    return Response.json({
+      schema_version: '1',
+      project_dir: '/workspace/shop-app',
+      project_name: 'shop-app',
+      worktrees_bucket: '/workspace/.worktrees/shop-app',
+      active: [
+        {
+          slice_id: 'cart-coupon',
+          title: '购物车优惠券',
+          requirement: '增加优惠券',
+          track: 'feature',
+          scope: 'fullstack',
+          status: 'preview_ready',
+          lifecycle: 'verified',
+          worktree_dir: '/workspace/.worktrees/shop-app/cart-coupon',
+          branch: 'slice/cart-coupon',
+          main_session_id: 'ses-cart-main',
+          preview_ready: true,
+          preview_dirty: false,
+          fast_verify_passed: true,
+          deep_acceptance_passed: false,
+          archived: false,
+        },
+        {
+          slice_id: 'checkout-fix',
+          title: '修复结算超时',
+          requirement: '修复 500',
+          track: 'bugfix',
+          scope: 'backend',
+          status: 'needs_attention',
+          lifecycle: 'paused',
+          worktree_dir: '/workspace/.worktrees/shop-app/checkout-fix',
+          branch: 'slice/checkout-fix',
+          main_session_id: 'ses-checkout-main',
+          preview_ready: false,
+          preview_dirty: false,
+          fast_verify_passed: false,
+          deep_acceptance_passed: false,
+          archived: false,
+        },
+      ],
+      archived: [
+        {
+          slice_id: 'auth-login',
+          title: '用户登录认证',
+          requirement: '登录鉴权',
+          track: 'feature',
+          scope: 'fullstack',
+          status: 'finalized',
+          lifecycle: 'finalized',
+          worktree_dir: '/workspace/.worktrees/shop-app/auth-login',
+          branch: 'slice/auth-login',
+          main_session_id: 'ses-auth-main',
+          preview_ready: true,
+          preview_dirty: false,
+          fast_verify_passed: true,
+          deep_acceptance_passed: true,
+          archived: true,
+        },
+      ],
+    });
+  }
+
+  if (url.pathname === '/api/fda/projects/warmup') {
+    return Response.json({ ok: true, status: 'ready', project_dir: '/workspace/shop-app' });
+  }
+
+  if (url.pathname === '/api/fda/studio/slices/intake') {
+    const body = intakeBodySchema.parse(JSON.parse(String(init?.body ?? '{}')));
+    intakeCalls.push(body);
+    return Response.json({
+      ok: true,
+      slice_id: 'wishlist',
+      title: '增加商品收藏夹',
+      scope: 'fullstack',
+      track: 'feature',
+      worktree_dir: '/workspace/.worktrees/shop-app/wishlist',
+      draft_intent_path: '.fda/drafts/wishlist/intent.json',
+      draft_c4_path: '.fda/drafts/wishlist/intent.c4',
+    });
+  }
+
+  if (url.pathname === '/api/config/settings') {
+    return Response.json({
+      projects: [{ id: 'proj-shop', path: '/workspace/shop-app', label: 'shop-app' }],
+      activeProjectId: 'proj-shop',
+    });
+  }
+
+  if (url.pathname === '/api/fs/home') {
+    return Response.json({ home: '/workspace', chatsRoot: '/workspace/chats' });
+  }
+
+  if (url.pathname === '/api/fs/directory-stats') {
+    return Response.json({ results: [] });
+  }
+
+  return Response.json({ ok: true });
+});
+
+const { createRoot } = await import('react-dom/client');
+const { TooltipProvider } = await import('@/components/ui/tooltip');
+const { useAppStudioStore } = await import('@/stores/useAppStudioStore');
+const { useGlobalSessionsStore } = await import('@/stores/useGlobalSessionsStore');
+const { useProjectsStore } = await import('@/stores/useProjectsStore');
+const { useSessionUIStore } = await import('@/sync/session-ui-store');
+const { AppStudioModeToggle, AppStudioRequirementSwitcher } = await import('./AppStudioHeaderControls');
+const { RequirementTreeSidebar } = await import('./RequirementTreeSidebar');
+
+let mountedRoot: Root | null = null;
+let container: HTMLDivElement | null = null;
+
+function queryButton(root: ParentNode | null | undefined, selector: string): HTMLButtonElement | null {
+  const node = root?.querySelector(selector);
+  return node instanceof dom.HTMLButtonElement ? node : null;
+}
+
+function queryInput(root: ParentNode | null | undefined, selector: string): HTMLInputElement | null {
+  const node = root?.querySelector(selector);
+  return node instanceof dom.HTMLInputElement ? node : null;
+}
+
+afterAll(() => {
+  fetchSpy.mockRestore();
+  for (const [key] of Object.entries(globals)) {
+    const desc = previous.get(key);
+    if (desc) Object.defineProperty(globalThis, key, desc);
+    else Reflect.deleteProperty(globalThis, key);
+  }
+  void dom.happyDOM.close();
+});
+
+async function flushMicrotasks(): Promise<void> {
+  await act(async () => {
+    for (let i = 0; i < 40; i += 1) {
+      await Promise.resolve();
+    }
+  });
+}
+
+describe('RequirementTreeSidebar & AppStudioHeaderControls', () => {
+  beforeEach(() => {
+    intakeCalls = [];
+    dom.localStorage.clear();
+    useAppStudioStore.getState().resetStudioStateForTests();
+    useProjectsStore.setState({
+      projects: [{ id: 'proj-shop', path: '/workspace/shop-app', label: 'shop-app' }],
+      activeProjectId: 'proj-shop',
+    });
+    useGlobalSessionsStore.setState({
+      activeSessions: [],
+      archivedSessions: [],
+      entityById: new Map(),
+    });
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    container = host;
+    mountedRoot = createRoot(host);
+  });
+
+  afterEach(async () => {
+    if (mountedRoot) {
+      await act(async () => {
+        mountedRoot?.unmount();
+      });
+      mountedRoot = null;
+    }
+    container?.remove();
+    container = null;
+  });
+
+  test('renders requirement tree, selects requirements, toggles archive, and submits new requirement intake', async () => {
+    await act(async () => {
+      mountedRoot?.render(<RequirementTreeSidebar isVisible />);
+    });
+    await flushMicrotasks();
+
+    const text = container?.textContent ?? '';
+    expect(text).toContain('shop-app');
+    expect(text).toContain('全局对话（快速微调）');
+    expect(text).toContain('+ 新需求');
+    expect(text).toContain('购物车优惠券');
+    expect(text).toContain('修复结算超时');
+    expect(text).toContain('已完成归档 (1)');
+    expect(text).not.toContain('用户登录认证');
+
+    const archiveToggle = queryButton(container, '[data-archived-toggle="proj-shop"]');
+    expect(archiveToggle).not.toBeNull();
+    await act(async () => {
+      archiveToggle?.click();
+    });
+    expect(container?.textContent).toContain('用户登录认证');
+
+    const cartBtn = queryButton(container, '[data-requirement-slice-id="cart-coupon"]');
+    expect(cartBtn).not.toBeNull();
+    await act(async () => {
+      cartBtn?.click();
+    });
+    expect(useAppStudioStore.getState().activeSliceId).toBe('cart-coupon');
+    expect(useAppStudioStore.getState().activeTargetDirectory).toBe('/workspace/.worktrees/shop-app/cart-coupon');
+    expect(useSessionUIStore.getState().currentSessionId).toBe('ses-cart-main');
+
+    const newReqBtn = queryButton(container, '[data-new-requirement-trigger="proj-shop"]');
+    expect(newReqBtn).not.toBeNull();
+    await act(async () => {
+      newReqBtn?.click();
+    });
+
+    const draftInput = queryInput(container, 'input[placeholder*="一句话描述新需求"]');
+    expect(draftInput).not.toBeNull();
+    const form = draftInput?.closest('form');
+    const submitBtn = queryButton(form, 'button[type="submit"]');
+    expect(form).not.toBeNull();
+    expect(submitBtn).not.toBeNull();
+
+    await act(async () => {
+      const valueSetter = Object.getOwnPropertyDescriptor(dom.HTMLInputElement.prototype, 'value')?.set;
+      valueSetter?.call(draftInput, '增加商品收藏夹');
+      draftInput?.dispatchEvent(new Event('input', { bubbles: true }));
+      draftInput?.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+
+    await act(async () => {
+      submitBtn?.click();
+    });
+    await flushMicrotasks();
+
+    expect(intakeCalls).toEqual([
+      { project_dir: '/workspace/shop-app', first_message: '增加商品收藏夹' },
+    ]);
+    expect(useAppStudioStore.getState().activeSliceId).toBe('wishlist');
+    expect(useAppStudioStore.getState().activeTargetDirectory).toBe('/workspace/.worktrees/shop-app/wishlist');
+  });
+
+  test('toggles per-project workspace layout mode via header pill and renders requirement switcher', async () => {
+    await act(async () => {
+      mountedRoot?.render(
+        <TooltipProvider delay={400} closeDelay={0} timeout={300}>
+          <div>
+            <AppStudioRequirementSwitcher />
+            <AppStudioModeToggle />
+          </div>
+        </TooltipProvider>,
+      );
+    });
+    await flushMicrotasks();
+
+    const toggleBtn = queryButton(container, '[data-app-studio-mode-toggle="true"]');
+    expect(toggleBtn).not.toBeNull();
+    expect(toggleBtn?.getAttribute('data-workspace-layout-mode')).toBe('app-studio');
+    expect(toggleBtn?.getAttribute('aria-pressed')).toBe('true');
+    expect(container?.querySelector('[data-app-studio-header-switcher="true"]')?.textContent).toContain('shop-app');
+
+    await act(async () => {
+      toggleBtn?.click();
+    });
+
+    expect(useAppStudioStore.getState().getProjectLayoutMode('proj-shop')).toBe('standard-ide');
+    expect(toggleBtn?.getAttribute('data-workspace-layout-mode')).toBe('standard-ide');
+    expect(toggleBtn?.getAttribute('aria-pressed')).toBe('false');
+    expect(container?.querySelector('[data-app-studio-header-switcher="true"]')).toBeNull();
+
+    await act(async () => {
+      toggleBtn?.click();
+    });
+
+    expect(useAppStudioStore.getState().getProjectLayoutMode('proj-shop')).toBe('app-studio');
+    expect(toggleBtn?.getAttribute('data-workspace-layout-mode')).toBe('app-studio');
+  });
+});
