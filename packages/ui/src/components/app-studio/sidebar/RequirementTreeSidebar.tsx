@@ -167,6 +167,7 @@ function ProjectRequirementSection({
       <div className="group flex items-center gap-1 rounded-md px-1.5 py-1 hover:bg-interactive-hover/60">
         <button
           type="button"
+          data-project-collapse-toggle={group.projectId}
           onClick={onToggleCollapse}
           aria-expanded={!isCollapsed}
           className="flex min-w-0 flex-1 items-center gap-1.5 text-start"
@@ -196,6 +197,7 @@ function ProjectRequirementSection({
           <TooltipTrigger asChild>
             <button
               type="button"
+              data-project-add-requirement={group.projectId}
               onClick={onOpenNewRequirement}
               aria-label={`在 ${group.projectName} 中新建需求`}
               className="inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-interactive-hover hover:text-foreground"
@@ -488,7 +490,7 @@ export const RequirementTreeSidebar: React.FC<RequirementTreeSidebarProps> = ({
                   onToggleArchived={() => toggleArchivedExpanded(group.projectId)}
                   onOpenNewRequirement={() => {
                     setDraftInputText('');
-                    setNewRequirementProjectDir(group.directory);
+                    setNewRequirementProjectDir(group.directory, { projectId: group.projectId });
                   }}
                   onCancelNewRequirement={() => {
                     setDraftInputText('');

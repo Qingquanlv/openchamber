@@ -82,6 +82,7 @@ interface AppStudioState {
   syncScopeFromDirectory: (
     targetDir: string | null | undefined,
     groups: readonly ProjectRequirementGroup[],
+    options?: { currentSessionId?: string | null },
   ) => void;
   createRequirementFromMessage: (input: {
     projectId: string;
@@ -90,7 +91,10 @@ interface AppStudioState {
   }) => Promise<RequirementRowNode | null>;
   toggleProjectCollapsed: (projectId: string) => void;
   toggleArchivedExpanded: (projectId: string) => void;
-  setNewRequirementProjectDir: (projectDir: string | null) => void;
+  setNewRequirementProjectDir: (
+    projectDir: string | null,
+    options?: { projectId?: string },
+  ) => void;
   resetStudioStateForTests: () => void;
 }
 
@@ -106,7 +110,9 @@ const fsListSchema = z.object({
     .default([]),
 });
 
+const AUTO_REQUIREMENTS_TTL_MS = 15_000;
 const inFlightRequirements = new Map<string, Promise<ProjectRequirementTreeV1 | null>>();
+const lastLoadedRequirementsAt = new Map<string, number>();
 const inFlightWarmups = new Map<string, Promise<void>>();
 const inFlightProbes = new Map<string, Promise<ProjectLayoutSignals>>();
 
@@ -252,7 +258,15 @@ export const useAppStudioStore = create<AppStudioState>()(
           if (!projectId) return;
           set((state) => {
             const prev = state.detectedSignalsByProject[projectId];
-            const next: ProjectLayoutSignals = { ...prev, ...signals };
+            const hasFdaMetadata =
+              prev?.hasFdaMetadata === true || signals.hasFdaMetadata === true
+                ? true
+                : (signals.hasFdaMetadata ?? prev?.hasFdaMetadata);
+            const next: ProjectLayoutSignals = {
+              hasFrontendPackageJson: signals.hasFrontendPackageJson ?? prev?.hasFrontendPackageJson,
+              hasPackageJson: signals.hasPackageJson ?? prev?.hasPackageJson,
+              hasFdaMetadata,
+            };
             if (
               prev &&
               prev.hasFrontendPackageJson === next.hasFrontendPackageJson &&
@@ -292,7 +306,7 @@ export const useAppStudioStore = create<AppStudioState>()(
           const dir = normalizeStudioDirectory(projectDir);
           if (!projectId || !dir) return {};
           const existing = get().detectedSignalsByProject[projectId];
-          if (existing) return existing;
+          if (existing && existing.hasFrontendPackageJson !== undefined) return existing;
 
           const pending = inFlightProbes.get(projectId);
           if (pending) return pending;
@@ -300,7 +314,7 @@ export const useAppStudioStore = create<AppStudioState>()(
           const task = (async (): Promise<ProjectLayoutSignals> => {
             try {
               const listing = await listDirectory(dir);
-              const hasFdaMetadata = listing.entries.some(
+              const hasFdaFromFs = listing.entries.some(
                 (entry) => entry.name === '.fda' && entry.isDirectory !== false,
               );
               const hasPackageJson = listing.entries.some(
@@ -320,17 +334,23 @@ export const useAppStudioStore = create<AppStudioState>()(
                   hasFrontendPackageJson = false;
                 }
               }
+              const prev = get().detectedSignalsByProject[projectId];
               const signals: ProjectLayoutSignals = {
-                hasFdaMetadata,
+                hasFdaMetadata: Boolean(prev?.hasFdaMetadata || hasFdaFromFs),
                 hasPackageJson,
                 hasFrontendPackageJson,
               };
               get().setProjectLayoutSignals(projectId, signals);
-              return signals;
+              return get().detectedSignalsByProject[projectId] ?? signals;
             } catch {
-              const fallback: ProjectLayoutSignals = {};
+              const prev = get().detectedSignalsByProject[projectId];
+              const fallback: ProjectLayoutSignals = {
+                hasFdaMetadata: prev?.hasFdaMetadata ?? false,
+                hasPackageJson: prev?.hasPackageJson ?? false,
+                hasFrontendPackageJson: prev?.hasFrontendPackageJson ?? false,
+              };
               get().setProjectLayoutSignals(projectId, fallback);
-              return fallback;
+              return get().detectedSignalsByProject[projectId] ?? fallback;
             } finally {
               inFlightProbes.delete(projectId);
             }
@@ -346,6 +366,11 @@ export const useAppStudioStore = create<AppStudioState>()(
           if (!options?.force) {
             const pending = inFlightRequirements.get(dir);
             if (pending) return pending;
+            const cachedTree = get().requirementsByProject[dir];
+            const loadedAt = lastLoadedRequirementsAt.get(dir);
+            if (cachedTree && loadedAt !== undefined && Date.now() - loadedAt < AUTO_REQUIREMENTS_TTL_MS) {
+              return cachedTree;
+            }
           }
 
           set((state) => ({
@@ -357,6 +382,9 @@ export const useAppStudioStore = create<AppStudioState>()(
             try {
               const tree = await appStudioApi.getProjectRequirements(dir);
               const normTreeDir = normalizeStudioDirectory(tree.project_dir) || dir;
+              const now = Date.now();
+              lastLoadedRequirementsAt.set(dir, now);
+              lastLoadedRequirementsAt.set(normTreeDir, now);
               for (const slice of [...tree.active, ...tree.archived]) {
                 registerFdaWorktreeInSessionUI(
                   normTreeDir,
@@ -463,59 +491,113 @@ export const useAppStudioStore = create<AppStudioState>()(
           );
         },
 
-        syncScopeFromDirectory: (targetDir, groups) => {
+        syncScopeFromDirectory: (targetDir, groups, options) => {
           const dir = normalizeStudioDirectory(targetDir);
           if (!dir) return;
-          for (const group of groups) {
-            const matchedReq =
-              group.activeRequirements.find((item) => normalizeStudioDirectory(item.worktreeDir) === dir) ??
-              group.archivedRequirements.find((item) => normalizeStudioDirectory(item.worktreeDir) === dir);
-            if (matchedReq) {
-              const current = get();
-              if (
-                current.activeChatScopeKind === 'requirement' &&
-                current.activeSliceId === matchedReq.sliceId &&
-                current.activeTargetDirectory === dir &&
-                current.activeRequirementStatus === matchedReq.status &&
-                current.activeRequirementTitle === matchedReq.title
-              ) {
-                return;
-              }
-              const key = scopeKeyFor(dir, matchedReq.sliceId);
-              set((state) => ({
-                activeProjectId: matchedReq.projectId,
-                activeTargetDirectory: dir,
-                activeSliceId: matchedReq.sliceId,
-                activeRequirementTitle: matchedReq.title,
-                activeRequirementStatus: matchedReq.status,
-                activeChatScopeKind: 'requirement',
-                previewPath: state.previewPathByScope[key] ?? '/',
-              }));
+          const current = get();
+          const currentSessionId = options?.currentSessionId ?? null;
+
+          const applyGlobalScope = (projectId: string | null, scopedDir: string) => {
+            const nextTitle = projectId ? '全局对话（快速微调）' : null;
+            if (
+              current.activeChatScopeKind === 'global-chat' &&
+              current.activeProjectId === projectId &&
+              current.activeTargetDirectory === scopedDir &&
+              current.activeSliceId === null &&
+              current.activeRequirementTitle === nextTitle &&
+              current.activeRequirementStatus === null
+            ) {
               return;
             }
-            if (normalizeStudioDirectory(group.directory) === dir) {
-              const current = get();
-              if (
-                current.activeChatScopeKind === 'global-chat' &&
-                current.activeProjectId === group.projectId &&
-                current.activeTargetDirectory === dir &&
-                current.activeSliceId === null
-              ) {
-                return;
+            const key = scopeKeyFor(scopedDir, null);
+            set((state) => ({
+              activeProjectId: projectId,
+              activeTargetDirectory: scopedDir,
+              activeSliceId: null,
+              activeRequirementTitle: nextTitle,
+              activeRequirementStatus: null,
+              activeChatScopeKind: 'global-chat',
+              previewPath: state.previewPathByScope[key] ?? '/',
+            }));
+          };
+
+          const applyRequirementScope = (req: RequirementRowNode, scopedDir: string) => {
+            if (
+              current.activeChatScopeKind === 'requirement' &&
+              current.activeProjectId === req.projectId &&
+              current.activeSliceId === req.sliceId &&
+              current.activeTargetDirectory === scopedDir &&
+              current.activeRequirementStatus === req.status &&
+              current.activeRequirementTitle === req.title
+            ) {
+              return;
+            }
+            const key = scopeKeyFor(scopedDir, req.sliceId);
+            set((state) => ({
+              activeProjectId: req.projectId,
+              activeTargetDirectory: scopedDir,
+              activeSliceId: req.sliceId,
+              activeRequirementTitle: req.title,
+              activeRequirementStatus: req.status,
+              activeChatScopeKind: 'requirement',
+              previewPath: state.previewPathByScope[key] ?? '/',
+            }));
+          };
+
+          for (const group of groups) {
+            const groupDir = normalizeStudioDirectory(group.directory);
+            const matchingReqs = [
+              ...group.activeRequirements,
+              ...group.archivedRequirements,
+            ].filter((item) => normalizeStudioDirectory(item.worktreeDir) === dir);
+
+            if (groupDir === dir) {
+              if (currentSessionId) {
+                const sessionMatchedReq = matchingReqs.find(
+                  (item) =>
+                    item.sessionId === currentSessionId &&
+                    !group.globalChat.sessions.some((s) => s.id === currentSessionId),
+                );
+                if (sessionMatchedReq) {
+                  applyRequirementScope(sessionMatchedReq, dir);
+                  return;
+                }
               }
-              const key = scopeKeyFor(dir, null);
-              set((state) => ({
-                activeProjectId: group.projectId,
-                activeTargetDirectory: dir,
-                activeSliceId: null,
-                activeRequirementTitle: '全局对话（快速微调）',
-                activeRequirementStatus: null,
-                activeChatScopeKind: 'global-chat',
-                previewPath: state.previewPathByScope[key] ?? '/',
-              }));
+              if (
+                current.activeChatScopeKind === 'requirement' &&
+                current.activeProjectId === group.projectId &&
+                current.activeSliceId
+              ) {
+                const preservedReq = matchingReqs.find(
+                  (item) => item.sliceId === current.activeSliceId,
+                );
+                if (preservedReq) {
+                  applyRequirementScope(preservedReq, dir);
+                  return;
+                }
+              }
+              applyGlobalScope(group.projectId, dir);
+              return;
+            }
+
+            if (matchingReqs.length > 0) {
+              const preferred =
+                (current.activeSliceId
+                  ? matchingReqs.find((item) => item.sliceId === current.activeSliceId)
+                  : undefined) ?? matchingReqs[0];
+              applyRequirementScope(preferred, dir);
               return;
             }
           }
+
+          if (
+            current.activeChatScopeKind === 'requirement' &&
+            current.activeTargetDirectory === dir &&
+            Boolean(current.activeSliceId)
+          ) {
+            return;
+          }
+          applyGlobalScope(null, dir);
         },
 
         createRequirementFromMessage: async ({ projectId, projectDirectory, firstMessage }) => {
@@ -582,15 +664,32 @@ export const useAppStudioStore = create<AppStudioState>()(
           }));
         },
 
-        setNewRequirementProjectDir: (projectDir) => {
-          set({
-            newRequirementProjectDir: projectDir ? normalizeStudioDirectory(projectDir) || projectDir : null,
-            createRequirementError: null,
+        setNewRequirementProjectDir: (projectDir, options) => {
+          const normalized = projectDir ? normalizeStudioDirectory(projectDir) || projectDir : null;
+          set((state) => {
+            if (!normalized) {
+              return { newRequirementProjectDir: null, createRequirementError: null };
+            }
+            const nextCollapsed = { ...state.collapsedProjectIds };
+            if (options?.projectId) {
+              delete nextCollapsed[options.projectId];
+            }
+            for (const proj of useProjectsStore.getState().projects) {
+              if (normalizeStudioDirectory(proj.path) === normalized) {
+                delete nextCollapsed[proj.id];
+              }
+            }
+            return {
+              newRequirementProjectDir: normalized,
+              createRequirementError: null,
+              collapsedProjectIds: nextCollapsed,
+            };
           });
         },
 
         resetStudioStateForTests: () => {
           inFlightRequirements.clear();
+          lastLoadedRequirementsAt.clear();
           inFlightWarmups.clear();
           inFlightProbes.clear();
           set({

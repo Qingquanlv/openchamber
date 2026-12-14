@@ -184,4 +184,125 @@ describe('useAppStudioStore', () => {
     );
     await env.settle();
   });
+
+  test('preserves hasFdaMetadata across concurrent probing and still probes package.json after partial signals', async () => {
+    useProjectsStore.setState({
+      projects: [{ id: 'proj-shop', path: '/workspace/shop-app', label: 'shop-app' }],
+      activeProjectId: 'proj-shop',
+    });
+
+    const store = useAppStudioStore.getState();
+    await store.loadProjectRequirements('/workspace/shop-app');
+    expect(useAppStudioStore.getState().detectedSignalsByProject['proj-shop']?.hasFdaMetadata).toBe(true);
+
+    const probedDirs: string[] = [];
+    await store.probeProjectLayoutSignals('proj-shop', '/workspace/shop-app', async (dir) => {
+      probedDirs.push(dir);
+      if (dir === '/workspace/shop-app') {
+        return { entries: [{ name: 'frontend', isDirectory: true }] };
+      }
+      if (dir === '/workspace/shop-app/frontend') {
+        return { entries: [{ name: 'package.json', isFile: true }] };
+      }
+      return { entries: [] };
+    });
+
+    expect(probedDirs).toEqual(['/workspace/shop-app', '/workspace/shop-app/frontend']);
+    expect(useAppStudioStore.getState().detectedSignalsByProject['proj-shop']).toEqual({
+      hasFdaMetadata: true,
+      hasPackageJson: false,
+      hasFrontendPackageJson: true,
+    });
+
+    useAppStudioStore.getState().resetStudioStateForTests();
+    useProjectsStore.setState({
+      projects: [{ id: 'proj-shop', path: '/workspace/shop-app', label: 'shop-app' }],
+      activeProjectId: 'proj-shop',
+    });
+    let resolveProbe: (value: { entries: Array<{ name: string; isFile?: boolean }> }) => void = () => undefined;
+    const deferredProbe = new Promise<{ entries: Array<{ name: string; isFile?: boolean }> }>((resolve) => {
+      resolveProbe = resolve;
+    });
+    const probePromise = useAppStudioStore.getState().probeProjectLayoutSignals(
+      'proj-shop',
+      '/workspace/shop-app',
+      async () => deferredProbe,
+    );
+    await useAppStudioStore.getState().loadProjectRequirements('/workspace/shop-app');
+    resolveProbe({ entries: [{ name: 'README.md', isFile: true }] });
+    await probePromise;
+
+    expect(useAppStudioStore.getState().detectedSignalsByProject['proj-shop']?.hasFdaMetadata).toBe(true);
+    expect(useAppStudioStore.getState().getProjectLayoutMode('proj-shop')).toBe('app-studio');
+  });
+
+  test('syncScopeFromDirectory keeps global-chat on non-git wt_dir collision and clears stale slice on scratch chats', () => {
+    useProjectsStore.setState({
+      projects: [{ id: 'proj-nongit', path: '/workspace/non-git-app', label: 'non-git-app' }],
+      activeProjectId: 'proj-nongit',
+    });
+
+    const groups = buildProjectRequirementTree(
+      [{ id: 'proj-nongit', path: '/workspace/non-git-app', label: 'non-git-app' }],
+      [
+        {
+          id: 'ses-global-main',
+          directory: '/workspace/non-git-app',
+          title: '全局样式',
+          time: { created: 100, updated: 200 },
+        },
+      ],
+      {
+        '/workspace/non-git-app': {
+          schema_version: '1',
+          project_dir: '/workspace/non-git-app',
+          project_name: 'non-git-app',
+          worktrees_bucket: '/workspace/.worktrees/non-git-app',
+          active: [
+            {
+              slice_id: 'notes-ui',
+              title: '便签面板',
+              requirement: '添加便签',
+              track: 'feature',
+              scope: 'frontend',
+              status: 'preview_ready',
+              lifecycle: 'verified',
+              worktree_dir: '/workspace/non-git-app',
+              branch: 'slice/notes-ui',
+              main_session_id: 'ses-notes-main',
+              preview_ready: true,
+              preview_dirty: false,
+              fast_verify_passed: true,
+              deep_acceptance_passed: false,
+              archived: false,
+            },
+          ],
+          archived: [],
+        },
+      },
+    );
+
+    const store = useAppStudioStore.getState();
+    store.selectGlobalChat({
+      projectId: 'proj-nongit',
+      projectDirectory: '/workspace/non-git-app',
+      sessionId: 'ses-global-main',
+    });
+    store.syncScopeFromDirectory('/workspace/non-git-app', groups, { currentSessionId: 'ses-global-main' });
+    expect(useAppStudioStore.getState().activeChatScopeKind).toBe('global-chat');
+    expect(useAppStudioStore.getState().activeSliceId).toBeNull();
+
+    const notesReq = groups[0].activeRequirements[0];
+    store.selectRequirement(notesReq);
+    store.syncScopeFromDirectory('/workspace/non-git-app', groups);
+    expect(useAppStudioStore.getState().activeChatScopeKind).toBe('requirement');
+    expect(useAppStudioStore.getState().activeSliceId).toBe('notes-ui');
+
+    store.syncScopeFromDirectory('/workspace/chats/scratch-42', groups);
+    expect(useAppStudioStore.getState().activeSliceId).toBeNull();
+    expect(useAppStudioStore.getState().activeChatScopeKind).toBe('global-chat');
+    expect(useAppStudioStore.getState().activeTargetDirectory).toBe('/workspace/chats/scratch-42');
+    expect(useAppStudioStore.getState().activeProjectId).toBeNull();
+    expect(useAppStudioStore.getState().activeRequirementTitle).toBeNull();
+  });
 });

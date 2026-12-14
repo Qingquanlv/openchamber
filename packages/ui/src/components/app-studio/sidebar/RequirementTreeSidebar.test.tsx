@@ -47,6 +47,7 @@ const intakeBodySchema = z.object({
 });
 
 let intakeCalls: Array<z.infer<typeof intakeBodySchema>> = [];
+let requirementsRequestCount = 0;
 
 const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
   const rawUrl = input instanceof Request ? input.url : String(input);
@@ -69,6 +70,7 @@ const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input, ini
   }
 
   if (url.pathname === '/api/fda/projects/requirements') {
+    requirementsRequestCount += 1;
     return Response.json({
       schema_version: '1',
       project_dir: '/workspace/shop-app',
@@ -212,6 +214,7 @@ async function flushMicrotasks(): Promise<void> {
 describe('RequirementTreeSidebar & AppStudioHeaderControls', () => {
   beforeEach(() => {
     intakeCalls = [];
+    requirementsRequestCount = 0;
     dom.localStorage.clear();
     useAppStudioStore.getState().resetStudioStateForTests();
     useProjectsStore.setState({
@@ -337,5 +340,56 @@ describe('RequirementTreeSidebar & AppStudioHeaderControls', () => {
 
     expect(useAppStudioStore.getState().getProjectLayoutMode('proj-shop')).toBe('app-studio');
     expect(toggleBtn?.getAttribute('data-workspace-layout-mode')).toBe('app-studio');
+  });
+
+  test('deduplicates requirements fetches across multi-mounted sync callers and expands collapsed project on add requirement', async () => {
+    await act(async () => {
+      mountedRoot?.render(
+        <TooltipProvider delay={400} closeDelay={0} timeout={300}>
+          <div>
+            <AppStudioModeToggle />
+            <RequirementTreeSidebar isVisible />
+          </div>
+        </TooltipProvider>,
+      );
+    });
+    await flushMicrotasks();
+
+    expect(requirementsRequestCount).toBe(1);
+
+    await act(async () => {
+      useProjectsStore.setState({
+        projects: [{ id: 'proj-shop', path: '/workspace/shop-app', label: 'shop-app', lastOpenedAt: 123456 }],
+        activeProjectId: 'proj-shop',
+      });
+    });
+    await flushMicrotasks();
+
+    expect(requirementsRequestCount).toBe(1);
+
+    const refreshBtn = queryButton(container, '[aria-label="刷新需求树"]');
+    expect(refreshBtn).not.toBeNull();
+    await act(async () => {
+      refreshBtn?.click();
+    });
+    await flushMicrotasks();
+
+    expect(requirementsRequestCount).toBe(2);
+
+    const collapseToggle = queryButton(container, '[data-project-collapse-toggle="proj-shop"]');
+    expect(collapseToggle).not.toBeNull();
+    await act(async () => {
+      collapseToggle?.click();
+    });
+    expect(queryButton(container, '[data-new-requirement-trigger="proj-shop"]')).toBeNull();
+
+    const headerAddBtn = queryButton(container, '[data-project-add-requirement="proj-shop"]');
+    expect(headerAddBtn).not.toBeNull();
+    await act(async () => {
+      headerAddBtn?.click();
+    });
+
+    expect(useAppStudioStore.getState().collapsedProjectIds['proj-shop']).toBeFalsy();
+    expect(queryInput(container, 'input[placeholder*="一句话描述新需求"]')).not.toBeNull();
   });
 });

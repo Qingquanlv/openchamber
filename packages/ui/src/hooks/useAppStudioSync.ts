@@ -95,36 +95,55 @@ export function useAppStudioSync(options?: { enabled?: boolean }): void {
     return state.entityById.get(currentSessionId)?.directory ?? null;
   });
 
-  React.useEffect(() => {
-    if (!enabled) return;
-    const listDirectory = files?.listDirectory
-      ? (dirPath: string) => files.listDirectory(dirPath)
-      : undefined;
-
+  const projectEntries = React.useMemo(() => {
+    const seen = new Set<string>();
+    const entries: Array<{ id: string; dir: string }> = [];
     for (const project of projects) {
       const normalized = normalizeStudioDirectory(project.path);
-      if (!normalized || isExternalWorktreePath(normalized)) continue;
-      void probeProjectLayoutSignals(project.id, normalized, listDirectory);
-      void loadProjectRequirements(normalized);
+      if (!normalized || isExternalWorktreePath(normalized) || seen.has(normalized)) continue;
+      seen.add(normalized);
+      entries.push({ id: project.id, dir: normalized });
     }
-  }, [enabled, files, loadProjectRequirements, probeProjectLayoutSignals, projects]);
+    return entries;
+  }, [projects]);
+
+  const projectsSignature = React.useMemo(
+    () => projectEntries.map((entry) => `${entry.id}:${entry.dir}`).join('\n'),
+    [projectEntries],
+  );
+  const projectEntriesRef = React.useRef(projectEntries);
+  projectEntriesRef.current = projectEntries;
+  const listDirectoryRef = React.useRef(files?.listDirectory);
+  listDirectoryRef.current = files?.listDirectory;
 
   React.useEffect(() => {
-    if (!enabled || !isAppStudioMode || !activeProject) return;
-    const normalized = normalizeStudioDirectory(activeProject.path);
-    if (!normalized || isExternalWorktreePath(normalized)) return;
-    void warmupProjectSilent(normalized);
-  }, [activeProject, enabled, isAppStudioMode, warmupProjectSilent]);
+    if (!enabled || !projectsSignature) return;
+    const rawListDir = listDirectoryRef.current;
+    const listDirectory = rawListDir ? (dirPath: string) => rawListDir(dirPath) : undefined;
+
+    for (const entry of projectEntriesRef.current) {
+      void probeProjectLayoutSignals(entry.id, entry.dir, listDirectory);
+      void loadProjectRequirements(entry.dir);
+    }
+  }, [enabled, loadProjectRequirements, probeProjectLayoutSignals, projectsSignature]);
+
+  const activeProjectDir = normalizeStudioDirectory(activeProject?.path);
+  React.useEffect(() => {
+    if (!enabled || !isAppStudioMode || !activeProjectDir) return;
+    if (isExternalWorktreePath(activeProjectDir)) return;
+    void warmupProjectSilent(activeProjectDir);
+  }, [activeProjectDir, enabled, isAppStudioMode, warmupProjectSilent]);
 
   React.useEffect(() => {
     if (!enabled || !isAppStudioMode) return;
     const targetDir = newSessionDraftOpen
       ? newSessionDraftDir || currentDirectory
       : currentSessionDir || currentDirectory;
-    syncScopeFromDirectory(targetDir, groups);
+    syncScopeFromDirectory(targetDir, groups, { currentSessionId });
   }, [
     currentDirectory,
     currentSessionDir,
+    currentSessionId,
     enabled,
     groups,
     isAppStudioMode,

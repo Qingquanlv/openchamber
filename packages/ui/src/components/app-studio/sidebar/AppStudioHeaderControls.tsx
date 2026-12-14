@@ -134,7 +134,7 @@ export const AppStudioRequirementSwitcher: React.FC<{ className?: string }> = ({
                 onClick={() => {
                   setOpen(false);
                   setSidebarOpen(true);
-                  setNewRequirementProjectDir(group.directory);
+                  setNewRequirementProjectDir(group.directory, { projectId: group.projectId });
                 }}
                 className="flex items-center gap-2 text-xs text-muted-foreground"
               >

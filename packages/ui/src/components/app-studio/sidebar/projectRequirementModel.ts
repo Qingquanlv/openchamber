@@ -276,12 +276,13 @@ export function buildProjectRequirementTree(
   const knownWorktreeDirs = new Set<string>();
   const knownBuckets: string[] = [];
 
-  for (const tree of treesByDir.values()) {
+  for (const [rawProjDir, tree] of treesByDir.entries()) {
+    const projDir = normalizeStudioDirectory(tree.project_dir || rawProjDir);
     const bucket = normalizeStudioDirectory(tree.worktrees_bucket);
-    if (bucket) knownBuckets.push(bucket);
+    if (bucket && bucket !== projDir) knownBuckets.push(bucket);
     for (const item of [...tree.active, ...tree.archived]) {
       const wtDir = normalizeStudioDirectory(item.worktree_dir);
-      if (wtDir) knownWorktreeDirs.add(wtDir);
+      if (wtDir && wtDir !== projDir) knownWorktreeDirs.add(wtDir);
     }
   }
 
