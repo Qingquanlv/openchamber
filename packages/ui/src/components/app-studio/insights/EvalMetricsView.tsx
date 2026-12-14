@@ -1,9 +1,7 @@
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
-import {
-  useAppStudioSessionTelemetry,
-  type EvalSummary,
-} from '@/hooks/useAppStudioRunInsights';
+import type { EvalSummary } from '@/hooks/useAppStudioRunInsights';
+import { useAppStudioSessionTelemetry } from '@/hooks/useAppStudioSessionTelemetry';
 import { cn } from '@/lib/utils';
 import { useAppStudioStageStore } from '@/stores/useAppStudioStageStore';
 import {

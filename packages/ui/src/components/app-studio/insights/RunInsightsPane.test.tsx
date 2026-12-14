@@ -3,7 +3,7 @@ import React, { act } from 'react';
 import type { Root } from 'react-dom/client';
 import { Window } from 'happy-dom';
 import { z } from 'zod';
-import type { Session } from '@/lib/opencode/model';
+import type { Message, Session } from '@/lib/opencode/model';
 
 const dom = new Window({ url: 'https://local.test/' });
 const globals = {
@@ -952,6 +952,10 @@ const { useAppStudioStore } = await import('@/stores/useAppStudioStore');
 const { useAppStudioStageStore } = await import('@/stores/useAppStudioStageStore');
 const { useGlobalSessionsStore } = await import('@/stores/useGlobalSessionsStore');
 const { useSessionUIStore } = await import('@/sync/session-ui-store');
+const { OpenCode } = await import('@opencode/client');
+const { ChildStoreManager } = await import('@/sync/child-store');
+const { SessionMessageLoader } = await import('@/sync/session-message-loader');
+const { SyncRuntimeContext } = await import('@/sync/sync-runtime-context');
 const { useProjectsStore } = await import('@/stores/useProjectsStore');
 const { createProjectIdFromPath } = await import('@/lib/projectId');
 const resolvedProjectId = createProjectIdFromPath('/workspace/shop-app') ?? 'proj-shop';
@@ -1443,5 +1447,265 @@ describe('RunInsightsPane (Tab 4 运行洞察)', () => {
     mockState.holdInsightsUntilRelease = false;
     mockState.releaseInsights?.();
     mockState.releaseInsights = null;
+  });
+
+  test('isolates Token/USD telemetry across projects sharing the same slice_id and guards liveSessionsById when currentSessionDirectory is null', async () => {
+    const childStores = new ChildStoreManager();
+    const sdk = OpenCode.make({ baseUrl: 'http://run-insights-guard.test' });
+    const runtime = {
+      runtimeKey: 'guard-runtime',
+      childStores,
+      messageLoader: new SessionMessageLoader(childStores, {
+        sdk: { getSessionMessages: async () => ({ items: [], cursor: {} }) },
+        runtimeKey: 'guard-runtime',
+      }),
+      sdk,
+      currentDirectory: {
+        get: () => '/workspace/.worktrees/shop-app/cart-coupon',
+        subscribe: () => () => undefined,
+      },
+    };
+
+    try {
+      const otherDir = '/workspace/.worktrees/billing-app/cart-coupon';
+      const otherLiveStore = childStores.ensureChild(otherDir, { bootstrap: false });
+      otherLiveStore.setState({
+        session: [
+          makeMockSession({
+            id: 'ses-other-live-current',
+            directory: otherDir,
+            cost: 1.5,
+            inputTokens: 9000,
+            outputTokens: 1000,
+            reasoningTokens: 0,
+            cacheRead: 0,
+            cacheWrite: 0,
+          }),
+        ],
+      });
+
+      useAppStudioStore.setState({
+        activeTargetDirectory: '/workspace/.worktrees/shop-app/cart-coupon',
+        activeSliceId: 'cart-coupon',
+        requirementsByProject: {
+          '/workspace/shop-app': {
+            schema_version: '1',
+            project_dir: '/workspace/shop-app',
+            project_name: 'shop-app',
+            worktrees_bucket: '/workspace/.worktrees/shop-app',
+            active: [
+              {
+                slice_id: 'cart-coupon',
+                title: 'Shop Coupon',
+                requirement: 'Shop requirement',
+                track: 'feature',
+                scope: 'fullstack',
+                status: 'needs_attention',
+                lifecycle: 'paused',
+                worktree_dir: '/workspace/.worktrees/shop-app/cart-coupon',
+                branch: 'slice/cart-coupon',
+                main_session_id: 'ses-shop-main',
+                preview_ready: false,
+                preview_dirty: false,
+                fast_verify_passed: false,
+                deep_acceptance_passed: false,
+                archived: false,
+              },
+            ],
+            archived: [],
+          },
+          '/workspace/billing-app': {
+            schema_version: '1',
+            project_dir: '/workspace/billing-app',
+            project_name: 'billing-app',
+            worktrees_bucket: '/workspace/.worktrees/billing-app',
+            active: [
+              {
+                slice_id: 'cart-coupon',
+                title: 'Billing Coupon',
+                requirement: 'Other project slice with colliding ID',
+                track: 'feature',
+                scope: 'fullstack',
+                status: 'needs_attention',
+                lifecycle: 'paused',
+                worktree_dir: otherDir,
+                branch: 'slice/cart-coupon',
+                main_session_id: 'ses-billing-main',
+                preview_ready: false,
+                preview_dirty: false,
+                fast_verify_passed: false,
+                deep_acceptance_passed: false,
+                archived: false,
+              },
+            ],
+            archived: [],
+          },
+        },
+      });
+
+      useGlobalSessionsStore.getState().applySnapshot(
+        [
+          makeMockSession({
+            id: 'ses-shop-main',
+            directory: '/workspace/.worktrees/shop-app/cart-coupon',
+            cost: 0.05,
+            inputTokens: 1000,
+            outputTokens: 500,
+            reasoningTokens: 0,
+            cacheRead: 0,
+            cacheWrite: 0,
+          }),
+          makeMockSession({
+            id: 'ses-billing-main',
+            directory: otherDir,
+            cost: 0.9,
+            inputTokens: 8000,
+            outputTokens: 2000,
+            reasoningTokens: 0,
+            cacheRead: 0,
+            cacheWrite: 0,
+          }),
+          makeMockSession({
+            id: 'ses-billing-child',
+            parentID: 'ses-billing-main',
+            directory: otherDir,
+            cost: 0.4,
+            inputTokens: 4000,
+            outputTokens: 1000,
+            reasoningTokens: 0,
+            cacheRead: 0,
+            cacheWrite: 0,
+          }),
+        ],
+        [],
+        'ready',
+      );
+      useSessionUIStore.setState({
+        currentSessionId: 'ses-other-live-current',
+        currentSessionDirectory: null,
+      });
+
+      mount(
+        <SyncRuntimeContext.Provider value={runtime}>
+          <RunInsightsPane initialSection="eval" />
+        </SyncRuntimeContext.Provider>,
+      );
+      await flushMicrotasks();
+
+      await waitForCondition(() =>
+        Boolean(container?.querySelector('[data-eval-live-telemetry="true"]')),
+      );
+      const liveText = container?.querySelector('[data-eval-live-telemetry="true"]')?.textContent ?? '';
+      expect(liveText).toContain('1.5K');
+      expect(liveText).toContain('$0.05');
+      expect(liveText).not.toContain('$1.35');
+      expect(liveText).not.toContain('$2.85');
+      expect(liveText).toContain('已关联 1 个活跃/历史会话');
+    } finally {
+      if (mountedRoot) {
+        await act(async () => {
+          mountedRoot?.unmount();
+        });
+        mountedRoot = null;
+      }
+      childStores.disposeAll();
+    }
+  });
+
+  test('reactively updates telemetry when SyncRuntimeContext child store receives assistant message updates without global mutationRevision changing', async () => {
+    const shopWorktree = '/workspace/.worktrees/shop-app/cart-coupon';
+    const childStores = new ChildStoreManager();
+    const sdk = OpenCode.make({ baseUrl: 'http://run-insights-stream.test' });
+    const runtime = {
+      runtimeKey: 'stream-runtime',
+      childStores,
+      messageLoader: new SessionMessageLoader(childStores, {
+        sdk: { getSessionMessages: async () => ({ items: [], cursor: {} }) },
+        runtimeKey: 'stream-runtime',
+      }),
+      sdk,
+      currentDirectory: {
+        get: () => shopWorktree,
+        subscribe: () => () => undefined,
+      },
+    };
+
+    try {
+      const dirStore = childStores.ensureChild(shopWorktree, { bootstrap: false });
+      dirStore.setState({
+        session: [
+          makeMockSession({
+            id: 'ses-stream-only',
+            directory: shopWorktree,
+            cost: 0,
+            inputTokens: 0,
+            outputTokens: 0,
+            reasoningTokens: 0,
+            cacheRead: 0,
+            cacheWrite: 0,
+          }),
+        ],
+        message: {},
+      });
+      useSessionUIStore.setState({
+        currentSessionId: 'ses-stream-only',
+        currentSessionDirectory: shopWorktree,
+      });
+      const initialMutationRevision = useGlobalSessionsStore.getState().mutationRevision;
+
+      mount(
+        <SyncRuntimeContext.Provider value={runtime}>
+          <RunInsightsPane initialSection="eval" />
+        </SyncRuntimeContext.Provider>,
+      );
+      await flushMicrotasks();
+
+      await waitForCondition(() =>
+        Boolean(container?.querySelector('[data-eval-live-telemetry="true"]')),
+      );
+      const beforeText = container?.querySelector('[data-eval-live-telemetry="true"]')?.textContent ?? '';
+      expect(beforeText).toContain('—');
+      expect(beforeText).not.toContain('$0.08');
+
+      const streamedAssistantMsg: Message = {
+        id: 'msg-assistant-stream-1',
+        sessionID: 'ses-stream-only',
+        role: 'assistant',
+        time: { created: 10 },
+        agent: 'build',
+        providerID: 'test',
+        modelID: 'test',
+        tokens: {
+          input: 1200,
+          output: 300,
+          reasoning: 0,
+          cache: { read: 1500, write: 0 },
+        },
+        cost: 0.08,
+      };
+
+      await act(async () => {
+        dirStore.setState({
+          message: { 'ses-stream-only': [streamedAssistantMsg] },
+        });
+      });
+
+      await waitForCondition(() =>
+        (container?.querySelector('[data-eval-live-telemetry="true"]')?.textContent ?? '').includes('$0.08'),
+      );
+      expect(useGlobalSessionsStore.getState().mutationRevision).toBe(initialMutationRevision);
+      const afterText = container?.querySelector('[data-eval-live-telemetry="true"]')?.textContent ?? '';
+      expect(afterText).toContain('3.0K');
+      expect(afterText).toContain('55.6%');
+      expect(afterText).toContain('$0.08');
+    } finally {
+      if (mountedRoot) {
+        await act(async () => {
+          mountedRoot?.unmount();
+        });
+        mountedRoot = null;
+      }
+      childStores.disposeAll();
+    }
   });
 });
