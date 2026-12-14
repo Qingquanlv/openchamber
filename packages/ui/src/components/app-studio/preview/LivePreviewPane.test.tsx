@@ -390,6 +390,26 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
     });
   }
 
+  if (url.pathname === '/api/fda/studio/insights') {
+    return Response.json({
+      schema_version: '1',
+      slice_id: 'cart-coupon',
+      lifecycle: 'verified',
+      workflow_steps: [],
+      attempts: [],
+      eval_summary: null,
+      retro_ledger: {
+        schema_version: '1',
+        candidates: [],
+        rejected_cooldowns: [],
+        verified_slice_ids: [],
+        latest_run_id: null,
+      },
+      retro_items: [],
+      retro_counts_by_layer: { sut_knowledge: 0, agent_skill: 0, platform_engine: 0 },
+    });
+  }
+
   return Response.json({ ok: true });
 }
 
@@ -664,7 +684,7 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     await act(async () => {
       insightsTab?.click();
     });
-    expect(container?.querySelector('[data-stage-placeholder="insights"]')).not.toBeNull();
+    expect(container?.querySelector('[data-run-insights-pane="true"]')).not.toBeNull();
     const previewTab = queryButton(container, '[data-stage-tab="preview"]');
     await act(async () => {
       previewTab?.click();

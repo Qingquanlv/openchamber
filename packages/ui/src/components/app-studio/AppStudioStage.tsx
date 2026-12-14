@@ -8,6 +8,7 @@ import { useAppStudioStore } from '@/stores/useAppStudioStore';
 import { useAppStudioStageStore } from '@/stores/useAppStudioStageStore';
 import { normalizeStudioDirectory, type ActiveStageTab, type RequirementRowNode } from './sidebar/projectRequirementModel';
 import { DataBackendPane } from './data-backend/DataBackendPane';
+import { RunInsightsPane } from './insights/RunInsightsPane';
 import { LivePreviewPane } from './preview/LivePreviewPane';
 import { TestsHubPane } from './tests-hub/TestsHubPane';
 
@@ -57,25 +58,6 @@ function findActiveRequirement(
   }
   return null;
 }
-
-const StagePlaceholderPane: React.FC<{ tab: Exclude<ActiveStageTab, 'preview' | 'data-backend' | 'tests'> }> = ({ tab }) => {
-  const details = {
-    title: '运行洞察',
-    description: 'Workflow 阶段步骤记录、Eval 评测得分与三层 Retro 改进看板。',
-    icon: 'bar-chart-box' as const,
-  };
-
-  return (
-    <div
-      data-stage-placeholder={tab}
-      className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-muted-foreground"
-    >
-      <Icon name={details.icon} className="size-8 text-primary/70" />
-      <h3 className="text-sm font-semibold text-foreground">{details.title}</h3>
-      <p className="max-w-md text-xs text-muted-foreground">{details.description}</p>
-    </div>
-  );
-};
 
 export const AppStudioStage: React.FC = () => {
   const { activeProject } = useActiveProjectLayoutMode();
@@ -263,7 +245,7 @@ export const AppStudioStage: React.FC = () => {
         ) : activeStageTab === 'tests' ? (
           <TestsHubPane />
         ) : (
-          <StagePlaceholderPane tab={activeStageTab} />
+          <RunInsightsPane />
         )}
       </div>
     </section>
