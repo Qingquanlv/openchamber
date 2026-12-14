@@ -33,11 +33,24 @@ export interface PreviewTargetRegistry {
   clear: () => void;
 }
 
+export interface PreviewUpgradeClosable {
+  terminate: () => void;
+  once: (event: 'close', listener: () => void) => void;
+}
+
+export type PreviewUpgradeAuthorization =
+  | {
+    ok: true;
+    bind?: ((socket: PreviewUpgradeClosable) => boolean) | undefined;
+    release?: (() => void) | undefined;
+  }
+  | { ok: false; status: number; reason: string };
+
 export interface PreviewProxyOptions {
   previewTargets: PreviewTargetRegistry;
   resolvePreviewTarget?: ((workspaceKey: string) => PreviewTargetInput | null | Promise<PreviewTargetInput | null>) | undefined;
   authorizePreviewRequest?: ((req: Request, res: Response) => Promise<boolean> | boolean) | undefined;
-  authorizePreviewUpgrade?: ((req: IncomingMessage) => Promise<{ ok: true } | { ok: false; status: number; reason: string }>) | undefined;
+  authorizePreviewUpgrade?: ((req: IncomingMessage) => Promise<PreviewUpgradeAuthorization>) | undefined;
   rejectWebSocketUpgrade?: ((socket: Duplex, statusCode: number, reason: string) => void) | undefined;
   logger?: Pick<Console, 'warn' | 'error'> | undefined;
 }
@@ -498,12 +511,27 @@ export function createPreviewProxy({
 
     socket.on('error', () => undefined);
 
+    let bound = false;
+    let authRelease: (() => void) | undefined;
+
     void (async () => {
       if (authorizePreviewUpgrade) {
         const auth = await authorizePreviewUpgrade(req);
         if (!auth.ok) {
           rejectWebSocketUpgrade(socket, auth.status, auth.reason);
           return;
+        }
+        authRelease = auth.release;
+        if (auth.bind) {
+          const admitted = auth.bind({
+            terminate: () => socket.destroy(),
+            once: (event, listener) => socket.once(event, listener),
+          });
+          if (!admitted) {
+            rejectWebSocketUpgrade(socket, 401, 'Session closed');
+            return;
+          }
+          bound = true;
         }
       }
 
@@ -580,6 +608,7 @@ export function createPreviewProxy({
       socket.once('close', teardown);
       socket.once('error', teardown);
     })().catch((error) => {
+      if (!bound) authRelease?.();
       logger.warn?.('[app-studio] preview WebSocket upgrade failed:', error instanceof Error ? error.message : String(error));
       rejectWebSocketUpgrade(socket, 500, 'Upgrade failed');
     });

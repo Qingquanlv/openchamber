@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import os from 'node:os';
@@ -10,7 +11,12 @@ import { afterEach, describe, expect, it } from 'vitest';
 import WebSocket, { WebSocketServer } from 'ws';
 import { z } from 'zod';
 
+import { createRemoteClientAuthRuntime } from '../client-auth/remote-clients.js';
+import { consumeRelayProof, relayProofHeaders } from '../relay/provenance.js';
+import { createRequestSecurityRuntime } from '../security/request-security.js';
 import { isString } from '../shared/object-guards.js';
+import { createTunnelAuth, hubBearerCheck } from '../tunnels/tunnel-auth.js';
+import { createUiAuth } from '../ui-auth/ui-auth.js';
 import { createFdaDaemonManager } from './fda-daemon.js';
 import { evaluateGlobalChatEditGuard } from './global-chat-guard.js';
 import { createPreviewTargetRegistry } from './preview-proxy.js';
@@ -828,5 +834,237 @@ describe('App Studio server routes and proxies', () => {
       expect(json.blockedPaths).toEqual(['backend/models.py']);
       expect(json.suggestedSliceTitle).toBeTruthy();
     }
+  });
+
+  it('enforces tunnel session/hub bearer and relay client auth on /__app_preview HTTP and WS upgrades', async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-app-studio-auth-'));
+    cleanups.push(async () => fs.rmSync(tempDir, { recursive: true, force: true }));
+
+    const upstreamServer = http.createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      res.end('<html><head></head><body>ok</body></html>');
+    });
+    const wss = new WebSocketServer({ noServer: true });
+    wss.on('connection', (socket) => {
+      socket.on('message', (data, isBinary) => {
+        socket.send(data, { binary: isBinary });
+      });
+    });
+    upstreamServer.on('upgrade', (req, socket, head) => {
+      wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
+    });
+    const upstream = await listenLoopback(upstreamServer);
+    cleanups.push(async () => {
+      wss.close();
+      await upstream.close();
+    });
+
+    const remoteClients = createRemoteClientAuthRuntime({
+      fsPromises: fs.promises,
+      path,
+      crypto,
+      storePath: path.join(tempDir, 'clients.json'),
+    });
+    const hubClient = await remoteClients.createClient({
+      label: 'hub',
+      clientKind: 'hub',
+      authMethod: 'pairing',
+      dedupeKey: 'hub:hub-server-123456',
+    });
+    const relayClient = await remoteClients.createClient({
+      label: 'relay-client',
+      clientKind: 'mobile',
+      authMethod: 'pairing',
+      usesRelay: true,
+    });
+
+    const tunnelOrigin = 'https://preview.example.test';
+    const tunnelAuthController = createTunnelAuth({
+      authenticateHubBearer: hubBearerCheck((token, req) => remoteClients.authenticateBearerToken(token, req)),
+      subscribeClientRevoked: remoteClients.subscribeRevoked,
+    });
+    tunnelAuthController.setActiveTunnel({
+      tunnelId: 'tun_preview_1',
+      publicUrl: tunnelOrigin,
+      mode: 'managed-remote',
+    });
+    const bootstrap = tunnelAuthController.issueBootstrapToken({ ttlMs: 60_000 });
+
+    const { isRequestOriginAllowed, rejectWebSocketUpgrade } = createRequestSecurityRuntime({
+      readSettingsFromDiskMigrated: async () => ({ publicOrigin: tunnelOrigin }),
+    });
+
+    const connectWsAndCheck = (
+      port: number,
+      headers: Record<string, string>,
+    ): Promise<{ ok: true; echo: string } | { ok: false; status: number }> =>
+      new Promise((resolve) => {
+        let settled = false;
+        const ws = new WebSocket(`ws://127.0.0.1:${port}/__app_preview/ws-auth/`, ['vite-hmr'], { headers });
+        ws.on('unexpected-response', (_req, res) => {
+          if (settled) return;
+          settled = true;
+          res.resume();
+          resolve({ ok: false, status: res.statusCode ?? 0 });
+        });
+        ws.on('open', () => {
+          ws.send('hmr-ping');
+        });
+        ws.on('message', (data) => {
+          if (settled) return;
+          settled = true;
+          const text = data.toString();
+          ws.close();
+          resolve({ ok: true, echo: text });
+        });
+        ws.on('error', () => {
+          if (settled) return;
+          settled = true;
+          resolve({ ok: false, status: 0 });
+        });
+      });
+
+    const startAuthProxyServer = async (password: string | null) => {
+      const uiAuthController = createUiAuth({
+        password,
+        clientAuthController: remoteClients,
+        readSettingsFromDiskMigrated: async () => ({}),
+      });
+      cleanups.push(async () => uiAuthController.dispose());
+
+      const app = express();
+      app.use((req, _res, next) => {
+        consumeRelayProof(req);
+        next();
+      });
+      app.get('/__test-tunnel-exchange', (req, res) => {
+        const token = isString(req.query?.t) ? req.query.t : '';
+        const outcome = tunnelAuthController.exchangeBootstrapToken({
+          req,
+          res,
+          token,
+          sessionTtlMs: 60_000,
+        });
+        res.json(outcome);
+      });
+
+      const httpServer = http.createServer(app);
+      httpServer.prependListener('upgrade', (req) => consumeRelayProof(req));
+
+      const previewTargets = createPreviewTargetRegistry();
+      previewTargets.register('ws-auth', { host: '127.0.0.1', port: upstream.port });
+      const studio = registerAppStudioRoutes(app, httpServer, {
+        express,
+        previewTargets,
+        uiAuthController,
+        tunnelAuthController,
+        isRequestOriginAllowed,
+        rejectWebSocketUpgrade,
+        fdaDaemon: createFdaDaemonManager({
+          fdaBin: process.execPath,
+          fdaArgsPrefix: ['-e', 'process.exit(0)'],
+        }),
+      });
+      cleanups.push(async () => studio.dispose());
+
+      const running = await listenLoopback(httpServer);
+      cleanups.push(running.close);
+      return running;
+    };
+
+    const passwordlessProxy = await startAuthProxyServer(null);
+    const exchangeResp = await requestRaw(
+      `${passwordlessProxy.baseUrl}/__test-tunnel-exchange?t=${encodeURIComponent(bootstrap.token)}`,
+      { headers: { host: 'preview.example.test', 'x-forwarded-proto': 'https' } },
+    );
+    expect(exchangeResp.status).toBe(200);
+    const rawSetCookie = exchangeResp.headers['set-cookie'];
+    const cookieHeader = Array.isArray(rawSetCookie) ? (rawSetCookie[0] ?? '') : (rawSetCookie ?? '');
+    const tunnelCookie = cookieHeader.split(';', 1)[0] ?? '';
+    expect(tunnelCookie).toContain('oc_tunnel_session=');
+
+    const unauthTunnelHttp = await requestRaw(`${passwordlessProxy.baseUrl}/__app_preview/ws-auth/`, {
+      headers: { host: 'preview.example.test' },
+    });
+    expect(unauthTunnelHttp.status).toBe(401);
+
+    const cookieTunnelHttp = await requestRaw(`${passwordlessProxy.baseUrl}/__app_preview/ws-auth/`, {
+      headers: { host: 'preview.example.test', cookie: tunnelCookie },
+    });
+    expect(cookieTunnelHttp.status).toBe(200);
+
+    const hubTunnelHttp = await requestRaw(`${passwordlessProxy.baseUrl}/__app_preview/ws-auth/`, {
+      headers: { host: 'preview.example.test', authorization: `Bearer ${hubClient.token}` },
+    });
+    expect(hubTunnelHttp.status).toBe(200);
+
+    const unauthTunnelWs = await connectWsAndCheck(passwordlessProxy.port, {
+      host: 'preview.example.test',
+      origin: tunnelOrigin,
+    });
+    expect(unauthTunnelWs).toEqual({ ok: false, status: 401 });
+
+    const cookieTunnelWs = await connectWsAndCheck(passwordlessProxy.port, {
+      host: 'preview.example.test',
+      origin: tunnelOrigin,
+      cookie: tunnelCookie,
+    });
+    expect(cookieTunnelWs).toEqual({ ok: true, echo: 'hmr-ping' });
+
+    const hubTunnelWs = await connectWsAndCheck(passwordlessProxy.port, {
+      host: 'preview.example.test',
+      origin: tunnelOrigin,
+      authorization: `Bearer ${hubClient.token}`,
+    });
+    expect(hubTunnelWs).toEqual({ ok: true, echo: 'hmr-ping' });
+
+    const unauthRelayHttp = await requestRaw(`${passwordlessProxy.baseUrl}/__app_preview/ws-auth/`, {
+      headers: { ...relayProofHeaders() },
+    });
+    expect(unauthRelayHttp.status).toBe(401);
+
+    const authRelayHttp = await requestRaw(`${passwordlessProxy.baseUrl}/__app_preview/ws-auth/`, {
+      headers: { ...relayProofHeaders(), authorization: `Bearer ${relayClient.token}` },
+    });
+    expect(authRelayHttp.status).toBe(200);
+
+    const unauthRelayWs = await connectWsAndCheck(passwordlessProxy.port, {
+      ...relayProofHeaders(),
+      origin: passwordlessProxy.baseUrl,
+    });
+    expect(unauthRelayWs).toEqual({ ok: false, status: 401 });
+
+    const authRelayWs = await connectWsAndCheck(passwordlessProxy.port, {
+      ...relayProofHeaders(),
+      origin: passwordlessProxy.baseUrl,
+      authorization: `Bearer ${relayClient.token}`,
+    });
+    expect(authRelayWs).toEqual({ ok: true, echo: 'hmr-ping' });
+
+    const localHttp = await requestRaw(`${passwordlessProxy.baseUrl}/__app_preview/ws-auth/`);
+    expect(localHttp.status).toBe(200);
+    const localWs = await connectWsAndCheck(passwordlessProxy.port, {
+      origin: passwordlessProxy.baseUrl,
+    });
+    expect(localWs).toEqual({ ok: true, echo: 'hmr-ping' });
+
+    const passwordProxy = await startAuthProxyServer('studio-pass');
+    const pwTunnelHttp = await requestRaw(`${passwordProxy.baseUrl}/__app_preview/ws-auth/`, {
+      headers: { host: 'preview.example.test', cookie: tunnelCookie },
+    });
+    expect(pwTunnelHttp.status).toBe(200);
+
+    const pwTunnelWs = await connectWsAndCheck(passwordProxy.port, {
+      host: 'preview.example.test',
+      origin: tunnelOrigin,
+      cookie: tunnelCookie,
+    });
+    expect(pwTunnelWs).toEqual({ ok: true, echo: 'hmr-ping' });
+
+    const pwTunnelNoCookieWs = await connectWsAndCheck(passwordProxy.port, {
+      host: 'preview.example.test',
+      origin: tunnelOrigin,
+    });
+    expect(pwTunnelNoCookieWs).toEqual({ ok: false, status: 401 });
   });
 });

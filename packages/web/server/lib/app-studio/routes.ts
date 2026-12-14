@@ -1,12 +1,12 @@
-import type { IncomingMessage, Server } from 'node:http';
+import type { Server } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { z } from 'zod';
 
 import type { Application, ExpressFactory, Request, RequestHandler, Response } from '../shared/http-contracts.js';
 import type { RequestOriginChecker } from '../security/request-security.js';
+import { createTerminalAdmission } from '../terminal/socket-upgrade.js';
 import type { createTunnelAuth } from '../tunnels/tunnel-auth.js';
 import type { createUiAuth } from '../ui-auth/ui-auth.js';
-import { createUpgradeAuthorizer } from '../upstreams/sockets.js';
 import { createFdaDaemonManager, type FdaDaemonManager, type FdaDaemonOptions } from './fda-daemon.js';
 import { evaluateGlobalChatEditGuard, globalChatGuardRequestSchema } from './global-chat-guard.js';
 import { PREVIEW_BRIDGE_ROUTE, PREVIEW_BRIDGE_SCRIPT } from './preview-bridge-client.js';
@@ -14,6 +14,7 @@ import {
   APP_PREVIEW_PREFIX,
   createPreviewProxy,
   createPreviewTargetRegistry,
+  type PreviewProxyOptions,
   type PreviewTargetInput,
   type PreviewTargetRegistry,
 } from './preview-proxy.js';
@@ -63,37 +64,36 @@ const buildHttpAuthorizer = (
   return async (req: Request, res: Response) => {
     const scope = tunnelAuthController?.classifyRequestScope?.(req);
     if (scope === 'tunnel' || scope === 'unknown-public') {
-      const hasSession = Boolean(tunnelAuthController?.getTunnelSessionFromRequest?.(req));
-      if (!hasSession) {
+      if (!tunnelAuthController) {
         res.status(401).json({ ok: false, code: 'unauthorized', error: 'Tunnel authentication required' });
         return false;
       }
-      return true;
+      let admitted = false;
+      await tunnelAuthController.requireTunnelSession(req, res, () => {
+        admitted = true;
+      });
+      return admitted;
     }
-    if (!uiAuthController?.enabled) return true;
-    const context = await uiAuthController.resolveAuthContext(req, res, { allowUrlToken: false });
-    if (!context) {
-      res.status(401).json({ ok: false, code: 'unauthorized', error: 'UI authentication required' });
-      return false;
-    }
-    return true;
+    if (!uiAuthController) return true;
+    let admitted = false;
+    await uiAuthController.requireAuth(req, res, () => {
+      admitted = true;
+    });
+    return admitted;
   };
 };
 
 const buildWsAuthorizer = (
   uiAuthController: AppStudioRouteDeps['uiAuthController'],
+  tunnelAuthController: AppStudioRouteDeps['tunnelAuthController'],
   isRequestOriginAllowed: AppStudioRouteDeps['isRequestOriginAllowed'],
-): ((req: IncomingMessage) => Promise<{ ok: true } | { ok: false; status: number; reason: string }>) | undefined => {
-  if (!isRequestOriginAllowed) return undefined;
-  const authorize = createUpgradeAuthorizer({
+): PreviewProxyOptions['authorizePreviewUpgrade'] => {
+  if (!uiAuthController && !tunnelAuthController && !isRequestOriginAllowed) return undefined;
+  return createTerminalAdmission({
     uiAuthController: uiAuthController ?? null,
-    isRequestOriginAllowed,
+    tunnelAuthController: tunnelAuthController ?? undefined,
+    isRequestOriginAllowed: isRequestOriginAllowed ?? (async () => false),
   });
-  return async (req: IncomingMessage) => {
-    const failure = await authorize(req, APP_PREVIEW_PREFIX);
-    if (!failure) return { ok: true };
-    return { ok: false, status: failure.status, reason: failure.message };
-  };
 };
 
 export function registerAppStudioRoutes(
@@ -110,7 +110,7 @@ export function registerAppStudioRoutes(
     previewTargets,
     resolvePreviewTarget: deps.resolvePreviewTarget,
     authorizePreviewRequest: buildHttpAuthorizer(deps.uiAuthController, deps.tunnelAuthController),
-    authorizePreviewUpgrade: buildWsAuthorizer(deps.uiAuthController, deps.isRequestOriginAllowed),
+    authorizePreviewUpgrade: buildWsAuthorizer(deps.uiAuthController, deps.tunnelAuthController, deps.isRequestOriginAllowed),
     rejectWebSocketUpgrade: deps.rejectWebSocketUpgrade,
     logger,
   });
