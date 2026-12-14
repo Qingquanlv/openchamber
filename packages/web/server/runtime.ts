@@ -258,6 +258,7 @@ import type { ControlInput, SessionActionResult, SessionReadAction, SessionReadR
 import { createAccountSyncServer } from './lib/account-sync/server.js';
 import { createAccountSyncAdapters } from './lib/account-sync/adapters/index.js';
 import { createMagicPromptRuntime } from './lib/magic-prompts/runtime.js';
+import { isAppStudioRawBodyPath, isAppStudioUncompressedPath, registerAppStudioRoutes } from './lib/app-studio/routes.js';
 
 type BootstrapResult = ReturnType<ReturnType<typeof createBootstrapRuntime>['setupBaseRoutes']>;
 type StartupPipelineInput = Parameters<ReturnType<typeof createStartupPipelineRuntime>['run']>[0];
@@ -358,12 +359,7 @@ function shouldSkipCompression(req: Request, res: Response) {
     return true;
   }
 
-  for (const prefix of SSE_PATH_PREFIXES) {
-    if (pathname === prefix) {
-      return true;
-    }
-  }
-
+  if (SSE_PATH_PREFIXES.includes(pathname) || isAppStudioUncompressedPath(pathname)) return true;
   return headerIncludesEventStream(res.getHeader('Content-Type'));
 }
 
@@ -802,7 +798,7 @@ let runtimeManagedRemoteTunnelHostname: string | undefined = '';
 let terminalRuntime: StartupPipelineResult['terminalRuntime'] | null = null;
 let dictationRuntime: StartupPipelineResult['dictationRuntime'] | null = null;
 let guestSurfaceRuntime: ReturnType<typeof createGuestSurfaceRuntime> | null = null;
-let realtimeProxyRuntime: ReturnType<typeof attachRealtimeProxy> | null = null;
+let realtimeProxyRuntime: ReturnType<typeof attachRealtimeProxy> | null = null; let appStudioRuntime: ReturnType<typeof registerAppStudioRoutes> | null = null;
 let relayServiceInstance: ReturnType<typeof createRelayService> | null = null; let serverAccount: ReturnType<typeof attachServerAccount> | null = null;
 let relayReconcileTimer: ReturnType<typeof setInterval> | null = null;
 let messageStreamRuntime: StartupPipelineResult['messageStreamRuntime'] | null = null;
@@ -2288,7 +2284,7 @@ const gracefulShutdownRuntime = createGracefulShutdownRuntime({
   getRelayService: () => relayServiceInstance, getServerAccount: () => serverAccount,
   getRelayReconcileTimer: () => relayReconcileTimer,
   getSpacesHost: () => spacesHost,
-  stopFolderWatches: async () => { await accountSync.stop(); stopEnterprisePolicyWatch(); featureRoutesRuntime.stopFolderWatches(); await managedConfigRuntime?.close(); },
+  stopFolderWatches: async () => { await accountSync.stop(); stopEnterprisePolicyWatch(); featureRoutesRuntime.stopFolderWatches(); await managedConfigRuntime?.close(); await appStudioRuntime?.dispose(); },
 });
 
 const gracefulShutdown: typeof gracefulShutdownRuntime.gracefulShutdown = (...args) => gracefulShutdownRuntime.gracefulShutdown(...args);
@@ -2628,7 +2624,7 @@ async function main(options: WebUiServerOptions = {}) {
     registerExternalBridgeRoutes: (expressApp) => managedConfigRuntime?.registerExternalBridgeRoutes(expressApp, sessionKnowledgeRuntime.isToolHost),
     desktopUpdater,
     getOpenCodeCompatibility,
-    skipBodyParsing: (req) => spacesHost?.skipsBodyParsing(req) === true || machines.skipsBodyParsing(req),
+    skipBodyParsing: (req) => spacesHost?.skipsBodyParsing(req) === true || machines.skipsBodyParsing(req) || isAppStudioRawBodyPath(req.path || req.url || ''),
   });
   uiAuthController = bootstrapResult.uiAuthController;
   app.use(spaceArchive.guard);
@@ -2873,6 +2869,7 @@ async function main(options: WebUiServerOptions = {}) {
     idleStopMs: BROWSER_PROVIDER_IDLE_MS,
   });
 
+  appStudioRuntime = registerAppStudioRoutes(app, server, { express, uiAuthController, tunnelAuthController, isRequestOriginAllowed, rejectWebSocketUpgrade });
   const startupPipelineResult = await startupPipelineRuntime.run({
     app,
     server,
