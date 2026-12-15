@@ -83,11 +83,11 @@ export const AppStudioChatCards: React.FC = () => {
       {blockedGlobalEdit && activeProject ? (
         <div
           data-global-guard-card="true"
-          className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs"
+          className="rounded-lg border border-border/80 bg-muted/30 p-3 text-xs"
         >
           <div className="flex items-start justify-between gap-2">
             <div className="flex items-start gap-2">
-              <Icon name="alert" className="mt-0.5 size-4 shrink-0 text-amber-600" />
+              <Icon name="alert" className="mt-0.5 size-3.5 shrink-0 text-amber-600" />
               <div className="min-w-0">
                 <div className="font-semibold text-foreground">
                   全局对话仅用于快速微调，已拦截后端/数据表改动
