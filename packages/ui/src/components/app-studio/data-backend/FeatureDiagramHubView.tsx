@@ -155,7 +155,7 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps> = ({
               data-diagram-mode="component"
               onClick={() => setDiagramMode('component')}
               className={cn(
-                'rounded px-2.5 py-1 text-[0.6875rem] font-medium transition-colors',
+                'shrink-0 whitespace-nowrap rounded px-2.5 py-1 text-[0.6875rem] font-medium transition-colors',
                 diagramMode === 'component'
                   ? 'bg-primary text-primary-foreground'
                   : 'text-muted-foreground hover:text-foreground',
@@ -170,7 +170,7 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps> = ({
               data-diagram-mode="flowchart"
               onClick={() => setDiagramMode('flowchart')}
               className={cn(
-                'rounded px-2.5 py-1 text-[0.6875rem] font-medium transition-colors',
+                'shrink-0 whitespace-nowrap rounded px-2.5 py-1 text-[0.6875rem] font-medium transition-colors',
                 diagramMode === 'flowchart'
                   ? 'bg-primary text-primary-foreground'
                   : 'text-muted-foreground hover:text-foreground',
@@ -186,7 +186,7 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps> = ({
               size="sm"
               variant="outline"
               onClick={() => setShowRawDsl((prev) => !prev)}
-              className="h-7 px-2 text-[0.6875rem]"
+              className="h-7 shrink-0 whitespace-nowrap px-2 text-[0.6875rem]"
             >
               {showRawDsl ? '隐藏 DSL' : 'DSL'}
             </Button>
