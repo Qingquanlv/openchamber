@@ -239,6 +239,60 @@ export const studioBaselineResetSchema = z.object({
   errors: z.array(z.string()),
 });
 
+export const studioBaselineCheckSchema = z.object({
+  table: z.string(),
+  column: z.string(),
+  value: z.string(),
+  expect: z.enum(['present', 'absent']).default('present'),
+});
+
+export const studioBaselineGuaranteeSchema = z.object({
+  name: z.string(),
+  description: z.string().default(''),
+  auth_login_path: z.string().nullable().default(null),
+  checks: z.array(studioBaselineCheckSchema).default([]),
+});
+
+export const studioBaselineEntrySchema = z.object({
+  module: z.string(),
+  baseline_id: z.string(),
+  version: z.string(),
+  profile_path: z.string(),
+  profile_sha256: z.string(),
+  dump_path: z.string(),
+  dump_sha256: z.string(),
+  dump_size_bytes: z.number().default(0),
+  integrity_ok: z.boolean().default(true),
+  integrity_error: z.string().nullable().default(null),
+  application_id: z.string().default('api'),
+  schema_id: z.string().default('alembic_head'),
+  table_names: z.array(z.string()).default([]),
+  guarantees: z.array(studioBaselineGuaranteeSchema).default([]),
+  forbidden_checks: z.array(studioBaselineCheckSchema).default([]),
+});
+
+export const studioBaselinesSchema = z.object({
+  schema_version: z.literal('1').default('1'),
+  catalog_path: z.string().default('.fda/baselines/catalog.json'),
+  database_configured: z.boolean().default(false),
+  baselines: z.array(studioBaselineEntrySchema).default([]),
+});
+
+export const studioBaselineInitSchema = z.object({
+  ok: z.boolean(),
+  module: z.string(),
+  baseline_id: z.string(),
+  version: z.string(),
+  profile_path: z.string(),
+  dump_path: z.string(),
+  exported_live_db: z.boolean().default(false),
+  catalog: studioBaselinesSchema,
+});
+
+export type StudioBaselineEntryV1 = z.infer<typeof studioBaselineEntrySchema>;
+export type StudioBaselinesProjectionV1 = z.infer<typeof studioBaselinesSchema>;
+export type StudioBaselineInitResponseV1 = z.infer<typeof studioBaselineInitSchema>;
+
 export const studioErdSchema = z.object({
   schema_version: z.literal('1').default('1'),
   slice_id: z.string().nullable().default(null),

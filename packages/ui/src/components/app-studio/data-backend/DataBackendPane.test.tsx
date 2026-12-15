@@ -657,6 +657,97 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
     });
   }
 
+  if (url.pathname === '/api/fda/studio/baselines') {
+    return Response.json({
+      schema_version: '1',
+      catalog_path: '.fda/baselines/catalog.json',
+      database_configured: true,
+      baselines: [
+        {
+          module: 'base',
+          baseline_id: 'seed0',
+          version: '1',
+          profile_path: '.fda/baselines/base/seed0/1/profile.json',
+          profile_sha256: 'a'.repeat(64),
+          dump_path: '.fda/baselines/base/seed0/1/dump.sql',
+          dump_sha256: 'b'.repeat(64),
+          dump_size_bytes: 256,
+          integrity_ok: true,
+          integrity_error: null,
+          application_id: 'api',
+          schema_id: 'alembic_head',
+          table_names: ['users'],
+          guarantees: [
+            {
+              name: 'superuser_account',
+              description: 'Seeded superuser',
+              auth_login_path: '/api/v1/login/access-token',
+              checks: [],
+            },
+          ],
+          forbidden_checks: [],
+        },
+        {
+          module: 'orders',
+          baseline_id: 'coupon_ready',
+          version: '2',
+          profile_path: '.fda/baselines/orders/coupon_ready/2/profile.json',
+          profile_sha256: 'c'.repeat(64),
+          dump_path: '.fda/baselines/orders/coupon_ready/2/dump.sql',
+          dump_sha256: 'd'.repeat(64),
+          dump_size_bytes: 512,
+          integrity_ok: true,
+          integrity_error: null,
+          application_id: 'api',
+          schema_id: 'alembic_head',
+          table_names: ['orders', 'coupons'],
+          guarantees: [],
+          forbidden_checks: [],
+        },
+      ],
+    });
+  }
+
+  if (url.pathname === '/api/fda/studio/baselines/init') {
+    const body = JSON.parse(String(init?.body ?? '{}'));
+    const mod = String(body.module ?? 'base');
+    const bid = String(body.baseline_id ?? 'seed0');
+    const ver = String(body.version ?? '1');
+    return Response.json({
+      ok: true,
+      module: mod,
+      baseline_id: bid,
+      version: ver,
+      profile_path: `.fda/baselines/${mod}/${bid}/${ver}/profile.json`,
+      dump_path: `.fda/baselines/${mod}/${bid}/${ver}/dump.sql`,
+      exported_live_db: Boolean(body.export_live_db),
+      catalog: {
+        schema_version: '1',
+        catalog_path: '.fda/baselines/catalog.json',
+        database_configured: true,
+        baselines: [
+          {
+            module: mod,
+            baseline_id: bid,
+            version: ver,
+            profile_path: `.fda/baselines/${mod}/${bid}/${ver}/profile.json`,
+            profile_sha256: 'e'.repeat(64),
+            dump_path: `.fda/baselines/${mod}/${bid}/${ver}/dump.sql`,
+            dump_sha256: 'f'.repeat(64),
+            dump_size_bytes: 128,
+            integrity_ok: true,
+            integrity_error: null,
+            application_id: 'api',
+            schema_id: 'alembic_head',
+            table_names: [],
+            guarantees: [],
+            forbidden_checks: [],
+          },
+        ],
+      },
+    });
+  }
+
   if (url.pathname === '/api/fda/studio/kb') {
     return Response.json({
       schema_version: '1',
@@ -1077,7 +1168,7 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
     void dom.happyDOM.close();
   });
 
-  test('renders strictly 6 navigation rows in order and integrates into AppStudioStage Tab 2', async () => {
+  test('renders strictly 7 navigation rows in order and integrates into AppStudioStage Tab 2', async () => {
     useAppStudioStore.setState({ activeStageTab: 'preview' });
     mount(<AppStudioStage />);
     await flushMicrotasks();
@@ -1095,6 +1186,7 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
     expect(navButtons.map((el) => el.getAttribute('data-data-backend-nav-item'))).toEqual([
       'openapi',
       'database',
+      'baselines',
       'diagrams',
       'kb',
       'mock',
@@ -1103,6 +1195,7 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
     expect(navButtons.map((el) => el.textContent?.trim())).toEqual([
       'OpenAPI 接口文档',
       '数据库表 (Data)',
+      '数据基线 (Baselines)',
       '组件图与流程图',
       '知识库 (KB)',
       'Mock 沙盒',
@@ -1327,6 +1420,46 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
         (container?.querySelectorAll('[data-case-item]').length ?? 0) === 0,
     );
     expect(container?.textContent).toContain('当前 Feature 下暂无关联 Case');
+  });
+
+  test('Row 3 DataBaselinesView lists multiple baselines, opens profile drawer, restores baseline, and prepares a new baseline', async () => {
+    mount(<DataBackendPane initialSection="baselines" />);
+    await flushMicrotasks();
+
+    await waitForCondition(() => Boolean(container?.querySelector('[data-baseline-entry="orders/coupon_ready@2"]')));
+    expect(container?.querySelectorAll('[data-baseline-entry]').length).toBe(2);
+
+    const openProfileBtn = container?.querySelector('[data-baseline-open-profile="base/seed0@1"]');
+    await act(async () => {
+      openProfileBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(useAppStudioStageStore.getState().codeDrawerOpen).toBe(true);
+    expect(useAppStudioStageStore.getState().codeDrawerFilePath).toBe(
+      '.fda/baselines/base/seed0/1/profile.json',
+    );
+
+    const restoreBtn = container?.querySelector('[data-baseline-restore="orders/coupon_ready@2"]');
+    await act(async () => {
+      restoreBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await waitForCondition(() => Boolean(container?.querySelector('[data-baselines-restore-notice="true"]')));
+    expect(mockState.resetBaselineCalls.some((c) => c.baseline_id === 'coupon_ready')).toBe(true);
+
+    const sqlModeBtn = container?.querySelector('[data-baseline-source-mode="sql"]');
+    await act(async () => {
+      sqlModeBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    const sqlInput = container?.querySelector('[data-baseline-init-sql="true"]');
+    expect(sqlInput instanceof HTMLTextAreaElement).toBe(true);
+    if (sqlInput instanceof HTMLTextAreaElement) {
+      setInputValue(sqlInput, 'SELECT 1;');
+    }
+    const submitBtn = container?.querySelector('[data-baseline-init-submit="true"]');
+    await act(async () => {
+      submitBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await waitForCondition(() => Boolean(container?.querySelector('[data-baselines-init-notice="true"]')));
+    expect(container?.querySelector('[data-baselines-init-notice="true"]')?.textContent).toContain('已封存基线');
   });
 
   test('Row 4 KnowledgeBaseView renders KB summary, domains, file drawer links, and sync action', async () => {
