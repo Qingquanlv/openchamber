@@ -202,6 +202,12 @@ function syncHostNavigation(
       target: 'project',
       title: draftOptions?.title,
       initialPrompt: draftOptions?.initialPrompt,
+      beforeFirstPrompt: worktreeMeta ? async (createdId, directory) => {
+        if (!directory || normalizeStudioDirectory(directory) !== normalizeStudioDirectory(targetDir)) {
+          throw new Error('主会话目录与需求工作树不一致');
+        }
+        await appStudioApi.bindMainSession(projectDir, targetDir, worktreeMeta.sliceId, createdId);
+      } : undefined,
     });
   }
 }

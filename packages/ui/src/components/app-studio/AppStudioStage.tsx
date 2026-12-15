@@ -76,6 +76,7 @@ export const AppStudioStage: React.FC = () => {
   const finalizePendingBySlice = useAppStudioStageStore((state) => state.finalizePendingBySlice);
   const finalizeErrorBySlice = useAppStudioStageStore((state) => state.finalizeErrorBySlice);
 
+  const buildStatus = useAppStudioStageStore((state) => activeSliceId ? state.buildStreamBySlice[activeSliceId]?.status : undefined);
   const activeReq = findActiveRequirement(activeSliceId, activeTargetDir, requirementsByProject);
   const deepAcceptance = activeSliceId ? deepAcceptanceBySlice[activeSliceId] : undefined;
   const finalizePending = activeSliceId ? Boolean(finalizePendingBySlice[activeSliceId]) : false;
@@ -89,11 +90,12 @@ export const AppStudioStage: React.FC = () => {
     !isRequirementFinalized &&
     Boolean(activeReq?.deepAcceptancePassed) &&
     !activeReq?.previewDirty;
+  const previewVerified = Boolean(activeReq?.previewReady && !activeReq.previewDirty && (!buildStatus || buildStatus === 'idle' || buildStatus === 'preview_ready'));
   const canRunDeepAcceptance =
     Boolean(activeReq) &&
     !isRequirementFinalized &&
     !canFinalize &&
-    Boolean(activeReq?.previewReady || activeReq?.previewDirty);
+    previewVerified;
 
   const projectDir = activeReq?.projectDirectory ?? activeProject?.path ?? null;
 
@@ -137,7 +139,7 @@ export const AppStudioStage: React.FC = () => {
               data-stage-dirty-badge="true"
               className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[0.6875rem] font-medium text-amber-600"
             >
-              已修改 · 需深度重验
+              已修改 · 需重新验证预览
             </span>
           ) : null}
 
@@ -239,7 +241,7 @@ export const AppStudioStage: React.FC = () => {
 
       <div className="relative min-h-0 flex-1 overflow-hidden">
         {activeStageTab === 'preview' ? (
-          <LivePreviewPane enabled />
+          <LivePreviewPane enabled={!activeSliceId || previewVerified} />
         ) : activeStageTab === 'data-backend' ? (
           <DataBackendPane />
         ) : activeStageTab === 'tests' ? (

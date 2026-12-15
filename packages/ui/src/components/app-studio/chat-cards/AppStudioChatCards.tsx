@@ -3,6 +3,7 @@ import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
 import { useAppStudioRuntimeBootstrap } from '@/hooks/useAppStudioPreviewBridge';
 import { useActiveProjectLayoutMode } from '@/hooks/useAppStudioSync';
+import { useStudioRepairCompletion } from '@/hooks/useStudioRepairCompletion';
 import { cn } from '@/lib/utils';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
 import { useAppStudioStageStore } from '@/stores/useAppStudioStageStore';
@@ -11,7 +12,10 @@ const STAGE_LABEL_MAP = new Map<string, string>([
   ['ignite', '点火 Worktree'],
   ['clarify', '锁定契约骨架'],
   ['implement', '代码实现'],
-  ['fast_api', '秒级接口验证'],
+  ['implementation_check', '实施检查'],
+  ['service_health', '服务更新与健康检查'],
+  ['smoke', '冒烟测试'],
+  ['fast_api', '冒烟测试'],
 ]);
 
 export const AppStudioChatCards: React.FC = () => {
@@ -42,12 +46,12 @@ export const AppStudioChatCards: React.FC = () => {
 
   const [envDrafts, setEnvDrafts] = React.useState<{ [key: string]: string }>({});
 
-  if (!isAppStudioMode) {
-    return null;
-  }
 
   const projectDir = activeProject?.path ?? null;
   const activeBuild = activeSliceId ? buildStreamBySlice[activeSliceId] : undefined;
+  const pendingRepair = activeBuild?.pendingRepair;
+  useStudioRepairCompletion(activeSliceId, activeTargetDir, projectDir, pendingRepair, isAppStudioMode, confirmAndStartBuild);
+  if (!isAppStudioMode) return null;
   const driftReasons = activeSliceId ? contractDriftBySlice[activeSliceId] ?? [] : [];
   const activeSettings = activeTargetDir ? settingsByDir[activeTargetDir] : undefined;
   const missingEnvKeys = activeSettings?.missing_env_keys ?? [];
@@ -204,7 +208,7 @@ export const AppStudioChatCards: React.FC = () => {
                           : 'bg-muted text-muted-foreground',
                   )}
                 >
-                  {STAGE_LABEL_MAP.get(entry.stage) ?? entry.stage}
+                  {STAGE_LABEL_MAP.get(entry.stage) ?? entry.stage} · {entry.detail ?? entry.status}
                 </span>
               ))}
             </div>

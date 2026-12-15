@@ -358,6 +358,9 @@ export const testRunStopSchema = z.object({
 });
 
 export const runInsightsSchema = z.object({
+  implementation_round: z.number().int().default(0),
+  quality_baseline_progress: z.record(z.string(), z.string()).default({}),
+  preview_checks: z.record(z.string(), z.string()).default({}),
   schema_version: z.literal('1').default('1'),
   slice_id: z.string().nullable().default(null),
   lifecycle: z.string(),
@@ -424,3 +427,14 @@ export const errorPayloadSchema = z.object({
 });
 
 export const ssePayloadSchema = z.record(z.string(), jsonValueSchema);
+
+export const autoRepairContextSchema = z.object({
+  slice_id: z.string(),
+  failed_stage: z.string(),
+  diagnostics: z.array(z.string()),
+  retest_cases: z.array(z.string()),
+  implementation_round: z.number().int().nonnegative(),
+  next_action: z.enum(['delegate_implement', 'pause_budget']),
+});
+
+export const previewUrlSchema = z.string().url();

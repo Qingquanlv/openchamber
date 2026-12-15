@@ -40,11 +40,12 @@ export interface PreviewRuntimeErrorState {
 
 interface BuildStageEntry {
   stage: string;
-  status: 'pending' | 'running' | 'passed' | 'waiting' | 'failed';
+  status: 'pending' | 'running' | 'passed' | 'waiting' | 'failed' | 'skipped';
   detail?: string;
 }
 
 export interface SliceBuildProgressState {
+  pendingRepair?: { round: number; targetDir: string; runtimeKey: string };
   status: 'idle' | 'building' | 'preview_ready' | 'awaiting_agent_stage' | 'failed';
   stages: BuildStageEntry[];
   summary: string;
@@ -297,6 +298,13 @@ export function reduceBuildStreamEvent(
   };
   let { stages, status, summary, blockingStep, errors } = base;
 
+  const checks = z.record(z.string(), z.string()).safeParse(event.data.quality_baseline_progress ?? event.data.preview_checks).data;
+  if (checks) {
+    for (const [stage, result] of Object.entries(checks)) {
+      const status = z.enum(['passed', 'failed', 'running', 'pending', 'skipped']).safeParse(result).data;
+      stages = upsertStage(stages, stage, status ?? 'waiting', result);
+    }
+  }
   if (event.event === 'stage_started') {
     const stage = readSseString(event.data, 'stage');
     if (stage) stages = upsertStage(stages, stage, 'running');
@@ -330,7 +338,7 @@ export function reduceBuildStreamEvent(
     } else if (finishErrors.length > 0) {
       summary = finishErrors.join('；');
     }
-    if (previewReady || finishStatus === 'preview_ready') {
+    if ((previewReady || (!hasSseKey(event.data, 'preview_ready') && finishStatus === 'preview_ready')) && (!hasPassed || passed)) {
       status = 'preview_ready';
       stages = upsertStage(stages, 'fast_api', 'passed');
     } else if (finishStatus === 'awaiting_agent_stage') {
@@ -388,4 +396,19 @@ export function reduceDeepAcceptanceEvent(
   }
 
   return { status, stages, summary, errors };
+}
+
+export function initialBuildProgress(): SliceBuildProgressState {
+  return {
+    status: 'building',
+    stages: [
+      { stage: 'ignite', status: 'pending' },
+      { stage: 'clarify', status: 'pending' },
+      { stage: 'implement', status: 'pending' },
+      { stage: 'fast_api', status: 'pending' },
+    ],
+    summary: '正在构建 Worktree 与契约骨架...',
+    blockingStep: null,
+    errors: [],
+  };
 }

@@ -1,3 +1,4 @@
+import { delay } from '@/lib/timing/delay';
 import React from 'react';
 import { z } from 'zod';
 import { normalizeStudioDirectory } from '@/components/app-studio/sidebar/projectRequirementModel';
@@ -201,6 +202,7 @@ export type RunAttemptSummary = RawRunInsightsData['attempts'][number];
 export interface ParsedRunInsights {
   sliceId: string | null;
   lifecycle: string;
+  qualityProgress?: Record<string, string>;
   workflowSteps: WorkflowStepView[];
   attempts: RunAttemptSummary[];
   evalSummary: EvalSummary | null;
@@ -278,6 +280,7 @@ function parseRunInsightsPayload(raw: RawRunInsightsData): ParsedRunInsights {
   return {
     sliceId: raw.slice_id,
     lifecycle: raw.lifecycle,
+    qualityProgress: { ...raw.quality_baseline_progress, ...raw.preview_checks },
     workflowSteps,
     attempts,
     evalSummary,
@@ -348,6 +351,9 @@ export function useAppStudioRunInsights(options: {
       .getInsights(normalizedTargetDir, sliceId ?? undefined, controller.signal)
       .then((raw) => {
         if (controller.signal.aborted) return;
+        if (Object.values(raw.quality_baseline_progress).some((status) => ['running', 'queued'].includes(status))) {
+          void delay(2500).then(() => { if (!controller.signal.aborted) setNonce((value) => value + 1); });
+        }
         const parsed = parseRunInsightsPayload(raw);
         setState({ scopeKey, status: 'loaded', data: parsed, error: null });
       })

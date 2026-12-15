@@ -182,6 +182,14 @@ describe('useAppStudioStore', () => {
     expect(useSessionUIStore.getState().newSessionDraft.directoryOverride).toBe(
       '/workspace/.worktrees/shop-app/wishlist',
     );
+    let bound = false;
+    env.respond(async (url) => {
+      expect(url.pathname).toBe('/api/fda/studio/slices/wishlist/main-session');
+      bound = true;
+      return Response.json({ slice_id: 'wishlist', worktree_dir: '/workspace/.worktrees/shop-app/wishlist', main_session_id: 'new-session' });
+    });
+    await useSessionUIStore.getState().newSessionDraft.beforeFirstPrompt?.('new-session', '/workspace/.worktrees/shop-app/wishlist');
+    expect(bound).toBe(true);
     await env.settle();
   });
 

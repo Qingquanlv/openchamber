@@ -70,6 +70,16 @@ describe('appStudioApi', () => {
     expect(tree.active[0].slice_id).toBe('cart-coupon');
   });
 
+  test('binds only the created main session to its project worktree', async () => {
+    handler = (url, init) => {
+      expect(url.pathname).toBe('/api/fda/studio/slices/cart/main-session');
+      expect(init?.method).toBe('POST');
+      expect(JSON.parse(String(init?.body))).toEqual({ project_dir: '/repo', worktree_dir: '/wt', main_session_id: 'ses-main' });
+      return Response.json({ slice_id: 'cart', worktree_dir: '/wt', main_session_id: 'ses-main' });
+    };
+    expect((await appStudioApi.bindMainSession('/repo', '/wt', 'cart', 'ses-main')).main_session_id).toBe('ses-main');
+  });
+
   test('posts slice intake, global-chat guard, and preview target registration', async () => {
     const requests: Array<{ path: string; method: string; body: string | null }> = [];
     handler = (url, init) => {

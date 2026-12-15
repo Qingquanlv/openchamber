@@ -81,7 +81,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({ enabled = true
     previewPath,
     iframeRef,
   });
-  const iframeSrc = frameSrc;
+  const iframeSrc = enabled ? frameSrc : 'about:blank';
 
   const activeSettings = activeTargetDir ? settingsByDir[activeTargetDir] : undefined;
   const activeAuth = activeTargetDir ? previewAuthByDir[activeTargetDir] : undefined;

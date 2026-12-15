@@ -1,3 +1,6 @@
+import { getRuntimeKey } from '@/lib/runtime-switch';
+import { dispatchBoundStudioRepair } from '@/lib/app-studio/dispatchBoundStudioRepair';
+import { autoRepairContextSchema, previewUrlSchema } from '@/lib/app-studio/apiSchemas';
 import { create } from 'zustand';
 import { appStudioApi, AppStudioApiError } from '@/lib/app-studio/apiClient';
 import { normalizeStudioDirectory } from '@/components/app-studio/sidebar/projectRequirementModel';
@@ -10,6 +13,7 @@ import {
 import { useInputStore } from '@/sync/input-store';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import {
+  initialBuildProgress,
   buildAiFixPromptText,
   buildPreviewIframeSrc,
   DEFAULT_CHAT_PANEL_RATIO,
@@ -456,23 +460,20 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
       contractDriftBySlice: { ...state.contractDriftBySlice, [sliceId]: [] },
       buildStreamBySlice: {
         ...state.buildStreamBySlice,
-        [sliceId]: {
-          status: 'building',
-          stages: [
-            { stage: 'ignite', status: 'pending' },
-            { stage: 'clarify', status: 'pending' },
-            { stage: 'implement', status: 'pending' },
-            { stage: 'fast_api', status: 'pending' },
-          ],
-          summary: '正在构建 Worktree 与契约骨架...',
-          blockingStep: null,
-          errors: [],
-        },
+        [sliceId]: initialBuildProgress(),
       },
     }));
 
+    const runtimeKey = getRuntimeKey();
+    let repair: ReturnType<typeof autoRepairContextSchema.parse> | undefined;
+    let previewUrl: string | undefined;
     try {
       await appStudioApi.buildSliceStream(sliceId, { targetDir, confirmS0: true }, (event) => {
+        if (event.event === 'build_finished') {
+          const parsed = autoRepairContextSchema.safeParse(event.data.auto_repair_context);
+          if (parsed.success && parsed.data.slice_id === sliceId) repair = parsed.data;
+          if (event.data.preview_ready === true) previewUrl = previewUrlSchema.safeParse(event.data.preview_url).data;
+        }
         set((state) => ({
           buildStreamBySlice: {
             ...state.buildStreamBySlice,
@@ -485,10 +486,33 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
       if (resolvedProjectDir) {
         await useAppStudioStore.getState().loadProjectRequirements(resolvedProjectDir, { force: true });
       }
+      if (repair?.next_action === 'delegate_implement' && resolvedProjectDir && runtimeKey === getRuntimeKey()) {
+        await dispatchBoundStudioRepair({
+          projectDir: resolvedProjectDir, targetDir, sliceId, runtimeKey,
+          dispatchId: `preview/${repair.implementation_round}`,
+          text: `请委派实施 Agent 修复以下失败，完成后从实施检查重跑。\n${JSON.stringify(repair)}`,
+        });
+        const { implementation_round: round, failed_stage: failedStage } = repair;
+        const pendingRepair = { round, targetDir, runtimeKey };
+        set((state) => ({
+          buildStreamBySlice: { ...state.buildStreamBySlice, [sliceId]: {
+            ...state.buildStreamBySlice[sliceId], pendingRepair,
+            summary: `${failedStage} 失败，已派发返修，等待实施完成`,
+          } },
+        }));
+      }
       const latest = get().buildStreamBySlice[sliceId];
       if (latest?.status === 'preview_ready') {
         useAppStudioStore.setState({ activeRequirementStatus: 'preview_ready' });
-        get().bumpPreviewReload();
+        if (previewUrl) {
+          const url = new URL(previewUrl);
+          const ok = await get().registerPreviewTarget({
+            workspaceKey: resolvePreviewWorkspaceKey(sliceId, targetDir),
+            host: url.hostname, port: Number(url.port || (url.protocol === 'https:' ? 443 : 80)),
+            protocol: url.protocol === 'https:' ? 'https' : 'http',
+          });
+          if (!ok) throw new Error('预览服务注册失败');
+        } else get().bumpPreviewReload();
       }
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);

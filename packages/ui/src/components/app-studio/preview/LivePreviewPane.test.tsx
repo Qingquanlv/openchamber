@@ -649,6 +649,27 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     container = null;
   });
 
+  test('routes replayed smoke failures once to the FDA-bound session', async () => {
+    const { dispatchBoundStudioRepair } = await import('@/lib/app-studio/dispatchBoundStudioRepair');
+    const { getRuntimeKey } = await import('@/lib/runtime-switch');
+    const { opencodeClient } = await import('@/lib/opencode/client');
+    const { useSelectionStore } = await import('@/sync/selection-store');
+    const id = 'ses-cart-main';
+    useSelectionStore.getState().saveSessionModelSelection(id, 'openai', 'model-a');
+    const send = spyOn(opencodeClient, 'sendMessage').mockResolvedValue('ok');
+    const input = {
+      projectDir: '/workspace/shop-app', targetDir: '/workspace/.worktrees/shop-app/cart-coupon',
+      sliceId: 'cart-coupon', runtimeKey: getRuntimeKey(), dispatchId: 'preview/2', text: 'smoke failure',
+    };
+    try {
+      await Promise.all([dispatchBoundStudioRepair(input), dispatchBoundStudioRepair(input)]);
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(send.mock.calls[0]?.[0]).toMatchObject({ id, directory: input.targetDir, runtimeKey: input.runtimeKey, text: input.text });
+    } finally {
+      send.mockRestore();
+    }
+  });
+
   test('AppStudioStage renders single-line non-wrapping 4-pill topbar, dynamic CTA transitions, and opens CodeWalkthroughDrawer', async () => {
     mount(
       <AppStudioMainSplit>
@@ -1363,6 +1384,14 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     expect(erroredBuild.status).toBe('failed');
     expect(erroredBuild.errors).toEqual(['No active state ledger for slice']);
     expect(erroredBuild.summary).toBe('No active state ledger for slice');
+
+    const healthFailure = reduceBuildStreamEvent(buildState, {
+      event: 'build_finished',
+      data: { status: 'failed', passed: false, preview_ready: false,
+        preview_checks: { implementation_check: 'passed', service_health: 'failed', smoke: 'skipped' } },
+    });
+    expect(healthFailure.status).toBe('failed');
+    expect(healthFailure.stages.find((entry) => entry.stage === 'smoke')?.detail).toBe('skipped');
 
     const fastApiFailed = reduceBuildStreamEvent(buildState, {
       event: 'stage_finished',

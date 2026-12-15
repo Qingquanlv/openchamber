@@ -161,6 +161,7 @@ export const RunInsightsPane: React.FC<RunInsightsPaneProps> = ({
                 targetDirectory={normalizedTargetDirectory}
                 sliceId={data.sliceId ?? activeSliceId}
                 lifecycle={data.lifecycle}
+                qualityProgress={data.qualityProgress}
                 steps={data.workflowSteps}
                 attempts={data.attempts}
               />

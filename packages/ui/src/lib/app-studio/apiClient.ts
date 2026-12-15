@@ -187,6 +187,13 @@ export const appStudioApi = {
       signal,
     }),
 
+  bindMainSession: (projectDir: string, worktreeDir: string, sliceId: string, sessionId: string) =>
+    requestJson(
+      `/api/fda/studio/slices/${encodeURIComponent(sliceId)}/main-session`,
+      z.object({ slice_id: z.string(), worktree_dir: z.string(), main_session_id: z.string() }),
+      jsonPostInit({ project_dir: projectDir, worktree_dir: worktreeDir, main_session_id: sessionId }),
+    ),
+
   intakeSlice: (input: {
     projectDir: string;
     firstMessage: string;
