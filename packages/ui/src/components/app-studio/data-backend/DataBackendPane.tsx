@@ -5,11 +5,21 @@ import { cn } from '@/lib/utils';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
 import { normalizeStudioDirectory } from '../sidebar/projectRequirementModel';
 import { AppSettingsView } from './AppSettingsView';
+import { DataBaselinesView } from './DataBaselinesView';
 import { DatabaseGridAndErdView } from './DatabaseGridAndErdView';
 import { FeatureDiagramHubView } from './FeatureDiagramHubView';
+import { KnowledgeBaseView } from './KnowledgeBaseView';
+import { MockSandboxView } from './MockSandboxView';
 import { OpenApiDocView } from './OpenApiDocView';
 
-type DataBackendSectionId = 'openapi' | 'database' | 'diagrams' | 'settings';
+type DataBackendSectionId =
+  | 'openapi'
+  | 'database'
+  | 'baselines'
+  | 'diagrams'
+  | 'kb'
+  | 'mock'
+  | 'settings';
 
 interface DataBackendPaneProps {
   initialSection?: DataBackendSectionId;
@@ -22,7 +32,10 @@ const DATA_BACKEND_NAV_ITEMS: ReadonlyArray<{
 }> = [
   { id: 'openapi', label: 'OpenAPI 接口文档', icon: 'file-code' },
   { id: 'database', label: '数据库表 (Data)', icon: 'database-2' },
+  { id: 'baselines', label: '数据基线 (Baselines)', icon: 'archive-stack' },
   { id: 'diagrams', label: '组件图与流程图', icon: 'flow-chart' },
+  { id: 'kb', label: '知识库 (KB)', icon: 'book-open' },
+  { id: 'mock', label: 'Mock 沙盒', icon: 'shield-check' },
   { id: 'settings', label: '应用设置 (App Settings)', icon: 'settings-3' },
 ];
 
@@ -46,7 +59,7 @@ export const DataBackendPane: React.FC<DataBackendPaneProps> = ({
         data-data-backend-nav="true"
         role="tablist"
         aria-orientation="vertical"
-        className="flex w-52 shrink-0 flex-col gap-1 border-e border-border/80 bg-muted/20 p-2"
+        className="flex w-44 shrink-0 flex-col gap-0.5 border-e border-border/60 bg-background p-2"
       >
         {DATA_BACKEND_NAV_ITEMS.map((item) => {
           const active = activeSection === item.id;
@@ -59,15 +72,15 @@ export const DataBackendPane: React.FC<DataBackendPaneProps> = ({
               data-data-backend-nav-item={item.id}
               onClick={() => setActiveSection(item.id)}
               className={cn(
-                'flex items-center gap-2 rounded-md border px-2.5 py-2 text-start text-xs font-medium transition-colors',
+                'flex items-center gap-2 rounded-md px-2.5 py-1.5 text-start text-xs transition-colors',
                 active
-                  ? 'border-primary/40 bg-primary/10 text-foreground shadow-2xs'
-                  : 'border-transparent text-muted-foreground hover:bg-muted/60 hover:text-foreground',
+                  ? 'bg-interactive-selection font-medium text-foreground'
+                  : 'text-muted-foreground hover:bg-interactive-hover hover:text-foreground',
               )}
             >
               <Icon
                 name={item.icon}
-                className={cn('size-4 shrink-0', active ? 'text-primary' : 'text-muted-foreground')}
+                className={cn('size-3.5 shrink-0', active ? 'text-foreground' : 'text-muted-foreground')}
               />
               <span className="truncate">{item.label}</span>
             </button>
@@ -78,15 +91,21 @@ export const DataBackendPane: React.FC<DataBackendPaneProps> = ({
       <div className="min-h-0 flex-1 overflow-hidden">
         {!normalizedTargetDirectory ? (
           <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-muted-foreground">
-            <Icon name="database-2" className="size-8 text-primary/60" />
+            <Icon name="database-2" className="size-7 text-muted-foreground/50" />
             <p className="text-xs">请先在左侧选择项目或需求工作区以加载数据与后台视图。</p>
           </div>
         ) : activeSection === 'openapi' ? (
           <OpenApiDocView targetDirectory={normalizedTargetDirectory} sliceId={activeSliceId} />
         ) : activeSection === 'database' ? (
           <DatabaseGridAndErdView targetDirectory={normalizedTargetDirectory} sliceId={activeSliceId} />
+        ) : activeSection === 'baselines' ? (
+          <DataBaselinesView targetDirectory={normalizedTargetDirectory} sliceId={activeSliceId} />
         ) : activeSection === 'diagrams' ? (
           <FeatureDiagramHubView targetDirectory={normalizedTargetDirectory} sliceId={activeSliceId} />
+        ) : activeSection === 'kb' ? (
+          <KnowledgeBaseView targetDirectory={normalizedTargetDirectory} sliceId={activeSliceId} />
+        ) : activeSection === 'mock' ? (
+          <MockSandboxView targetDirectory={normalizedTargetDirectory} />
         ) : (
           <AppSettingsView targetDirectory={normalizedTargetDirectory} sliceId={activeSliceId} />
         )}

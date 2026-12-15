@@ -521,10 +521,96 @@ interface MockWorkflowStep {
   output_refs: never[];
 }
 
+interface MockQualityIssue {
+  issue_id: string;
+  origin: string;
+  category: string;
+  status: 'resolved' | 'open' | 'dismissed';
+  title: string;
+  first_seen_cycle: number;
+  first_seen_anchor: string;
+  route?: string | null;
+  resolved_in_cycle?: number | null;
+  open_reason?: string | null;
+  dismissal_reason?: string | null;
+}
+
+interface MockQualityReport {
+  schema_version: string;
+  slice_id: string;
+  track: string;
+  verified_commit_sha?: string | null;
+  release_recommendation: 'ready' | 'conditional' | 'block';
+  verdict_summary: string;
+  verify_fix_cycles_used: number;
+  max_verify_fix_cycles: number;
+  exploration_executed: boolean;
+  exploration_stop_reason: string;
+  promoted_cases: string[];
+  coverage_promoted_cases: string[];
+  review_candidates: string[];
+  issues: MockQualityIssue[];
+  resolved_issue_count: number;
+  open_issue_count: number;
+  dismissed_issue_count: number;
+  eval_metrics_path: string;
+  recorded_at: string;
+}
+
+interface MockRetroFrictionEvent {
+  layer: 'sut_knowledge' | 'agent_skill' | 'platform_engine';
+  key: string;
+  stage: string;
+  module: string;
+}
+
+interface MockRetroPattern {
+  fingerprint: string;
+  event: MockRetroFrictionEvent;
+  occurrences: number;
+  distinct_slices: string[];
+  promotion_suggested: boolean;
+}
+
+interface MockRetroHotspot {
+  module: string;
+  distinct_slices: string[];
+  issue_classes: string[];
+}
+
+interface MockRetroRecord {
+  schema_version: string;
+  slice_id: string;
+  summary: {
+    schema_version: string;
+    slice_id: string;
+    verified_commit_sha: string;
+    verified_at: string;
+    stage_attempts: { [stage: string]: number };
+    stage_seconds: { [stage: string]: number };
+    friction_events: MockRetroFrictionEvent[];
+  };
+  episodic?: {
+    run_id: string;
+    ingested: boolean;
+    ingested_runs: number;
+    hotspots: MockRetroHotspot[];
+    patterns: MockRetroPattern[];
+    promotion_suggested_fingerprints: string[];
+  };
+  knowledge_paths: string[];
+  baseline_paths: string[];
+  improvements: MockRetroCandidate[];
+}
+
 interface MockInsightsState {
   getCalls: Array<{ targetDir: string | null; sliceId: string | null }>;
   decideCalls: Array<{ candidateId: string; body: z.infer<typeof retroDecideBodySchema> }>;
   candidates: MockRetroCandidate[];
+  qualityReport: MockQualityReport | null;
+  retroRecord: MockRetroRecord | null;
+  retroPatterns: MockRetroPattern[];
+  retroHotspots: MockRetroHotspot[];
   customSteps: MockWorkflowStep[] | null;
   holdInsightsUntilRelease: boolean;
   releaseInsights: (() => void) | null;
@@ -539,6 +625,10 @@ const mockState: MockInsightsState = {
   getCalls: [],
   decideCalls: [],
   candidates: defaultRetroCandidates(),
+  qualityReport: null,
+  retroRecord: null,
+  retroPatterns: [],
+  retroHotspots: [],
   customSteps: null,
   holdInsightsUntilRelease: false,
   releaseInsights: null,
@@ -553,6 +643,10 @@ function resetMockState(): void {
   mockState.getCalls = [];
   mockState.decideCalls = [];
   mockState.candidates = defaultRetroCandidates();
+  mockState.qualityReport = null;
+  mockState.retroRecord = null;
+  mockState.retroPatterns = [];
+  mockState.retroHotspots = [];
   mockState.customSteps = null;
   mockState.holdInsightsUntilRelease = false;
   mockState.releaseInsights = null;
@@ -817,6 +911,10 @@ function buildInsightsResponse(sliceId: string | null, targetDir: string | null)
     },
     retro_items: mockState.candidates,
     retro_counts_by_layer: counts,
+    quality_report: mockState.qualityReport,
+    retro_record: mockState.retroRecord,
+    retro_patterns: mockState.retroPatterns,
+    retro_hotspots: mockState.retroHotspots,
   };
 }
 
@@ -1157,7 +1255,7 @@ describe('RunInsightsPane (Tab 4 运行洞察)', () => {
     void dom.happyDOM.close();
   });
 
-  test('renders strictly 3 navigation rows in order and wires RunInsightsPane into AppStudioStage Tab 4', async () => {
+  test('renders strictly 4 navigation rows in order and wires RunInsightsPane into AppStudioStage Tab 4', async () => {
     useAppStudioStore.setState({ activeStageTab: 'preview' });
     mount(<AppStudioStage />);
     await flushMicrotasks();
@@ -1173,14 +1271,62 @@ describe('RunInsightsPane (Tab 4 运行洞察)', () => {
     const navButtons = Array.from(container?.querySelectorAll('[data-run-insights-nav-item]') ?? []);
     expect(navButtons.map((el) => el.getAttribute('data-run-insights-nav-item'))).toEqual([
       'workflow',
+      'report',
       'eval',
       'retro',
     ]);
     expect(navButtons.map((el) => el.textContent?.trim())).toEqual([
       'Workflow 执行流',
+      '质量报告',
       'Eval 评测指标',
       'Retro 复盘指标',
     ]);
+  });
+
+  test('Row 2 QualityReportView renders release recommendation, verdict summary, issue counts, and issue ledger entries', async () => {
+    mockState.qualityReport = {
+      schema_version: '1',
+      slice_id: 'items-list-contract',
+      track: 'feature',
+      verified_commit_sha: 'cb8eda2622a87040fc8dfa1d37b7e547c029a31e',
+      release_recommendation: 'ready',
+      verdict_summary: 'Formal verification passed and all issues are closed.',
+      verify_fix_cycles_used: 1,
+      max_verify_fix_cycles: 5,
+      exploration_executed: false,
+      exploration_stop_reason: 'no_eligible_tasks',
+      promoted_cases: ['SCN_LIST_ITEMS'],
+      coverage_promoted_cases: [],
+      review_candidates: [],
+      issues: [
+        {
+          issue_id: 'ISS-1234567890abcdef',
+          origin: 'step7_formal_verify',
+          category: 'product_bug',
+          status: 'resolved',
+          title: 'Missing pagination total field',
+          first_seen_cycle: 1,
+          first_seen_anchor: 'qa/slices/items-list-contract/items.case.yaml::SCN_LIST::s1',
+          route: 'fix_code',
+          resolved_in_cycle: 1,
+        },
+      ],
+      resolved_issue_count: 1,
+      open_issue_count: 0,
+      dismissed_issue_count: 0,
+      eval_metrics_path: 'qa/.fda-run/eval-metrics.json',
+      recorded_at: '2026-12-11T11:32:01Z',
+    };
+
+    mount(<RunInsightsPane initialSection="report" />);
+    await waitForCondition(() => Boolean(container?.querySelector('[data-quality-report-view="true"]')));
+
+    const view = container?.querySelector('[data-quality-report-view="true"]');
+    expect(view?.textContent).toContain('Formal verification passed and all issues are closed.');
+    expect(view?.textContent).toContain('可发布');
+    expect(view?.textContent).toContain('ISS-1234567890abcdef');
+    expect(view?.textContent).toContain('Missing pagination total field');
+    expect(view?.textContent).toContain('SCN_LIST_ITEMS');
   });
 
   test('Row 1 WorkflowTimelineView renders stage timeline, gate status, attempts history, and expandable output_refs', async () => {
@@ -1774,5 +1920,66 @@ describe('RunInsightsPane (Tab 4 运行洞察)', () => {
     } finally {
       mockState.customSteps = origGetInsights;
     }
+  });
+
+  test('Row 3 RetroLedgerView displays retro_record summary, artifacts, and observed retro_patterns when proposals are empty', async () => {
+    mockState.candidates = [];
+    mockState.retroRecord = {
+      schema_version: '1',
+      slice_id: 'items-list-contract',
+      summary: {
+        schema_version: '1',
+        slice_id: 'items-list-contract',
+        verified_commit_sha: 'cb8eda2622a87040fc8dfa1d37b7e547c029a31e',
+        verified_at: '2026-12-11T11:38:19.530686Z',
+        stage_attempts: { ignite: 2, clarify: 4 },
+        stage_seconds: { ignite: 22.5, clarify: 625.7 },
+        friction_events: [
+          {
+            layer: 'platform_engine',
+            key: 'ignition-blocked',
+            stage: 'ignite',
+            module: 'project',
+          },
+        ],
+      },
+      episodic: {
+        run_id: 'items-list-contract@cb8eda2622a87040fc8dfa1d37b7e547c029a31e',
+        ingested: true,
+        ingested_runs: 1,
+        hotspots: [],
+        patterns: [],
+        promotion_suggested_fingerprints: [],
+      },
+      knowledge_paths: ['knowledge/domains/items/spec.yaml'],
+      baseline_paths: ['qa/baselines/items/retro-items-list-contract.case.yaml'],
+      improvements: [],
+    };
+    mockState.retroPatterns = [
+      {
+        fingerprint: DUMMY_SHA_C,
+        event: {
+          layer: 'platform_engine',
+          key: 'ignition-blocked',
+          stage: 'ignite',
+          module: 'project',
+        },
+        occurrences: 1,
+        distinct_slices: ['items-list-contract'],
+        promotion_suggested: false,
+      },
+    ];
+
+    mount(<RunInsightsPane initialSection="retro" />);
+    await waitForCondition(() => Boolean(container?.querySelector('[data-retro-observation-summary="true"]')));
+
+    const summaryEl = container?.querySelector('[data-retro-observation-summary="true"]');
+    expect(summaryEl?.textContent).toContain('knowledge/domains/items/spec.yaml');
+    expect(summaryEl?.textContent).toContain('qa/baselines/items/retro-items-list-contract.case.yaml');
+
+    const patternEl = container?.querySelector(`[data-retro-pattern="${DUMMY_SHA_C}"]`);
+    expect(patternEl).not.toBeNull();
+    expect(patternEl?.textContent).toContain('ignition-blocked');
+    expect(patternEl?.textContent).toContain('1/2');
   });
 });

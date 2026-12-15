@@ -90,7 +90,7 @@ export const AppStudioMainSplit: React.FC<AppStudioMainSplitProps> = ({
           onPointerUp={handlePointerEnd}
           onPointerCancel={handlePointerEnd}
           onLostPointerCapture={handlePointerEnd}
-          className="z-20 h-full w-1 shrink-0 cursor-col-resize border-s border-border/80 bg-transparent transition-colors hover:bg-primary/40"
+          className="z-20 h-full w-1 shrink-0 cursor-col-resize border-s border-border/80 bg-transparent transition-colors hover:bg-border"
         />
       ) : null}
 

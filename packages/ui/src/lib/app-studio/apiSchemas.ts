@@ -239,6 +239,60 @@ export const studioBaselineResetSchema = z.object({
   errors: z.array(z.string()),
 });
 
+export const studioBaselineCheckSchema = z.object({
+  table: z.string(),
+  column: z.string(),
+  value: z.string(),
+  expect: z.enum(['present', 'absent']).default('present'),
+});
+
+export const studioBaselineGuaranteeSchema = z.object({
+  name: z.string(),
+  description: z.string().default(''),
+  auth_login_path: z.string().nullable().default(null),
+  checks: z.array(studioBaselineCheckSchema).default([]),
+});
+
+export const studioBaselineEntrySchema = z.object({
+  module: z.string(),
+  baseline_id: z.string(),
+  version: z.string(),
+  profile_path: z.string(),
+  profile_sha256: z.string(),
+  dump_path: z.string(),
+  dump_sha256: z.string(),
+  dump_size_bytes: z.number().default(0),
+  integrity_ok: z.boolean().default(true),
+  integrity_error: z.string().nullable().default(null),
+  application_id: z.string().default('api'),
+  schema_id: z.string().default('alembic_head'),
+  table_names: z.array(z.string()).default([]),
+  guarantees: z.array(studioBaselineGuaranteeSchema).default([]),
+  forbidden_checks: z.array(studioBaselineCheckSchema).default([]),
+});
+
+export const studioBaselinesSchema = z.object({
+  schema_version: z.literal('1').default('1'),
+  catalog_path: z.string().default('.fda/baselines/catalog.json'),
+  database_configured: z.boolean().default(false),
+  baselines: z.array(studioBaselineEntrySchema).default([]),
+});
+
+export const studioBaselineInitSchema = z.object({
+  ok: z.boolean(),
+  module: z.string(),
+  baseline_id: z.string(),
+  version: z.string(),
+  profile_path: z.string(),
+  dump_path: z.string(),
+  exported_live_db: z.boolean().default(false),
+  catalog: studioBaselinesSchema,
+});
+
+export type StudioBaselineEntryV1 = z.infer<typeof studioBaselineEntrySchema>;
+export type StudioBaselinesProjectionV1 = z.infer<typeof studioBaselinesSchema>;
+export type StudioBaselineInitResponseV1 = z.infer<typeof studioBaselineInitSchema>;
+
 export const studioErdSchema = z.object({
   schema_version: z.literal('1').default('1'),
   slice_id: z.string().nullable().default(null),
@@ -268,6 +322,70 @@ export const studioErdSchema = z.object({
     }),
   ),
 });
+
+export const studioKbInvariantSchema = z.object({
+  id: z.string(),
+  statement: z.string(),
+  severity: z.enum(['critical', 'high', 'medium']).default('critical'),
+});
+
+export const studioKbDomainSchema = z.object({
+  id: z.string(),
+  summary: z.string(),
+  code_paths: z.array(z.string()).default([]),
+  dependencies: z.array(z.string()).default([]),
+  spec_path: z.string(),
+  responsibilities: z.array(z.string()).default([]),
+  shared_capabilities: z.array(z.string()).default([]),
+  invariants: z.array(studioKbInvariantSchema).default([]),
+  decisions: z.array(z.string()).default([]),
+});
+
+export const studioKbFileSchema = z.object({
+  path: z.string(),
+  category: z.enum(['index', 'domain', 'ui_map', 'memory', 'generated', 'other']).default('other'),
+  size_bytes: z.number().default(0),
+});
+
+export const studioKbLintSchema = z.object({
+  valid: z.boolean(),
+  errors: z.array(z.string()).default([]),
+  warnings: z.array(z.string()).default([]),
+});
+
+export const studioKbSchema = z.object({
+  schema_version: z.literal('1').default('1'),
+  initialized: z.boolean(),
+  kb_rel: z.string().default('knowledge'),
+  index_path: z.string().default('knowledge/INDEX.yaml'),
+  project: z.string().nullable().default(null),
+  updated_at: z.string().nullable().default(null),
+  architecture_summary: z.string().default(''),
+  shared_capabilities: z.array(z.string()).default([]),
+  global_invariants: z.array(studioKbInvariantSchema).default([]),
+  domains: z.array(studioKbDomainSchema).default([]),
+  lint: studioKbLintSchema.nullable().default(null),
+  generated_defs_digest: z.string().nullable().default(null),
+  files: z.array(studioKbFileSchema).default([]),
+});
+
+export const studioKbSyncSchema = z.object({
+  ok: z.boolean(),
+  sync: z.object({
+    status: z.enum(['updated', 'unchanged', 'stale']),
+    source_digest: z.string(),
+    routes_count: z.number(),
+    schemas_count: z.number(),
+    tables_count: z.number(),
+    migrations_count: z.number(),
+    output_path: z.string(),
+    ui_map_drift: z.array(z.string()).default([]),
+  }),
+  kb: studioKbSchema,
+});
+
+export type StudioKbProjectionV1 = z.infer<typeof studioKbSchema>;
+export type StudioKbSyncResponseV1 = z.infer<typeof studioKbSyncSchema>;
 
 export const studioSettingsSchema = z.object({
   schema_version: z.literal('1').default('1'),
@@ -375,9 +493,14 @@ export const runInsightsSchema = z.object({
     }),
   ),
   eval_summary: z.record(z.string(), jsonValueSchema).nullable(),
+  quality_report: z.record(z.string(), jsonValueSchema).nullable().optional(),
+  quality_report_summary: z.record(z.string(), jsonValueSchema).nullable().optional(),
   retro_ledger: z.record(z.string(), jsonValueSchema),
   retro_items: z.array(z.record(z.string(), jsonValueSchema)),
   retro_counts_by_layer: z.record(z.string(), z.number()),
+  retro_record: z.record(z.string(), jsonValueSchema).nullable().optional(),
+  retro_patterns: z.array(z.record(z.string(), jsonValueSchema)).optional(),
+  retro_hotspots: z.array(z.record(z.string(), jsonValueSchema)).optional(),
 });
 
 export const retroDecisionSchema = z.object({

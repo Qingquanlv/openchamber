@@ -8,7 +8,7 @@ import type {
   WorkflowStepStatus,
 } from '@/hooks/useAppStudioRunInsights';
 
-export type InsightsSectionId = 'workflow' | 'eval' | 'retro';
+export type InsightsSectionId = 'workflow' | 'report' | 'eval' | 'retro';
 
 export type EvalMetricStatusFilter = 'all' | EvalMetricStatus;
 
@@ -20,6 +20,7 @@ interface InsightsNavItem {
 
 export const INSIGHTS_NAV_ITEMS: ReadonlyArray<InsightsNavItem> = [
   { id: 'workflow', label: 'Workflow 执行流', icon: 'git-branch' },
+  { id: 'report', label: '质量报告', icon: 'file-code' },
   { id: 'eval', label: 'Eval 评测指标', icon: 'bar-chart-2' },
   { id: 'retro', label: 'Retro 复盘指标', icon: 'sparkling' },
 ];
@@ -35,7 +36,7 @@ export const WORKFLOW_STEP_STATUS_META = new Map<WorkflowStepStatus, BadgeMeta>(
     'passed',
     {
       label: '通过',
-      className: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700',
+      className: 'bg-muted/60 text-foreground',
       dotClassName: 'bg-emerald-500',
     },
   ],
@@ -43,7 +44,7 @@ export const WORKFLOW_STEP_STATUS_META = new Map<WorkflowStepStatus, BadgeMeta>(
     'running',
     {
       label: '运行中',
-      className: 'border-sky-500/40 bg-sky-500/10 text-sky-700',
+      className: 'bg-muted/60 text-foreground',
       dotClassName: 'bg-sky-500',
     },
   ],
@@ -51,15 +52,15 @@ export const WORKFLOW_STEP_STATUS_META = new Map<WorkflowStepStatus, BadgeMeta>(
     'failed',
     {
       label: '失败',
-      className: 'border-destructive/40 bg-destructive/10 text-destructive',
-      dotClassName: 'bg-destructive',
+      className: 'bg-muted/60 text-foreground',
+      dotClassName: 'bg-rose-500',
     },
   ],
   [
     'blocked',
     {
       label: '已阻断',
-      className: 'border-amber-500/40 bg-amber-500/10 text-amber-700',
+      className: 'bg-muted/60 text-foreground',
       dotClassName: 'bg-amber-500',
     },
   ],
@@ -67,7 +68,7 @@ export const WORKFLOW_STEP_STATUS_META = new Map<WorkflowStepStatus, BadgeMeta>(
     'waiting',
     {
       label: '等待门禁',
-      className: 'border-violet-500/40 bg-violet-500/10 text-violet-700',
+      className: 'bg-muted/60 text-foreground',
       dotClassName: 'bg-violet-500',
     },
   ],
@@ -75,7 +76,7 @@ export const WORKFLOW_STEP_STATUS_META = new Map<WorkflowStepStatus, BadgeMeta>(
     'stale',
     {
       label: '需重验',
-      className: 'border-amber-500/40 bg-amber-500/10 text-amber-700',
+      className: 'bg-muted/60 text-foreground',
       dotClassName: 'bg-amber-500',
     },
   ],
@@ -83,43 +84,79 @@ export const WORKFLOW_STEP_STATUS_META = new Map<WorkflowStepStatus, BadgeMeta>(
     'skipped',
     {
       label: '已跳过',
-      className: 'border-border bg-muted text-muted-foreground',
-      dotClassName: 'bg-muted-foreground/60',
+      className: 'bg-muted/60 text-muted-foreground',
+      dotClassName: 'bg-muted-foreground/50',
     },
   ],
   [
     'pending',
     {
       label: '待执行',
-      className: 'border-border bg-muted/60 text-muted-foreground',
+      className: 'bg-muted/60 text-muted-foreground',
       dotClassName: 'bg-muted-foreground/40',
     },
   ],
 ]);
 
-export const WORKFLOW_LIFECYCLE_META = new Map<string, { label: string; className: string }>([
-  ['uninitialized', { label: '未初始化', className: 'border-border bg-muted text-muted-foreground' }],
-  ['clarifying', { label: '需求澄清中', className: 'border-sky-500/40 bg-sky-500/10 text-sky-700' }],
-  ['active', { label: '执行中', className: 'border-sky-500/40 bg-sky-500/10 text-sky-700' }],
-  ['spec_sealed', { label: 'Spec 已封存', className: 'border-indigo-500/40 bg-indigo-500/10 text-indigo-700' }],
-  ['running', { label: '运行中', className: 'border-sky-500/40 bg-sky-500/10 text-sky-700' }],
-  ['paused', { label: '已暂停（待处理）', className: 'border-amber-500/40 bg-amber-500/10 text-amber-700' }],
-  ['interrupted', { label: '已中断', className: 'border-amber-500/40 bg-amber-500/10 text-amber-700' }],
-  ['stopped', { label: '已停止', className: 'border-border bg-muted text-muted-foreground' }],
-  ['aborted', { label: '已中止', className: 'border-destructive/40 bg-destructive/10 text-destructive' }],
-  ['verified', { label: '验证通过', className: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700' }],
-  ['finalized', { label: '已交付归档', className: 'border-emerald-500/40 bg-emerald-500/15 text-emerald-700' }],
-  ['failed', { label: '执行失败', className: 'border-destructive/40 bg-destructive/10 text-destructive' }],
-  ['idle', { label: '待启动', className: 'border-border bg-muted text-muted-foreground' }],
+export const WORKFLOW_LIFECYCLE_META = new Map<string, BadgeMeta>([
+  [
+    'uninitialized',
+    { label: '未初始化', className: 'bg-muted/60 text-muted-foreground', dotClassName: 'bg-muted-foreground/50' },
+  ],
+  [
+    'clarifying',
+    { label: '需求澄清中', className: 'bg-muted/60 text-foreground', dotClassName: 'bg-sky-500' },
+  ],
+  [
+    'active',
+    { label: '执行中', className: 'bg-muted/60 text-foreground', dotClassName: 'bg-sky-500' },
+  ],
+  [
+    'spec_sealed',
+    { label: 'Spec 已封存', className: 'bg-muted/60 text-foreground', dotClassName: 'bg-indigo-500' },
+  ],
+  [
+    'running',
+    { label: '运行中', className: 'bg-muted/60 text-foreground', dotClassName: 'bg-sky-500' },
+  ],
+  [
+    'paused',
+    { label: '已暂停（待处理）', className: 'bg-muted/60 text-foreground', dotClassName: 'bg-amber-500' },
+  ],
+  [
+    'interrupted',
+    { label: '已中断', className: 'bg-muted/60 text-foreground', dotClassName: 'bg-amber-500' },
+  ],
+  [
+    'stopped',
+    { label: '已停止', className: 'bg-muted/60 text-muted-foreground', dotClassName: 'bg-muted-foreground/50' },
+  ],
+  [
+    'aborted',
+    { label: '已中止', className: 'bg-muted/60 text-foreground', dotClassName: 'bg-rose-500' },
+  ],
+  [
+    'verified',
+    { label: '验证通过', className: 'bg-muted/60 text-foreground', dotClassName: 'bg-emerald-500' },
+  ],
+  [
+    'finalized',
+    { label: '已交付归档', className: 'bg-muted/60 text-foreground', dotClassName: 'bg-emerald-500' },
+  ],
+  [
+    'failed',
+    { label: '执行失败', className: 'bg-muted/60 text-foreground', dotClassName: 'bg-rose-500' },
+  ],
+  [
+    'idle',
+    { label: '待启动', className: 'bg-muted/60 text-muted-foreground', dotClassName: 'bg-muted-foreground/50' },
+  ],
 ]);
 
-export const ATTEMPT_STATE_META = new Map<
-  'running' | 'completed' | 'failed',
-  { label: string; className: string }
->([
-  ['running', { label: '运行中', className: 'border-sky-500/40 bg-sky-500/10 text-sky-700' }],
-  ['completed', { label: '完成', className: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700' }],
-  ['failed', { label: '失败', className: 'border-destructive/40 bg-destructive/10 text-destructive' }],
+export const ATTEMPT_STATE_META = new Map<'running' | 'completed' | 'failed', BadgeMeta>([
+  ['running', { label: '运行中', className: 'bg-muted/60 text-foreground', dotClassName: 'bg-sky-500' }],
+  ['completed', { label: '完成', className: 'bg-muted/60 text-foreground', dotClassName: 'bg-emerald-500' }],
+  ['failed', { label: '失败', className: 'bg-muted/60 text-foreground', dotClassName: 'bg-rose-500' }],
 ]);
 
 export const EVAL_GROUP_META: ReadonlyArray<{
@@ -172,13 +209,10 @@ export const EVAL_STATUS_FILTER_OPTIONS: ReadonlyArray<{
   { id: 'unavailable', label: '暂无数据' },
 ];
 
-export const EVAL_STATUS_META = new Map<
-  EvalMetricStatus,
-  { label: string; className: string }
->([
-  ['measured', { label: '已采集', className: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700' }],
-  ['not_applicable', { label: '不适用', className: 'border-border bg-muted text-muted-foreground' }],
-  ['unavailable', { label: '数据缺失', className: 'border-amber-500/40 bg-amber-500/10 text-amber-700' }],
+export const EVAL_STATUS_META = new Map<EvalMetricStatus, BadgeMeta>([
+  ['measured', { label: '已采集', className: 'bg-muted/60 text-foreground', dotClassName: 'bg-emerald-500' }],
+  ['not_applicable', { label: '不适用', className: 'bg-muted/60 text-muted-foreground', dotClassName: 'bg-muted-foreground/50' }],
+  ['unavailable', { label: '数据缺失', className: 'bg-muted/60 text-foreground', dotClassName: 'bg-amber-500' }],
 ]);
 
 interface RetroLayerMeta {
@@ -195,33 +229,33 @@ export const RETRO_LAYERS: ReadonlyArray<RetroLayerMeta> = [
     title: 'SUT 领域知识库 (L1/L2)',
     subtitle: '沉淀到项目 `knowledge/` 的业务不变量与架构约束',
     icon: 'book',
-    badgeClassName: 'border-sky-500/40 bg-sky-500/10 text-sky-700',
+    badgeClassName: 'bg-muted/60 text-muted-foreground',
   },
   {
     id: 'agent_skill',
     title: 'Agent 技能提示与策略 (Skills)',
     subtitle: '沉淀到角色技能补丁的防错检查清单与操作约束',
     icon: 'cpu',
-    badgeClassName: 'border-violet-500/40 bg-violet-500/10 text-violet-700',
+    badgeClassName: 'bg-muted/60 text-muted-foreground',
   },
   {
     id: 'platform_engine',
     title: '平台引擎与校验器 (Platform)',
     subtitle: '上报至引擎侧的运行期缺陷与工具链增强建议',
     icon: 'tools',
-    badgeClassName: 'border-amber-500/40 bg-amber-500/10 text-amber-700',
+    badgeClassName: 'bg-muted/60 text-muted-foreground',
   },
 ];
 
-export const RETRO_STATE_META = new Map<RetroState, { label: string; className: string }>([
-  ['proposed', { label: '待审批', className: 'border-sky-500/40 bg-sky-500/10 text-sky-700' }],
-  ['applied_observing', { label: '已应用·观察中', className: 'border-amber-500/40 bg-amber-500/10 text-amber-700' }],
-  ['verified_keep', { label: '已验证保留', className: 'border-emerald-500/40 bg-emerald-500/15 text-emerald-700' }],
-  ['ineffective', { label: '未见效', className: 'border-destructive/40 bg-destructive/10 text-destructive' }],
-  ['rolled_back', { label: '已回滚', className: 'border-border bg-muted text-muted-foreground' }],
-  ['rejected', { label: '已忽略', className: 'border-border bg-muted text-muted-foreground' }],
-  ['superseded', { label: '已被取代', className: 'border-border bg-muted text-muted-foreground' }],
-  ['reported', { label: '已上报', className: 'border-violet-500/40 bg-violet-500/10 text-violet-700' }],
+export const RETRO_STATE_META = new Map<RetroState, BadgeMeta>([
+  ['proposed', { label: '待审批', className: 'bg-muted/60 text-foreground', dotClassName: 'bg-sky-500' }],
+  ['applied_observing', { label: '已应用·观察中', className: 'bg-muted/60 text-foreground', dotClassName: 'bg-amber-500' }],
+  ['verified_keep', { label: '已验证保留', className: 'bg-muted/60 text-foreground', dotClassName: 'bg-emerald-500' }],
+  ['ineffective', { label: '未见效', className: 'bg-muted/60 text-foreground', dotClassName: 'bg-rose-500' }],
+  ['rolled_back', { label: '已回滚', className: 'bg-muted/60 text-muted-foreground', dotClassName: 'bg-muted-foreground/50' }],
+  ['rejected', { label: '已忽略', className: 'bg-muted/60 text-muted-foreground', dotClassName: 'bg-muted-foreground/50' }],
+  ['superseded', { label: '已被取代', className: 'bg-muted/60 text-muted-foreground', dotClassName: 'bg-muted-foreground/50' }],
+  ['reported', { label: '已上报', className: 'bg-muted/60 text-foreground', dotClassName: 'bg-violet-500' }],
 ]);
 
 export function computeIsoDurationSeconds(

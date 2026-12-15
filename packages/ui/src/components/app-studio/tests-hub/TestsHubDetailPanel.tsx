@@ -78,7 +78,7 @@ export const TestsHubDetailPanel: React.FC<TestsHubDetailPanelProps> = ({
       aria-label={item.title}
       className="flex h-full min-h-0 flex-col overflow-y-auto bg-background p-4"
     >
-      <div className="flex items-start justify-between gap-2 border-b border-border/70 pb-3">
+      <div className="flex items-start justify-between gap-2 border-b border-border/60 pb-3">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1.5">
             <h3
@@ -90,7 +90,7 @@ export const TestsHubDetailPanel: React.FC<TestsHubDetailPanelProps> = ({
             </h3>
             <span
               className={cn(
-                'shrink-0 whitespace-nowrap rounded border px-1.5 py-0.5 text-[0.625rem] font-medium',
+                'shrink-0 whitespace-nowrap rounded-md px-2 py-0.5 text-[0.625rem] font-medium',
                 familyBadge.className,
               )}
             >
@@ -120,7 +120,7 @@ export const TestsHubDetailPanel: React.FC<TestsHubDetailPanelProps> = ({
               onClick={onStopActiveRun}
               className="h-7 shrink-0 whitespace-nowrap px-2.5 text-xs"
             >
-              ■
+              <Icon name="stop" className="size-3.5" />
             </Button>
           ) : (
             <Button
@@ -133,7 +133,7 @@ export const TestsHubDetailPanel: React.FC<TestsHubDetailPanelProps> = ({
               onClick={() => onStartSingleRun(item)}
               className="h-7 shrink-0 whitespace-nowrap px-2.5 text-xs"
             >
-              ▷
+              <Icon name="play" className="size-3.5 text-muted-foreground" />
             </Button>
           )}
           <Button
@@ -143,9 +143,9 @@ export const TestsHubDetailPanel: React.FC<TestsHubDetailPanelProps> = ({
             data-tests-detail-close="true"
             aria-label="关闭详情"
             onClick={onClose}
-            className="h-7 w-7 shrink-0 text-sm"
+            className="h-7 w-7 shrink-0 text-muted-foreground hover:text-foreground"
           >
-            ×
+            <Icon name="close" className="size-3.5" />
           </Button>
         </div>
       </div>
@@ -165,9 +165,10 @@ export const TestsHubDetailPanel: React.FC<TestsHubDetailPanelProps> = ({
             data-tests-open-source="true"
             disabled={!cleanSourcePath}
             onClick={handleOpenSource}
-            className="h-7 shrink-0 gap-1 whitespace-nowrap px-2.5 text-xs"
+            className="h-7 shrink-0 gap-1.5 whitespace-nowrap px-2.5 text-xs"
           >
-            <span>📄 查看源文件</span>
+            <Icon name="file-code" className="size-3.5 shrink-0 text-muted-foreground" />
+            <span>查看源文件</span>
           </Button>
           <Button
             type="button"
@@ -175,9 +176,10 @@ export const TestsHubDetailPanel: React.FC<TestsHubDetailPanelProps> = ({
             variant="outline"
             data-tests-ai-fix="true"
             onClick={handleAiFix}
-            className="h-7 shrink-0 gap-1 whitespace-nowrap px-2.5 text-xs"
+            className="h-7 shrink-0 gap-1.5 whitespace-nowrap px-2.5 text-xs"
           >
-            <span>✦ AI 修复</span>
+            <Icon name="sparkling-2" className="size-3.5 shrink-0 text-muted-foreground" />
+            <span>AI 修复</span>
           </Button>
         </div>
         {aiFixDispatchedId === item.id ? (
@@ -207,7 +209,7 @@ export const TestsHubDetailPanel: React.FC<TestsHubDetailPanelProps> = ({
             <span
               data-tests-detail-outcome={item.effectiveOutcome}
               className={cn(
-                'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-0.5 text-[0.6875rem] font-medium',
+                'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-0.5 text-[0.6875rem] font-medium',
                 outcomeBadge.className,
               )}
             >

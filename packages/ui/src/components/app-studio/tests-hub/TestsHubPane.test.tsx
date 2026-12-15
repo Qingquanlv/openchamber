@@ -774,7 +774,7 @@ describe('TestsHubPane (Tab 3 接口与验证)', () => {
     });
 
     const batchRunBtn = container?.querySelector('[data-tests-run-batch="true"]');
-    expect(batchRunBtn?.textContent).toContain('▷');
+    expect(batchRunBtn?.textContent).toContain('运行');
     await act(async () => {
       batchRunBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
@@ -785,7 +785,7 @@ describe('TestsHubPane (Tab 3 接口与验证)', () => {
       family: 'e2e',
     });
 
-    expect(container?.querySelector('[data-tests-stop-batch="true"]')?.textContent).toContain('■');
+    expect(container?.querySelector('[data-tests-stop-batch="true"]')?.textContent).toContain('停止');
 
     await act(async () => {
       mockState.latestStreamController?.emit('run_started', {

@@ -66,8 +66,8 @@ export const AppStudioTurnActionBar: React.FC<AppStudioTurnActionBarProps> = ({
           }}
           className="inline-flex h-6 items-center gap-1 rounded-md border border-border/80 bg-background/80 px-2 text-[0.6875rem] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
         >
-          <Icon name="arrow-go-back" className="size-3 shrink-0" />
-          <span>{revertPending ? '正在回退...' : '↺ 回退到此版本'}</span>
+          <Icon name="arrow-go-back" className="size-3 shrink-0 text-muted-foreground" />
+          <span>{revertPending ? '正在回退...' : '回退到此版本'}</span>
         </button>
 
         <button
