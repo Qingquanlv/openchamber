@@ -1,3 +1,4 @@
+import { useI18n } from '@/lib/i18n';
 import React from 'react';
 import { createPortal } from 'react-dom';
 import { Icon } from '@/components/icon/Icon';
@@ -73,7 +74,10 @@ function RequirementRowButton({
   isSelected: boolean;
   onSelect: (req: RequirementRowNode) => void;
 }): React.ReactElement {
+  const {t}=useI18n();
   const meta = STATUS_META[item.status];
+  const merging = item.status==='finalized' && !item.archived;
+  const badge = merging ? t('studio.quality.merge') : meta.badge;
   return (
     <button
       type="button"
@@ -93,7 +97,7 @@ function RequirementRowButton({
         <Icon name="check" className="size-3.5 shrink-0 text-emerald-500" />
       ) : (
         <span
-          title={meta.title}
+          title={merging?badge:meta.title}
           className={cn(
             'size-2 shrink-0 rounded-full',
             meta.dotClass,
@@ -112,7 +116,7 @@ function RequirementRowButton({
             : 'bg-muted/70 text-muted-foreground',
         )}
       >
-        {item.previewDirty && !item.archived ? '待重验' : meta.badge}
+        {item.previewDirty && !item.archived ? '待重验' : badge}
       </span>
     </button>
   );

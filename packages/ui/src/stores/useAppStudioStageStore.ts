@@ -1,3 +1,4 @@
+import { createStudioQualityActions, type Review } from './appStudioQualityAction';
 import { captureRuntimeInstance, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { createStudioBuildAction } from './appStudioBuildAction';
 import { create } from 'zustand';
@@ -22,7 +23,6 @@ import {
   normalizeRevertPaths,
   parseLineNumberFromFileLine,
   reduceBuildStreamEvent,
-  reduceDeepAcceptanceEvent,
   resolvePreviewWorkspaceKey,
   type AttachPickedElementInput,
   type BlockedGlobalEditState,
@@ -74,6 +74,9 @@ export interface AppStudioStageState {
   previewAuthByDir: { [dir: string]: PreviewAuthData };
   selectedActorIdByDir: { [dir: string]: string | null };
   buildStreamByWorkspace: { [sliceId: string]: SliceBuildProgressState };
+  submitQualityReview: (input:Review)=>Promise<void>;
+  qualityOpen: {workspace:string; revision:number} | null;
+  openQuality: (workspace:string)=>void;
   deepAcceptanceBySlice: { [sliceId: string]: DeepAcceptanceProgressState };
   finalizePendingBySlice: { [sliceId: string]: boolean };
   finalizeErrorBySlice: { [sliceId: string]: string | null };
@@ -158,6 +161,7 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
   previewAuthByDir: {},
   selectedActorIdByDir: {},
   buildStreamByWorkspace: {},
+  qualityOpen: null,
   deepAcceptanceBySlice: {},
   finalizePendingBySlice: {},
   finalizeErrorBySlice: {},
@@ -175,7 +179,7 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
       codeDrawerTargetDirectory:
         options?.targetDirectory !== undefined
           ? options.targetDirectory
-          : activeTargetDirectory ?? state.codeDrawerTargetDirectory,
+          : (activeTargetDirectory ?? state.codeDrawerTargetDirectory),
     }));
   },
 
@@ -198,7 +202,12 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
   },
 
   bumpPreviewReload: (workspaceKey) => {
-    set((state) => ({ previewReloadByWorkspace: { ...state.previewReloadByWorkspace, [workspaceKey]: (state.previewReloadByWorkspace[workspaceKey] ?? 0) + 1 } }));
+    set((state) => ({
+      previewReloadByWorkspace: {
+        ...state.previewReloadByWorkspace,
+        [workspaceKey]: (state.previewReloadByWorkspace[workspaceKey] ?? 0) + 1,
+      },
+    }));
   },
 
   setPreviewPortInput: (value) => {
@@ -219,7 +228,9 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
     const release = () => {
       if (get().previewTargetRegistration === current) set({ previewTargetRegistration: null });
     };
-    const unsubscribe = subscribeRuntimeEndpointChanged(() => { if (!current()) release(); });
+    const unsubscribe = subscribeRuntimeEndpointChanged(() => {
+      if (!current()) release();
+    });
     set({ previewTargetRegistration: current, previewTargetError: null });
     try {
       const res = await appStudioApi.registerPreviewTarget({ workspaceKey, port, host, protocol });
@@ -230,7 +241,10 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
           ...state.previewTargets.filter((item) => item.workspaceKey !== res.target.workspaceKey),
           res.target,
         ],
-        previewReloadByWorkspace: { ...state.previewReloadByWorkspace, [workspaceKey]: (state.previewReloadByWorkspace[workspaceKey] ?? 0) + 1 },
+        previewReloadByWorkspace: {
+          ...state.previewReloadByWorkspace,
+          [workspaceKey]: (state.previewReloadByWorkspace[workspaceKey] ?? 0) + 1,
+        },
       }));
       return true;
     } catch (error) {
@@ -247,7 +261,8 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
   attachPickedElement: (input) => {
     const trimmedText = input.text.replace(/\s+/g, ' ').trim();
     const snippet =
-      trimmedText || (input.classes.trim() ? `<${input.tag} class="${input.classes.trim()}">` : `<${input.tag}>`);
+      trimmedText ||
+      (input.classes.trim() ? `<${input.tag} class="${input.classes.trim()}">` : `<${input.tag}>`);
     const fileLabel = input.fileLine || input.selector || `<${input.tag}>`;
     const lineNum = parseLineNumberFromFileLine(input.fileLine);
     const codeLines = [
@@ -463,69 +478,34 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
 
   confirmAndStartBuild: createStudioBuildAction(set, get),
 
-  runDeepAcceptance: async (sliceId, targetDir, projectDir) => {
-    if (!sliceId || !targetDir) return;
-    set((state) => ({
-      finalizeErrorBySlice: { ...state.finalizeErrorBySlice, [sliceId]: null },
-      deepAcceptanceBySlice: {
-        ...state.deepAcceptanceBySlice,
-        [sliceId]: {
-          status: 'running',
-          stages: [],
-          summary: '正在执行全栈 E2E 与模糊深度验收...',
-          errors: [],
-        },
-      },
-    }));
-
-    try {
-      await appStudioApi.deepAcceptanceStream(sliceId, { targetDir }, (event) => {
-        set((state) => ({
-          deepAcceptanceBySlice: {
-            ...state.deepAcceptanceBySlice,
-            [sliceId]: reduceDeepAcceptanceEvent(state.deepAcceptanceBySlice[sliceId], event),
-          },
-        }));
-      });
-
-      const resolvedProjectDir = projectDir ?? findProjectDirForTarget(targetDir);
-      if (resolvedProjectDir) {
-        await useAppStudioStore.getState().loadProjectRequirements(resolvedProjectDir, { force: true });
-      }
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
-      set((state) => ({
-        deepAcceptanceBySlice: {
-          ...state.deepAcceptanceBySlice,
-          [sliceId]: {
-            status: 'failed',
-            stages: state.deepAcceptanceBySlice[sliceId]?.stages ?? [],
-            summary: msg,
-            errors: [msg],
-          },
-        },
-      }));
-    }
-  },
+  ...createStudioQualityActions(set,get),
 
   runFinalizeSlice: async (sliceId, targetDir, projectDir) => {
     if (!sliceId || !targetDir) return false;
+    const current = captureRuntimeInstance();
+    const workspace = resolvePreviewWorkspaceKey(sliceId, targetDir);
     set((state) => ({
-      finalizePendingBySlice: { ...state.finalizePendingBySlice, [sliceId]: true },
-      finalizeErrorBySlice: { ...state.finalizeErrorBySlice, [sliceId]: null },
+      finalizePendingBySlice: { ...state.finalizePendingBySlice, [workspace]: true },
+      finalizeErrorBySlice: { ...state.finalizeErrorBySlice, [workspace]: null },
     }));
     try {
       await appStudioApi.finalizeSlice(sliceId, { targetDir, syncKnowledge: true, promoteGoldTraces: true });
+      if (!current()) return false;
       const resolvedProjectDir = projectDir ?? findProjectDirForTarget(targetDir);
       if (resolvedProjectDir) {
         await useAppStudioStore.getState().loadProjectRequirements(resolvedProjectDir, { force: true });
       }
-      useAppStudioStore.setState({ activeRequirementStatus: 'finalized' });
+      if (!current()) return false;
+      const studio = useAppStudioStore.getState();
+      if (resolvePreviewWorkspaceKey(studio.activeSliceId, studio.activeTargetDirectory) === workspace) {
+        useAppStudioStore.setState({ activeRequirementStatus: 'finalized' });
+      }
       set((state) => ({
-        finalizePendingBySlice: { ...state.finalizePendingBySlice, [sliceId]: false },
+        finalizePendingBySlice: { ...state.finalizePendingBySlice, [workspace]: false },
       }));
       return true;
     } catch (error) {
+      if (!current()) return false;
       const msg =
         error instanceof AppStudioApiError
           ? error.message
@@ -533,8 +513,8 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
             ? error.message
             : String(error);
       set((state) => ({
-        finalizePendingBySlice: { ...state.finalizePendingBySlice, [sliceId]: false },
-        finalizeErrorBySlice: { ...state.finalizeErrorBySlice, [sliceId]: msg },
+        finalizePendingBySlice: { ...state.finalizePendingBySlice, [workspace]: false },
+        finalizeErrorBySlice: { ...state.finalizeErrorBySlice, [workspace]: msg },
       }));
       return false;
     }
@@ -570,8 +550,8 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
     const commitSha = input.commitSha?.trim() || undefined;
     const hasActiveSession = Boolean(
       input.sessionId &&
-        (input.turnId || input.messageId) &&
-        useGlobalSessionsStore.getState().entityById.has(input.sessionId),
+      (input.turnId || input.messageId) &&
+      useGlobalSessionsStore.getState().entityById.has(input.sessionId),
     );
     const shouldCallRevertCheckpoint =
       Boolean(input.sliceId && targetDir) && (Boolean(commitSha) || !hasActiveSession);
@@ -663,6 +643,7 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
       previewAuthByDir: {},
       selectedActorIdByDir: {},
       buildStreamByWorkspace: {},
+      qualityOpen: null,
       deepAcceptanceBySlice: {},
       finalizePendingBySlice: {},
       finalizeErrorBySlice: {},
@@ -723,4 +704,13 @@ useInlineCommentDraftStore.subscribe((state, prevState) => {
   if (state.drafts !== prevState.drafts) {
     syncPickedChipsWithDraftStore();
   }
+});
+
+subscribeRuntimeEndpointChanged(() => {
+  useAppStudioStageStore.setState({
+    deepAcceptanceBySlice: {},
+    qualityOpen: null,
+    finalizePendingBySlice: {},
+    finalizeErrorBySlice: {},
+  });
 });

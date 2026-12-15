@@ -1,4 +1,4 @@
-import { getRuntimeKey } from '@/lib/runtime-switch';
+import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
 import { opencodeClient } from '@/lib/opencode/client';
 import { useSelectionStore } from '@/sync/selection-store';
 import { appStudioApi } from './apiClient';
@@ -9,6 +9,7 @@ export async function dispatchBoundStudioRepair(input: {
 }): Promise<void> {
   const { projectDir, targetDir, sliceId, runtimeKey, dispatchId, text } = input;
   if (runtimeKey !== getRuntimeKey()) throw new Error('运行环境已切换');
+  const current = captureRuntimeInstance();
   const tree = await appStudioApi.getProjectRequirements(projectDir);
   const bound = tree.active.find((item) => item.slice_id === sliceId && item.worktree_dir === targetDir);
   const id = bound?.main_session_id;
@@ -20,6 +21,7 @@ export async function dispatchBoundStudioRepair(input: {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key));
   const messageId = 'msg_' + Array.from(new Uint8Array(digest).slice(0, 16), (byte) => byte.toString(16).padStart(2, '0')).join('');
   const deliver = async () => {
+    if (!current()) throw new Error('FDA runtime changed');
     if (localStorage.getItem(key)) return;
     localStorage.setItem(key, 'sending');
     await opencodeClient.sendMessage({

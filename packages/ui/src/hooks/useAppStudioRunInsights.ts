@@ -1,3 +1,5 @@
+import type { QualityReport, QualitySummary } from '@/lib/app-studio/apiSchemas';
+import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
 import { delay } from '@/lib/timing/delay';
 import React from 'react';
 import { z } from 'zod';
@@ -202,6 +204,7 @@ export type RunAttemptSummary = RawRunInsightsData['attempts'][number];
 export interface ParsedRunInsights {
   sliceId: string | null;
   lifecycle: string;
+  quality?: {report:QualityReport; summary:QualitySummary};
   qualityProgress?: Record<string, string>;
   workflowSteps: WorkflowStepView[];
   attempts: RunAttemptSummary[];
@@ -277,7 +280,13 @@ function parseRunInsightsPayload(raw: RawRunInsightsData): ParsedRunInsights {
     }
   }
 
+  const report = raw.quality_report;
+  const summary = raw.quality_report_summary;
+  if (report && summary && (report.slice_id !== raw.slice_id || report.round_number !== summary.round_number)) {
+    throw new Error('FDA report mismatch');
+  }
   return {
+    quality: report && summary ? {report,summary} : undefined,
     sliceId: raw.slice_id,
     lifecycle: raw.lifecycle,
     qualityProgress: { ...raw.quality_baseline_progress, ...raw.preview_checks },
@@ -291,6 +300,7 @@ function parseRunInsightsPayload(raw: RawRunInsightsData): ParsedRunInsights {
 }
 
 export function useAppStudioRunInsights(options: {
+  revision?: number;
   enabled: boolean;
   targetDirectory: string | null;
   sliceId: string | null;
@@ -300,7 +310,7 @@ export function useAppStudioRunInsights(options: {
     ? normalizeStudioDirectory(targetDirectory) || targetDirectory
     : null;
   const scopeKey =
-    enabled && normalizedTargetDir ? `${normalizedTargetDir}::${sliceId ?? ''}` : '';
+    enabled && normalizedTargetDir ? `${getRuntimeKey()}::${normalizedTargetDir}::${sliceId ?? ''}` : '';
 
   const [nonce, setNonce] = React.useState(0);
   const [state, setState] = React.useState<{
@@ -339,6 +349,7 @@ export function useAppStudioRunInsights(options: {
       return;
     }
 
+    const current = captureRuntimeInstance();
     const controller = new AbortController();
     setState((prev) => ({
       scopeKey,
@@ -350,7 +361,8 @@ export function useAppStudioRunInsights(options: {
     void appStudioApi
       .getInsights(normalizedTargetDir, sliceId ?? undefined, controller.signal)
       .then((raw) => {
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || !current()) return;
+        if (sliceId && raw.slice_id && raw.slice_id !== sliceId) throw new Error('FDA slice mismatch');
         if (Object.values(raw.quality_baseline_progress).some((status) => ['running', 'queued'].includes(status))) {
           void delay(2500).then(() => { if (!controller.signal.aborted) setNonce((value) => value + 1); });
         }
@@ -358,7 +370,7 @@ export function useAppStudioRunInsights(options: {
         setState({ scopeKey, status: 'loaded', data: parsed, error: null });
       })
       .catch((cause: unknown) => {
-        if (controller.signal.aborted || isAbortCause(cause)) return;
+        if (controller.signal.aborted || !current() || isAbortCause(cause)) return;
         setState((prev) => ({
           scopeKey,
           status: 'error',
@@ -370,7 +382,7 @@ export function useAppStudioRunInsights(options: {
     return () => {
       controller.abort();
     };
-  }, [enabled, nonce, normalizedTargetDir, scopeKey, sliceId]);
+  }, [options.revision, enabled, nonce, normalizedTargetDir, scopeKey, sliceId]);
 
   const refresh = React.useCallback(() => {
     setNonce((prev) => prev + 1);

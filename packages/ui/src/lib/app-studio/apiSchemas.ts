@@ -33,6 +33,7 @@ const requirementSliceItemSchema = z.object({
   deep_acceptance_passed: z.boolean().default(false),
   started_at: z.string().nullable().optional(),
   terminal_at: z.string().nullable().optional(),
+  delivery_gate: z.enum(['approval','blocked','ready']).nullish(),
   archived: z.boolean().default(false),
 });
 
@@ -357,7 +358,102 @@ export const testRunStopSchema = z.object({
   already_finished: z.boolean().optional(),
 });
 
+const digest = z.string().regex(/^[0-9a-f]{64}$/);
+const choice = z.enum(['known_issue', 'not_issue', 'fix_now']);
+export type IssueDecision = { issue_id: string; decision: z.infer<typeof choice> };
+export const decisionResult = z.object({
+  ok: z.literal(true),
+  slice_id: z.string(),
+  report_sha256: digest,
+  dispatch_id: digest.nullable(),
+  fix_now: z.array(z.string()),
+});
+export const approvalResult = z.object({ ok: z.literal(true), report_sha256: digest });
+const latency = z
+  .object({
+    total: z.number(),
+    p50_ms: z.number().nullable(),
+    p95_ms: z.number().nullable(),
+    error_rate: z.number(),
+    breaches: z.array(z.string()).default([]),
+  })
+  .nullable();
+const qualityReport = z.object({
+  slice_id: z.string(),
+  round_number: z.number().default(0),
+  verdict_summary: z.string(),
+  release_recommendation: z.enum(['block', 'conditional', 'ready']),
+  performance: z
+    .object({
+      status: z.string(),
+      reason: z.string(),
+      rows: z.array(
+        z.object({
+          case: z.object({ scenario_id: z.string() }),
+          baseline: latency,
+          candidate: latency,
+          reason: z.string(),
+        }),
+      ),
+    })
+    .nullish(),
+  issues: z.array(
+    z.object({
+      issue_id: z.string(),
+      origin: z.string(),
+      title: z.string(),
+      status: z.string(),
+      expected: z.string().default(''),
+      actual: z.string().default(''),
+      first_seen_anchor: z.string(),
+      decision: choice.nullish(),
+      retest: z.string().nullish(),
+      open_reason: z.string().nullish(),
+      evidence_refs: z.array(z.string()).default([]),
+      sample_ids: z.array(z.string()).default([]),
+      known_issue_confirmation: z
+        .object({
+          module: z.string(),
+          confirmed_root_cause: z.string().nullish(),
+          fingerprint: z.string(),
+        })
+        .nullish(),
+    }),
+  ),
+});
+const rates = z.record(z.string(), z.object({ value: z.number().nullable(), samples: z.number() }));
+const qualitySummary = z.object({
+  report_sha256: digest.nullish(),
+  closure_state: z.string(),
+  round_number: z.number().default(0),
+  sealed: z.boolean().default(false),
+  approved: z.boolean().default(false),
+  awaiting_decision: z.boolean().default(false),
+  mandatory_passed: z.boolean().default(false),
+  skipped_reasons: z.record(z.string(), z.string()).default({}),
+  quality_metrics: z.record(z.string(), z.number().nullable()).default({}),
+  history: z
+    .array(z.object({ role: z.string(), model: z.string(), lifetime: rates, recent: rates }))
+    .default([]),
+  families: z.array(
+    z.object({
+      family: z.string(),
+      collected: z.number(),
+      passed: z.number(),
+      failed: z.number(),
+      skipped: z.number(),
+      warnings: z.number().default(0),
+    }),
+  ),
+  coverage_boundaries: z.array(z.object({ summary: z.string() })).default([]),
+  risks: z.array(z.object({ summary: z.string() })).default([]),
+});
+export type QualityReport = z.infer<typeof qualityReport>;
+export type QualitySummary = z.infer<typeof qualitySummary>;
+
 export const runInsightsSchema = z.object({
+  quality_report:qualityReport.nullish(),
+  quality_report_summary:qualitySummary.nullish(),
   implementation_round: z.number().int().default(0),
   quality_baseline_progress: z.record(z.string(), z.string()).default({}),
   preview_checks: z.record(z.string(), z.string()).default({}),

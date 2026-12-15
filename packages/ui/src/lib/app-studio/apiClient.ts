@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { runtimeFetch, type RuntimeFetchOptions } from '@/lib/runtime-fetch';
 import {
+  approvalResult, decisionResult, type IssueDecision,
   errorPayloadSchema,
   featureDiagramHubSchema,
   globalEditGuardSchema,
@@ -290,10 +291,19 @@ export const appStudioApi = {
       signal,
     ),
 
-  revertCheckpoint: (
-    sliceId: string,
-    input: { targetDir: string; commitSha?: string; paths?: string[] },
-  ) =>
+  decideIssues: (sliceId: string, targetDir: string, digest: string, decisions: IssueDecision[]) =>
+    requestJson(
+      `/api/fda/studio/slices/${encodeURIComponent(sliceId)}/issue-decisions`,
+      decisionResult,
+      jsonPostInit({ target_dir: targetDir, report_sha256: digest, decisions }),
+    ),
+  approveReport: (sliceId: string, targetDir: string, digest: string, reason: string) =>
+    requestJson(
+      `/api/fda/studio/slices/${encodeURIComponent(sliceId)}/report-approve`,
+      approvalResult,
+      jsonPostInit({ target_dir: targetDir, report_sha256: digest, reason }),
+    ),
+  revertCheckpoint: (sliceId: string, input: { targetDir: string; commitSha?: string; paths?: string[] }) =>
     requestJson(
       `/api/fda/studio/slices/${encodeURIComponent(sliceId)}/revert-checkpoint`,
       sliceRevertResponseSchema,
@@ -318,7 +328,10 @@ export const appStudioApi = {
       }),
     ),
 
-  getDiagrams: (targetDir: string, options?: { sliceId?: string; featureId?: string; signal?: AbortSignal }) =>
+  getDiagrams: (
+    targetDir: string,
+    options?: { sliceId?: string; featureId?: string; signal?: AbortSignal },
+  ) =>
     requestJson('/api/fda/studio/diagrams', featureDiagramHubSchema, {
       query: {
         targetDir,
@@ -328,7 +341,10 @@ export const appStudioApi = {
       signal: options?.signal,
     }),
 
-  getOpenApi: (targetDir: string, options?: { sliceId?: string; onlyChanged?: boolean; signal?: AbortSignal }) =>
+  getOpenApi: (
+    targetDir: string,
+    options?: { sliceId?: string; onlyChanged?: boolean; signal?: AbortSignal },
+  ) =>
     requestJson('/api/fda/studio/openapi', studioOpenApiSchema, {
       query: {
         targetDir,
@@ -378,10 +394,7 @@ export const appStudioApi = {
       }),
     ),
 
-  resetBaseline: (
-    targetDir: string,
-    options?: { baselineId?: string; version?: string; module?: string },
-  ) =>
+  resetBaseline: (targetDir: string, options?: { baselineId?: string; version?: string; module?: string }) =>
     requestJson(
       '/api/fda/studio/data/reset-baseline',
       studioBaselineResetSchema,
@@ -521,11 +534,7 @@ export const appStudioApi = {
       }),
     ),
 
-  guardGlobalEdit: (input: {
-    paths: string[];
-    mode?: 'global-chat' | 'slice';
-    prompt?: string;
-  }) =>
+  guardGlobalEdit: (input: { paths: string[]; mode?: 'global-chat' | 'slice'; prompt?: string }) =>
     requestJson(
       '/api/app-studio/guard-global-edit',
       globalEditGuardSchema,

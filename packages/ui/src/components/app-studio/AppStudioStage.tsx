@@ -1,3 +1,4 @@
+import { useI18n } from '@/lib/i18n';
 import { resolvePreviewWorkspaceKey } from '@/stores/appStudioStageHelpers';
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
@@ -48,6 +49,7 @@ function findActiveRequirement(
             previewReady: item.preview_ready,
             previewDirty: item.preview_dirty,
             fastVerifyPassed: item.fast_verify_passed,
+            deliveryGate:item.delivery_gate,
             deepAcceptancePassed: item.deep_acceptance_passed,
             startedAt: item.started_at ?? null,
             terminalAt: item.terminal_at ?? null,
@@ -61,6 +63,8 @@ function findActiveRequirement(
 }
 
 export const AppStudioStage: React.FC = () => {
+  const {t}=useI18n();
+  const openQuality=useAppStudioStageStore(state=>state.openQuality);
   const { activeProject } = useActiveProjectLayoutMode();
   const activeStageTab = useAppStudioStore((state) => state.activeStageTab);
   const setActiveStageTab = useAppStudioStore((state) => state.setActiveStageTab);
@@ -79,9 +83,9 @@ export const AppStudioStage: React.FC = () => {
 
   const buildStatus = useAppStudioStageStore((state) => activeSliceId ? state.buildStreamByWorkspace[resolvePreviewWorkspaceKey(activeSliceId, activeTargetDir)]?.status : undefined);
   const activeReq = findActiveRequirement(activeSliceId, activeTargetDir, requirementsByProject);
-  const deepAcceptance = activeSliceId ? deepAcceptanceBySlice[activeSliceId] : undefined;
-  const finalizePending = activeSliceId ? Boolean(finalizePendingBySlice[activeSliceId]) : false;
-  const finalizeError = activeSliceId ? finalizeErrorBySlice[activeSliceId] : null;
+  const deepAcceptance = activeSliceId ? deepAcceptanceBySlice[resolvePreviewWorkspaceKey(activeSliceId,activeTargetDir)] : undefined;
+  const finalizePending = activeSliceId ? Boolean(finalizePendingBySlice[resolvePreviewWorkspaceKey(activeSliceId,activeTargetDir)]) : false;
+  const finalizeError = activeSliceId ? finalizeErrorBySlice[resolvePreviewWorkspaceKey(activeSliceId,activeTargetDir)] : null;
   const isDeepAcceptanceRunning = deepAcceptance?.status === 'running';
 
   const isRequirementFinalized =
@@ -89,6 +93,7 @@ export const AppStudioStage: React.FC = () => {
   const canFinalize =
     Boolean(activeReq) &&
     !isRequirementFinalized &&
+    !isDeepAcceptanceRunning && (!activeReq?.deliveryGate || activeReq.deliveryGate==='ready') &&
     Boolean(activeReq?.deepAcceptancePassed) &&
     !activeReq?.previewDirty;
   const previewVerified = Boolean(activeReq?.previewReady && !activeReq.previewDirty && (!buildStatus || buildStatus === 'idle' || buildStatus === 'preview_ready'));
@@ -168,8 +173,12 @@ export const AppStudioStage: React.FC = () => {
                 className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2.5 text-xs font-medium text-emerald-600"
               >
                 <Icon name="check" className="size-3.5 shrink-0" />
-                <span>已归档</span>
+                <span>{activeReq?.archived?'已归档':t('studio.quality.merge')}</span>
               </span>
+            ) : activeReq?.deliveryGate==='approval' ? (
+              <Button size="sm" onClick={()=>openQuality(resolvePreviewWorkspaceKey(activeSliceId,activeTargetDir))}>
+                {t('studio.quality.approve')}
+              </Button>
             ) : canFinalize ? (
               <Button
                 type="button"
@@ -209,13 +218,17 @@ export const AppStudioStage: React.FC = () => {
         </div>
       </header>
 
+      {!isRequirementFinalized && activeReq?.deliveryGate==='blocked' && <Button size="sm" variant="ghost"
+        onClick={()=>openQuality(resolvePreviewWorkspaceKey(activeSliceId,activeTargetDir))}>
+        {t('studio.quality.report')} · {activeReq.deliveryGate}
+      </Button>}
       {deepAcceptance && deepAcceptance.status !== 'idle' ? (
         <div
           data-stage-deep-acceptance-bar="true"
           className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-muted/20 px-3 py-1.5 text-xs"
         >
           <div className="flex flex-wrap items-center gap-2">
-            <span className="font-medium text-foreground">{deepAcceptance.summary || '深度验收状态'}</span>
+            <span className="font-medium text-foreground">{deepAcceptance.summary || t('studio.quality.running')}</span>
             {deepAcceptance.stages.map((stage) => (
               <span
                 key={stage.stage}

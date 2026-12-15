@@ -370,7 +370,7 @@ export function reduceDeepAcceptanceEvent(
     if (stage) stages = upsertStage(stages, stage, 'running');
   } else if (event.event === 'stage_finished') {
     const stage = readSseString(event.data, 'stage');
-    const outcome = resolveStageFinishedOutcome(event.data);
+    const outcome = event.data.status==='skipped' ? 'skipped' : resolveStageFinishedOutcome(event.data);
     const stageErrors = readSseErrors(event.data);
     if (stage) {
       stages = upsertStage(stages, stage, outcome, stageErrors[0] || undefined);
@@ -389,6 +389,7 @@ export function reduceDeepAcceptanceEvent(
     } else if (!passed && finishErrors.length > 0) {
       summary = finishErrors.join('；');
     }
+    if (event.data.awaiting_exploration === true) return {status:'running', stages,summary:'',errors:[]};
     status = passed ? 'passed' : 'failed';
     stages = stages.map((entry) =>
       entry.status === 'running' ? { ...entry, status: passed ? 'passed' : 'failed' } : entry,

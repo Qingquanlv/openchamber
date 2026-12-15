@@ -822,6 +822,14 @@ function buildInsightsResponse(sliceId: string | null, targetDir: string | null)
 
 const testProjectId = 'proj-shop';
 
+let qualityFixture: {
+  conditional?: boolean;
+  approved?: boolean;
+  stale?: boolean;
+  waiting?: boolean;
+  saved: boolean;
+  submissions: unknown[];
+} | null = null;
 async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const rawUrl = input instanceof Request ? input.url : String(input);
   const url = new URL(rawUrl, 'https://local.test/');
@@ -849,7 +857,36 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
   if (url.pathname === '/api/fs/list') {
     return Response.json({ entries: [{ name: 'package.json', isFile: true }] });
   }
+  if (qualityFixture && url.pathname.endsWith('/issue-decisions')) {
+    qualityFixture.submissions.push(JSON.parse(String(init?.body)));
+    if (qualityFixture.stale) return Response.json({ error: 'Stale quality report' }, { status: 422 });
+    if (qualityFixture.conditional) {
+      qualityFixture.saved = true;
+      return Response.json({
+        ok: true,
+        slice_id: 'cart-coupon',
+        report_sha256: 'a'.repeat(64),
+        dispatch_id: null,
+        fix_now: [],
+      });
+    }
+    qualityFixture.waiting = true;
+    return Response.json({
+      ok: true,
+      slice_id: 'cart-coupon',
+      report_sha256: 'a'.repeat(64),
+      dispatch_id: 'c'.repeat(64),
+      fix_now: ['fix-3'],
+    });
+  }
+  if (qualityFixture && url.pathname.endsWith('/report-approve')) {
+    qualityFixture.submissions.push(JSON.parse(String(init?.body)));
+    qualityFixture.approved = true;
+    return Response.json({ ok: true, report_sha256: 'b'.repeat(64) });
+  }
   if (url.pathname === '/api/fda/projects/requirements') {
+    if (qualityFixture)
+      return Response.json(useAppStudioStore.getState().requirementsByProject['/workspace/shop-app']);
     return Response.json({
       schema_version: '1',
       project_dir: '/workspace/shop-app',
@@ -900,6 +937,45 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
 
     if (mockState.getErrorMessage) {
       return Response.json({ error: mockState.getErrorMessage }, { status: 500 });
+    }
+    if (qualityFixture) {
+      const { saved, waiting, conditional, approved } = qualityFixture;
+      const round_number = saved ? 2 : 1;
+      return Response.json({
+        ...buildInsightsResponse(sliceId, targetDir),
+        quality_report: {
+          slice_id: sliceId,
+          round_number,
+          verdict_summary: saved ? 'Retested' : 'Early block',
+          release_recommendation: conditional ? 'conditional' : saved ? 'ready' : 'block',
+          issues: ['known-1', 'dismiss-2', 'fix-3'].map((issue_id) => ({
+            issue_id,
+            title: 'Example',
+            origin: 'openapi_fuzz',
+            status: saved ? 'resolved' : 'open',
+            first_seen_anchor: 'GET /orders',
+            retest: saved ? 'passed' : null,
+          })),
+        },
+        quality_report_summary: {
+          round_number,
+          approved,
+          mandatory_passed: Boolean(conditional || saved),
+          history: [
+            {
+              role: 'implement',
+              model: 'model-a',
+              lifetime: { fixed_rate: { samples: 30, value: 0.8 } },
+              recent: { fixed_rate: { samples: 0, value: null } },
+            },
+          ],
+          report_sha256: (saved ? 'b' : 'a').repeat(64),
+          closure_state: saved ? 'sealed' : waiting ? 'repair_required' : 'awaiting_decision',
+          awaiting_decision: !saved && !waiting,
+          sealed: saved,
+          families: [{ family: 'fuzz', collected: 25, passed: 24, failed: 1, skipped: 0, warnings: 1 }],
+        },
+      });
     }
     return Response.json(buildInsightsResponse(sliceId, targetDir));
   }
@@ -1157,7 +1233,142 @@ describe('RunInsightsPane (Tab 4 运行洞察)', () => {
     void dom.happyDOM.close();
   });
 
-  test('renders strictly 3 navigation rows in order and wires RunInsightsPane into AppStudioStage Tab 4', async () => {
+  test('submits all choices in one batch, sends only the authorized repair to the bound session and refreshes', async () => {
+    const { opencodeClient } = await import('@/lib/opencode/client');
+    const { useSelectionStore } = await import('@/sync/selection-store');
+    useSelectionStore.getState().saveSessionModelSelection('ses-cart-main', 'openai', 'model-a');
+    const send = spyOn(opencodeClient, 'sendMessage').mockResolvedValue('ok');
+    qualityFixture = { saved: false, submissions: [] };
+    try {
+      mount(<RunInsightsPane initialSection="quality" />);
+      await flushMicrotasks();
+      expect(container?.textContent).toContain('fuzz · 25');
+      const selectors = Array.from(container?.querySelectorAll('select') ?? []);
+      expect(selectors).toHaveLength(4);
+      for (const [index, value] of [
+        [0, 'known_issue'],
+        [2, 'not_issue'],
+        [3, 'fix_now'],
+      ] as const) {
+        await act(async () => {
+          selectors[index].value = value;
+          selectors[index].dispatchEvent(new Event('change', { bubbles: true }));
+        });
+      }
+      const confirm = Array.from(container?.querySelectorAll('button') ?? []).find((button) =>
+        button.textContent?.includes('rerun (1)'),
+      );
+      expect(confirm).toBeDefined();
+      await act(async () => {
+        confirm?.click();
+      });
+      await waitForCondition(() => Boolean(container?.textContent?.includes('repair_required')));
+      qualityFixture.saved = true;
+      await waitForCondition(() => Boolean(container?.textContent?.includes('Retested')));
+      expect(qualityFixture.submissions).toEqual([
+        {
+          target_dir: '/workspace/.worktrees/shop-app/cart-coupon',
+          report_sha256: 'a'.repeat(64),
+          decisions: [
+            { issue_id: 'known-1', decision: 'known_issue' },
+            { issue_id: 'dismiss-2', decision: 'not_issue' },
+            { issue_id: 'fix-3', decision: 'fix_now' },
+          ],
+        },
+      ]);
+      expect(send).toHaveBeenCalledTimes(1);
+      const prompt = send.mock.calls[0][0];
+      expect(prompt.id).toBe('ses-cart-main');
+      expect(prompt.text).toContain('fix-3');
+      expect(prompt.text).toContain('Step 6');
+      expect(prompt.text).toContain('deep acceptance');
+      expect(container?.textContent).toContain('fix-3');
+      expect(prompt.text).not.toContain('known-1');
+      expect(prompt.text).not.toContain('dismiss-2');
+      expect(container?.querySelector('select')).toBeNull();
+    } finally {
+      send.mockRestore();
+      qualityFixture = null;
+    }
+  });
+
+  test('saves a zero-fix batch, then approves the sealed conditional digest separately without delivery to an agent', async () => {
+    const { opencodeClient } = await import('@/lib/opencode/client');
+    const send = spyOn(opencodeClient, 'sendMessage').mockResolvedValue('ok');
+    qualityFixture = { saved: false, conditional: true, submissions: [] };
+    try {
+      mount(<RunInsightsPane initialSection="quality" />);
+      await flushMicrotasks();
+      expect(container?.querySelector('textarea')).toBeNull();
+      const all = container?.querySelector('select');
+      if (!all) throw new Error('Missing bulk control');
+      await act(async () => {
+        all.value = 'known_issue';
+        all.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      const button = (name: string) =>
+        Array.from(container?.querySelectorAll('button') ?? []).find((b) => b.textContent === name);
+      await act(async () => {
+        button('Save decisions')?.click();
+      });
+      await flushMicrotasks();
+      expect(qualityFixture.submissions).toHaveLength(1);
+      const reason = container?.querySelector('textarea');
+      if (!reason) throw new Error('Missing approval reason');
+      expect(button('Approve release')?.disabled).toBe(true);
+      await act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(reason), 'value')?.set;
+        setter?.call(reason, 'risk accepted');
+        reason.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      await act(async () => {
+        button('Approve release')?.click();
+      });
+      await flushMicrotasks();
+      expect(qualityFixture.submissions[1]).toEqual({
+        target_dir: '/workspace/.worktrees/shop-app/cart-coupon',
+        report_sha256: 'b'.repeat(64),
+        reason: 'risk accepted',
+      });
+      expect(send).not.toHaveBeenCalled();
+      expect(container?.querySelector('textarea')).toBeNull();
+      await act(async () => {
+        container?.querySelector<HTMLButtonElement>('[data-run-insights-nav-item="eval"]')?.click();
+      });
+      expect(container?.textContent).toContain('implement model-a');
+      expect(container?.textContent).toContain('80.0% (n=30)');
+      expect(container?.textContent).toContain('— (n=0)');
+    } finally {
+      send.mockRestore();
+      qualityFixture = null;
+    }
+  });
+
+  test('stale decisions keep the selection visible and report the rejection', async () => {
+    qualityFixture = { saved: false, stale: true, submissions: [] };
+    try {
+      mount(<RunInsightsPane initialSection="quality" />);
+      await flushMicrotasks();
+      const all = container?.querySelector('select');
+      if (!all) throw new Error('Missing bulk control');
+      await act(async () => {
+        all.value = 'not_issue';
+        all.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      await act(async () => {
+        Array.from(container?.querySelectorAll('button') ?? [])
+          .find((b) => b.textContent === 'Save decisions')
+          ?.click();
+      });
+      await flushMicrotasks();
+      expect(container?.querySelector('[role="alert"]')?.textContent).toContain('Stale quality report');
+      expect(container?.querySelectorAll('select')[1].value).toBe('not_issue');
+    } finally {
+      qualityFixture = null;
+    }
+  });
+
+  test('renders 4 navigation rows in order and wires RunInsightsPane into AppStudioStage Tab 4', async () => {
     useAppStudioStore.setState({ activeStageTab: 'preview' });
     mount(<AppStudioStage />);
     await flushMicrotasks();
@@ -1173,11 +1384,13 @@ describe('RunInsightsPane (Tab 4 运行洞察)', () => {
     const navButtons = Array.from(container?.querySelectorAll('[data-run-insights-nav-item]') ?? []);
     expect(navButtons.map((el) => el.getAttribute('data-run-insights-nav-item'))).toEqual([
       'workflow',
+      'quality',
       'eval',
       'retro',
     ]);
     expect(navButtons.map((el) => el.textContent?.trim())).toEqual([
       'Workflow 执行流',
+      'Quality report',
       'Eval 评测指标',
       'Retro 复盘指标',
     ]);

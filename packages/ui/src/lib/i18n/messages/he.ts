@@ -1,3 +1,4 @@
+import { studioQualityI18n } from './studio-quality.i18n';
 import { settingsDict } from './he.settings';
 import { linearIssuePickerI18n } from './linear-issue-picker.i18n';
 import { machineWorkI18n } from './machine-work.i18n';
@@ -4055,6 +4056,7 @@ export const dict = {
   ...settingsDict,
   ...selectionApprovalI18n.he,
   ...pendingSteerI18n.he,
+  ...studioQualityI18n['he'],
   ...linearIssuePickerI18n.he,
   ...machineWorkI18n.he,
   ...referencePickerI18n.he,

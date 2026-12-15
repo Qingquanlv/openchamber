@@ -1505,6 +1505,33 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     }
   });
 
+  test('records skipped checks and keeps an outstanding exploratory role in progress', async () => {
+    const { reduceDeepAcceptanceEvent } = await import('@/stores/appStudioStageHelpers');
+    const skipped = reduceDeepAcceptanceEvent(undefined, {
+      event: 'stage_finished',
+      data: { stage: 'e2e', status: 'skipped', passed: false },
+    });
+    const running = reduceDeepAcceptanceEvent(skipped, {
+      event: 'stage_started',
+      data: { stage: 'exploratory' },
+    });
+    const waiting = reduceDeepAcceptanceEvent(running, {
+      event: 'deep_acceptance_finished',
+      data: { awaiting_exploration: true, passed: false },
+    });
+    expect(waiting.status).toBe('running');
+    expect(waiting.stages.map((s) => s.status)).toEqual(['skipped', 'running']);
+    stateRecord.deepAcceptanceStreamEvents = [
+      { event: 'stage_started', data: { stage: 'static' } },
+      { event: 'deep_acceptance_finished', data: { passed: false, summary: 'Early block' } },
+    ];
+    await useAppStudioStageStore
+      .getState()
+      .runDeepAcceptance('cart-coupon', '/workspace/.worktrees/shop-app/cart-coupon', '/workspace/shop-app');
+    expect(useAppStudioStore.getState().activeStageTab).toBe('insights');
+    expect(useAppStudioStageStore.getState().qualityOpen?.workspace).toBe(cartPreviewKey());
+  });
+
   test('SSE reducers handle real fda boolean stage_finished, singular error, deep_acceptance stage, and AppStudioMainSplit preserves mounted preview on hideStage', async () => {
     let buildState = reduceBuildStreamEvent(undefined, {
       event: 'stage_started',
@@ -1554,8 +1581,10 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
         .getState()
         .runDeepAcceptance('cart-coupon', '/workspace/.worktrees/shop-app/cart-coupon', '/workspace/shop-app');
     });
-    const deepState = useAppStudioStageStore.getState().deepAcceptanceBySlice['cart-coupon'];
+    const deepState = useAppStudioStageStore.getState().deepAcceptanceBySlice[cartPreviewKey()];
+    expect(useAppStudioStore.getState().activeStageTab).toBe('insights');
     expect(deepState?.status).toBe('passed');
+    useAppStudioStore.getState().setActiveStageTab('preview');
     expect(deepState?.stages).toEqual([{ stage: 'deep_acceptance', status: 'passed', detail: undefined }]);
 
     mount(
