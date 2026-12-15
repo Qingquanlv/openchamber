@@ -1317,6 +1317,7 @@ describe('RunInsightsPane (Tab 4 运行洞察)', () => {
       expect(prompt.id).toBe('ses-cart-main');
       expect(prompt.text).toContain('fix-3');
       expect(prompt.text).toContain('fda_role_complete');
+      expect(prompt.text).toContain('seal=True');
       expect(prompt.text).toContain('deep acceptance');
       expect(container?.textContent).toContain('fix-3');
       expect(prompt.text).not.toContain('known-1');

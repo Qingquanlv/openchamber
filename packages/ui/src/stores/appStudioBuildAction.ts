@@ -67,7 +67,7 @@ export function createStudioBuildAction(
         await dispatchBoundStudioRepair({
           projectDir: resolvedProjectDir, targetDir, sliceId, runtimeKey,
           dispatchId: `preview/${repair.implementation_round}`,
-          text: `Delegate the repair to the implementation Agent. Call fda_role_complete for the attempt and stop. Studio resumes checks and preview smoke. Do not run verification.\n${JSON.stringify(repair)}`,
+          text: `Delegate the repair to the implementation Agent. Call fda_role_complete for the attempt with seal=True and stop. Studio resumes checks and preview smoke. Do not run verification.\n${JSON.stringify(repair)}`,
         });
         if (!current()) return;
         const { implementation_round: round, failed_stage: failedStage } = repair;
