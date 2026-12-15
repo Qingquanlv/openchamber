@@ -292,12 +292,60 @@ export type RetroRecord = z.infer<typeof retroRecordSchema>;
 type RawRunInsightsData = Awaited<ReturnType<typeof appStudioApi.getInsights>>;
 export type RunAttemptSummary = RawRunInsightsData['attempts'][number];
 
+const qualityFamilyMetricSchema = z.object({
+  family: z.enum(['api', 'e2e', 'fuzz', 'exploratory']),
+  collected: z.number().default(0),
+  passed: z.number().default(0),
+  failed: z.number().default(0),
+  skipped: z.number().default(0),
+});
+
+const qualityCoverageBoundarySchema = z.object({
+  kind: z.enum(['not_executed', 'scope_excluded', 'env_degraded']),
+  summary: z.string(),
+});
+
+const qualityRiskItemSchema = z.object({
+  priority: z.enum(['critical', 'high', 'medium', 'low']),
+  category: z.string(),
+  summary: z.string(),
+  impact: z.string().default(''),
+  related_issue_ids: z.array(z.string()).default([]),
+});
+
+const qualityRecommendationItemSchema = z.object({
+  horizon: z.enum(['before_release', 'after_release']),
+  action: z.string(),
+  related_issue_ids: z.array(z.string()).default([]),
+});
+
+const qualityReportSummarySchema = z.object({
+  report_path: z.string().nullable().default(null),
+  report_sha256: z.string().nullable().default(null),
+  verify_report_path: z.string().nullable().default(null),
+  closure_state: z.string().default('uninitialized'),
+  verify_mode: z.string().nullable().default(null),
+  collected_tests: z.number().default(0),
+  passed_tests: z.number().default(0),
+  failed_tests: z.number().default(0),
+  skipped_tests: z.number().default(0),
+  exploratory_anomalies: z.number().default(0),
+  families: z.array(qualityFamilyMetricSchema).default([]),
+  verified_highlights: z.array(z.string()).default([]),
+  coverage_boundaries: z.array(qualityCoverageBoundarySchema).default([]),
+  risks: z.array(qualityRiskItemSchema).default([]),
+  recommendations: z.array(qualityRecommendationItemSchema).default([]),
+});
+
+export type QualityReportSummary = z.infer<typeof qualityReportSummarySchema>;
+
 export interface ParsedRunInsights {
   sliceId: string | null;
   lifecycle: string;
   workflowSteps: WorkflowStepView[];
   attempts: RunAttemptSummary[];
   qualityReport: QualityReport | null;
+  qualityReportSummary: QualityReportSummary | null;
   evalSummary: EvalSummary | null;
   retroLedger: RetroLedger;
   retroItems: RetroCandidate[];
@@ -338,6 +386,12 @@ function parseRunInsightsPayload(raw: RawRunInsightsData): ParsedRunInsights {
 
   const reportParsed = raw.quality_report ? qualityReportSchema.safeParse(raw.quality_report) : null;
   const qualityReport = reportParsed && reportParsed.success ? reportParsed.data : null;
+
+  const reportSummaryParsed = raw.quality_report_summary
+    ? qualityReportSummarySchema.safeParse(raw.quality_report_summary)
+    : null;
+  const qualityReportSummary =
+    reportSummaryParsed && reportSummaryParsed.success ? reportSummaryParsed.data : null;
 
   const ledgerParsed = retroLedgerSchema.safeParse(raw.retro_ledger);
   const retroLedger: RetroLedger = ledgerParsed.success
@@ -405,6 +459,7 @@ function parseRunInsightsPayload(raw: RawRunInsightsData): ParsedRunInsights {
     workflowSteps,
     attempts,
     qualityReport,
+    qualityReportSummary,
     evalSummary,
     retroLedger,
     retroItems,
