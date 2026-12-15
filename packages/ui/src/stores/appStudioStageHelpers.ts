@@ -1,3 +1,4 @@
+import { useProjectsStore } from '@/stores/useProjectsStore';
 import { z } from 'zod';
 import type { appStudioApi, AppStudioSseEvent } from '@/lib/app-studio/apiClient';
 import { normalizeStudioDirectory } from '@/components/app-studio/sidebar/projectRequirementModel';
@@ -217,16 +218,15 @@ export function resolvePreviewWorkspaceKey(
   sliceId: string | null,
   targetDirectory: string | null,
 ): string {
-  const raw = sliceId?.trim() || normalizeStudioDirectory(targetDirectory) || 'default';
-  const sanitized = raw
-    .replace(/^.*\//, '')
-    .replace(/[^A-Za-z0-9._-]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 120);
-  if (/^[A-Za-z0-9._-]{1,128}$/.test(sanitized)) {
-    return sanitized;
+  const directory = normalizeStudioDirectory(targetDirectory);
+  const label = (sliceId || directory?.split('/').at(-1) || 'default')
+    .replace(/[^A-Za-z0-9._-]+/g, '-').slice(0, 95);
+  if (!directory) return label;
+  let hash = 0xcbf29ce484222325n;
+  for (const byte of new TextEncoder().encode(JSON.stringify([directory, sliceId]))) {
+    hash = BigInt.asUintN(64, (hash ^ BigInt(byte)) * 0x100000001b3n);
   }
-  return 'default';
+  return `${label}-${hash.toString(16)}`;
 }
 
 export function buildPreviewIframeSrc(workspaceKey: string, previewPath: string): string {
@@ -411,4 +411,20 @@ export function initialBuildProgress(): SliceBuildProgressState {
     blockingStep: null,
     errors: [],
   };
+}
+
+export function verifiedPreviewTarget(workspaceKey: string, address: string) {
+  const url = new URL(address);
+  const protocol = z.enum(['http', 'https']).parse(url.protocol.slice(0, -1));
+  return { workspaceKey, host: url.hostname, protocol, port: Number(url.port || (protocol === 'https' ? 443 : 80)) };
+}
+
+export function markActivePreviewReady(sliceId: string, targetDir: string, projectDir: string | null) {
+  const studio = useAppStudioStore.getState();
+  const project = useProjectsStore.getState().projects.find((item) => item.id === studio.activeProjectId);
+  if (studio.activeSliceId === sliceId &&
+      normalizeStudioDirectory(studio.activeTargetDirectory) === normalizeStudioDirectory(targetDir) &&
+      normalizeStudioDirectory(project?.path ?? null) === normalizeStudioDirectory(projectDir)) {
+    useAppStudioStore.setState({ activeRequirementStatus: 'preview_ready' });
+  }
 }

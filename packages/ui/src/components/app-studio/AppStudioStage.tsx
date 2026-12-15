@@ -1,3 +1,4 @@
+import { resolvePreviewWorkspaceKey } from '@/stores/appStudioStageHelpers';
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import type { IconName } from '@/components/icon/icons';
@@ -76,7 +77,7 @@ export const AppStudioStage: React.FC = () => {
   const finalizePendingBySlice = useAppStudioStageStore((state) => state.finalizePendingBySlice);
   const finalizeErrorBySlice = useAppStudioStageStore((state) => state.finalizeErrorBySlice);
 
-  const buildStatus = useAppStudioStageStore((state) => activeSliceId ? state.buildStreamBySlice[activeSliceId]?.status : undefined);
+  const buildStatus = useAppStudioStageStore((state) => activeSliceId ? state.buildStreamByWorkspace[resolvePreviewWorkspaceKey(activeSliceId, activeTargetDir)]?.status : undefined);
   const activeReq = findActiveRequirement(activeSliceId, activeTargetDir, requirementsByProject);
   const deepAcceptance = activeSliceId ? deepAcceptanceBySlice[activeSliceId] : undefined;
   const finalizePending = activeSliceId ? Boolean(finalizePendingBySlice[activeSliceId]) : false;

@@ -328,6 +328,23 @@ describe("the first message of a draft", () => {
     expect(messagesOf(sessionId)).toEqual([])
   })
 
+  test("passes the returned directory to the binding gate before releasing the first prompt", async () => {
+    const other = "/other-worktree"
+    let observedDirectory: string | null = null
+    opencodeClient.createSession = async (params) => sessionRecord(params?.id ?? "ses_other", other)
+    const draft = {
+      ...openDraft(71),
+      beforeFirstPrompt: async (_id: string, directory: string | null) => {
+        observedDirectory = directory
+        if (directory !== DIRECTORY) throw new Error("worktree mismatch")
+      },
+    }
+    useSessionUIStore.setState({ newSessionDraft: draft, currentSessionId: null, currentSessionDirectory: null })
+    await expect(send("first prompt", "normal", draft)).rejects.toThrow()
+    expect(observedDirectory).toBe(other)
+    expect(sendCalls).toEqual([])
+  })
+
   test("refuses a second send of the same draft while the session is being created", async () => {
     const { draft, sending, sessionId } = await startDraftSend(2)
 

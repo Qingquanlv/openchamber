@@ -6,6 +6,8 @@ import { z } from 'zod';
 import type { JsonValue } from '@/lib/app-studio/apiSchemas';
 import type { RuntimeAPIs } from '@/lib/api/types';
 
+const cartPreviewKey = () => resolvePreviewWorkspaceKey('cart-coupon', '/workspace/.worktrees/shop-app/cart-coupon');
+
 const dom = new Window({ url: 'https://local.test/?preview-path=%2Forders' });
 const globals = {
   window: dom,
@@ -246,7 +248,7 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
       });
     }
     return Response.json({
-      targets: [{ workspaceKey: 'cart-coupon', port: 5173, host: '127.0.0.1', protocol: 'http' }],
+      targets: [{ workspaceKey: cartPreviewKey(), port: 5173, host: '127.0.0.1', protocol: 'http' }],
     });
   }
 
@@ -421,6 +423,7 @@ const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input, ini
   }
 });
 
+const { resolvePreviewWorkspaceKey } = await import('@/stores/appStudioStageHelpers');
 const { createRoot } = await import('react-dom/client');
 const { I18nProvider } = await import('@/lib/i18n');
 const { TooltipProvider } = await import('@/components/ui/tooltip');
@@ -670,6 +673,97 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     }
   });
 
+  test('a deferred build result leaves the selected sibling requirement untouched', async () => {
+    const { appStudioApi } = await import('@/lib/app-studio/apiClient');
+    const a = '/workspace/.worktrees/shop-app/cart-coupon';
+    let finish!: () => void;
+    const deferred = new Promise<void>((resolve) => { finish = resolve; });
+    const build = spyOn(appStudioApi, 'buildSliceStream').mockImplementation(async (_slice, _input, emit) => {
+      await deferred;
+      emit({ event: 'build_finished', data: { passed: true, preview_ready: true, status: 'preview_ready' } });
+    });
+    try {
+      mount(<LivePreviewPane />);
+      const result = useAppStudioStageStore.getState().confirmAndStartBuild('cart-coupon', a, '/workspace/shop-app');
+      act(() => useAppStudioStore.setState({
+        activeTargetDirectory: '/workspace/.worktrees/shop-app/checkout', activeSliceId: 'checkout', activeRequirementStatus: 'clarifying',
+      }));
+      const sibling = queryIframe(container, 'iframe[data-app-preview-iframe="true"]');
+      expect(sibling).toBeTruthy();
+      await act(async () => { finish(); await result; });
+      expect(useAppStudioStore.getState().activeRequirementStatus).toBe('clarifying');
+      expect(queryIframe(container, 'iframe[data-app-preview-iframe="true"]')).toBe(sibling);
+      expect(useAppStudioStageStore.getState().buildStreamByWorkspace[cartPreviewKey()]?.status).toBe('preview_ready');
+    } finally {
+      finish();
+      build.mockRestore();
+    }
+  });
+
+  test('finishes A repair in the background without changing B status or reloading its frame', async () => {
+    const { appStudioApi } = await import('@/lib/app-studio/apiClient');
+    const { runInsightsSchema } = await import('@/lib/app-studio/apiSchemas');
+    const { opencodeClient } = await import('@/lib/opencode/client');
+    const { useSelectionStore } = await import('@/sync/selection-store');
+    const a = '/workspace/.worktrees/shop-app/cart-coupon';
+    const b = '/workspace/.worktrees/another-app/cart-coupon';
+    const slice = 'cart-coupon';
+    const owner = 'ses-cart-main';
+    useSelectionStore.getState().saveSessionModelSelection(owner, 'openai', 'model-a');
+    const send = spyOn(opencodeClient, 'sendMessage').mockResolvedValue('ok');
+    let completeRepair!: () => void;
+    const implementation = new Promise<void>((resolve) => { completeRepair = resolve; });
+    const insights = spyOn(appStudioApi, 'getInsights').mockImplementation(async () => {
+      await implementation;
+      return runInsightsSchema.parse({
+        slice_id: slice, lifecycle: 'implemented', implementation_round: 3, workflow_steps: [],
+        attempts: [{ order: 3, role: 'implement', stage: 'implement', session_id: 'specialist',
+          state: 'completed', started_at: '2026-12-15T00:00:00Z' }],
+        eval_summary: null, retro_ledger: {}, retro_items: [], retro_counts_by_layer: {},
+      });
+    });
+    let builds = 0;
+    const build = spyOn(appStudioApi, 'buildSliceStream').mockImplementation(async (sliceId, input, emit) => {
+      expect([sliceId, input.targetDir]).toEqual([slice, a]);
+      builds += 1;
+      if (builds === 1) {
+        emit({ event: 'build_finished', data: { status: 'failed', passed: false, preview_ready: false,
+          auto_repair_context: { slice_id: slice, failed_stage: 'smoke', implementation_round: 2,
+            diagnostics: ['smoke failed'], retest_cases: ['cart'], next_action: 'delegate_implement' } } });
+      } else {
+        emit({ event: 'build_finished', data: { status: 'preview_ready', passed: true,
+          preview_ready: true, preview_url: 'http://127.0.0.1:53217' } });
+      }
+    });
+    try {
+      mount(<LivePreviewPane />);
+      await act(async () => {
+        await useAppStudioStageStore.getState().confirmAndStartBuild(slice, a, '/workspace/shop-app');
+      });
+      expect(send.mock.calls.map(([call]) => [call.id, call.directory])).toEqual([[owner, a]]);
+      expect(stateRecord.previewTargetsRegistered).toEqual([]);
+      act(() => useAppStudioStore.setState({ activeTargetDirectory: b, activeRequirementStatus: 'clarifying' }));
+      const bFrame = queryIframe(container, 'iframe[data-app-preview-iframe="true"]');
+      expect(bFrame).toBeTruthy();
+      completeRepair();
+      await waitForCondition(() => (useAppStudioStageStore.getState().previewReloadByWorkspace[cartPreviewKey()] ?? 0) === 1);
+      expect(builds).toBe(2);
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(stateRecord.previewTargetsRegistered).toEqual([{ workspaceKey: cartPreviewKey(), port: 53217 }]);
+      expect(useAppStudioStore.getState().activeRequirementStatus).toBe('clarifying');
+      expect(queryIframe(container, 'iframe[data-app-preview-iframe="true"]')).toBe(bFrame);
+      act(() => useAppStudioStore.setState({ activeTargetDirectory: a }));
+      const aFrame = queryIframe(container, 'iframe[data-app-preview-iframe="true"]');
+      expect(aFrame).not.toBe(bFrame);
+      expect(aFrame?.getAttribute('src')).toBe(`/__app_preview/${cartPreviewKey()}/orders`);
+    } finally {
+      completeRepair();
+      send.mockRestore();
+      insights.mockRestore();
+      build.mockRestore();
+    }
+  });
+
   test('AppStudioStage renders single-line non-wrapping 4-pill topbar, dynamic CTA transitions, and opens CodeWalkthroughDrawer', async () => {
     mount(
       <AppStudioMainSplit>
@@ -760,7 +854,7 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
 
     const iframe = queryIframe(container, 'iframe[data-app-preview-iframe="true"]');
     expect(iframe).not.toBeNull();
-    expect(iframe?.getAttribute('src')).toBe('/__app_preview/cart-coupon/orders');
+    expect(iframe?.getAttribute('src')).toBe(`/__app_preview/${cartPreviewKey()}/orders`);
 
     if (!iframe) return;
     const { frameWindow, posted } = attachIframeMockWindow(iframe);
@@ -986,7 +1080,7 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     });
     await waitForCondition(
       () =>
-        useAppStudioStageStore.getState().buildStreamBySlice['cart-coupon']?.status === 'preview_ready' &&
+        useAppStudioStageStore.getState().buildStreamByWorkspace[cartPreviewKey()]?.status === 'preview_ready' &&
         container?.querySelector('[data-app-studio-build-progress="true"]') !== null,
     );
     expect(stateRecord.buildRequests).toBe(1);
@@ -1051,9 +1145,9 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     expect(iframe).not.toBeNull();
     if (!iframe) return;
     await waitForCondition(
-      () => iframe.getAttribute('src') === '/__app_preview/cart-coupon/orders',
+      () => iframe.getAttribute('src') === `/__app_preview/${cartPreviewKey()}/orders`,
     );
-    expect(iframe.getAttribute('src')).toBe('/__app_preview/cart-coupon/orders');
+    expect(iframe.getAttribute('src')).toBe(`/__app_preview/${cartPreviewKey()}/orders`);
 
     const { frameWindow, posted } = attachIframeMockWindow(iframe);
     await act(async () => {

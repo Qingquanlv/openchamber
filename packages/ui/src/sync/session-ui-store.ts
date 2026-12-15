@@ -1793,7 +1793,7 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
               void deleteSessionAction(created.id).catch(() => undefined)
               throw new Error("Failed to create session")
             }
-            await draft.beforeFirstPrompt?.(sessionId, createDirectory)
+            await draft.beforeFirstPrompt?.(sessionId, normalizePath(created.directory ?? null))
             resolveSessionCreated(true)
             setPendingDraftSend(sessionId, { draftId: draft.draftId, sessionCreated: true })
             if (draft.workDraftId) void useSessionDraftsStore.getState().discard(draft.workDraftId, { final: true }).catch(() => undefined)

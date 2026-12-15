@@ -1,3 +1,4 @@
+import { waitForRepairCompletion } from '@/lib/app-studio/waitForRepairCompletion';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { dispatchBoundStudioRepair } from '@/lib/app-studio/dispatchBoundStudioRepair';
 import { autoRepairContextSchema, previewUrlSchema } from '@/lib/app-studio/apiSchemas';
@@ -14,6 +15,8 @@ import { useInputStore } from '@/sync/input-store';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import {
   initialBuildProgress,
+  markActivePreviewReady,
+  verifiedPreviewTarget,
   buildAiFixPromptText,
   buildPreviewIframeSrc,
   DEFAULT_CHAT_PANEL_RATIO,
@@ -61,7 +64,7 @@ interface AppStudioStageState {
   chatPanelRatio: number;
   previewViewport: PreviewViewportMode;
   previewPickMode: boolean;
-  previewReloadNonce: number;
+  previewReloadByWorkspace: Record<string, number>;
   previewTargets: PreviewTargetEntry[];
   previewTargetsLoaded: boolean;
   previewPortInput: string;
@@ -75,7 +78,7 @@ interface AppStudioStageState {
   settingsSaving: boolean;
   previewAuthByDir: { [dir: string]: PreviewAuthData };
   selectedActorIdByDir: { [dir: string]: string | null };
-  buildStreamBySlice: { [sliceId: string]: SliceBuildProgressState };
+  buildStreamByWorkspace: { [sliceId: string]: SliceBuildProgressState };
   deepAcceptanceBySlice: { [sliceId: string]: DeepAcceptanceProgressState };
   finalizePendingBySlice: { [sliceId: string]: boolean };
   finalizeErrorBySlice: { [sliceId: string]: string | null };
@@ -93,7 +96,7 @@ interface AppStudioStageState {
   setChatPanelRatio: (ratio: number) => void;
   setPreviewViewport: (viewport: PreviewViewportMode) => void;
   setPreviewPickMode: (enabled: boolean) => void;
-  bumpPreviewReload: () => void;
+  bumpPreviewReload: (workspaceKey: string) => void;
   setPreviewPortInput: (value: string) => void;
   loadPreviewTargets: () => Promise<void>;
   registerPreviewTarget: (input: {
@@ -145,7 +148,7 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
   chatPanelRatio: DEFAULT_CHAT_PANEL_RATIO,
   previewViewport: 'desktop',
   previewPickMode: false,
-  previewReloadNonce: 0,
+  previewReloadByWorkspace: {},
   previewTargets: [],
   previewTargetsLoaded: false,
   previewPortInput: '5173',
@@ -159,7 +162,7 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
   settingsSaving: false,
   previewAuthByDir: {},
   selectedActorIdByDir: {},
-  buildStreamBySlice: {},
+  buildStreamByWorkspace: {},
   deepAcceptanceBySlice: {},
   finalizePendingBySlice: {},
   finalizeErrorBySlice: {},
@@ -199,8 +202,8 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
     set({ previewPickMode: enabled });
   },
 
-  bumpPreviewReload: () => {
-    set((state) => ({ previewReloadNonce: state.previewReloadNonce + 1 }));
+  bumpPreviewReload: (workspaceKey) => {
+    set((state) => ({ previewReloadByWorkspace: { ...state.previewReloadByWorkspace, [workspaceKey]: (state.previewReloadByWorkspace[workspaceKey] ?? 0) + 1 } }));
   },
 
   setPreviewPortInput: (value) => {
@@ -227,7 +230,7 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
           ...state.previewTargets.filter((item) => item.workspaceKey !== res.target.workspaceKey),
           res.target,
         ],
-        previewReloadNonce: state.previewReloadNonce + 1,
+        previewReloadByWorkspace: { ...state.previewReloadByWorkspace, [workspaceKey]: (state.previewReloadByWorkspace[workspaceKey] ?? 0) + 1 },
       }));
       return true;
     } catch (error) {
@@ -456,17 +459,20 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
 
   confirmAndStartBuild: async (sliceId, targetDir, projectDir) => {
     if (!sliceId || !targetDir) return;
+    const workspace = resolvePreviewWorkspaceKey(sliceId, targetDir);
+    const resolvedProjectDir = projectDir ?? findProjectDirForTarget(targetDir);
     set((state) => ({
       contractDriftBySlice: { ...state.contractDriftBySlice, [sliceId]: [] },
-      buildStreamBySlice: {
-        ...state.buildStreamBySlice,
-        [sliceId]: initialBuildProgress(),
+      buildStreamByWorkspace: {
+        ...state.buildStreamByWorkspace,
+        [workspace]: initialBuildProgress(),
       },
     }));
 
     const runtimeKey = getRuntimeKey();
     let repair: ReturnType<typeof autoRepairContextSchema.parse> | undefined;
     let previewUrl: string | undefined;
+    let verified: SliceBuildProgressState | undefined;
     try {
       await appStudioApi.buildSliceStream(sliceId, { targetDir, confirmS0: true }, (event) => {
         if (event.event === 'build_finished') {
@@ -474,15 +480,12 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
           if (parsed.success && parsed.data.slice_id === sliceId) repair = parsed.data;
           if (event.data.preview_ready === true) previewUrl = previewUrlSchema.safeParse(event.data.preview_url).data;
         }
-        set((state) => ({
-          buildStreamBySlice: {
-            ...state.buildStreamBySlice,
-            [sliceId]: reduceBuildStreamEvent(state.buildStreamBySlice[sliceId], event),
-          },
-        }));
+        const progress = reduceBuildStreamEvent(get().buildStreamByWorkspace[workspace], event);
+        if (progress.status === 'preview_ready') verified = progress;
+        else set((state) => ({ buildStreamByWorkspace: { ...state.buildStreamByWorkspace, [workspace]: progress } }));
+
       });
 
-      const resolvedProjectDir = projectDir ?? findProjectDirForTarget(targetDir);
       if (resolvedProjectDir) {
         await useAppStudioStore.getState().loadProjectRequirements(resolvedProjectDir, { force: true });
       }
@@ -495,33 +498,33 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
         const { implementation_round: round, failed_stage: failedStage } = repair;
         const pendingRepair = { round, targetDir, runtimeKey };
         set((state) => ({
-          buildStreamBySlice: { ...state.buildStreamBySlice, [sliceId]: {
-            ...state.buildStreamBySlice[sliceId], pendingRepair,
+          buildStreamByWorkspace: { ...state.buildStreamByWorkspace, [workspace]: {
+            ...state.buildStreamByWorkspace[workspace], pendingRepair,
             summary: `${failedStage} 失败，已派发返修，等待实施完成`,
           } },
         }));
+        const pending = () => get().buildStreamByWorkspace[workspace]?.pendingRepair === pendingRepair;
+        void waitForRepairCompletion(sliceId, targetDir, round, runtimeKey, pending).then((completed) => {
+          if (completed && pending()) void get().confirmAndStartBuild(sliceId, targetDir, resolvedProjectDir);
+        });
       }
-      const latest = get().buildStreamBySlice[sliceId];
-      if (latest?.status === 'preview_ready') {
-        useAppStudioStore.setState({ activeRequirementStatus: 'preview_ready' });
+      const ready = verified;
+      if (ready) {
         if (previewUrl) {
-          const url = new URL(previewUrl);
-          const ok = await get().registerPreviewTarget({
-            workspaceKey: resolvePreviewWorkspaceKey(sliceId, targetDir),
-            host: url.hostname, port: Number(url.port || (url.protocol === 'https:' ? 443 : 80)),
-            protocol: url.protocol === 'https:' ? 'https' : 'http',
-          });
+          const ok = await get().registerPreviewTarget(verifiedPreviewTarget(workspace, previewUrl));
           if (!ok) throw new Error('预览服务注册失败');
-        } else get().bumpPreviewReload();
+        } else get().bumpPreviewReload(workspace);
+        set((state) => ({ buildStreamByWorkspace: { ...state.buildStreamByWorkspace, [workspace]: ready } }));
+        markActivePreviewReady(sliceId, targetDir, resolvedProjectDir);
       }
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
       set((state) => ({
-        buildStreamBySlice: {
-          ...state.buildStreamBySlice,
-          [sliceId]: {
+        buildStreamByWorkspace: {
+          ...state.buildStreamByWorkspace,
+          [workspace]: {
             status: 'failed',
-            stages: state.buildStreamBySlice[sliceId]?.stages ?? [],
+            stages: state.buildStreamByWorkspace[workspace]?.stages ?? [],
             summary: msg,
             blockingStep: null,
             errors: [msg],
@@ -684,7 +687,7 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
       }
 
       if (ok) {
-        get().bumpPreviewReload();
+        get().bumpPreviewReload(resolvePreviewWorkspaceKey(input.sliceId ?? null, targetDir));
       }
       return ok;
     } catch (error) {
@@ -716,7 +719,7 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
       chatPanelRatio: DEFAULT_CHAT_PANEL_RATIO,
       previewViewport: 'desktop',
       previewPickMode: false,
-      previewReloadNonce: 0,
+      previewReloadByWorkspace: {},
       previewTargets: [],
       previewTargetsLoaded: false,
       previewPortInput: '5173',
@@ -730,7 +733,7 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
       settingsSaving: false,
       previewAuthByDir: {},
       selectedActorIdByDir: {},
-      buildStreamBySlice: {},
+      buildStreamByWorkspace: {},
       deepAcceptanceBySlice: {},
       finalizePendingBySlice: {},
       finalizeErrorBySlice: {},

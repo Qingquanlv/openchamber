@@ -36,7 +36,8 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({ enabled = true
   const setPreviewViewport = useAppStudioStageStore((state) => state.setPreviewViewport);
   const previewPickMode = useAppStudioStageStore((state) => state.previewPickMode);
   const setPreviewPickMode = useAppStudioStageStore((state) => state.setPreviewPickMode);
-  const previewReloadNonce = useAppStudioStageStore((state) => state.previewReloadNonce);
+  const workspaceKey = resolvePreviewWorkspaceKey(activeSliceId, activeTargetDir);
+  const previewReloadNonce = useAppStudioStageStore((state) => state.previewReloadByWorkspace[workspaceKey] ?? 0);
   const bumpPreviewReload = useAppStudioStageStore((state) => state.bumpPreviewReload);
   const previewTargets = useAppStudioStageStore((state) => state.previewTargets);
   const previewPortInput = useAppStudioStageStore((state) => state.previewPortInput);
@@ -63,7 +64,6 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({ enabled = true
   const themeMenuRef = React.useRef<HTMLDivElement | null>(null);
   const portMenuRef = React.useRef<HTMLDivElement | null>(null);
 
-  const workspaceKey = resolvePreviewWorkspaceKey(activeSliceId, activeTargetDir);
   const matchedTarget = previewTargets.find((item) => item.workspaceKey === workspaceKey) ?? null;
 
   useUrlPreviewPathSync(enabled);
@@ -123,7 +123,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({ enabled = true
 
   const handleRefresh = () => {
     setPreviewRuntimeError(null);
-    bumpPreviewReload();
+    bumpPreviewReload(workspaceKey);
     try {
       iframeRef.current?.contentWindow?.location.reload();
     } catch {

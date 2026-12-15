@@ -1,9 +1,9 @@
+import { resolvePreviewWorkspaceKey } from '@/stores/appStudioStageHelpers';
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
 import { useAppStudioRuntimeBootstrap } from '@/hooks/useAppStudioPreviewBridge';
 import { useActiveProjectLayoutMode } from '@/hooks/useAppStudioSync';
-import { useStudioRepairCompletion } from '@/hooks/useStudioRepairCompletion';
 import { cn } from '@/lib/utils';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
 import { useAppStudioStageStore } from '@/stores/useAppStudioStageStore';
@@ -26,7 +26,7 @@ export const AppStudioChatCards: React.FC = () => {
   const activeRequirementStatus = useAppStudioStore((state) => state.activeRequirementStatus);
   const activeChatScopeKind = useAppStudioStore((state) => state.activeChatScopeKind);
 
-  const buildStreamBySlice = useAppStudioStageStore((state) => state.buildStreamBySlice);
+  const buildStreamByWorkspace = useAppStudioStageStore((state) => state.buildStreamByWorkspace);
   const contractDriftBySlice = useAppStudioStageStore((state) => state.contractDriftBySlice);
   const confirmAndStartBuild = useAppStudioStageStore((state) => state.confirmAndStartBuild);
   const settingsByDir = useAppStudioStageStore((state) => state.settingsByDir);
@@ -48,9 +48,7 @@ export const AppStudioChatCards: React.FC = () => {
 
 
   const projectDir = activeProject?.path ?? null;
-  const activeBuild = activeSliceId ? buildStreamBySlice[activeSliceId] : undefined;
-  const pendingRepair = activeBuild?.pendingRepair;
-  useStudioRepairCompletion(activeSliceId, activeTargetDir, projectDir, pendingRepair, isAppStudioMode, confirmAndStartBuild);
+  const activeBuild = activeSliceId ? buildStreamByWorkspace[resolvePreviewWorkspaceKey(activeSliceId, activeTargetDir)] : undefined;
   if (!isAppStudioMode) return null;
   const driftReasons = activeSliceId ? contractDriftBySlice[activeSliceId] ?? [] : [];
   const activeSettings = activeTargetDir ? settingsByDir[activeTargetDir] : undefined;
