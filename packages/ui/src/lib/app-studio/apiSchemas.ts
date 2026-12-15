@@ -375,9 +375,13 @@ export const runInsightsSchema = z.object({
     }),
   ),
   eval_summary: z.record(z.string(), jsonValueSchema).nullable(),
+  quality_report: z.record(z.string(), jsonValueSchema).nullable().optional(),
   retro_ledger: z.record(z.string(), jsonValueSchema),
   retro_items: z.array(z.record(z.string(), jsonValueSchema)),
   retro_counts_by_layer: z.record(z.string(), z.number()),
+  retro_record: z.record(z.string(), jsonValueSchema).nullable().optional(),
+  retro_patterns: z.array(z.record(z.string(), jsonValueSchema)).optional(),
+  retro_hotspots: z.array(z.record(z.string(), jsonValueSchema)).optional(),
 });
 
 export const retroDecisionSchema = z.object({

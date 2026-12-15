@@ -38,18 +38,15 @@ export const AppStudioModeToggle: React.FC<{ className?: string }> = ({ classNam
           }
           onClick={() => toggleProjectLayoutMode(activeProject.id)}
           className={cn(
-            'app-region-no-drag inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-full border px-2 text-[0.6875rem] font-medium whitespace-nowrap transition-colors',
-            isAppStudioMode
-              ? 'border-primary/40 bg-primary/10 text-foreground hover:bg-primary/15'
-              : 'border-border bg-muted/40 text-muted-foreground hover:bg-muted hover:text-foreground',
+            'app-region-no-drag inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md border border-border/70 bg-muted/40 px-2 text-[0.6875rem] whitespace-nowrap transition-colors hover:bg-interactive-hover',
             className,
           )}
         >
-          <span className={cn(isAppStudioMode ? 'font-semibold text-primary' : 'text-muted-foreground')}>
+          <span className={cn(isAppStudioMode ? 'font-medium text-foreground' : 'text-muted-foreground')}>
             App Studio
           </span>
           <Icon name="arrow-left-right" className="size-3 shrink-0 text-muted-foreground" />
-          <span className={cn(!isAppStudioMode ? 'font-semibold text-foreground' : 'text-muted-foreground')}>
+          <span className={cn(!isAppStudioMode ? 'font-medium text-foreground' : 'text-muted-foreground')}>
             标准研发
           </span>
         </button>
@@ -100,7 +97,7 @@ export const AppStudioRequirementSwitcher: React.FC<{ className?: string }> = ({
           )}
         >
           <span className="truncate font-medium">{projectLabel}</span>
-          <span className="shrink-0 text-muted-foreground">▸</span>
+          <Icon name="arrow-right-s" className="size-3 shrink-0 text-muted-foreground" />
           <span className="truncate text-muted-foreground">{requirementLabel}</span>
           <Icon name="arrow-down-s" className="size-3.5 shrink-0 text-muted-foreground" />
         </button>
@@ -153,7 +150,7 @@ export const AppStudioRequirementSwitcher: React.FC<{ className?: string }> = ({
                     activeSliceId === req.sliceId && 'bg-interactive-selection font-medium',
                   )}
                 >
-                  <Icon name="route" className="size-3.5 shrink-0 text-primary" />
+                  <Icon name="route" className="size-3.5 shrink-0 text-muted-foreground" />
                   <span className="min-w-0 flex-1 truncate">{req.title}</span>
                 </DropdownMenuItem>
               ))}
@@ -171,7 +168,7 @@ export const AppStudioRequirementSwitcher: React.FC<{ className?: string }> = ({
                   }}
                   className="flex items-center gap-2 text-xs text-muted-foreground"
                 >
-                  <Icon name="check" className="size-3 shrink-0 text-emerald-500" />
+                  <Icon name="check" className="size-3.5 shrink-0 text-muted-foreground" />
                   <span className="min-w-0 flex-1 truncate">{req.title}</span>
                 </DropdownMenuItem>
               ))}

@@ -771,6 +771,15 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
           line: 24,
           explicit: true,
         },
+        {
+          id: 'outbound:http:stripe_checkout',
+          kind: 'http',
+          operation: 'create_session',
+          target: 'https://api.stripe.com/v1/checkout/sessions',
+          source_file: 'backend/app/routes/orders.py',
+          line: 52,
+          explicit: false,
+        },
       ],
       mock_sandbox: mockState.mockSandbox,
       webhook_deliveries: deliveries,
@@ -1285,14 +1294,24 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
       openSettings: () => undefined,
     };
 
-    mount(
-      <ProjectActionsRunnerContext.Provider value={mockRunner}>
-        <DataBackendPane initialSection="settings" />
-      </ProjectActionsRunnerContext.Provider>,
-    );
-    await flushMicrotasks();
+    const consoleErrorSpy = spyOn(console, 'error');
+    try {
+      mount(
+        <ProjectActionsRunnerContext.Provider value={mockRunner}>
+          <DataBackendPane initialSection="settings" />
+        </ProjectActionsRunnerContext.Provider>,
+      );
+      await flushMicrotasks();
 
-    await waitForCondition(() => Boolean(container?.querySelector('[data-env-missing-key="STRIPE_WEBHOOK_SECRET"]')));
+      await waitForCondition(() => Boolean(container?.querySelector('[data-env-missing-key="STRIPE_WEBHOOK_SECRET"]')));
+      expect(container?.querySelectorAll('[data-settings-outbound="outbound:http:stripe_checkout"]').length).toBe(2);
+      const duplicateKeyWarnings = consoleErrorSpy.mock.calls.filter((args) =>
+        args.some((arg) => typeof arg === 'string' && arg.includes('same key')),
+      );
+      expect(duplicateKeyWarnings.length).toBe(0);
+    } finally {
+      consoleErrorSpy.mockRestore();
+    }
 
     const missingInput = container?.querySelector('[data-env-input="STRIPE_WEBHOOK_SECRET"]');
     expect(missingInput instanceof HTMLInputElement).toBe(true);

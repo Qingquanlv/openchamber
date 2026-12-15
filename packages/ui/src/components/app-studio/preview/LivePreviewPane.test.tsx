@@ -665,10 +665,10 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     const tabs = Array.from(container?.querySelectorAll('[role="tab"]') ?? []);
     expect(tabs.length).toBe(4);
     expect(tabs.map((tab) => tab.textContent?.trim())).toEqual([
-      '🌐 Preview',
-      '🗄️ 数据与后台',
-      '🧪 接口与验证',
-      '📊 运行洞察',
+      'Preview',
+      '数据与后台',
+      '接口与验证',
+      '运行洞察',
     ]);
     for (const tab of tabs) {
       expect(tab.className).toContain('whitespace-nowrap');

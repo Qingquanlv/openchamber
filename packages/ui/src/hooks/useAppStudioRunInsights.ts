@@ -122,6 +122,46 @@ const evalSummarySchema = z.object({
 
 export type EvalSummary = z.infer<typeof evalSummarySchema>;
 
+const qualityReportIssueSchema = z.object({
+  issue_id: z.string(),
+  origin: z.string().default('step7_formal_verify'),
+  category: z.string().default('unknown'),
+  status: z.enum(['resolved', 'open', 'dismissed']).default('open'),
+  title: z.string().default(''),
+  first_seen_cycle: z.number().default(0),
+  first_seen_anchor: z.string().default(''),
+  route: z.string().nullable().optional(),
+  resolved_in_cycle: z.number().nullable().optional(),
+  open_reason: z.string().nullable().optional(),
+  dismissal_reason: z.string().nullable().optional(),
+  blocking: z.boolean().nullable().optional(),
+  evidence_refs: z.array(z.string()).default([]),
+});
+
+const qualityReportSchema = z.object({
+  schema_version: z.string().default('1'),
+  slice_id: z.string(),
+  track: z.string().default('feature'),
+  verified_commit_sha: z.string().nullable().optional(),
+  release_recommendation: z.enum(['ready', 'conditional', 'block']).default('conditional'),
+  verdict_summary: z.string().default(''),
+  verify_fix_cycles_used: z.number().default(0),
+  max_verify_fix_cycles: z.number().default(5),
+  exploration_executed: z.boolean().default(false),
+  exploration_stop_reason: z.string().default(''),
+  promoted_cases: z.array(z.string()).default([]),
+  coverage_promoted_cases: z.array(z.string()).default([]),
+  review_candidates: z.array(z.string()).default([]),
+  issues: z.array(qualityReportIssueSchema).default([]),
+  resolved_issue_count: z.number().default(0),
+  open_issue_count: z.number().default(0),
+  dismissed_issue_count: z.number().default(0),
+  eval_metrics_path: z.string().default('qa/.fda-run/eval-metrics.json'),
+  recorded_at: z.string().default(''),
+});
+
+export type QualityReport = z.infer<typeof qualityReportSchema>;
+
 const retroLayerSchema = z.enum([
   'sut_knowledge',
   'agent_skill',
@@ -195,6 +235,60 @@ const retroLedgerSchema = z.object({
 
 export type RetroLedger = z.infer<typeof retroLedgerSchema>;
 
+const retroFrictionEventSchema = z.object({
+  layer: retroLayerSchema,
+  key: z.string(),
+  stage: z.string().default('verify'),
+  module: z.string().default('project'),
+});
+
+const retroFrictionPatternSchema = z.object({
+  fingerprint: z.string(),
+  event: retroFrictionEventSchema,
+  occurrences: z.number().default(1),
+  distinct_slices: z.array(z.string()).default([]),
+  promotion_suggested: z.boolean().default(false),
+});
+
+export type RetroFrictionPattern = z.infer<typeof retroFrictionPatternSchema>;
+
+const retroHotspotSchema = z.object({
+  module: z.string(),
+  distinct_slices: z.array(z.string()).default([]),
+  issue_classes: z.array(z.string()).default([]),
+});
+
+export type RetroHotspot = z.infer<typeof retroHotspotSchema>;
+
+const retroRecordSchema = z.object({
+  schema_version: z.string().default('1'),
+  slice_id: z.string(),
+  summary: z.object({
+    schema_version: z.string().default('1'),
+    slice_id: z.string(),
+    verified_commit_sha: z.string().default(''),
+    verified_at: z.string().default(''),
+    stage_attempts: z.record(z.string(), z.number()).default({}),
+    stage_seconds: z.record(z.string(), z.number()).default({}),
+    friction_events: z.array(retroFrictionEventSchema).default([]),
+  }),
+  episodic: z
+    .object({
+      run_id: z.string().default(''),
+      ingested: z.boolean().default(false),
+      ingested_runs: z.number().default(0),
+      hotspots: z.array(retroHotspotSchema).default([]),
+      patterns: z.array(retroFrictionPatternSchema).default([]),
+      promotion_suggested_fingerprints: z.array(z.string()).default([]),
+    })
+    .optional(),
+  knowledge_paths: z.array(z.string()).default([]),
+  baseline_paths: z.array(z.string()).default([]),
+  improvements: z.array(retroCandidateSchema).default([]),
+});
+
+export type RetroRecord = z.infer<typeof retroRecordSchema>;
+
 type RawRunInsightsData = Awaited<ReturnType<typeof appStudioApi.getInsights>>;
 export type RunAttemptSummary = RawRunInsightsData['attempts'][number];
 
@@ -203,10 +297,14 @@ export interface ParsedRunInsights {
   lifecycle: string;
   workflowSteps: WorkflowStepView[];
   attempts: RunAttemptSummary[];
+  qualityReport: QualityReport | null;
   evalSummary: EvalSummary | null;
   retroLedger: RetroLedger;
   retroItems: RetroCandidate[];
   retroCountsByLayer: Map<RetroLayer, number>;
+  retroRecord: RetroRecord | null;
+  retroPatterns: RetroFrictionPattern[];
+  retroHotspots: RetroHotspot[];
 }
 
 const stringCauseSchema = z.string();
@@ -237,6 +335,9 @@ function parseRunInsightsPayload(raw: RawRunInsightsData): ParsedRunInsights {
 
   const evalParsed = raw.eval_summary ? evalSummarySchema.safeParse(raw.eval_summary) : null;
   const evalSummary = evalParsed && evalParsed.success ? evalParsed.data : null;
+
+  const reportParsed = raw.quality_report ? qualityReportSchema.safeParse(raw.quality_report) : null;
+  const qualityReport = reportParsed && reportParsed.success ? reportParsed.data : null;
 
   const ledgerParsed = retroLedgerSchema.safeParse(raw.retro_ledger);
   const retroLedger: RetroLedger = ledgerParsed.success
@@ -275,15 +376,42 @@ function parseRunInsightsPayload(raw: RawRunInsightsData): ParsedRunInsights {
     }
   }
 
+  const retroRecordParsed = raw.retro_record ? retroRecordSchema.safeParse(raw.retro_record) : null;
+  const retroRecord = retroRecordParsed && retroRecordParsed.success ? retroRecordParsed.data : null;
+
+  const parsedPatterns: RetroFrictionPattern[] = [];
+  for (const item of raw.retro_patterns ?? []) {
+    const parsed = retroFrictionPatternSchema.safeParse(item);
+    if (parsed.success) {
+      parsedPatterns.push(parsed.data);
+    }
+  }
+  const retroPatterns =
+    parsedPatterns.length > 0 ? parsedPatterns : (retroRecord?.episodic?.patterns ?? []);
+
+  const parsedHotspots: RetroHotspot[] = [];
+  for (const item of raw.retro_hotspots ?? []) {
+    const parsed = retroHotspotSchema.safeParse(item);
+    if (parsed.success) {
+      parsedHotspots.push(parsed.data);
+    }
+  }
+  const retroHotspots =
+    parsedHotspots.length > 0 ? parsedHotspots : (retroRecord?.episodic?.hotspots ?? []);
+
   return {
     sliceId: raw.slice_id,
     lifecycle: raw.lifecycle,
     workflowSteps,
     attempts,
+    qualityReport,
     evalSummary,
     retroLedger,
     retroItems,
     retroCountsByLayer,
+    retroRecord,
+    retroPatterns,
+    retroHotspots,
   };
 }
 

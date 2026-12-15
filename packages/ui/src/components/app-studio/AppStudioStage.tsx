@@ -13,10 +13,10 @@ import { LivePreviewPane } from './preview/LivePreviewPane';
 import { TestsHubPane } from './tests-hub/TestsHubPane';
 
 const STAGE_TABS: ReadonlyArray<{ id: ActiveStageTab; label: string; icon: IconName }> = [
-  { id: 'preview', label: '🌐 Preview', icon: 'global' },
-  { id: 'data-backend', label: '🗄️ 数据与后台', icon: 'database-2' },
-  { id: 'tests', label: '🧪 接口与验证', icon: 'flask' },
-  { id: 'insights', label: '📊 运行洞察', icon: 'bar-chart-box' },
+  { id: 'preview', label: 'Preview', icon: 'global' },
+  { id: 'data-backend', label: '数据与后台', icon: 'database-2' },
+  { id: 'tests', label: '接口与验证', icon: 'flask' },
+  { id: 'insights', label: '运行洞察', icon: 'bar-chart-box' },
 ];
 
 function findActiveRequirement(
@@ -105,9 +105,13 @@ export const AppStudioStage: React.FC = () => {
     >
       <header
         data-stage-topbar="true"
-        className="flex shrink-0 items-center justify-between gap-2 overflow-x-auto border-b border-border bg-background/95 px-3 py-1.5"
+        className="flex shrink-0 items-center justify-between gap-2 overflow-x-auto border-b border-border/60 bg-background px-3 py-1.5"
       >
-        <div role="tablist" aria-label="App Studio 视图切换" className="flex shrink-0 flex-nowrap items-center gap-1">
+        <div
+          role="tablist"
+          aria-label="App Studio 视图切换"
+          className="inline-flex shrink-0 flex-nowrap items-center gap-0.5 rounded-lg bg-muted/50 p-0.5"
+        >
           {STAGE_TABS.map((tab) => {
             const active = activeStageTab === tab.id;
             return (
@@ -119,12 +123,16 @@ export const AppStudioStage: React.FC = () => {
                 data-stage-tab={tab.id}
                 onClick={() => setActiveStageTab(tab.id)}
                 className={cn(
-                  'inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-xs font-medium transition-colors',
+                  'inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-xs font-medium transition-colors',
                   active
-                    ? 'bg-primary text-primary-foreground shadow-xs'
-                    : 'text-muted-foreground hover:bg-muted hover:text-foreground',
+                    ? 'bg-background text-foreground shadow-2xs'
+                    : 'text-muted-foreground hover:text-foreground',
                 )}
               >
+                <Icon
+                  name={tab.icon}
+                  className={cn('size-3.5 shrink-0', active ? 'text-foreground' : 'text-muted-foreground')}
+                />
                 <span>{tab.label}</span>
               </button>
             );
@@ -135,16 +143,17 @@ export const AppStudioStage: React.FC = () => {
           {activeReq?.previewDirty && !isRequirementFinalized ? (
             <span
               data-stage-dirty-badge="true"
-              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[0.6875rem] font-medium text-amber-600"
+              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md bg-muted/60 px-2 py-0.5 text-[0.6875rem] font-medium text-foreground"
             >
-              已修改 · 需深度重验
+              <span className="size-1.5 shrink-0 rounded-full bg-amber-500" />
+              <span>已修改 · 需深度重验</span>
             </span>
           ) : null}
 
           <Button
             type="button"
             size="sm"
-            variant="outline"
+            variant="ghost"
             data-stage-code-drawer-trigger="true"
             onClick={() =>
               openCodeDrawer({
@@ -152,7 +161,7 @@ export const AppStudioStage: React.FC = () => {
                 targetDirectory: activeTargetDir,
               })
             }
-            className="h-7 shrink-0 gap-1 whitespace-nowrap px-2.5 text-xs"
+            className="h-7 shrink-0 gap-1.5 whitespace-nowrap px-2.5 text-xs text-muted-foreground hover:text-foreground"
           >
             <Icon name="code" className="size-3.5 shrink-0" />
             <span>查看改动</span>
@@ -162,9 +171,9 @@ export const AppStudioStage: React.FC = () => {
             isRequirementFinalized ? (
               <span
                 data-stage-finalized-badge="true"
-                className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2.5 text-xs font-medium text-emerald-600"
+                className="inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md bg-muted/60 px-2.5 text-xs font-medium text-foreground"
               >
-                <Icon name="check" className="size-3.5 shrink-0" />
+                <span className="size-1.5 shrink-0 rounded-full bg-emerald-500" />
                 <span>已归档</span>
               </span>
             ) : canFinalize ? (
@@ -175,7 +184,7 @@ export const AppStudioStage: React.FC = () => {
                 data-stage-cta-kind="finalize"
                 disabled={finalizePending}
                 onClick={() => void runFinalizeSlice(activeSliceId, activeTargetDir, projectDir)}
-                className="h-7 shrink-0 gap-1 whitespace-nowrap bg-emerald-600 px-3 text-xs text-white hover:bg-emerald-700"
+                className="h-7 shrink-0 gap-1.5 whitespace-nowrap px-2.5 text-xs"
               >
                 {finalizePending ? (
                   <Icon name="loader-4" className="size-3.5 shrink-0 animate-spin" />
@@ -192,7 +201,7 @@ export const AppStudioStage: React.FC = () => {
                 data-stage-cta-kind="deep-acceptance"
                 disabled={isDeepAcceptanceRunning}
                 onClick={() => void runDeepAcceptance(activeSliceId, activeTargetDir, projectDir)}
-                className="h-7 shrink-0 gap-1 whitespace-nowrap px-3 text-xs"
+                className="h-7 shrink-0 gap-1.5 whitespace-nowrap px-2.5 text-xs"
               >
                 {isDeepAcceptanceRunning ? (
                   <Icon name="loader-4" className="size-3.5 shrink-0 animate-spin" />
@@ -217,15 +226,27 @@ export const AppStudioStage: React.FC = () => {
               <span
                 key={stage.stage}
                 className={cn(
-                  'rounded px-1.5 py-0.5 text-[0.6875rem]',
-                  stage.status === 'passed'
-                    ? 'bg-emerald-500/15 text-emerald-700'
-                    : stage.status === 'failed'
-                      ? 'bg-destructive/15 text-destructive'
-                      : 'bg-muted text-muted-foreground',
+                  'inline-flex items-center gap-1.5 rounded-md bg-muted/60 px-2 py-0.5 text-[0.6875rem] font-medium',
+                  stage.status === 'failed'
+                    ? 'text-destructive'
+                    : stage.status === 'passed'
+                      ? 'text-foreground'
+                      : 'text-muted-foreground',
                 )}
               >
-                {stage.stage}: {stage.status}
+                <span
+                  className={cn(
+                    'size-1.5 shrink-0 rounded-full',
+                    stage.status === 'passed'
+                      ? 'bg-emerald-500'
+                      : stage.status === 'failed'
+                        ? 'bg-rose-500'
+                        : 'bg-muted-foreground/50',
+                  )}
+                />
+                <span>
+                  {stage.stage}: {stage.status}
+                </span>
               </span>
             ))}
           </div>

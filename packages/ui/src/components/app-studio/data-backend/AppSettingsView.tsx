@@ -274,17 +274,18 @@ const AppSettingsContent: React.FC<AppSettingsViewProps> = ({
       <div className="mx-auto flex w-full max-w-4xl flex-col gap-5">
         <section
           data-settings-env-section="true"
-          className="rounded-xl border border-border/80 bg-card p-4 shadow-xs"
+          className="rounded-lg border border-border/70 bg-card p-4"
         >
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-2.5">
             <div className="flex items-center gap-2">
-              <Icon name="lock" className="size-4 text-primary" />
+              <Icon name="lock" className="size-3.5 shrink-0 text-muted-foreground" />
               <h3 className="text-xs font-semibold text-foreground">
                 环境变量配置（{settings?.env_path ?? '.env'}）
               </h3>
               {(settings?.missing_env_keys.length ?? 0) > 0 ? (
-                <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[0.6875rem] font-medium text-amber-700">
-                  缺失 {settings?.missing_env_keys.length} 项
+                <span className="inline-flex items-center gap-1.5 rounded-md bg-muted/60 px-2 py-0.5 text-[0.6875rem] font-medium text-foreground">
+                  <span className="size-1.5 shrink-0 rounded-full bg-amber-500" />
+                  <span>缺失 {settings?.missing_env_keys.length} 项</span>
                 </span>
               ) : null}
             </div>
@@ -317,8 +318,9 @@ const AppSettingsContent: React.FC<AppSettingsViewProps> = ({
                           {entry.key}
                         </span>
                         {entry.missing ? (
-                          <span className="shrink-0 rounded bg-amber-500/20 px-1.5 py-0.5 text-[0.5625rem] font-semibold text-amber-800">
-                            缺失
+                          <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-muted/60 px-1.5 py-0.5 text-[0.5625rem] font-medium text-foreground">
+                            <span className="size-1.5 rounded-full bg-amber-500" />
+                            <span>缺失</span>
                           </span>
                         ) : null}
                       </div>
@@ -399,11 +401,11 @@ const AppSettingsContent: React.FC<AppSettingsViewProps> = ({
 
         <section
           data-settings-mock-section="true"
-          className="rounded-xl border border-border/80 bg-card p-4 shadow-xs"
+          className="rounded-lg border border-border/70 bg-card p-4"
         >
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-2.5">
             <div className="flex items-center gap-2">
-              <Icon name="shield-check" className="size-4 text-primary" />
+              <Icon name="shield-check" className="size-3.5 shrink-0 text-muted-foreground" />
               <h3 className="text-xs font-semibold text-foreground">
                 outbounds.py Mock 沙盒模拟器
               </h3>
@@ -461,11 +463,11 @@ const AppSettingsContent: React.FC<AppSettingsViewProps> = ({
               <p className="text-xs text-muted-foreground">未检测到外部 HTTP / Webhook / MQ 出站依赖。</p>
             ) : (
               <div className="flex flex-col gap-1.5">
-                {parsedOutbounds.map((ob) => {
+                {parsedOutbounds.map((ob, index) => {
                   const mockActive = !effectiveDisabledOutbounds[ob.id];
                   return (
                     <div
-                      key={ob.id}
+                      key={`${ob.id}:${ob.source_file}:${ob.line ?? ''}:${index}`}
                       data-settings-outbound={ob.id}
                       className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border/60 bg-background px-2.5 py-1.5 text-xs"
                     >
@@ -498,7 +500,7 @@ const AppSettingsContent: React.FC<AppSettingsViewProps> = ({
                           <button
                             type="button"
                             onClick={() => handleOpenOutboundSource(ob.source_file)}
-                            className="text-[0.6875rem] text-primary hover:underline"
+                            className="text-[0.6875rem] text-muted-foreground hover:text-foreground hover:underline"
                           >
                             查看源码
                           </button>

@@ -194,22 +194,30 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({ enabled = true
     <div data-live-preview-pane="true" className="relative flex h-full min-h-0 flex-col bg-background">
       <div
         data-preview-toolbar="true"
-        className="relative z-20 flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border/80 bg-muted/20 px-2.5 py-1.5"
+        className="relative z-20 flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border/60 bg-background px-2.5 py-1.5"
       >
         <Button
           type="button"
           size="sm"
-          variant={previewPickMode ? 'default' : 'outline'}
+          variant="ghost"
           data-preview-pick-toggle="true"
           aria-pressed={previewPickMode}
           onClick={handleTogglePickMode}
-          className="h-7 shrink-0 gap-1 whitespace-nowrap px-2 text-xs"
+          className={cn(
+            'h-7 shrink-0 gap-1.5 whitespace-nowrap rounded-md border px-2 text-xs font-medium transition-colors',
+            previewPickMode
+              ? 'border-border/70 bg-interactive-selection text-foreground shadow-2xs hover:bg-interactive-selection'
+              : 'border-border/60 bg-transparent text-muted-foreground hover:bg-interactive-hover hover:text-foreground',
+          )}
         >
-          <Icon name="focus-3" className="size-3.5 shrink-0" />
+          <Icon
+            name="focus-3"
+            className={cn('size-3.5 shrink-0', previewPickMode ? 'text-foreground' : 'text-muted-foreground')}
+          />
           <span>点选</span>
         </Button>
 
-        <div className="inline-flex shrink-0 items-center rounded-md border border-border/80 bg-background p-0.5">
+        <div className="inline-flex shrink-0 items-center gap-0.5 rounded-md bg-muted/50 p-0.5">
           <button
             type="button"
             aria-label="桌面视口"
@@ -219,7 +227,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({ enabled = true
             className={cn(
               'inline-flex h-6 items-center justify-center rounded px-1.5 text-xs transition-colors',
               previewViewport === 'desktop'
-                ? 'bg-primary text-primary-foreground'
+                ? 'bg-background text-foreground shadow-2xs'
                 : 'text-muted-foreground hover:text-foreground',
             )}
           >
@@ -234,7 +242,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({ enabled = true
             className={cn(
               'inline-flex h-6 items-center justify-center rounded px-1.5 text-xs transition-colors',
               previewViewport === 'mobile'
-                ? 'bg-primary text-primary-foreground'
+                ? 'bg-background text-foreground shadow-2xs'
                 : 'text-muted-foreground hover:text-foreground',
             )}
           >
@@ -435,9 +443,9 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({ enabled = true
                   payload: { clear: true },
                 });
               }}
-              className="inline-flex max-w-[18rem] items-center gap-1 rounded-full border border-primary/30 bg-primary/10 px-2 py-0.5 text-[0.6875rem] text-foreground"
+              className="inline-flex max-w-[18rem] items-center gap-1 rounded-md border border-border/60 bg-muted/50 px-2 py-0.5 text-[0.6875rem] text-foreground"
             >
-              <Icon name="focus-3" className="size-3 shrink-0 text-primary" />
+              <Icon name="focus-3" className="size-3 shrink-0 text-muted-foreground" />
               <span className="truncate font-medium">{chip.fileLine || chip.selector}</span>
               <span className="truncate text-muted-foreground">{chip.snippet}</span>
               <button

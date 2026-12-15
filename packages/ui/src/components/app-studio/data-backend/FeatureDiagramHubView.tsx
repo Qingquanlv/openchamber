@@ -18,12 +18,12 @@ interface FeatureDiagramHubViewProps {
 
 const FEATURE_CHANGE_BADGE_MAP = new Map<
   C4ChangeTag,
-  { label: string; className: string }
+  { label: string; dotClassName: string }
 >([
-  ['added', { label: '新增', className: 'bg-emerald-500/15 text-emerald-700' }],
-  ['modified', { label: '修改', className: 'bg-amber-500/15 text-amber-700' }],
-  ['deprecated', { label: '废弃', className: 'bg-rose-500/15 text-rose-700' }],
-  ['existing', { label: '已有', className: 'bg-muted text-muted-foreground' }],
+  ['added', { label: '新增', dotClassName: 'bg-emerald-500' }],
+  ['modified', { label: '修改', dotClassName: 'bg-amber-500' }],
+  ['deprecated', { label: '废弃', dotClassName: 'bg-rose-500' }],
+  ['existing', { label: '已有', dotClassName: 'bg-muted-foreground/50' }],
 ]);
 
 const C4_SVG_NODE_STYLE_MAP = new Map<
@@ -38,11 +38,11 @@ const C4_SVG_NODE_STYLE_MAP = new Map<
 
 const CASE_VERDICT_BADGE_MAP = new Map<
   FlatCaseFlowItem['verdict'],
-  { label: string; className: string }
+  { label: string; dotClassName: string }
 >([
-  ['passed', { label: '通过', className: 'bg-emerald-500/15 text-emerald-700' }],
-  ['failed', { label: '失败', className: 'bg-destructive/15 text-destructive' }],
-  ['unrecorded', { label: '未运行', className: 'bg-muted text-muted-foreground' }],
+  ['passed', { label: '通过', dotClassName: 'bg-emerald-500' }],
+  ['failed', { label: '失败', dotClassName: 'bg-rose-500' }],
+  ['unrecorded', { label: '未运行', dotClassName: 'bg-muted-foreground/50' }],
 ]);
 
 function truncateLabel(text: string, maxLen: number): string {
@@ -122,20 +122,20 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps> = ({
 
   return (
     <div data-feature-diagram-hub="true" className="flex h-full min-h-0 flex-col bg-background">
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/80 bg-muted/15 px-3 py-2">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-background px-3 py-2">
         <div className="flex min-w-0 items-center gap-2">
           <span className="truncate text-xs font-semibold text-foreground">
             {activeFeature ? activeFeature.title : '组件图与流程图'}
           </span>
           {activeFeature ? (
             <div className="flex flex-wrap items-center gap-1 text-[0.6875rem] text-muted-foreground">
-              <span className="rounded bg-muted px-1.5 py-0.5 font-mono">
+              <span className="rounded-md bg-muted/60 px-1.5 py-0.5 font-mono">
                 {activeFeature.route_ids.length} API
               </span>
-              <span className="rounded bg-muted px-1.5 py-0.5 font-mono">
+              <span className="rounded-md bg-muted/60 px-1.5 py-0.5 font-mono">
                 {activeFeature.table_ids.length} 表
               </span>
-              <span className="rounded bg-muted px-1.5 py-0.5 font-mono">
+              <span className="rounded-md bg-muted/60 px-1.5 py-0.5 font-mono">
                 {activeFeature.case_count} Cases
               </span>
             </div>
@@ -146,7 +146,7 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps> = ({
           <div
             role="tablist"
             aria-label="视图模式切换"
-            className="inline-flex items-center rounded-md border border-border/80 bg-background p-0.5"
+            className="inline-flex items-center gap-0.5 rounded-md bg-muted/50 p-0.5"
           >
             <button
               type="button"
@@ -157,7 +157,7 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps> = ({
               className={cn(
                 'shrink-0 whitespace-nowrap rounded px-2.5 py-1 text-[0.6875rem] font-medium transition-colors',
                 diagramMode === 'component'
-                  ? 'bg-primary text-primary-foreground'
+                  ? 'bg-background text-foreground shadow-2xs'
                   : 'text-muted-foreground hover:text-foreground',
               )}
             >
@@ -172,7 +172,7 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps> = ({
               className={cn(
                 'shrink-0 whitespace-nowrap rounded px-2.5 py-1 text-[0.6875rem] font-medium transition-colors',
                 diagramMode === 'flowchart'
-                  ? 'bg-primary text-primary-foreground'
+                  ? 'bg-background text-foreground shadow-2xs'
                   : 'text-muted-foreground hover:text-foreground',
               )}
             >
@@ -221,7 +221,7 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps> = ({
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <aside
           data-feature-tree="true"
-          className="flex w-56 shrink-0 flex-col overflow-y-auto border-e border-border/80 bg-muted/10 p-2"
+          className="flex w-56 shrink-0 flex-col overflow-y-auto border-e border-border/60 bg-muted/10 p-2"
         >
           <div className="mb-1.5 px-2 text-[0.6875rem] font-semibold text-muted-foreground">
             Feature 树 ({features.length})
@@ -236,12 +236,12 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps> = ({
               暂无可展示的 Feature 模块。
             </div>
           ) : (
-            <div className="flex flex-col gap-1">
+            <div className="flex flex-col gap-0.5">
               {features.map((feat) => {
                 const selected = feat.feature_id === activeFeatureId;
                 const badge = FEATURE_CHANGE_BADGE_MAP.get(feat.change) ?? {
                   label: feat.change,
-                  className: 'bg-muted text-muted-foreground',
+                  dotClassName: 'bg-muted-foreground/50',
                 };
                 return (
                   <button
@@ -251,23 +251,19 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps> = ({
                     aria-pressed={selected}
                     onClick={() => handleSelectFeature(feat.feature_id)}
                     className={cn(
-                      'flex flex-col gap-1 rounded-md border px-2.5 py-2 text-start transition-colors',
+                      'flex flex-col gap-1 rounded-md px-2.5 py-1.5 text-start transition-colors',
                       selected
-                        ? 'border-primary/50 bg-primary/10'
-                        : 'border-transparent hover:border-border/70 hover:bg-muted/40',
+                        ? 'bg-interactive-selection text-foreground'
+                        : 'hover:bg-interactive-hover',
                     )}
                   >
                     <div className="flex items-center justify-between gap-1.5">
                       <span className="truncate text-xs font-medium text-foreground">
                         {feat.title}
                       </span>
-                      <span
-                        className={cn(
-                          'shrink-0 rounded px-1.5 py-0.5 text-[0.5625rem] font-medium',
-                          badge.className,
-                        )}
-                      >
-                        {badge.label}
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-muted/60 px-1.5 py-0.5 text-[0.5625rem] font-medium text-muted-foreground">
+                        <span className={cn('size-1.5 rounded-full', badge.dotClassName)} />
+                        <span>{badge.label}</span>
                       </span>
                     </div>
                     <div className="flex items-center justify-between gap-2 font-mono text-[0.625rem] text-muted-foreground">
@@ -319,7 +315,7 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps> = ({
                   viewBox={`0 0 ${componentLayout.width} ${componentLayout.height}`}
                   width={componentLayout.width}
                   height={componentLayout.height}
-                  className="rounded-lg border border-border/60 bg-background shadow-xs"
+                  className="rounded-lg border border-border/60 bg-background"
                 >
                   <defs>
                     <marker
@@ -485,7 +481,7 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps> = ({
             <aside
               data-case-tree="true"
               aria-label="单级 Case 列表"
-              className="flex w-64 shrink-0 flex-col overflow-y-auto border-e border-border/80 bg-muted/10 p-2"
+              className="flex w-64 shrink-0 flex-col overflow-y-auto border-e border-border/60 bg-muted/10 p-2"
             >
               <div className="mb-1.5 px-2 text-[0.6875rem] font-semibold text-muted-foreground">
                 用例流程列表 ({flatCases.length})
@@ -495,12 +491,12 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps> = ({
                   当前 Feature 下暂无关联 Case。
                 </div>
               ) : (
-                <ul className="flex flex-col gap-1">
+                <ul className="flex flex-col gap-0.5">
                   {flatCases.map((item) => {
                     const selected = activeCase?.case_id === item.case_id;
                     const verdictMeta = CASE_VERDICT_BADGE_MAP.get(item.verdict) ?? {
                       label: item.verdict,
-                      className: 'bg-muted text-muted-foreground',
+                      dotClassName: 'bg-muted-foreground/50',
                     };
                     return (
                       <li key={item.case_id}>
@@ -510,23 +506,19 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps> = ({
                           aria-pressed={selected}
                           onClick={() => setSelectedCaseId(item.case_id)}
                           className={cn(
-                            'flex w-full flex-col gap-1 rounded-md border px-2.5 py-2 text-start transition-colors',
+                            'flex w-full flex-col gap-1 rounded-md px-2.5 py-1.5 text-start transition-colors',
                             selected
-                              ? 'border-primary/50 bg-primary/10'
-                              : 'border-transparent hover:border-border/70 hover:bg-muted/40',
+                              ? 'bg-interactive-selection text-foreground'
+                              : 'hover:bg-interactive-hover',
                           )}
                         >
                           <div className="flex items-center justify-between gap-1.5">
                             <span className="truncate text-xs font-medium text-foreground">
                               {item.title}
                             </span>
-                            <span
-                              className={cn(
-                                'shrink-0 rounded px-1.5 py-0.5 text-[0.5625rem] font-medium',
-                                verdictMeta.className,
-                              )}
-                            >
-                              {verdictMeta.label}
+                            <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-muted/60 px-1.5 py-0.5 text-[0.5625rem] font-medium text-foreground">
+                              <span className={cn('size-1.5 rounded-full', verdictMeta.dotClassName)} />
+                              <span>{verdictMeta.label}</span>
                             </span>
                           </div>
                           <span className="truncate font-mono text-[0.625rem] text-muted-foreground">
@@ -553,14 +545,18 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps> = ({
                         <h4 className="truncate text-sm font-semibold text-foreground">
                           {activeCase.title}
                         </h4>
-                        <span
-                          className={cn(
-                            'rounded px-1.5 py-0.5 text-[0.625rem] font-medium',
-                            CASE_VERDICT_BADGE_MAP.get(activeCase.verdict)?.className ?? '',
-                          )}
-                        >
-                          {CASE_VERDICT_BADGE_MAP.get(activeCase.verdict)?.label ??
-                            activeCase.verdict}
+                        <span className="inline-flex items-center gap-1.5 rounded-md bg-muted/60 px-2 py-0.5 text-[0.625rem] font-medium text-foreground">
+                          <span
+                            className={cn(
+                              'size-1.5 rounded-full',
+                              CASE_VERDICT_BADGE_MAP.get(activeCase.verdict)?.dotClassName ??
+                                'bg-muted-foreground/50',
+                            )}
+                          />
+                          <span>
+                            {CASE_VERDICT_BADGE_MAP.get(activeCase.verdict)?.label ??
+                              activeCase.verdict}
+                          </span>
                         </span>
                       </div>
                       <div className="flex flex-wrap items-center gap-2 font-mono text-[0.6875rem] text-muted-foreground">
@@ -576,10 +572,10 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps> = ({
                       variant="outline"
                       data-case-open-source="true"
                       onClick={() => handleOpenSourceFile(activeCase.source_path)}
-                      className="h-7 shrink-0 gap-1 whitespace-nowrap px-2.5 text-xs"
+                      className="h-7 shrink-0 gap-1.5 whitespace-nowrap px-2.5 text-xs"
                     >
-                      <Icon name="file-code" className="size-3.5 shrink-0" />
-                      <span>📄 查看源文件</span>
+                      <Icon name="file-code" className="size-3.5 shrink-0 text-muted-foreground" />
+                      <span>查看源文件</span>
                     </Button>
                   </div>
 
@@ -647,17 +643,18 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps> = ({
                               </span>
                             </div>
                             {step.status ? (
-                              <span
-                                className={cn(
-                                  'rounded px-1.5 py-0.5 font-mono text-[0.625rem] font-semibold',
-                                  step.status === 'PASS'
-                                    ? 'bg-emerald-500/15 text-emerald-700'
-                                    : step.status === 'FAIL'
-                                      ? 'bg-destructive/15 text-destructive'
-                                      : 'bg-muted text-muted-foreground',
-                                )}
-                              >
-                                {step.status}
+                              <span className="inline-flex items-center gap-1.5 rounded-md bg-muted/60 px-2 py-0.5 font-mono text-[0.625rem] font-medium text-foreground">
+                                <span
+                                  className={cn(
+                                    'size-1.5 rounded-full',
+                                    step.status === 'PASS'
+                                      ? 'bg-emerald-500'
+                                      : step.status === 'FAIL'
+                                        ? 'bg-rose-500'
+                                        : 'bg-muted-foreground/50',
+                                  )}
+                                />
+                                <span>{step.status}</span>
                               </span>
                             ) : null}
                           </div>
