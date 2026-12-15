@@ -827,6 +827,8 @@ let qualityFixture: {
   approved?: boolean;
   stale?: boolean;
   waiting?: boolean;
+  dispatched?: boolean;
+  implemented?: boolean;
   saved: boolean;
   submissions: unknown[];
 } | null = null;
@@ -943,6 +945,11 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
       const round_number = saved ? 2 : 1;
       return Response.json({
         ...buildInsightsResponse(sliceId, targetDir),
+        implementation_round: qualityFixture.dispatched ? 2 : 1,
+        attempts: (qualityFixture.implemented ? [1, 2] : [1]).map((order) => ({
+          order, role: 'implement', stage: 'implement', session_id: 'impl-' + order,
+          state: 'completed', started_at: '2026-12-14T09:52:00Z',
+        })),
         quality_report: {
           slice_id: sliceId,
           round_number,
@@ -1237,7 +1244,30 @@ describe('RunInsightsPane (Tab 4 运行洞察)', () => {
     const { opencodeClient } = await import('@/lib/opencode/client');
     const { useSelectionStore } = await import('@/sync/selection-store');
     useSelectionStore.getState().saveSessionModelSelection('ses-cart-main', 'openai', 'model-a');
-    const send = spyOn(opencodeClient, 'sendMessage').mockResolvedValue('ok');
+    const { appStudioApi } = await import('@/lib/app-studio/apiClient');
+    const { resolvePreviewWorkspaceKey } = await import('@/stores/appStudioStageHelpers');
+    const target = '/workspace/.worktrees/shop-app/cart-coupon';
+    const workspace = resolvePreviewWorkspaceKey('cart-coupon', target);
+    const calls: unknown[] = [];
+    const send = spyOn(opencodeClient, 'sendMessage').mockImplementation(async () => {
+      if (qualityFixture) qualityFixture.dispatched = true;
+      return 'ok';
+    });
+    const build = spyOn(appStudioApi, 'buildSliceStream').mockImplementation(async (slice, input, emit) => {
+      calls.push(['build', slice, input.targetDir, qualityFixture?.implemented]);
+      emit({ event: 'build_finished', data: { status: 'preview_ready', passed: true,
+        preview_ready: true, preview_url: 'http://127.0.0.1:53217' } });
+    });
+    const register = spyOn(appStudioApi, 'registerPreviewTarget').mockImplementation(async ({ workspaceKey, port }) => {
+      calls.push(['register', workspaceKey, port]);
+      return { ok: true, target: { workspaceKey, port, host: '127.0.0.1', protocol: 'http' } };
+    });
+    const deep = spyOn(appStudioApi, 'deepAcceptanceStream').mockImplementation(async (slice, input, emit) => {
+      const registered = useAppStudioStageStore.getState().previewTargets.find((t) => t.workspaceKey === workspace);
+      calls.push(['deep', slice, input.targetDir, registered?.port]);
+      if (qualityFixture) qualityFixture.saved = true;
+      emit({ event: 'deep_acceptance_finished', data: { passed: true, summary: 'Retested' } });
+    });
     qualityFixture = { saved: false, submissions: [] };
     try {
       mount(<RunInsightsPane initialSection="quality" />);
@@ -1263,8 +1293,14 @@ describe('RunInsightsPane (Tab 4 运行洞察)', () => {
         confirm?.click();
       });
       await waitForCondition(() => Boolean(container?.textContent?.includes('repair_required')));
-      qualityFixture.saved = true;
+      expect(calls).toEqual([]);
+      qualityFixture.implemented = true;
       await waitForCondition(() => Boolean(container?.textContent?.includes('Retested')));
+      expect(calls).toEqual([
+        ['build', 'cart-coupon', target, true],
+        ['register', workspace, 53217],
+        ['deep', 'cart-coupon', target, 53217],
+      ]);
       expect(qualityFixture.submissions).toEqual([
         {
           target_dir: '/workspace/.worktrees/shop-app/cart-coupon',
@@ -1280,7 +1316,7 @@ describe('RunInsightsPane (Tab 4 运行洞察)', () => {
       const prompt = send.mock.calls[0][0];
       expect(prompt.id).toBe('ses-cart-main');
       expect(prompt.text).toContain('fix-3');
-      expect(prompt.text).toContain('Step 6');
+      expect(prompt.text).toContain('fda_role_complete');
       expect(prompt.text).toContain('deep acceptance');
       expect(container?.textContent).toContain('fix-3');
       expect(prompt.text).not.toContain('known-1');
@@ -1288,6 +1324,9 @@ describe('RunInsightsPane (Tab 4 运行洞察)', () => {
       expect(container?.querySelector('select')).toBeNull();
     } finally {
       send.mockRestore();
+      build.mockRestore();
+      register.mockRestore();
+      deep.mockRestore();
       qualityFixture = null;
     }
   });

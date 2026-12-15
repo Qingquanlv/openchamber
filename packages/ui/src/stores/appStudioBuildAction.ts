@@ -15,7 +15,7 @@ export function createStudioBuildAction(
   set: StoreApi<AppStudioStageState>['setState'], get: StoreApi<AppStudioStageState>['getState'],
 ): AppStudioStageState['confirmAndStartBuild'] {
   const owners = new Map<string, () => boolean>();
-  return async (sliceId, targetDir, projectDir) => {
+  return async (sliceId, targetDir, projectDir, onPreview) => {
     if (!sliceId || !targetDir) return;
     const runtimeCurrent = captureRuntimeInstance();
     const workspace = resolvePreviewWorkspaceKey(sliceId, targetDir);
@@ -40,6 +40,8 @@ export function createStudioBuildAction(
 
     const runtimeKey = getRuntimeKey();
     let repair: ReturnType<typeof autoRepairContextSchema.parse> | undefined;
+    let registered = false;
+    let delegated = false;
     let previewUrl: string | undefined;
     let verified: SliceBuildProgressState | undefined;
     try {
@@ -65,21 +67,33 @@ export function createStudioBuildAction(
         await dispatchBoundStudioRepair({
           projectDir: resolvedProjectDir, targetDir, sliceId, runtimeKey,
           dispatchId: `preview/${repair.implementation_round}`,
-          text: `请委派实施 Agent 修复以下失败，完成后从实施检查重跑。\n${JSON.stringify(repair)}`,
+          text: `Delegate the repair to the implementation Agent. Call fda_role_complete for the attempt and stop. Studio resumes checks and preview smoke. Do not run verification.\n${JSON.stringify(repair)}`,
         });
         if (!current()) return;
         const { implementation_round: round, failed_stage: failedStage } = repair;
+        const failedBuild = get().buildStreamByWorkspace[workspace];
         const pendingRepair = { round, targetDir, runtimeKey };
         set((state) => ({
           buildStreamByWorkspace: { ...state.buildStreamByWorkspace, [workspace]: {
-            ...state.buildStreamByWorkspace[workspace], pendingRepair,
+            ...failedBuild, pendingRepair,
             summary: `${failedStage} 失败，已派发返修，等待实施完成`,
           } },
         }));
         const pending = () => runtimeCurrent() && get().buildStreamByWorkspace[workspace]?.pendingRepair === pendingRepair;
+        delegated = true;
         void waitForRepairCompletion(sliceId, targetDir, round, runtimeKey, pending).then((completed) => {
-          if (completed && pending()) void get().confirmAndStartBuild(sliceId, targetDir, resolvedProjectDir);
+          if (completed && pending()) {
+            void get().confirmAndStartBuild(sliceId, targetDir, resolvedProjectDir, onPreview);
+            return;
+          }
+          if (pending()) {
+            set((state) => ({
+              buildStreamByWorkspace: { ...state.buildStreamByWorkspace, [workspace]: failedBuild },
+            }));
+          }
+          onPreview?.(false);
         });
+        return;
       }
       const ready = verified;
       if (ready) {
@@ -87,9 +101,11 @@ export function createStudioBuildAction(
           const ok = await get().registerPreviewTarget(verifiedPreviewTarget(workspace, previewUrl));
           if (!current()) return;
           if (!ok) throw new Error('预览服务注册失败');
-        } else get().bumpPreviewReload(workspace);
+        } else if (onPreview) throw new Error('预览服务注册失败');
+        else get().bumpPreviewReload(workspace);
         set((state) => ({ buildStreamByWorkspace: { ...state.buildStreamByWorkspace, [workspace]: ready } }));
         markActivePreviewReady(sliceId, targetDir, resolvedProjectDir);
+        registered = true;
       }
     } catch (error) {
       if (!current()) return;
@@ -109,6 +125,7 @@ export function createStudioBuildAction(
     } finally {
       unsubscribe();
       if (owners.get(workspace) === runtimeCurrent) owners.delete(workspace);
+      if (!delegated && runtimeCurrent()) onPreview?.(registered);
     }
   };
 }

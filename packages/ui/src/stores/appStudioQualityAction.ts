@@ -1,5 +1,6 @@
 import type { StoreApi } from 'zustand';
 import type { AppStudioStageState } from './useAppStudioStageStore';
+import { waitForRepairCompletion } from '@/lib/app-studio/waitForRepairCompletion';
 import { delay } from '@/lib/timing/delay';
 import { appStudioApi } from '@/lib/app-studio/apiClient';
 import { explorationBriefSchema, type IssueDecision, type JsonValue } from '@/lib/app-studio/apiSchemas';
@@ -18,7 +19,7 @@ export type Review = { round: number; sliceId: string; targetDir: string; digest
   | { reason: string }
 );
 
-async function submitQualityReview(input: Review, onRepair: () => void) {
+async function submitQualityReview(input: Review, onRepair: (round: number, afterOrder: number, projectDir: string, runtimeKey: string) => void) {
   const { sliceId, targetDir, digest } = input;
   const current = captureRuntimeInstance();
   const runtimeKey = getRuntimeKey();
@@ -42,15 +43,17 @@ async function submitQualityReview(input: Review, onRepair: () => void) {
     }
     if (result.fix_now.length) {
       if (!result.dispatch_id || !current()) throw new Error('FDA dispatch unavailable');
+      const before = await appStudioApi.getInsights(targetDir, sliceId);
+      if (!current() || before.slice_id !== sliceId) throw new Error('FDA slice mismatch');
       await dispatchBoundStudioRepair({
         projectDir,
         targetDir,
         sliceId,
         runtimeKey,
         dispatchId: 'quality/' + result.dispatch_id,
-        text: `Delegate implementation to the implementation Agent. Repair only FDA issues ${JSON.stringify(result.fix_now)} authorized for ${sliceId} in report ${digest}. Read their evidence and retest anchors from FDA. Follow the authorized implementation route, then rerun Step 6 checks, preview smoke and all applicable deep acceptance stages. Do not approve or finalize.`,
+        text: `Delegate implementation to the implementation Agent. Repair only FDA issues ${JSON.stringify(result.fix_now)} authorized for ${sliceId} in report ${digest}. Read their evidence and retest anchors from FDA. Use fda_role_prepare for implement, delegate once, submit fda_role_complete for that attempt and stop. Studio runs Step 6 checks, preview smoke and deep acceptance. Do not verify, approve or finalize.`,
       });
-      if (current()) onRepair();
+      if (current()) onRepair(before.implementation_round, before.attempts.at(-1)?.order ?? 0, projectDir, runtimeKey);
     }
   }
   if (current()) await useAppStudioStore.getState().loadProjectRequirements(projectDir, { force: true });
@@ -108,58 +111,31 @@ export function createStudioQualityActions(
 ): Pick<AppStudioStageState, 'submitQualityReview' | 'openQuality' | 'runDeepAcceptance'> {
   return {
     submitQualityReview: (input) =>
-      submitQualityReview(input, () => {
-        const { sliceId, targetDir, round, digest } = input;
+      submitQualityReview(input, (round, afterOrder, projectDir, runtimeKey) => {
+        const { sliceId, targetDir } = input;
         const workspace = resolvePreviewWorkspaceKey(sliceId, targetDir);
-        const projectDir = findProjectDirForTarget(targetDir);
         const current = captureRuntimeInstance();
-        const publish = (
-          status: DeepAcceptanceProgressState['status'],
-          summary: string,
-          stages: DeepAcceptanceProgressState['stages'],
-        ) => {
+        const progress: DeepAcceptanceProgressState = {
+          status: 'running', summary: '', stages: [{ stage: 'implement', status: 'running' }], errors: [],
+        };
+        set((state) => ({
+          deepAcceptanceBySlice: { ...state.deepAcceptanceBySlice, [workspace]: progress },
+        }));
+        const pending = () => current() && get().deepAcceptanceBySlice[workspace] === progress;
+        const finish = (registered: boolean) => {
+          if (!pending()) return;
           set((state) => ({
             deepAcceptanceBySlice: {
               ...state.deepAcceptanceBySlice,
-              [workspace]: { status, summary, stages, errors: [] },
+              [workspace]: { ...progress, status: registered ? 'idle' : 'failed', stages: [] },
             },
           }));
+          if (registered) void get().runDeepAcceptance(sliceId, targetDir, projectDir);
         };
-        publish('running', '', [{ stage: 'implement', status: 'running' }]);
-        const watch = async () => {
-          while (current() && get().deepAcceptanceBySlice[workspace]?.status === 'running') {
-            await delay(2500);
-            if (!current()) return;
-            const data = await appStudioApi.getInsights(targetDir, sliceId);
-            if (!current()) return;
-            if (data.slice_id !== sliceId) throw new Error('FDA slice mismatch');
-            const summary = data.quality_report_summary;
-            if (
-              !summary?.report_sha256 ||
-              summary.report_sha256 === digest ||
-              summary.round_number <= round ||
-              data.quality_report?.round_number !== summary.round_number ||
-              data.quality_report.slice_id !== sliceId
-            ) {
-              const live = data.attempts.filter((a) => a.state === 'running');
-              if (live.length)
-                publish(
-                  'running',
-                  '',
-                  live.map((a) => ({ stage: a.role, status: 'running' })),
-                );
-              continue;
-            }
-            publish(summary.mandatory_passed ? 'passed' : 'failed', data.quality_report.verdict_summary, []);
-            const studio = useAppStudioStore.getState();
-            if (resolvePreviewWorkspaceKey(studio.activeSliceId, studio.activeTargetDirectory) === workspace)
-              get().openQuality(workspace);
-            if (projectDir) await studio.loadProjectRequirements(projectDir, { force: true });
-            return;
-          }
-        };
-        void watch().catch((cause: unknown) => {
-          if (current()) publish('failed', String(cause), []);
+        void waitForRepairCompletion(sliceId, targetDir, round, runtimeKey, pending, afterOrder).then((completed) => {
+          if (!pending()) return;
+          if (completed) void get().confirmAndStartBuild(sliceId, targetDir, projectDir, finish);
+          else finish(false);
         });
       }),
     openQuality: (workspace) => {

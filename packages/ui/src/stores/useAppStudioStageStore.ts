@@ -121,6 +121,7 @@ export interface AppStudioStageState {
     sliceId: string,
     targetDir: string,
     projectDir?: string | null,
+    onPreview?: (registered: boolean) => void,
   ) => Promise<void>;
   runDeepAcceptance: (
     sliceId: string,
