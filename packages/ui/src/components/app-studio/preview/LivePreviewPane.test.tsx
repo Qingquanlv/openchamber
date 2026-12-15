@@ -1505,7 +1505,7 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     }
   });
 
-  test('delivers the existing exploration attempt once and opens its completed report', async () => {
+  test('delivers the existing exploration attempt once and opens its report after a long run', async () => {
     const { appStudioApi } = await import('@/lib/app-studio/apiClient');
     const { runInsightsSchema } = await import('@/lib/app-studio/apiSchemas');
     const { opencodeClient } = await import('@/lib/opencode/client');
@@ -1535,8 +1535,20 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
           });
       },
     );
+    const timing = await import('@/lib/timing/delay');
+    let polls = 0;
+    let now = Date.now();
+    const clock = spyOn(Date, 'now').mockImplementation(() => now);
+    const observed: string[] = [];
+    const delay = spyOn(timing, 'delay').mockImplementation(async () => {
+      now += 180_000;
+      polls += 1;
+      if (polls > 3) throw new Error('Unexpected poll after completed report');
+      observed.push(useAppStudioStageStore.getState().deepAcceptanceBySlice[cartPreviewKey()].status);
+    });
     const insights = spyOn(appStudioApi, 'getInsights').mockImplementation(async () => {
-      const done = send.mock.calls.length > 0;
+      if (polls === 2) throw new Error('Temporary insights failure');
+      const done = send.mock.calls.length > 0 && polls > 2;
       return runInsightsSchema.parse({
         slice_id,
         lifecycle: done ? 'verified' : 'implemented',
@@ -1597,6 +1609,8 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
       await useAppStudioStageStore
         .getState()
         .runDeepAcceptance(slice_id, worktree_path, '/workspace/shop-app');
+      expect(observed).toEqual(['running', 'running', 'running']);
+      expect(useAppStudioStageStore.getState().deepAcceptanceBySlice[cartPreviewKey()].status).toBe('passed');
       expect(send).toHaveBeenCalledTimes(1);
       const request = send.mock.calls[0][0];
       expect(request).toMatchObject({ id: 'ses-cart-main', directory: worktree_path });
@@ -1606,6 +1620,8 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
       expect(useAppStudioStageStore.getState().qualityOpen?.workspace).toBe(cartPreviewKey());
       expect(useAppStudioStore.getState().activeStageTab).toBe('insights');
     } finally {
+      delay.mockRestore();
+      clock.mockRestore();
       send.mockRestore();
       stream.mockRestore();
       insights.mockRestore();

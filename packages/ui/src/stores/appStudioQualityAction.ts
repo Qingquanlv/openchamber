@@ -209,21 +209,37 @@ export function createStudioQualityActions(
         const handoff = waiting
           ? await dispatchExploration(assignment, resolvedProjectDir, targetDir, sliceId, current)
           : null;
-        const deadline = Date.now() + 120000;
-        while (handoff && current()) {
-          if (Date.now() > deadline)
-            throw new Error(
-              'Step 9 is still pending. Check the bound main session and refresh Run Insights.',
-            );
+        const watching = () => current() && get().deepAcceptanceBySlice[workspace]?.status === 'running';
+        const reportReadError = (message: string) => {
+          set((state) => ({
+            deepAcceptanceBySlice: {
+              ...state.deepAcceptanceBySlice,
+              [workspace]: {
+                ...state.deepAcceptanceBySlice[workspace],
+                summary: message,
+                errors: message ? [message] : [],
+              },
+            },
+          }));
+        };
+        while (handoff) {
           await delay(2500);
-          if (!current()) return;
-          const raw = await appStudioApi.getInsights(targetDir, sliceId);
-          if (!current()) return;
+          if (!watching()) return;
+          let raw;
+          try {
+            raw = await appStudioApi.getInsights(targetDir, sliceId);
+          } catch (error) {
+            if (!watching()) return;
+            reportReadError(error instanceof Error ? error.message : String(error));
+            continue;
+          }
+          if (!watching()) return;
           if (raw.slice_id !== sliceId) throw new Error('FDA slice mismatch');
           const attempt = raw.attempts.find((a) => a.session_id === handoff.attemptId);
-          if (!attempt || attempt.state === 'failed')
+          if (attempt?.state === 'failed')
             throw new Error('Step 9 failed. Check the bound main session.');
-          if (raw.attempts.some((a) => a.state === 'running')) continue;
+          if (get().deepAcceptanceBySlice[workspace]?.errors.length) reportReadError('');
+          if (!attempt || raw.attempts.some((a) => a.state === 'running')) continue;
           const summary = raw.quality_report_summary;
           if (
             !summary?.report_sha256 ||
