@@ -16,7 +16,9 @@ import {
   sliceRevertResponseSchema,
   sliceStartResponseSchema,
   ssePayloadSchema,
+  studioBaselineInitSchema,
   studioBaselineResetSchema,
+  studioBaselinesSchema,
   studioErdSchema,
   studioHealthSchema,
   studioKbSchema,
@@ -385,6 +387,40 @@ export const appStudioApi = {
         baseline_id: options?.baselineId ?? 'seed0',
         version: options?.version ?? '1',
         module: options?.module,
+      }),
+    ),
+
+  getBaselines: (targetDir: string, sliceId?: string, signal?: AbortSignal) =>
+    requestJson('/api/fda/studio/baselines', studioBaselinesSchema, {
+      query: {
+        targetDir,
+        sliceId,
+      },
+      signal,
+    }),
+
+  initBaseline: (input: {
+    targetDir: string;
+    sliceId?: string;
+    module: string;
+    baselineId: string;
+    version: string;
+    dumpSql?: string;
+    exportLiveDb?: boolean;
+    databaseUrl?: string;
+  }) =>
+    requestJson(
+      '/api/fda/studio/baselines/init',
+      studioBaselineInitSchema,
+      jsonPostInit({
+        target_dir: input.targetDir,
+        slice_id: input.sliceId,
+        module: input.module,
+        baseline_id: input.baselineId,
+        version: input.version,
+        dump_sql: input.dumpSql,
+        export_live_db: input.exportLiveDb,
+        database_url: input.databaseUrl,
       }),
     ),
 
