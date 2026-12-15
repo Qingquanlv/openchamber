@@ -694,21 +694,33 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
       await studio.confirmAndStartBuild('cart-coupon', targetDir, '/workspace/shop-app');
       expect(register).not.toHaveBeenCalled();
       expect(tree).not.toHaveBeenCalled();
-      expect(useAppStudioStageStore.getState().buildStreamByWorkspace[workspaceKey]?.stages.some((s) => s.stage === 'service_health')).toBe(false);
+      expect(useAppStudioStageStore.getState().buildStreamByWorkspace[workspaceKey]).toBeUndefined();
       switchRuntimeEndpoint(original);
       build.mockImplementation(async (_id, _input, emit) => {
         emit({ event: 'build_finished', data: { status: 'preview_ready', passed: true, preview_ready: true,
           preview_url: 'http://127.0.0.1:55001' } });
       });
       register.mockImplementation(async () => {
+        expect(useAppStudioStageStore.getState().previewTargetRegistration?.()).toBe(true);
         switchAway();
+        expect(useAppStudioStageStore.getState().previewTargetRegistration).toBeNull();
         return { target: { workspaceKey, host: '127.0.0.1', port: 55001, protocol: 'http' }, ok: true };
       });
       await studio.confirmAndStartBuild('cart-coupon', targetDir, '/workspace/shop-app');
       expect(register).toHaveBeenCalledTimes(1);
+      expect(useAppStudioStageStore.getState().previewTargetRegistration).toBeNull();
       expect(useAppStudioStageStore.getState().previewReloadByWorkspace[workspaceKey]).toBeUndefined();
-      expect(useAppStudioStageStore.getState().buildStreamByWorkspace[workspaceKey]?.status).not.toBe('preview_ready');
+      expect(useAppStudioStageStore.getState().buildStreamByWorkspace[workspaceKey]).toBeUndefined();
       expect(useAppStudioStore.getState().activeRequirementStatus).toBe('clarifying');
+      switchRuntimeEndpoint(original);
+      tree.mockImplementation(async () => {
+        await Promise.resolve();
+        switchAway();
+        throw new Error('late stale tree');
+      });
+      await useAppStudioStore.getState().loadProjectRequirements('/workspace/shop-app', { force: true });
+      expect(useAppStudioStore.getState().requirementsLoadingByProject['/workspace/shop-app']).toBe(false);
+      expect(useAppStudioStore.getState().requirementsErrorByProject['/workspace/shop-app']).toBeNull();
     } finally {
       switchRuntimeEndpoint(original);
       build.mockRestore();

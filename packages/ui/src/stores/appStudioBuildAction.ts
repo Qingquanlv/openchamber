@@ -1,5 +1,5 @@
 import type { StoreApi } from 'zustand';
-import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
+import { captureRuntimeInstance, getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { appStudioApi } from '@/lib/app-studio/apiClient';
 import { autoRepairContextSchema, previewUrlSchema } from '@/lib/app-studio/apiSchemas';
 import { waitForRepairCompletion } from '@/lib/app-studio/waitForRepairCompletion';
@@ -14,10 +14,21 @@ import {
 export function createStudioBuildAction(
   set: StoreApi<AppStudioStageState>['setState'], get: StoreApi<AppStudioStageState>['getState'],
 ): AppStudioStageState['confirmAndStartBuild'] {
+  const owners = new Map<string, () => boolean>();
   return async (sliceId, targetDir, projectDir) => {
     if (!sliceId || !targetDir) return;
-    const current = captureRuntimeInstance();
+    const runtimeCurrent = captureRuntimeInstance();
     const workspace = resolvePreviewWorkspaceKey(sliceId, targetDir);
+    const current = () => runtimeCurrent() && owners.get(workspace) === runtimeCurrent;
+    owners.set(workspace, runtimeCurrent);
+    const unsubscribe = subscribeRuntimeEndpointChanged(() => {
+      if (runtimeCurrent() || owners.get(workspace) !== runtimeCurrent) return;
+      set((state) => {
+        const remaining = { ...state.buildStreamByWorkspace };
+        delete remaining[workspace];
+        return { buildStreamByWorkspace: remaining };
+      });
+    });
     const resolvedProjectDir = projectDir ?? findProjectDirForTarget(targetDir);
     set((state) => ({
       contractDriftBySlice: { ...state.contractDriftBySlice, [sliceId]: [] },
@@ -65,7 +76,7 @@ export function createStudioBuildAction(
             summary: `${failedStage} 失败，已派发返修，等待实施完成`,
           } },
         }));
-        const pending = () => current() && get().buildStreamByWorkspace[workspace]?.pendingRepair === pendingRepair;
+        const pending = () => runtimeCurrent() && get().buildStreamByWorkspace[workspace]?.pendingRepair === pendingRepair;
         void waitForRepairCompletion(sliceId, targetDir, round, runtimeKey, pending).then((completed) => {
           if (completed && pending()) void get().confirmAndStartBuild(sliceId, targetDir, resolvedProjectDir);
         });
@@ -95,6 +106,9 @@ export function createStudioBuildAction(
           },
         },
       }));
+    } finally {
+      unsubscribe();
+      if (owners.get(workspace) === runtimeCurrent) owners.delete(workspace);
     }
   };
 }

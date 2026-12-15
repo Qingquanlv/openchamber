@@ -43,7 +43,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({ enabled = true
   const previewPortInput = useAppStudioStageStore((state) => state.previewPortInput);
   const setPreviewPortInput = useAppStudioStageStore((state) => state.setPreviewPortInput);
   const registerPreviewTarget = useAppStudioStageStore((state) => state.registerPreviewTarget);
-  const previewTargetRegistering = useAppStudioStageStore((state) => state.previewTargetRegistering);
+  const previewTargetRegistering = useAppStudioStageStore((state) => state.previewTargetRegistration?.() ?? false);
   const previewPickedChips = useAppStudioStageStore((state) => state.previewPickedChips);
   const removePickedElement = useAppStudioStageStore((state) => state.removePickedElement);
   const previewRuntimeError = useAppStudioStageStore((state) => state.previewRuntimeError);

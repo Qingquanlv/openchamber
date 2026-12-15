@@ -1,4 +1,4 @@
-import { captureRuntimeInstance } from '@/lib/runtime-switch';
+import { captureRuntimeInstance, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { create } from 'zustand';
 import { devtools, persist } from 'zustand/middleware';
 import { z } from 'zod';
@@ -435,7 +435,14 @@ export const useAppStudioStore = create<AppStudioState>()(
             }
           })();
 
+          const unsubscribe = subscribeRuntimeEndpointChanged(() => {
+            if (!current() && inFlightRequirements.get(dir) === tracked) {
+              inFlightRequirements.delete(dir);
+              set((state) => ({ requirementsLoadingByProject: { ...state.requirementsLoadingByProject, [dir]: false } }));
+            }
+          });
           const tracked = task.finally(() => {
+            unsubscribe();
             if (inFlightRequirements.get(dir) === tracked) {
               inFlightRequirements.delete(dir);
             }

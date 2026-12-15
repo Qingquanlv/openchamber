@@ -1,4 +1,4 @@
-import { captureRuntimeInstance } from '@/lib/runtime-switch';
+import { captureRuntimeInstance, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { createStudioBuildAction } from './appStudioBuildAction';
 import { create } from 'zustand';
 import { appStudioApi, AppStudioApiError } from '@/lib/app-studio/apiClient';
@@ -63,7 +63,7 @@ export interface AppStudioStageState {
   previewTargets: PreviewTargetEntry[];
   previewTargetsLoaded: boolean;
   previewPortInput: string;
-  previewTargetRegistering: boolean;
+  previewTargetRegistration: (() => boolean) | null;
   previewTargetError: string | null;
   previewPickedChips: PickedPreviewElementChip[];
   previewRuntimeError: PreviewRuntimeErrorState | null;
@@ -147,7 +147,7 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
   previewTargets: [],
   previewTargetsLoaded: false,
   previewPortInput: '5173',
-  previewTargetRegistering: false,
+  previewTargetRegistration: null,
   previewTargetError: null,
   previewPickedChips: [],
   previewRuntimeError: null,
@@ -216,12 +216,15 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
 
   registerPreviewTarget: async ({ workspaceKey, port, host, protocol }) => {
     const current = captureRuntimeInstance();
-    set({ previewTargetRegistering: true, previewTargetError: null });
+    const release = () => {
+      if (get().previewTargetRegistration === current) set({ previewTargetRegistration: null });
+    };
+    const unsubscribe = subscribeRuntimeEndpointChanged(() => { if (!current()) release(); });
+    set({ previewTargetRegistration: current, previewTargetError: null });
     try {
       const res = await appStudioApi.registerPreviewTarget({ workspaceKey, port, host, protocol });
       if (!current()) return false;
       set((state) => ({
-        previewTargetRegistering: false,
         previewTargetsLoaded: true,
         previewTargets: [
           ...state.previewTargets.filter((item) => item.workspaceKey !== res.target.workspaceKey),
@@ -231,10 +234,13 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
       }));
       return true;
     } catch (error) {
-      if (!current()) return false;
+      if (!current() || get().previewTargetRegistration !== current) return false;
       const message = error instanceof Error ? error.message : String(error);
-      set({ previewTargetRegistering: false, previewTargetError: message });
+      set({ previewTargetError: message });
       return false;
+    } finally {
+      unsubscribe();
+      release();
     }
   },
 
@@ -646,7 +652,7 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
       previewTargets: [],
       previewTargetsLoaded: false,
       previewPortInput: '5173',
-      previewTargetRegistering: false,
+      previewTargetRegistration: null,
       previewTargetError: null,
       previewPickedChips: [],
       previewRuntimeError: null,
