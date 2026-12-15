@@ -100,7 +100,7 @@ const TestsHubContent: React.FC<TestsHubContentProps> = ({
                 data-tests-family-tab={tab.id}
                 onClick={() => setActiveFamily(tab.id)}
                 className={cn(
-                  'inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-xs font-medium transition-colors',
+                  'inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 text-xs font-medium transition-colors',
                   active
                     ? 'bg-background text-foreground shadow-2xs'
                     : 'text-muted-foreground hover:text-foreground',
@@ -110,7 +110,7 @@ const TestsHubContent: React.FC<TestsHubContentProps> = ({
                 {' '}
                 <span
                   className={cn(
-                    'rounded px-1.5 py-0.5 font-mono text-[0.625rem] tabular-nums',
+                    'rounded px-1 py-0.5 font-mono text-[0.625rem] tabular-nums',
                     active
                       ? 'bg-muted/70 text-foreground'
                       : 'text-muted-foreground',

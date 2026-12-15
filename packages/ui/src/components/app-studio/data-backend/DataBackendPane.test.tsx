@@ -657,6 +657,76 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
     });
   }
 
+  if (url.pathname === '/api/fda/studio/kb') {
+    return Response.json({
+      schema_version: '1',
+      initialized: true,
+      kb_rel: 'knowledge',
+      index_path: 'knowledge/INDEX.yaml',
+      project: 'Shop App',
+      updated_at: '2026-12-15T09:00:00Z',
+      architecture_summary: 'FastAPI + React 电商后台。',
+      shared_capabilities: ['auth-jwt'],
+      global_invariants: [
+        { id: 'INV-001', statement: '所有优惠券金额必须为非负整数分。', severity: 'critical' },
+      ],
+      domains: [
+        {
+          id: 'orders',
+          summary: '订单与优惠券核销领域',
+          code_paths: ['backend/app/api/routes/orders.py'],
+          dependencies: [],
+          spec_path: 'knowledge/domains/orders/spec.yaml',
+          responsibilities: ['维护订单状态机'],
+          shared_capabilities: [],
+          invariants: [
+            { id: 'ORD-001', statement: '订单取消后不可再次核销。', severity: 'high' },
+          ],
+          decisions: ['使用幂等键防止重复扣减'],
+        },
+      ],
+      lint: { valid: true, errors: [], warnings: [] },
+      generated_defs_digest: 'abc1234567890def',
+      files: [
+        { path: 'knowledge/INDEX.yaml', category: 'index', size_bytes: 420 },
+        { path: 'knowledge/domains/orders/spec.yaml', category: 'domain', size_bytes: 680 },
+      ],
+    });
+  }
+
+  if (url.pathname === '/api/fda/studio/kb/sync') {
+    return Response.json({
+      ok: true,
+      sync: {
+        status: 'updated',
+        source_digest: 'def9876543210abc',
+        routes_count: 12,
+        schemas_count: 8,
+        tables_count: 4,
+        migrations_count: 2,
+        output_path: 'knowledge/generated/project-defs.json',
+        ui_map_drift: [],
+      },
+      kb: {
+        schema_version: '1',
+        initialized: true,
+        kb_rel: 'knowledge',
+        index_path: 'knowledge/INDEX.yaml',
+        project: 'Shop App',
+        updated_at: '2026-12-15T09:05:00Z',
+        architecture_summary: 'FastAPI + React 电商后台。',
+        shared_capabilities: ['auth-jwt'],
+        global_invariants: [
+          { id: 'INV-001', statement: '所有优惠券金额必须为非负整数分。', severity: 'critical' },
+        ],
+        domains: [],
+        lint: { valid: true, errors: [], warnings: [] },
+        generated_defs_digest: 'def9876543210abc',
+        files: [{ path: 'knowledge/INDEX.yaml', category: 'index', size_bytes: 420 }],
+      },
+    });
+  }
+
   if (url.pathname === '/api/fda/studio/diagrams') {
     const targetDir = url.searchParams.get('targetDir');
     const sliceId = url.searchParams.get('sliceId');
@@ -1007,7 +1077,7 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
     void dom.happyDOM.close();
   });
 
-  test('renders strictly 4 navigation rows in order and integrates into AppStudioStage Tab 2', async () => {
+  test('renders strictly 6 navigation rows in order and integrates into AppStudioStage Tab 2', async () => {
     useAppStudioStore.setState({ activeStageTab: 'preview' });
     mount(<AppStudioStage />);
     await flushMicrotasks();
@@ -1026,12 +1096,16 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
       'openapi',
       'database',
       'diagrams',
+      'kb',
+      'mock',
       'settings',
     ]);
     expect(navButtons.map((el) => el.textContent?.trim())).toEqual([
       'OpenAPI 接口文档',
       '数据库表 (Data)',
       '组件图与流程图',
+      '知识库 (KB)',
+      'Mock 沙盒',
       '应用设置 (App Settings)',
     ]);
   });
@@ -1255,7 +1329,33 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
     expect(container?.textContent).toContain('当前 Feature 下暂无关联 Case');
   });
 
-  test('Row 4 AppSettingsView edits missing .env keys, configures mock_sandbox & webhook trigger, and controls dev server', async () => {
+  test('Row 4 KnowledgeBaseView renders KB summary, domains, file drawer links, and sync action', async () => {
+    mount(<DataBackendPane initialSection="kb" />);
+    await flushMicrotasks();
+
+    await waitForCondition(() => Boolean(container?.querySelector('[data-kb-domain="orders"]')));
+    expect(container?.querySelector('[data-kb-lint-badge="valid"]')?.textContent).toContain('Lint 通过');
+    expect(container?.textContent).toContain('Shop App');
+    expect(container?.textContent).toContain('INV-001');
+
+    const fileBtn = container?.querySelector('[data-kb-file="knowledge/domains/orders/spec.yaml"]');
+    await act(async () => {
+      fileBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(useAppStudioStageStore.getState().codeDrawerOpen).toBe(true);
+    expect(useAppStudioStageStore.getState().codeDrawerFilePath).toBe(
+      'knowledge/domains/orders/spec.yaml',
+    );
+
+    const syncBtn = container?.querySelector('[data-kb-sync-button="true"]');
+    await act(async () => {
+      syncBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await waitForCondition(() => Boolean(container?.querySelector('[data-kb-sync-notice="true"]')));
+    expect(container?.querySelector('[data-kb-sync-notice="true"]')?.textContent).toContain('同步完成');
+  });
+
+  test('Row 5 & 6 MockSandboxView and AppSettingsView configure mock_sandbox, webhook trigger, .env, and dev server', async () => {
     const devAction = {
       id: 'dev',
       name: 'Dev Server',
@@ -1298,13 +1398,16 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
     try {
       mount(
         <ProjectActionsRunnerContext.Provider value={mockRunner}>
-          <DataBackendPane initialSection="settings" />
+          <DataBackendPane initialSection="mock" />
         </ProjectActionsRunnerContext.Provider>,
       );
       await flushMicrotasks();
 
-      await waitForCondition(() => Boolean(container?.querySelector('[data-env-missing-key="STRIPE_WEBHOOK_SECRET"]')));
-      expect(container?.querySelectorAll('[data-settings-outbound="outbound:http:stripe_checkout"]').length).toBe(2);
+      await waitForCondition(
+        () =>
+          (container?.querySelectorAll('[data-settings-outbound="outbound:http:stripe_checkout"]')
+            .length ?? 0) === 2,
+      );
       const duplicateKeyWarnings = consoleErrorSpy.mock.calls.filter((args) =>
         args.some((arg) => typeof arg === 'string' && arg.includes('same key')),
       );
@@ -1312,20 +1415,6 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
     } finally {
       consoleErrorSpy.mockRestore();
     }
-
-    const missingInput = container?.querySelector('[data-env-input="STRIPE_WEBHOOK_SECRET"]');
-    expect(missingInput instanceof HTMLInputElement).toBe(true);
-    if (missingInput instanceof HTMLInputElement) {
-      setInputValue(missingInput, 'whsec_test_999');
-    }
-
-    const saveEnvBtn = container?.querySelector('[data-settings-save-env="true"]');
-    await act(async () => {
-      saveEnvBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    });
-
-    await waitForCondition(() => mockState.settingsUpdates.some((entry) => Boolean(entry.env_updates)));
-    expect(mockState.settingsUpdates[0].env_updates?.STRIPE_WEBHOOK_SECRET).toBe('whsec_test_999');
 
     const saveMockBtn = container?.querySelector('[data-settings-save-mock="true"]');
     await act(async () => {
@@ -1340,6 +1429,28 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
 
     await waitForCondition(() => Boolean(container?.querySelector('[data-settings-webhook-deliveries="true"]')));
     expect(container?.querySelector('[data-settings-webhook-deliveries="true"]')?.textContent).toContain('200');
+
+    await act(async () => {
+      container
+        ?.querySelector('[data-data-backend-nav-item="settings"]')
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await waitForCondition(() => Boolean(container?.querySelector('[data-env-missing-key="STRIPE_WEBHOOK_SECRET"]')));
+
+    const missingInput = container?.querySelector('[data-env-input="STRIPE_WEBHOOK_SECRET"]');
+    expect(missingInput instanceof HTMLInputElement).toBe(true);
+    if (missingInput instanceof HTMLInputElement) {
+      setInputValue(missingInput, 'whsec_test_999');
+    }
+
+    const saveEnvBtn = container?.querySelector('[data-settings-save-env="true"]');
+    await act(async () => {
+      saveEnvBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+
+    await waitForCondition(() => mockState.settingsUpdates.some((entry) => Boolean(entry.env_updates)));
+    const envUpdate = mockState.settingsUpdates.find((entry) => Boolean(entry.env_updates));
+    expect(envUpdate?.env_updates?.STRIPE_WEBHOOK_SECRET).toBe('whsec_test_999');
 
     const startBtn = container?.querySelector('[data-devserver-start="true"]');
     await act(async () => {
@@ -1623,14 +1734,9 @@ views {
     expect(container?.querySelector('[data-openapi-try-form="true"]')).toBeNull();
 
     await act(async () => {
-      container?.querySelector('[data-data-backend-nav-item="settings"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      container?.querySelector('[data-data-backend-nav-item="mock"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
-    await waitForCondition(() => Boolean(container?.querySelector('[data-env-input="BILLING_WEBHOOK_SECRET"]')));
-
-    const billingEnvInput = container?.querySelector('[data-env-input="BILLING_WEBHOOK_SECRET"]');
-    if (billingEnvInput instanceof HTMLInputElement) {
-      setInputValue(billingEnvInput, 'unsaved_dirty_draft');
-    }
+    await waitForCondition(() => Boolean(container?.querySelector('[data-settings-send-webhook="true"]')));
     await act(async () => {
       container?.querySelector('[data-settings-send-webhook="true"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
@@ -1642,8 +1748,12 @@ views {
         activeSliceId: 'cart-coupon',
       });
     });
+    await waitForCondition(() => container?.querySelector('[data-settings-webhook-deliveries="true"]') === null);
+
+    await act(async () => {
+      container?.querySelector('[data-data-backend-nav-item="settings"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
     await waitForCondition(() => Boolean(container?.querySelector('[data-env-input="STRIPE_WEBHOOK_SECRET"]')));
-    expect(container?.querySelector('[data-settings-webhook-deliveries="true"]')).toBeNull();
     const stripeInput = container?.querySelector('[data-env-input="STRIPE_WEBHOOK_SECRET"]');
     expect(stripeInput instanceof HTMLInputElement && stripeInput.value).toBe('');
   });
@@ -1662,6 +1772,10 @@ views {
     expect(stageAfterSettings.settingsByDir['/workspace/.worktrees/shop-app/cart-coupon']).toBeDefined();
     expect(stageAfterSettings.settingsByDir['/workspace/.worktrees/shop-app/cart-coupon/']).toBeUndefined();
 
+    await act(async () => {
+      container?.querySelector('[data-data-backend-nav-item="mock"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await waitForCondition(() => Boolean(container?.querySelector('[data-settings-save-mock="true"]')));
     await act(async () => {
       container?.querySelector('[data-settings-save-mock="true"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });

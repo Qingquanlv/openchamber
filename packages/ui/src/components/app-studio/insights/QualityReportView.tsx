@@ -110,14 +110,14 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({ report }) 
         </div>
       </section>
 
-      <section className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-        <div className="rounded-lg border border-border/70 bg-background p-2.5">
+      <section className="grid grid-cols-[repeat(auto-fit,minmax(130px,1fr))] gap-2.5">
+        <div className="min-w-0 rounded-lg border border-border/70 bg-background p-2.5">
           <div className="text-[0.6875rem] text-muted-foreground">验证修复轮次</div>
           <div className="mt-1 font-mono text-sm font-semibold text-foreground tabular-nums">
             {report.verify_fix_cycles_used} / {report.max_verify_fix_cycles}
           </div>
         </div>
-        <div className="rounded-lg border border-border/70 bg-background p-2.5">
+        <div className="min-w-0 rounded-lg border border-border/70 bg-background p-2.5">
           <div className="flex items-center gap-1.5 text-[0.6875rem] text-muted-foreground">
             <span className="size-1.5 rounded-full bg-emerald-500" />
             <span>已解决问题</span>
@@ -126,7 +126,7 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({ report }) 
             {report.resolved_issue_count}
           </div>
         </div>
-        <div className="rounded-lg border border-border/70 bg-background p-2.5">
+        <div className="min-w-0 rounded-lg border border-border/70 bg-background p-2.5">
           <div className="text-[0.6875rem] text-muted-foreground">未关闭问题</div>
           <div
             className={cn(
@@ -137,9 +137,16 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({ report }) 
             {report.open_issue_count}
           </div>
         </div>
-        <div className="rounded-lg border border-border/70 bg-background p-2.5">
+        <div className="min-w-0 rounded-lg border border-border/70 bg-background p-2.5">
           <div className="text-[0.6875rem] text-muted-foreground">探索性测试</div>
-          <div className="mt-1 text-xs font-medium text-foreground">
+          <div
+            title={
+              report.exploration_executed
+                ? '已执行'
+                : report.exploration_stop_reason || '未执行'
+            }
+            className="mt-1 break-words text-xs font-medium text-foreground"
+          >
             {report.exploration_executed
               ? '已执行'
               : report.exploration_stop_reason || '未执行'}

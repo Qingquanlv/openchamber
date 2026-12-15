@@ -139,7 +139,7 @@ export const WorkflowTimelineView: React.FC<WorkflowTimelineViewProps> = ({
                   className="rounded-lg border border-border/70 bg-background p-3"
                 >
                   <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                    <div className="flex min-w-[14rem] flex-1 items-start gap-2.5">
                       <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-muted/70 font-mono text-[0.6875rem] font-medium text-muted-foreground">
                         {step.step_number}
                       </span>

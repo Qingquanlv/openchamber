@@ -19,6 +19,8 @@ import {
   studioBaselineResetSchema,
   studioErdSchema,
   studioHealthSchema,
+  studioKbSchema,
+  studioKbSyncSchema,
   studioOpenApiSchema,
   studioSettingsSchema,
   studioTableCellUpdateSchema,
@@ -394,6 +396,25 @@ export const appStudioApi = {
       },
       signal,
     }),
+
+  getKnowledgeBase: (targetDir: string, sliceId?: string, signal?: AbortSignal) =>
+    requestJson('/api/fda/studio/kb', studioKbSchema, {
+      query: {
+        targetDir,
+        sliceId,
+      },
+      signal,
+    }),
+
+  syncKnowledgeBase: (targetDir: string, sliceId?: string) =>
+    requestJson(
+      '/api/fda/studio/kb/sync',
+      studioKbSyncSchema,
+      jsonPostInit({
+        target_dir: targetDir,
+        slice_id: sliceId,
+      }),
+    ),
 
   getSettings: (targetDir: string, signal?: AbortSignal) =>
     requestJson('/api/fda/studio/settings', studioSettingsSchema, {
