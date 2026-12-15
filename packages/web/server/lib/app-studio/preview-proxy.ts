@@ -186,6 +186,70 @@ const firstHeaderString = (value: IncomingHttpHeaders[string]): string => {
   return isString(value) ? value : '';
 };
 
+const escapeHtmlText = (value: string): string =>
+  value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+
+const isBrowserDocumentNavigation = (headers: IncomingHttpHeaders, upstreamPath: string): boolean => {
+  const secFetchDest = firstHeaderString(headers['sec-fetch-dest']).trim().toLowerCase();
+  if (secFetchDest === 'document' || secFetchDest === 'iframe') return true;
+  if (secFetchDest) return false;
+  const pathname = upstreamPath.split('?', 1)[0] ?? '/';
+  if (NON_HTML_EXTENSION.test(pathname)) return false;
+  const accept = firstHeaderString(headers.accept).trim().toLowerCase();
+  return accept.includes('text/html') || accept.includes('application/xhtml+xml');
+};
+
+const renderUnregisteredPreviewHtml = (workspaceKey: string): string => {
+  const safeKey = escapeHtmlText(workspaceKey);
+  return `<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>App Studio Preview — ${safeKey}</title>
+  <style>
+    :root { color-scheme: light dark; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #f8f7f4; color: #1c1917; padding: 24px;
+    }
+    @media (prefers-color-scheme: dark) {
+      body { background: #141413; color: #f5f5f4; }
+      .card { background: #1c1c1a; border-color: rgba(255,255,255,0.1); }
+      .muted { color: #a8a29e; }
+      .badge { background: rgba(255,255,255,0.08); color: #e7e5e4; }
+    }
+    .card {
+      max-width: 420px; width: 100%; background: #ffffff;
+      border: 1px solid rgba(28,25,23,0.1); border-radius: 14px;
+      padding: 28px 24px; text-align: center; box-shadow: 0 4px 20px rgba(0,0,0,0.04);
+    }
+    .badge {
+      display: inline-block; font-size: 12px; font-weight: 500;
+      padding: 4px 10px; border-radius: 999px; background: #f3f1ec; color: #57534e;
+      margin-bottom: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    h1 { margin: 0 0 8px; font-size: 16px; font-weight: 600; }
+    .muted { margin: 0; font-size: 13px; line-height: 1.6; color: #57534e; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="badge">${safeKey}</div>
+    <h1>暂无运行中的预览服务</h1>
+    <p class="muted">等待 AI 完成构建并启动本地服务，或点击右上角「端口」手动连接当前项目的本地开发端口。</p>
+  </div>
+</body>
+</html>`;
+};
+
 export const isLikelyHtmlDocumentRequest = (headers: IncomingHttpHeaders, upstreamPath: string): boolean => {
   const secFetchDest = firstHeaderString(headers['sec-fetch-dest']).trim().toLowerCase();
   if (secFetchDest === 'document' || secFetchDest === 'iframe') return true;
@@ -328,6 +392,14 @@ export function createPreviewProxy({
 
     const target = await resolveTarget(parsed.workspaceKey);
     if (!target) {
+      if ((req.method || 'GET').toUpperCase() === 'GET' && isBrowserDocumentNavigation(req.headers, parsed.upstreamPath)) {
+        res
+          .status(404)
+          .setHeader('Content-Type', 'text/html; charset=utf-8')
+          .setHeader('Cache-Control', 'no-store')
+          .end(renderUnregisteredPreviewHtml(parsed.workspaceKey));
+        return;
+      }
       res.status(404).json({
         ok: false,
         code: 'unknown_preview_workspace',
