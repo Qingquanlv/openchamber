@@ -2,7 +2,7 @@ import type { StoreApi } from 'zustand';
 import type { AppStudioStageState } from './useAppStudioStageStore';
 import { delay } from '@/lib/timing/delay';
 import { appStudioApi } from '@/lib/app-studio/apiClient';
-import type { IssueDecision } from '@/lib/app-studio/apiSchemas';
+import { explorationBriefSchema, type IssueDecision, type JsonValue } from '@/lib/app-studio/apiSchemas';
 import { dispatchBoundStudioRepair } from '@/lib/app-studio/dispatchBoundStudioRepair';
 import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
 import {
@@ -54,6 +54,52 @@ async function submitQualityReview(input: Review, onRepair: () => void) {
     }
   }
   if (current()) await useAppStudioStore.getState().loadProjectRequirements(projectDir, { force: true });
+}
+
+async function dispatchExploration(
+  value: JsonValue | undefined,
+  projectDir: string | null,
+  targetDir: string,
+  sliceId: string,
+  current: () => boolean,
+) {
+  const parsed = explorationBriefSchema.safeParse(value);
+  if (!parsed.success || !projectDir)
+    throw new Error('Missing FDA Step 9 assignment or project. Check the bound main session.');
+  const brief = parsed.data;
+  if (
+    brief.slice_id !== sliceId ||
+    brief.worktree_path !== targetDir ||
+    brief.stage !== (brief.role === 'explore' ? 'exploratory' : brief.role)
+  ) {
+    throw new Error('FDA Step 9 assignment mismatch');
+  }
+  const runtimeKey = getRuntimeKey();
+  const before = await appStudioApi.getInsights(targetDir, sliceId);
+  const pending = before.attempts.find((a) => a.session_id === brief.attempt_id);
+  if (
+    !current() ||
+    before.slice_id !== sliceId ||
+    pending?.state !== 'running' ||
+    pending.order !== brief.attempt_order ||
+    pending.role !== brief.role ||
+    pending.stage !== brief.stage
+  )
+    throw new Error('Stale FDA Step 9 assignment');
+  await dispatchBoundStudioRepair({
+    projectDir,
+    targetDir,
+    sliceId,
+    runtimeKey,
+    dispatchId: 'exploration/' + brief.attempt_id,
+    text: [
+      'Continue the already prepared FDA Step 9 attempt. Delegate its exact prompt to the named host specialist once, respecting its tool and write limits. Do not prepare this attempt again.',
+      JSON.stringify(brief),
+      'Submit its exact response via fda_role_complete(slice_id, attempt_id, exploration_response=output), with actual_model when known. Follow exploration.next_role_brief the same way. Stop on failure, human input or pending decisions.',
+      'Once the cycle completes, resume fda_verify(slice_id, tier="deep_acceptance") to refresh delivery status. Never classify, approve or finalize.',
+    ].join('\n'),
+  });
+  return { attemptId: brief.attempt_id, previousRound: before.quality_report_summary?.round_number ?? 0 };
 }
 
 export function createStudioQualityActions(
@@ -141,11 +187,13 @@ export function createStudioQualityActions(
 
       try {
         let waiting = false;
+        let assignment: JsonValue | undefined;
         let finished = false;
         await appStudioApi.deepAcceptanceStream(sliceId, { targetDir }, (event) => {
           if (!current()) return;
           if (event.event === 'deep_acceptance_finished') {
-            waiting = event.data.awaiting_exploration === true;
+            assignment = event.data.next_role_brief;
+            waiting = event.data.awaiting_exploration === true || assignment != null;
             finished = true;
           }
           set((state) => ({
@@ -158,16 +206,28 @@ export function createStudioQualityActions(
 
         if (!current()) return;
         if (!finished) throw new Error('FDA stream interrupted');
-        while (waiting && current()) {
+        const handoff = waiting
+          ? await dispatchExploration(assignment, resolvedProjectDir, targetDir, sliceId, current)
+          : null;
+        const deadline = Date.now() + 120000;
+        while (handoff && current()) {
+          if (Date.now() > deadline)
+            throw new Error(
+              'Step 9 is still pending. Check the bound main session and refresh Run Insights.',
+            );
           await delay(2500);
           if (!current()) return;
           const raw = await appStudioApi.getInsights(targetDir, sliceId);
           if (!current()) return;
           if (raw.slice_id !== sliceId) throw new Error('FDA slice mismatch');
+          const attempt = raw.attempts.find((a) => a.session_id === handoff.attemptId);
+          if (!attempt || attempt.state === 'failed')
+            throw new Error('Step 9 failed. Check the bound main session.');
           if (raw.attempts.some((a) => a.state === 'running')) continue;
           const summary = raw.quality_report_summary;
           if (
-            !summary ||
+            !summary?.report_sha256 ||
+            summary.round_number <= handoff.previousRound ||
             summary.closure_state === 'repair_required' ||
             raw.quality_report?.slice_id !== sliceId ||
             raw.quality_report.round_number !== summary.round_number

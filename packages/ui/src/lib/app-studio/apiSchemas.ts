@@ -522,6 +522,20 @@ export const errorPayloadSchema = z.object({
   message: z.string().optional(),
 });
 
+export const explorationBriefSchema = z.object({
+  attempt_id: z.string().regex(/^att-[a-f0-9]{16}$/),
+  attempt_order: z.number().int().positive(),
+  slice_id: z.string(),
+  worktree_path: z.string(),
+  role: z.enum(['explore', 'issue-analysis', 'implement']),
+  stage: z.enum(['exploratory', 'issue-analysis', 'implement']),
+  allowed_fda_tools: z.array(z.string()),
+  allowed_write_prefixes: z.array(z.string()),
+  excluded_write_prefixes: z.array(z.string()),
+  guidance_stripped: z.boolean().optional(),
+  snapshot_file_count: z.number().int().optional(),
+  prompt: z.string().min(1),
+});
 export const ssePayloadSchema = z.record(z.string(), jsonValueSchema);
 
 export const autoRepairContextSchema = z.object({

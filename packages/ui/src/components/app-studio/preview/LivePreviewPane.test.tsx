@@ -1505,6 +1505,113 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     }
   });
 
+  test('delivers the existing exploration attempt once and opens its completed report', async () => {
+    const { appStudioApi } = await import('@/lib/app-studio/apiClient');
+    const { runInsightsSchema } = await import('@/lib/app-studio/apiSchemas');
+    const { opencodeClient } = await import('@/lib/opencode/client');
+    const { useSelectionStore } = await import('@/sync/selection-store');
+    const worktree_path = '/workspace/.worktrees/shop-app/cart-coupon';
+    const slice_id = 'cart-coupon';
+    const brief = {
+      slice_id,
+      worktree_path,
+      role: 'explore',
+      stage: 'exploratory',
+      attempt_id: 'att-1234567890abcdef',
+      attempt_order: 4,
+      prompt: 'Return a JSON array of task indices',
+      allowed_fda_tools: ['fda_check'],
+      allowed_write_prefixes: [],
+      excluded_write_prefixes: ['qa/.fda-run/'],
+    };
+    useSelectionStore.getState().saveSessionModelSelection('ses-cart-main', 'openai', 'model-a');
+    const send = spyOn(opencodeClient, 'sendMessage').mockResolvedValue('ok');
+    const stream = spyOn(appStudioApi, 'deepAcceptanceStream').mockImplementation(
+      async (_id, _input, emit) => {
+        for (let i = 0; i < 2; i++)
+          emit({
+            event: 'deep_acceptance_finished',
+            data: { slice_id, awaiting_exploration: true, next_role_brief: brief, passed: false },
+          });
+      },
+    );
+    const insights = spyOn(appStudioApi, 'getInsights').mockImplementation(async () => {
+      const done = send.mock.calls.length > 0;
+      return runInsightsSchema.parse({
+        slice_id,
+        lifecycle: done ? 'verified' : 'implemented',
+        workflow_steps: [],
+        attempts: [
+          {
+            order: 4,
+            role: brief.role,
+            stage: brief.stage,
+            session_id: brief.attempt_id,
+            state: done ? 'completed' : 'running',
+            started_at: '2026-12-16T00:00:00Z',
+          },
+        ],
+        eval_summary: null,
+        retro_ledger: {},
+        retro_items: [],
+        retro_counts_by_layer: {},
+        quality_report: done
+          ? {
+              slice_id,
+              round_number: 1,
+              verdict_summary: 'Completed',
+              release_recommendation: 'ready',
+              issues: [],
+            }
+          : null,
+        quality_report_summary: done
+          ? {
+              report_sha256: 'e'.repeat(64),
+              closure_state: 'sealed',
+              sealed: true,
+              mandatory_passed: true,
+              round_number: 1,
+              families: [],
+            }
+          : null,
+      });
+    });
+    try {
+      const tree = await appStudioApi.getProjectRequirements('/workspace/shop-app');
+      const unbound = spyOn(appStudioApi, 'getProjectRequirements').mockResolvedValueOnce({
+        ...tree,
+        active: tree.active.map((item) => ({ ...item, main_session_id: null })),
+      });
+      try {
+        await useAppStudioStageStore
+          .getState()
+          .runDeepAcceptance(slice_id, worktree_path, '/workspace/shop-app');
+        expect(useAppStudioStageStore.getState().deepAcceptanceBySlice[cartPreviewKey()]).toMatchObject({
+          status: 'failed',
+          summary: '无法定位需求绑定的主会话',
+        });
+        expect(send).not.toHaveBeenCalled();
+      } finally {
+        unbound.mockRestore();
+      }
+      await useAppStudioStageStore
+        .getState()
+        .runDeepAcceptance(slice_id, worktree_path, '/workspace/shop-app');
+      expect(send).toHaveBeenCalledTimes(1);
+      const request = send.mock.calls[0][0];
+      expect(request).toMatchObject({ id: 'ses-cart-main', directory: worktree_path });
+      expect(request.text).toContain(brief.prompt);
+      expect(request.text).toContain(brief.attempt_id);
+      expect(request.text).toContain('exploration_response');
+      expect(useAppStudioStageStore.getState().qualityOpen?.workspace).toBe(cartPreviewKey());
+      expect(useAppStudioStore.getState().activeStageTab).toBe('insights');
+    } finally {
+      send.mockRestore();
+      stream.mockRestore();
+      insights.mockRestore();
+    }
+  });
+
   test('records skipped checks and keeps an outstanding exploratory role in progress', async () => {
     const { reduceDeepAcceptanceEvent } = await import('@/stores/appStudioStageHelpers');
     const skipped = reduceDeepAcceptanceEvent(undefined, {
