@@ -673,6 +673,50 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     }
   });
 
+  test('drops old runtime events and registration results after a runtime switch', async () => {
+    const { appStudioApi } = await import('@/lib/app-studio/apiClient');
+    const { getRuntimeKey, getRuntimeApiBaseUrl, switchRuntimeEndpoint } = await import('@/lib/runtime-switch');
+    const original = { apiBaseUrl: getRuntimeApiBaseUrl(), runtimeKey: getRuntimeKey() };
+    const switchAway = () => switchRuntimeEndpoint({ apiBaseUrl: 'https://studio-runtime-two.test', runtimeKey: 'studio-two' });
+    const studio = useAppStudioStageStore.getState();
+    const workspaceKey = cartPreviewKey();
+    const targetDir = '/workspace/.worktrees/shop-app/cart-coupon';
+    const tree = spyOn(appStudioApi, 'getProjectRequirements');
+    const register = spyOn(appStudioApi, 'registerPreviewTarget');
+    const build = spyOn(appStudioApi, 'buildSliceStream').mockImplementation(async (_id, _input, emit) => {
+      switchAway();
+      emit({ event: 'stage_started', data: { stage: 'service_health' } });
+      emit({ event: 'build_finished', data: { status: 'preview_ready', passed: true, preview_ready: true,
+        preview_url: 'http://127.0.0.1:55001' } });
+    });
+    try {
+      useAppStudioStore.setState({ activeRequirementStatus: 'clarifying' });
+      await studio.confirmAndStartBuild('cart-coupon', targetDir, '/workspace/shop-app');
+      expect(register).not.toHaveBeenCalled();
+      expect(tree).not.toHaveBeenCalled();
+      expect(useAppStudioStageStore.getState().buildStreamByWorkspace[workspaceKey]?.stages.some((s) => s.stage === 'service_health')).toBe(false);
+      switchRuntimeEndpoint(original);
+      build.mockImplementation(async (_id, _input, emit) => {
+        emit({ event: 'build_finished', data: { status: 'preview_ready', passed: true, preview_ready: true,
+          preview_url: 'http://127.0.0.1:55001' } });
+      });
+      register.mockImplementation(async () => {
+        switchAway();
+        return { target: { workspaceKey, host: '127.0.0.1', port: 55001, protocol: 'http' }, ok: true };
+      });
+      await studio.confirmAndStartBuild('cart-coupon', targetDir, '/workspace/shop-app');
+      expect(register).toHaveBeenCalledTimes(1);
+      expect(useAppStudioStageStore.getState().previewReloadByWorkspace[workspaceKey]).toBeUndefined();
+      expect(useAppStudioStageStore.getState().buildStreamByWorkspace[workspaceKey]?.status).not.toBe('preview_ready');
+      expect(useAppStudioStore.getState().activeRequirementStatus).toBe('clarifying');
+    } finally {
+      switchRuntimeEndpoint(original);
+      build.mockRestore();
+      register.mockRestore();
+      tree.mockRestore();
+    }
+  });
+
   test('a deferred build result leaves the selected sibling requirement untouched', async () => {
     const { appStudioApi } = await import('@/lib/app-studio/apiClient');
     const a = '/workspace/.worktrees/shop-app/cart-coupon';

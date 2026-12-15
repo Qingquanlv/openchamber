@@ -1,3 +1,4 @@
+import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import { create } from 'zustand';
 import { devtools, persist } from 'zustand/middleware';
 import { z } from 'zod';
@@ -387,9 +388,11 @@ export const useAppStudioStore = create<AppStudioState>()(
             requirementsErrorByProject: { ...state.requirementsErrorByProject, [dir]: null },
           }));
 
+          const current = captureRuntimeInstance();
           const task = (async (): Promise<ProjectRequirementTreeV1 | null> => {
             try {
               const tree = await appStudioApi.getProjectRequirements(dir);
+              if (!current()) return null;
               const normTreeDir = normalizeStudioDirectory(tree.project_dir) || dir;
               const now = Date.now();
               lastLoadedRequirementsAt.set(dir, now);
@@ -422,6 +425,7 @@ export const useAppStudioStore = create<AppStudioState>()(
               }
               return tree;
             } catch (error) {
+              if (!current()) return null;
               const msg = error instanceof Error ? error.message : String(error);
               set((state) => ({
                 requirementsLoadingByProject: { ...state.requirementsLoadingByProject, [dir]: false },

@@ -1,7 +1,5 @@
-import { waitForRepairCompletion } from '@/lib/app-studio/waitForRepairCompletion';
-import { getRuntimeKey } from '@/lib/runtime-switch';
-import { dispatchBoundStudioRepair } from '@/lib/app-studio/dispatchBoundStudioRepair';
-import { autoRepairContextSchema, previewUrlSchema } from '@/lib/app-studio/apiSchemas';
+import { captureRuntimeInstance } from '@/lib/runtime-switch';
+import { createStudioBuildAction } from './appStudioBuildAction';
 import { create } from 'zustand';
 import { appStudioApi, AppStudioApiError } from '@/lib/app-studio/apiClient';
 import { normalizeStudioDirectory } from '@/components/app-studio/sidebar/projectRequirementModel';
@@ -14,9 +12,6 @@ import {
 import { useInputStore } from '@/sync/input-store';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import {
-  initialBuildProgress,
-  markActivePreviewReady,
-  verifiedPreviewTarget,
   buildAiFixPromptText,
   buildPreviewIframeSrc,
   DEFAULT_CHAT_PANEL_RATIO,
@@ -56,7 +51,7 @@ export {
 const inFlightSettingsLoads = new Map<string, Promise<StudioSettingsData | null>>();
 const restorableChipsByDraftId = new Map<string, PickedPreviewElementChip>();
 
-interface AppStudioStageState {
+export interface AppStudioStageState {
   codeDrawerOpen: boolean;
   codeDrawerMode: CodeDrawerMode;
   codeDrawerFilePath: string | null;
@@ -220,9 +215,11 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
   },
 
   registerPreviewTarget: async ({ workspaceKey, port, host, protocol }) => {
+    const current = captureRuntimeInstance();
     set({ previewTargetRegistering: true, previewTargetError: null });
     try {
       const res = await appStudioApi.registerPreviewTarget({ workspaceKey, port, host, protocol });
+      if (!current()) return false;
       set((state) => ({
         previewTargetRegistering: false,
         previewTargetsLoaded: true,
@@ -234,6 +231,7 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
       }));
       return true;
     } catch (error) {
+      if (!current()) return false;
       const message = error instanceof Error ? error.message : String(error);
       set({ previewTargetRegistering: false, previewTargetError: message });
       return false;
@@ -457,82 +455,7 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
     }
   },
 
-  confirmAndStartBuild: async (sliceId, targetDir, projectDir) => {
-    if (!sliceId || !targetDir) return;
-    const workspace = resolvePreviewWorkspaceKey(sliceId, targetDir);
-    const resolvedProjectDir = projectDir ?? findProjectDirForTarget(targetDir);
-    set((state) => ({
-      contractDriftBySlice: { ...state.contractDriftBySlice, [sliceId]: [] },
-      buildStreamByWorkspace: {
-        ...state.buildStreamByWorkspace,
-        [workspace]: initialBuildProgress(),
-      },
-    }));
-
-    const runtimeKey = getRuntimeKey();
-    let repair: ReturnType<typeof autoRepairContextSchema.parse> | undefined;
-    let previewUrl: string | undefined;
-    let verified: SliceBuildProgressState | undefined;
-    try {
-      await appStudioApi.buildSliceStream(sliceId, { targetDir, confirmS0: true }, (event) => {
-        if (event.event === 'build_finished') {
-          const parsed = autoRepairContextSchema.safeParse(event.data.auto_repair_context);
-          if (parsed.success && parsed.data.slice_id === sliceId) repair = parsed.data;
-          if (event.data.preview_ready === true) previewUrl = previewUrlSchema.safeParse(event.data.preview_url).data;
-        }
-        const progress = reduceBuildStreamEvent(get().buildStreamByWorkspace[workspace], event);
-        if (progress.status === 'preview_ready') verified = progress;
-        else set((state) => ({ buildStreamByWorkspace: { ...state.buildStreamByWorkspace, [workspace]: progress } }));
-
-      });
-
-      if (resolvedProjectDir) {
-        await useAppStudioStore.getState().loadProjectRequirements(resolvedProjectDir, { force: true });
-      }
-      if (repair?.next_action === 'delegate_implement' && resolvedProjectDir && runtimeKey === getRuntimeKey()) {
-        await dispatchBoundStudioRepair({
-          projectDir: resolvedProjectDir, targetDir, sliceId, runtimeKey,
-          dispatchId: `preview/${repair.implementation_round}`,
-          text: `请委派实施 Agent 修复以下失败，完成后从实施检查重跑。\n${JSON.stringify(repair)}`,
-        });
-        const { implementation_round: round, failed_stage: failedStage } = repair;
-        const pendingRepair = { round, targetDir, runtimeKey };
-        set((state) => ({
-          buildStreamByWorkspace: { ...state.buildStreamByWorkspace, [workspace]: {
-            ...state.buildStreamByWorkspace[workspace], pendingRepair,
-            summary: `${failedStage} 失败，已派发返修，等待实施完成`,
-          } },
-        }));
-        const pending = () => get().buildStreamByWorkspace[workspace]?.pendingRepair === pendingRepair;
-        void waitForRepairCompletion(sliceId, targetDir, round, runtimeKey, pending).then((completed) => {
-          if (completed && pending()) void get().confirmAndStartBuild(sliceId, targetDir, resolvedProjectDir);
-        });
-      }
-      const ready = verified;
-      if (ready) {
-        if (previewUrl) {
-          const ok = await get().registerPreviewTarget(verifiedPreviewTarget(workspace, previewUrl));
-          if (!ok) throw new Error('预览服务注册失败');
-        } else get().bumpPreviewReload(workspace);
-        set((state) => ({ buildStreamByWorkspace: { ...state.buildStreamByWorkspace, [workspace]: ready } }));
-        markActivePreviewReady(sliceId, targetDir, resolvedProjectDir);
-      }
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
-      set((state) => ({
-        buildStreamByWorkspace: {
-          ...state.buildStreamByWorkspace,
-          [workspace]: {
-            status: 'failed',
-            stages: state.buildStreamByWorkspace[workspace]?.stages ?? [],
-            summary: msg,
-            blockingStep: null,
-            errors: [msg],
-          },
-        },
-      }));
-    }
-  },
+  confirmAndStartBuild: createStudioBuildAction(set, get),
 
   runDeepAcceptance: async (sliceId, targetDir, projectDir) => {
     if (!sliceId || !targetDir) return;
