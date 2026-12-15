@@ -66,7 +66,10 @@ export const RetroLedgerView: React.FC<RetroLedgerViewProps> = ({
             三层 Retro 改进账本 (ImprovementLedgerV1)
           </span>
           {ledger.latest_run_id ? (
-            <span className="rounded-md bg-muted/60 px-1.5 py-0.5 font-mono text-[0.6875rem] text-muted-foreground">
+            <span
+              title={ledger.latest_run_id}
+              className="max-w-full truncate rounded-md bg-muted/60 px-1.5 py-0.5 font-mono text-[0.6875rem] text-muted-foreground"
+            >
               {ledger.latest_run_id}
             </span>
           ) : null}
@@ -138,10 +141,10 @@ export const RetroLedgerView: React.FC<RetroLedgerViewProps> = ({
                         targetDirectory,
                       })
                     }
-                    className="inline-flex items-center gap-1.5 rounded-md border border-border/60 bg-muted/20 px-2 py-0.5 font-mono text-[0.6875rem] text-foreground transition-colors hover:bg-interactive-hover"
+                    className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-border/60 bg-muted/20 px-2 py-0.5 font-mono text-[0.6875rem] text-foreground transition-colors hover:bg-interactive-hover"
                   >
                     <Icon name="file-code" className="size-3.5 shrink-0 text-muted-foreground" />
-                    <span>{filePath}</span>
+                    <span className="truncate">{filePath}</span>
                   </button>
                 ))}
               </div>

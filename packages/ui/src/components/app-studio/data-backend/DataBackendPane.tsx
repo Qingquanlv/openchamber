@@ -7,9 +7,11 @@ import { normalizeStudioDirectory } from '../sidebar/projectRequirementModel';
 import { AppSettingsView } from './AppSettingsView';
 import { DatabaseGridAndErdView } from './DatabaseGridAndErdView';
 import { FeatureDiagramHubView } from './FeatureDiagramHubView';
+import { KnowledgeBaseView } from './KnowledgeBaseView';
+import { MockSandboxView } from './MockSandboxView';
 import { OpenApiDocView } from './OpenApiDocView';
 
-type DataBackendSectionId = 'openapi' | 'database' | 'diagrams' | 'settings';
+type DataBackendSectionId = 'openapi' | 'database' | 'diagrams' | 'kb' | 'mock' | 'settings';
 
 interface DataBackendPaneProps {
   initialSection?: DataBackendSectionId;
@@ -23,6 +25,8 @@ const DATA_BACKEND_NAV_ITEMS: ReadonlyArray<{
   { id: 'openapi', label: 'OpenAPI 接口文档', icon: 'file-code' },
   { id: 'database', label: '数据库表 (Data)', icon: 'database-2' },
   { id: 'diagrams', label: '组件图与流程图', icon: 'flow-chart' },
+  { id: 'kb', label: '知识库 (KB)', icon: 'book-open' },
+  { id: 'mock', label: 'Mock 沙盒', icon: 'shield-check' },
   { id: 'settings', label: '应用设置 (App Settings)', icon: 'settings-3' },
 ];
 
@@ -87,6 +91,10 @@ export const DataBackendPane: React.FC<DataBackendPaneProps> = ({
           <DatabaseGridAndErdView targetDirectory={normalizedTargetDirectory} sliceId={activeSliceId} />
         ) : activeSection === 'diagrams' ? (
           <FeatureDiagramHubView targetDirectory={normalizedTargetDirectory} sliceId={activeSliceId} />
+        ) : activeSection === 'kb' ? (
+          <KnowledgeBaseView targetDirectory={normalizedTargetDirectory} sliceId={activeSliceId} />
+        ) : activeSection === 'mock' ? (
+          <MockSandboxView targetDirectory={normalizedTargetDirectory} />
         ) : (
           <AppSettingsView targetDirectory={normalizedTargetDirectory} sliceId={activeSliceId} />
         )}

@@ -269,6 +269,70 @@ export const studioErdSchema = z.object({
   ),
 });
 
+export const studioKbInvariantSchema = z.object({
+  id: z.string(),
+  statement: z.string(),
+  severity: z.enum(['critical', 'high', 'medium']).default('critical'),
+});
+
+export const studioKbDomainSchema = z.object({
+  id: z.string(),
+  summary: z.string(),
+  code_paths: z.array(z.string()).default([]),
+  dependencies: z.array(z.string()).default([]),
+  spec_path: z.string(),
+  responsibilities: z.array(z.string()).default([]),
+  shared_capabilities: z.array(z.string()).default([]),
+  invariants: z.array(studioKbInvariantSchema).default([]),
+  decisions: z.array(z.string()).default([]),
+});
+
+export const studioKbFileSchema = z.object({
+  path: z.string(),
+  category: z.enum(['index', 'domain', 'ui_map', 'memory', 'generated', 'other']).default('other'),
+  size_bytes: z.number().default(0),
+});
+
+export const studioKbLintSchema = z.object({
+  valid: z.boolean(),
+  errors: z.array(z.string()).default([]),
+  warnings: z.array(z.string()).default([]),
+});
+
+export const studioKbSchema = z.object({
+  schema_version: z.literal('1').default('1'),
+  initialized: z.boolean(),
+  kb_rel: z.string().default('knowledge'),
+  index_path: z.string().default('knowledge/INDEX.yaml'),
+  project: z.string().nullable().default(null),
+  updated_at: z.string().nullable().default(null),
+  architecture_summary: z.string().default(''),
+  shared_capabilities: z.array(z.string()).default([]),
+  global_invariants: z.array(studioKbInvariantSchema).default([]),
+  domains: z.array(studioKbDomainSchema).default([]),
+  lint: studioKbLintSchema.nullable().default(null),
+  generated_defs_digest: z.string().nullable().default(null),
+  files: z.array(studioKbFileSchema).default([]),
+});
+
+export const studioKbSyncSchema = z.object({
+  ok: z.boolean(),
+  sync: z.object({
+    status: z.enum(['updated', 'unchanged', 'stale']),
+    source_digest: z.string(),
+    routes_count: z.number(),
+    schemas_count: z.number(),
+    tables_count: z.number(),
+    migrations_count: z.number(),
+    output_path: z.string(),
+    ui_map_drift: z.array(z.string()).default([]),
+  }),
+  kb: studioKbSchema,
+});
+
+export type StudioKbProjectionV1 = z.infer<typeof studioKbSchema>;
+export type StudioKbSyncResponseV1 = z.infer<typeof studioKbSyncSchema>;
+
 export const studioSettingsSchema = z.object({
   schema_version: z.literal('1').default('1'),
   env_path: z.string(),
