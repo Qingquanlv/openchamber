@@ -1,0 +1,264 @@
+import React from 'react';
+import { Icon } from '@/components/icon/Icon';
+import { Button } from '@/components/ui/button';
+import {
+  dispatchTestAiFix,
+  stripSourceLineSuffix,
+  type ResolvedTestItem,
+  type TestRunState,
+} from '@/hooks/useAppStudioTestsHub';
+import { cn } from '@/lib/utils';
+import { useAppStudioStageStore } from '@/stores/useAppStudioStageStore';
+import { getFamilyBadgeStyle, getOutcomeBadgeStyle } from './testsHubBadges';
+
+interface TestsHubDetailPanelProps {
+  item: ResolvedTestItem;
+  targetDirectory: string;
+  sliceId: string | null;
+  runState: TestRunState;
+  onStartSingleRun: (item: ResolvedTestItem) => void;
+  onStopActiveRun: () => void;
+  onClose: () => void;
+}
+
+export const TestsHubDetailPanel: React.FC<TestsHubDetailPanelProps> = ({
+  item,
+  targetDirectory,
+  sliceId,
+  runState,
+  onStartSingleRun,
+  onStopActiveRun,
+  onClose,
+}) => {
+  const [aiFixDispatchedId, setAiFixDispatchedId] = React.useState<string | null>(null);
+  const openCodeDrawer = useAppStudioStageStore((state) => state.openCodeDrawer);
+
+  const outcomeBadge = getOutcomeBadgeStyle(item.effectiveOutcome);
+  const familyBadge = getFamilyBadgeStyle(item.family);
+  const cleanSourcePath = stripSourceLineSuffix(item.source_path);
+  const isRunActive = runState.status === 'running';
+  const isThisItemRunning =
+    item.running || (isRunActive && runState.targetItemId === item.id);
+  const relevantLogs = runState.logs.filter((entry) =>
+    entry.itemId
+      ? entry.itemId === item.id
+      : entry.caseId
+        ? entry.caseId === item.case_id
+        : true,
+  );
+
+  const handleOpenSource = () => {
+    if (!cleanSourcePath) return;
+    openCodeDrawer({
+      mode: 'file',
+      filePath: cleanSourcePath,
+      targetDirectory,
+    });
+  };
+
+  const handleAiFix = () => {
+    dispatchTestAiFix({
+      id: item.id,
+      caseId: item.case_id,
+      title: item.title,
+      family: item.family,
+      sourcePath: item.source_path,
+      outcome: item.effectiveOutcome,
+      executionDigest: item.effectiveExecutionDigest,
+      firstDivergence: item.effectiveFirstDivergence,
+      evidenceSummary: item.effectiveEvidenceSummary,
+      sliceId,
+    });
+    setAiFixDispatchedId(item.id);
+  };
+
+  return (
+    <article
+      data-tests-detail-panel="true"
+      aria-label={item.title}
+      className="flex h-full min-h-0 flex-col overflow-y-auto bg-background p-4"
+    >
+      <div className="flex items-start justify-between gap-2 border-b border-border/70 pb-3">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <h3
+              data-tests-detail-title="true"
+              title={item.title}
+              className="min-w-0 break-words text-sm font-semibold text-foreground"
+            >
+              {item.title}
+            </h3>
+            <span
+              className={cn(
+                'shrink-0 whitespace-nowrap rounded border px-1.5 py-0.5 text-[0.625rem] font-medium',
+                familyBadge.className,
+              )}
+            >
+              {familyBadge.label}
+            </span>
+          </div>
+          <div className="mt-1 flex flex-wrap items-center gap-1.5 font-mono text-[0.6875rem] text-muted-foreground">
+            <span>{item.case_id}</span>
+            {item.module ? (
+              <>
+                <span>·</span>
+                <span>{item.module}</span>
+              </>
+            ) : null}
+          </div>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1">
+          {isThisItemRunning ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="destructive"
+              data-tests-detail-stop="true"
+              aria-label="停止此测试"
+              disabled={runState.isStopping}
+              onClick={onStopActiveRun}
+              className="h-7 shrink-0 whitespace-nowrap px-2.5 text-xs"
+            >
+              ■
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              data-tests-detail-run="true"
+              aria-label="运行此测试"
+              disabled={isRunActive}
+              onClick={() => onStartSingleRun(item)}
+              className="h-7 shrink-0 whitespace-nowrap px-2.5 text-xs"
+            >
+              ▷
+            </Button>
+          )}
+          <Button
+            type="button"
+            size="icon"
+            variant="ghost"
+            data-tests-detail-close="true"
+            aria-label="关闭详情"
+            onClick={onClose}
+            className="h-7 w-7 shrink-0 text-sm"
+          >
+            ×
+          </Button>
+        </div>
+      </div>
+
+      <div className="mt-3 flex flex-col gap-2 border-b border-border/60 pb-3">
+        <div
+          data-tests-detail-source-path="true"
+          className="break-all font-mono text-[0.6875rem] text-muted-foreground"
+        >
+          {item.source_path || '未记录源文件路径'}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            data-tests-open-source="true"
+            disabled={!cleanSourcePath}
+            onClick={handleOpenSource}
+            className="h-7 shrink-0 gap-1 whitespace-nowrap px-2.5 text-xs"
+          >
+            <span>📄 查看源文件</span>
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            data-tests-ai-fix="true"
+            onClick={handleAiFix}
+            className="h-7 shrink-0 gap-1 whitespace-nowrap px-2.5 text-xs"
+          >
+            <span>✦ AI 修复</span>
+          </Button>
+        </div>
+        {aiFixDispatchedId === item.id ? (
+          <p
+            role="status"
+            data-tests-ai-fix-status="true"
+            className="text-[0.6875rem] text-emerald-600"
+          >
+            修复上下文已填入对话输入框，请检查后发送。
+          </p>
+        ) : null}
+      </div>
+
+      <div className="mt-3 flex flex-col gap-4">
+        <section className="flex flex-col gap-1">
+          <div
+            data-tests-detail-run-count="true"
+            className="text-xs font-semibold text-foreground tabular-nums"
+          >
+            {item.effectiveRunCount} 次执行
+          </div>
+        </section>
+
+        <section className="flex flex-col gap-1.5 border-t border-border/60 pt-3">
+          <h4 className="text-xs font-semibold text-foreground">执行标识</h4>
+          <div className="flex items-center gap-2">
+            <span
+              data-tests-detail-outcome={item.effectiveOutcome}
+              className={cn(
+                'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-0.5 text-[0.6875rem] font-medium',
+                outcomeBadge.className,
+              )}
+            >
+              {item.effectiveOutcome === 'running' ? (
+                <Icon name="loader-4" className="size-3 animate-spin" />
+              ) : (
+                <span className={cn('size-1.5 rounded-full', outcomeBadge.dotClassName)} />
+              )}
+              <span>{outcomeBadge.label}</span>
+            </span>
+          </div>
+          <code
+            data-tests-detail-digest="true"
+            className="block break-all rounded-md border border-border/70 bg-muted/20 p-2 font-mono text-[0.6875rem] text-muted-foreground"
+          >
+            {item.effectiveExecutionDigest || '无数据'}
+          </code>
+        </section>
+
+        <section className="flex flex-col gap-1.5 border-t border-border/60 pt-3">
+          <h4 className="text-xs font-semibold text-foreground">失败信息</h4>
+          <pre
+            data-tests-detail-failure="true"
+            className="whitespace-pre-wrap break-words rounded-md border border-border/70 bg-muted/20 p-2.5 font-mono text-xs text-foreground"
+          >
+            {item.effectiveFirstDivergence?.trim() || '无数据'}
+          </pre>
+        </section>
+
+        <section className="flex flex-col gap-1.5 border-t border-border/60 pt-3">
+          <h4 className="text-xs font-semibold text-foreground">证据</h4>
+          <pre
+            data-tests-detail-evidence="true"
+            className="whitespace-pre-wrap break-words rounded-md border border-border/70 bg-muted/20 p-2.5 font-mono text-xs text-foreground"
+          >
+            {item.effectiveEvidenceSummary?.trim() || '无数据'}
+          </pre>
+        </section>
+
+        {relevantLogs.length > 0 ? (
+          <section className="flex flex-col gap-1.5 border-t border-border/60 pt-3">
+            <h4 className="text-xs font-semibold text-foreground">实时运行输出</h4>
+            <pre
+              data-tests-live-logs="true"
+              className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border/70 bg-muted/30 p-2.5 font-mono text-[0.6875rem] text-foreground"
+            >
+              {relevantLogs.map((entry) => entry.message).join('\n')}
+            </pre>
+          </section>
+        ) : null}
+      </div>
+    </article>
+  );
+};

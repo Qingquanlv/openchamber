@@ -61,14 +61,14 @@ import { titlebarControlsWidthReaderRef } from './titlebarControlsWidth';
 import { useLayoutAnimationMs } from '@/hooks/useLayoutAnimationMs';
 import { LAYOUT_ANIMATION_EASING } from '@/lib/layoutAnimation';
 import { findWorktreeHoldingDirectory } from '@/lib/worktrees/worktreePaths';
+import { AppStudioModeToggle, AppStudioRequirementSwitcher } from '@/components/app-studio/sidebar/AppStudioHeaderControls';
+import { useActiveProjectLayoutMode } from '@/hooks/useAppStudioSync';
 
 const normalize = (value: string): string => {
   if (!value) return '';
   const replaced = value.replace(/\\/g, '/');
   return replaced === '/' ? '/' : replaced.replace(/\/+$/, '');
 };
-
-
 
 type HeaderSessionSnapshot = {
   title: string | null;
@@ -80,6 +80,7 @@ type HeaderSessionSnapshot = {
 export const Header: React.FC = () => {
   streamPerfCount('ui.header.render');
   const { t, direction } = useI18n();
+  const { isAppStudioMode } = useActiveProjectLayoutMode();
   const isSidebarOpen = useUIStore((state) => state.isSidebarOpen);
   const layoutAnimationMs = useLayoutAnimationMs();
   const sessionTabsEnabled = useUIStore((state) => state.sessionTabsEnabled);
@@ -177,8 +178,6 @@ export const Header: React.FC = () => {
     }
     setWorkStatusPanelEnabled(!workStatusPanelEnabled);
   }, [setWorkStatusOverlayOpen, setWorkStatusPanelEnabled, workStatusOverlayOpen, workStatusPanelEnabled, workStatusPanelFits]);
-
-
 
   const currentSessionSnapshot = currentSessionId
     ? currentGlobalSession ?? null
@@ -333,8 +332,6 @@ export const Header: React.FC = () => {
 
   const showHeaderMetaRow = !isChatContext && !workStatusPanelVisible
     && Boolean(activeProjectLabel || currentBranchLabel || spaceIdOfLocation(openDirectory) || nodeIdOfLocation(openDirectory) || (!isNewSessionDraftOpen && worktreeBadgeKind));
-
-
 
   const currentSessionTitle = React.useMemo(() => {
     if (!currentSessionId) {
@@ -515,9 +512,6 @@ export const Header: React.FC = () => {
   }, [currentSessionId, handleOpenDraftMiniChat, isNewSessionDraftOpen, selectedSessionDirectory, sessionDirectory, worktreeDirectory]);
   const showMiniChatHeaderAction = hasElectronDesktopIPC && (isNewSessionDraftOpen || Boolean(currentSessionId));
 
-
-
-
   const desktopHeaderIconButtonClass = DESKTOP_HEADER_ICON_BUTTON_CLASS;
   const titlebarLeftInset = React.useMemo(() => {
     if (isDesktopApp && isMacPlatform && !isDesktopWindowFullscreen) {
@@ -696,9 +690,6 @@ export const Header: React.FC = () => {
     }
   }, [isDesktopApp]);
 
-
-
-
   useKeybinds({
     rename_current_session: () => {
       if (!currentSessionId || isMobile) return false;
@@ -796,20 +787,24 @@ export const Header: React.FC = () => {
           <div className="app-region-no-drag me-3 flex min-w-0 max-w-full items-center gap-0.5 py-0.5 -my-0.5 text-start">
             {isCurrentSessionAiRenaming ? <Icon name="loader-4" className="me-1 size-3 shrink-0 animate-spin text-primary" aria-label={t('sessions.aiRename.generating')} /> : null}
             {!isSidebarOpen ? (
-              <Tooltip>
-              <SessionSwitcherDropdown align="start">
-                <TooltipTrigger asChild>
-                <button
-                  type="button"
-                  className={desktopHeaderIconButtonClass}
-                  aria-label={t('sessions.switcher.openAria')}
-                >
-                  <Icon name="history" className="h-4 w-4" />
-                </button>
-                </TooltipTrigger>
-              </SessionSwitcherDropdown>
-              <TooltipContent side="bottom"><TooltipLabelWithShortcut label={t('sessions.switcher.openAria')} shortcut={formatShortcutForDisplay(getEffectiveShortcutCombo('open_session_list', shortcutOverrides), '')} /></TooltipContent>
-              </Tooltip>
+              isAppStudioMode && !isVSCode ? (
+                <AppStudioRequirementSwitcher />
+              ) : (
+                <Tooltip>
+                <SessionSwitcherDropdown align="start">
+                  <TooltipTrigger asChild>
+                  <button
+                    type="button"
+                    className={desktopHeaderIconButtonClass}
+                    aria-label={t('sessions.switcher.openAria')}
+                  >
+                    <Icon name="history" className="h-4 w-4" />
+                  </button>
+                  </TooltipTrigger>
+                </SessionSwitcherDropdown>
+                <TooltipContent side="bottom"><TooltipLabelWithShortcut label={t('sessions.switcher.openAria')} shortcut={formatShortcutForDisplay(getEffectiveShortcutCombo('open_session_list', shortcutOverrides), '')} /></TooltipContent>
+                </Tooltip>
+              )
             ) : null}
             <div className="flex min-w-0 flex-col justify-center px-1">
               {isRenamingHeaderSession ? (
@@ -913,6 +908,7 @@ export const Header: React.FC = () => {
           </div>
         ) : (
           <div className="flex h-full min-w-0 flex-1 items-center gap-0.5 text-start">
+            {!isSidebarOpen && isAppStudioMode && !isVSCode ? <AppStudioRequirementSwitcher className="me-1.5" /> : null}
             <SessionTabsStrip
               renderMenu={renderSessionTabMenu}
               suppressActiveTabControls={isRenamingHeaderSession}
@@ -977,6 +973,7 @@ export const Header: React.FC = () => {
         <div className="flex shrink-0 items-center gap-2">
           {!isVSCode && !activeSurfaceHeader ? (
             <>
+              <AppStudioModeToggle />
               <HeaderContextUsage buttonClassName={DESKTOP_HEADER_ICON_BUTTON_CLASS} />
               <HeaderProjectControls buttonClassName={DESKTOP_HEADER_QUIET_ICON_BUTTON_CLASS} />
             </>

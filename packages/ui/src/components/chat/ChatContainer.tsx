@@ -50,6 +50,7 @@ type ChatContainerProps = {
     readOnly?: boolean;
     pinnedSession?: { sessionId: string; directory: string | null };
     registerParentSessionBack?: (handler: (() => void) | null) => void;
+    appStudioCards?: React.ReactNode;
 };
 
 const selectSessionLastIdleAt = (session: Session | undefined): number | null => session?.time.idle ?? null;
@@ -60,6 +61,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
     readOnly = false,
     pinnedSession,
     registerParentSessionBack,
+    appStudioCards,
 }) => {
     const { t } = useI18n();
     const {
@@ -369,6 +371,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
             canLoadEarlierPrompts={canLoadEarlierPrompts}
             isLoadingOlderPrompts={timelineController.isLoadingOlder}
             onLoadEarlierPrompts={handleLoadOlderClick}
+            listFooterExtra={!draftLayoutVisible ? appStudioCards : null}
         />
     );
 
@@ -446,6 +449,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
                         sessionStatusType={sessionStatusForCurrent.type}
                         active={active}
                         scrollToBottomOnSend={scrollToBottomOnSend}
+                        topExtra={draftLayoutVisible ? appStudioCards : null}
                     />
                     </FormDockModeContext.Provider>
 

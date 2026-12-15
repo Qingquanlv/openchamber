@@ -71,6 +71,7 @@ type ChatViewportProps = {
     canLoadEarlierPrompts: boolean;
     isLoadingOlderPrompts: boolean;
     onLoadEarlierPrompts: () => void;
+    listFooterExtra?: React.ReactNode;
 };
 
 const TAIL_RESERVE_HEIGHT: React.CSSProperties = { height: 'var(--chat-tail-reserve)' };
@@ -115,6 +116,7 @@ export const ChatViewport = React.memo(({
     canLoadEarlierPrompts,
     isLoadingOlderPrompts,
     onLoadEarlierPrompts,
+    listFooterExtra,
 }: ChatViewportProps) => {
     const { t } = useI18n();
     const messageSelection = useMessageSelectionClicks(currentSessionId, directory);
@@ -162,6 +164,7 @@ export const ChatViewport = React.memo(({
         <>
             <SessionErrorNotice sessionId={currentSessionId} directory={directory} />
             {formsInChat && currentSessionId ? <TranscriptForms sessionId={currentSessionId} directory={directory} /> : null}
+            {listFooterExtra ? <div className="chat-message-column">{listFooterExtra}</div> : null}
 
             <div className="relative flex-shrink-0" data-tail-reserve="" style={TAIL_RESERVE_HEIGHT}>
                 {floatingComposer && currentSessionId ? (
@@ -173,7 +176,7 @@ export const ChatViewport = React.memo(({
                 ) : null}
             </div>
         </>
-    ), [currentSessionId, directory, floatingComposer, formsInChat, isMobile]);
+    ), [currentSessionId, directory, floatingComposer, formsInChat, isMobile, listFooterExtra]);
 
     const endFadeStyle: React.CSSProperties & Record<'--chat-status-row-clearance', string> = {
         '--chat-status-row-clearance': `${statusRowClearance}px`,
@@ -323,7 +326,8 @@ export const ChatViewport = React.memo(({
         && prev.showPromptNavigator === next.showPromptNavigator
         && prev.canLoadEarlierPrompts === next.canLoadEarlierPrompts
         && prev.isLoadingOlderPrompts === next.isLoadingOlderPrompts
-        && prev.onLoadEarlierPrompts === next.onLoadEarlierPrompts;
+        && prev.onLoadEarlierPrompts === next.onLoadEarlierPrompts
+        && prev.listFooterExtra === next.listFooterExtra;
 });
 
 ChatViewport.displayName = 'ChatViewport';

@@ -1,6 +1,8 @@
 import React from 'react';
+import { AppStudioChatCards } from '@/components/app-studio/chat-cards/AppStudioChatCards';
 import { ChatContainer } from '@/components/chat/ChatContainer';
 import { ChatErrorBoundary } from '@/components/chat/ChatErrorBoundary';
+import { useActiveProjectLayoutMode } from '@/hooks/useAppStudioSync';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 
 type ChatViewProps = {
@@ -17,6 +19,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
     registerParentSessionBack,
 }) => {
     const currentSessionId = useSessionUIStore((state) => (pinnedSession ? null : state.currentSessionId));
+    const { isAppStudioMode } = useActiveProjectLayoutMode();
+    const appStudioCards = isAppStudioMode && !pinnedSession ? <AppStudioChatCards /> : null;
 
     return (
         <ChatErrorBoundary sessionId={pinnedSession?.sessionId ?? currentSessionId ?? undefined}>
@@ -25,6 +29,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 readOnly={readOnly}
                 pinnedSession={pinnedSession}
                 registerParentSessionBack={registerParentSessionBack}
+                appStudioCards={appStudioCards}
             />
         </ChatErrorBoundary>
     );

@@ -1,0 +1,192 @@
+import React from 'react';
+import { Icon } from '@/components/icon/Icon';
+import { Button } from '@/components/ui/button';
+import { useAppStudioRunInsights } from '@/hooks/useAppStudioRunInsights';
+import { cn } from '@/lib/utils';
+import { useAppStudioStore } from '@/stores/useAppStudioStore';
+import { normalizeStudioDirectory } from '../sidebar/projectRequirementModel';
+import { EvalMetricsView } from './EvalMetricsView';
+import {
+  INSIGHTS_NAV_ITEMS,
+  type InsightsSectionId,
+} from './insightsModel';
+import { RetroLedgerView } from './RetroLedgerView';
+import { WorkflowTimelineView } from './WorkflowTimelineView';
+
+interface RunInsightsPaneProps {
+  initialSection?: InsightsSectionId;
+}
+
+export const RunInsightsPane: React.FC<RunInsightsPaneProps> = ({
+  initialSection = 'workflow',
+}) => {
+  const [activeSection, setActiveSection] = React.useState<InsightsSectionId>(initialSection);
+  const activeTargetDirectory = useAppStudioStore((state) => state.activeTargetDirectory);
+  const activeSliceId = useAppStudioStore((state) => state.activeSliceId);
+  const normalizedTargetDirectory = activeTargetDirectory
+    ? normalizeStudioDirectory(activeTargetDirectory) || activeTargetDirectory
+    : null;
+
+  const {
+    status,
+    data,
+    error,
+    pendingById,
+    decisionErrorById,
+    refresh,
+    decideRetro,
+  } = useAppStudioRunInsights({
+    enabled: Boolean(normalizedTargetDirectory),
+    targetDirectory: normalizedTargetDirectory,
+    sliceId: activeSliceId,
+  });
+
+  const scopeKey = normalizedTargetDirectory
+    ? `${normalizedTargetDirectory}::${activeSliceId ?? ''}`
+    : '';
+
+  const attemptSessionIds = React.useMemo(() => {
+    if (!data) return [];
+    const collected = new Set<string>();
+    for (const attempt of data.attempts) {
+      if (attempt.session_id.trim()) collected.add(attempt.session_id.trim());
+    }
+    for (const step of data.workflowSteps) {
+      if (step.latest_session_id?.trim()) collected.add(step.latest_session_id.trim());
+    }
+    return Array.from(collected);
+  }, [data]);
+
+  return (
+    <div
+      data-run-insights-pane="true"
+      className="flex h-full min-h-0 w-full overflow-hidden bg-background"
+    >
+      <nav
+        aria-label="运行洞察子视图导航"
+        data-run-insights-nav="true"
+        role="tablist"
+        aria-orientation="vertical"
+        className="flex w-52 shrink-0 flex-col gap-1 border-e border-border/80 bg-muted/20 p-2"
+      >
+        {INSIGHTS_NAV_ITEMS.map((item) => {
+          const active = activeSection === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              data-run-insights-nav-item={item.id}
+              onClick={() => setActiveSection(item.id)}
+              className={cn(
+                'flex items-center gap-2 rounded-md border px-2.5 py-2 text-start text-xs font-medium transition-colors',
+                active
+                  ? 'border-primary/40 bg-primary/10 text-foreground shadow-2xs'
+                  : 'border-transparent text-muted-foreground hover:bg-muted/60 hover:text-foreground',
+              )}
+            >
+              <Icon
+                name={item.icon}
+                className={cn('size-4 shrink-0', active ? 'text-primary' : 'text-muted-foreground')}
+              />
+              <span className="truncate">{item.label}</span>
+            </button>
+          );
+        })}
+      </nav>
+
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        {!normalizedTargetDirectory ? (
+          <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-muted-foreground">
+            <Icon name="bar-chart-box" className="size-8 text-primary/60" />
+            <p className="text-xs">请先在左侧选择项目或需求工作区以加载运行洞察视图。</p>
+          </div>
+        ) : (
+          <>
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/70 bg-background px-3 py-1.5">
+              <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+                <span className="truncate font-mono text-[0.6875rem]">
+                  {data?.sliceId ?? activeSliceId ?? '当前项目'}
+                </span>
+                <span className="hidden truncate font-mono text-[0.6875rem] sm:inline">
+                  {normalizedTargetDirectory}
+                </span>
+              </div>
+
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                data-run-insights-refresh="true"
+                aria-label="刷新运行洞察"
+                disabled={status === 'loading'}
+                onClick={refresh}
+                className="h-7 gap-1 px-2 text-xs"
+              >
+                <Icon
+                  name={status === 'loading' ? 'loader-4' : 'refresh'}
+                  className={cn('size-3.5', status === 'loading' && 'animate-spin')}
+                />
+                <span>刷新</span>
+              </Button>
+            </div>
+
+            {error ? (
+              <div
+                role="alert"
+                data-run-insights-error="true"
+                className="m-4 flex items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive"
+              >
+                <div className="flex items-center gap-2">
+                  <Icon name="error-warning" className="size-4 shrink-0" />
+                  <span>{error}</span>
+                </div>
+                <Button type="button" size="sm" variant="outline" onClick={refresh}>
+                  重试
+                </Button>
+              </div>
+            ) : !data && status === 'loading' ? (
+              <div className="flex flex-1 items-center justify-center gap-2 p-6 text-xs text-muted-foreground">
+                <Icon name="loader-4" className="size-4 animate-spin" />
+                <span>正在加载运行洞察数据...</span>
+              </div>
+            ) : !data ? (
+              <div className="flex flex-1 items-center justify-center p-6 text-xs text-muted-foreground">
+                暂无运行洞察数据。
+              </div>
+            ) : activeSection === 'workflow' ? (
+              <WorkflowTimelineView
+                key={scopeKey}
+                targetDirectory={normalizedTargetDirectory}
+                sliceId={data.sliceId ?? activeSliceId}
+                lifecycle={data.lifecycle}
+                steps={data.workflowSteps}
+                attempts={data.attempts}
+              />
+            ) : activeSection === 'eval' ? (
+              <EvalMetricsView
+                key={scopeKey}
+                targetDirectory={normalizedTargetDirectory}
+                sliceId={data.sliceId ?? activeSliceId}
+                evalSummary={data.evalSummary}
+                attemptSessionIds={attemptSessionIds}
+              />
+            ) : (
+              <RetroLedgerView
+                key={scopeKey}
+                targetDirectory={normalizedTargetDirectory}
+                ledger={data.retroLedger}
+                items={data.retroItems}
+                countsByLayer={data.retroCountsByLayer}
+                pendingById={pendingById}
+                decisionErrorById={decisionErrorById}
+                onDecide={decideRetro}
+              />
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  );
+};

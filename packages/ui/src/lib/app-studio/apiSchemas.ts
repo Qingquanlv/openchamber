@@ -1,0 +1,426 @@
+import { z } from 'zod';
+
+const requirementStatusSchema = z.enum([
+  'clarifying',
+  'building',
+  'preview_ready',
+  'needs_attention',
+  'finalized',
+]);
+
+export type RequirementStatus = z.infer<typeof requirementStatusSchema>;
+
+const trackKindSchema = z.enum(['feature', 'bugfix', 'refactor']);
+export type TrackKind = z.infer<typeof trackKindSchema>;
+
+const scopeKindSchema = z.enum(['frontend', 'backend', 'fullstack']);
+export type ScopeKind = z.infer<typeof scopeKindSchema>;
+
+const requirementSliceItemSchema = z.object({
+  slice_id: z.string(),
+  title: z.string(),
+  requirement: z.string().default(''),
+  track: trackKindSchema.default('feature'),
+  scope: scopeKindSchema.default('fullstack'),
+  status: requirementStatusSchema,
+  lifecycle: z.string(),
+  worktree_dir: z.string(),
+  branch: z.string(),
+  main_session_id: z.string().nullable().optional(),
+  preview_ready: z.boolean().default(false),
+  preview_dirty: z.boolean().default(false),
+  fast_verify_passed: z.boolean().default(false),
+  deep_acceptance_passed: z.boolean().default(false),
+  started_at: z.string().nullable().optional(),
+  terminal_at: z.string().nullable().optional(),
+  archived: z.boolean().default(false),
+});
+
+export type RequirementSliceItemV1 = z.infer<typeof requirementSliceItemSchema>;
+
+export const projectRequirementTreeSchema = z.object({
+  schema_version: z.literal('1').default('1'),
+  project_dir: z.string(),
+  project_name: z.string(),
+  worktrees_bucket: z.string(),
+  active: z.array(requirementSliceItemSchema).default([]),
+  archived: z.array(requirementSliceItemSchema).default([]),
+});
+
+export type ProjectRequirementTreeV1 = z.infer<typeof projectRequirementTreeSchema>;
+
+const jsonScalarSchema = z.union([z.string(), z.number(), z.boolean(), z.null()]);
+type JsonScalar = z.infer<typeof jsonScalarSchema>;
+export type JsonValue = JsonScalar | JsonValue[] | { [key: string]: JsonValue };
+const jsonValueSchema: z.ZodType<JsonValue> = z.lazy(() =>
+  z.union([jsonScalarSchema, z.array(jsonValueSchema), z.record(z.string(), jsonValueSchema)]),
+);
+
+export const studioHealthSchema = z.object({
+  ok: z.boolean(),
+  status: z.string(),
+  service: z.string().optional(),
+  default_project_dir: z.string().optional(),
+});
+
+export const studioWarmupSchema = z.object({
+  ok: z.boolean(),
+  status: z.string(),
+  project_dir: z.string(),
+  defs: z
+    .object({
+      source_digest: z.string(),
+      routes_count: z.number(),
+      tables_count: z.number(),
+      schemas_count: z.number(),
+      outbounds_count: z.number(),
+    })
+    .optional(),
+  kb: z
+    .object({
+      ready: z.boolean(),
+      domains_count: z.number(),
+    })
+    .optional(),
+  baseline: z
+    .object({
+      ready: z.boolean(),
+      baselines_count: z.number(),
+      has_database_url: z.boolean(),
+    })
+    .optional(),
+});
+
+export const sliceIntakeResponseSchema = z.object({
+  ok: z.boolean(),
+  slice_id: z.string(),
+  title: z.string(),
+  scope: scopeKindSchema,
+  track: trackKindSchema,
+  worktree_dir: z.string(),
+  draft_intent_path: z.string(),
+  draft_c4_path: z.string(),
+});
+
+export const sliceStartResponseSchema = z.object({
+  slice_id: z.string(),
+  worktree_dir: z.string().optional(),
+  worktree_path: z.string().optional(),
+  branch: z.string().optional(),
+  lifecycle: z.string().optional(),
+});
+
+export const sliceRevertResponseSchema = z.object({
+  ok: z.boolean(),
+  slice_id: z.string(),
+  worktree_dir: z.string(),
+  reverted_to: z.string(),
+  reverted_paths: z.array(z.string()),
+  preview_dirty: z.boolean(),
+  deep_acceptance_passed: z.boolean(),
+  contract_drifted: z.boolean(),
+  drift_reasons: z.array(z.string()),
+});
+
+export const sliceFinalizeResponseSchema = z.object({
+  ok: z.boolean(),
+  slice_id: z.string(),
+  lifecycle: z.string(),
+  state: z.record(z.string(), jsonValueSchema),
+  kb_sync: z.record(z.string(), jsonValueSchema).nullable(),
+});
+
+const testOutcomeSchema = z.enum(['passed', 'failed', 'unrecorded']);
+const testFamilySchema = z.enum(['api', 'e2e', 'fuzz', 'exploratory']);
+
+export const featureDiagramHubSchema = z.object({
+  schema_version: z.literal('1').default('1'),
+  slice_id: z.string().nullable().default(null),
+  features: z.array(
+    z.object({
+      feature_id: z.string(),
+      title: z.string(),
+      change: z.enum(['existing', 'modified', 'added', 'deprecated']),
+      route_ids: z.array(z.string()),
+      table_ids: z.array(z.string()),
+      ui_routes: z.array(z.string()),
+      case_count: z.number(),
+    }),
+  ),
+  selected_feature_id: z.string().nullable().default(null),
+  component_c4_dsl: z.string().default(''),
+  cases: z.array(
+    z.object({
+      case_id: z.string(),
+      title: z.string(),
+      feature_id: z.string(),
+      capability_id: z.string(),
+      source_path: z.string(),
+      verdict: testOutcomeSchema,
+      passed: z.boolean().nullable(),
+      vertical_svg: z.string(),
+      steps: z.array(
+        z.object({
+          step_id: z.string(),
+          kind: z.string(),
+          def_ref: z.string(),
+          phase: z.string(),
+          status: z.string().nullable().optional(),
+          summary: z.string().default(''),
+          detail: z.string().default(''),
+          first_divergence: z.boolean().default(false),
+        }),
+      ),
+      first_divergence_step_id: z.string().nullable().optional(),
+      first_divergence_detail: z.string().default(''),
+    }),
+  ),
+});
+
+export const studioOpenApiSchema = z.object({
+  schema_version: z.literal('1').default('1'),
+  slice_id: z.string().nullable().default(null),
+  only_changed: z.boolean(),
+  changed_route_signatures: z.array(z.string()),
+  source: z.string(),
+  openapi: z.record(z.string(), jsonValueSchema),
+});
+
+const studioTableColumnSchema = z.object({
+  name: z.string(),
+  type: z.string(),
+  nullable: z.boolean().default(true),
+  primary_key: z.boolean().default(false),
+  unique: z.boolean().default(false),
+  foreign_key: z.string().nullable().optional(),
+});
+
+export const studioTablesResponseSchema = z.object({
+  schema_version: z.literal('1').default('1'),
+  tables: z.array(
+    z.object({
+      table_name: z.string(),
+      model_name: z.string().nullable().optional(),
+      source_kind: z.enum(['orm_ast', 'sql_ddl']),
+      source_file: z.string(),
+      primary_keys: z.array(z.string()),
+      columns: z.array(studioTableColumnSchema),
+    }),
+  ),
+});
+
+export const studioTablePageSchema = z.object({
+  schema_version: z.literal('1').default('1'),
+  table_name: z.string(),
+  primary_keys: z.array(z.string()),
+  columns: z.array(studioTableColumnSchema),
+  rows: z.array(z.record(z.string(), jsonValueSchema)),
+  total_count: z.number(),
+  limit: z.number(),
+  offset: z.number(),
+});
+
+export const studioTableCellUpdateSchema = z.object({
+  ok: z.boolean(),
+  table_name: z.string(),
+  column_name: z.string(),
+  pk_values: z.record(z.string(), jsonValueSchema),
+  row: z.record(z.string(), jsonValueSchema),
+});
+
+export const studioBaselineResetSchema = z.object({
+  schema_version: z.literal('1').default('1'),
+  ok: z.boolean(),
+  mode: z.enum(['pg_template', 'fixed_baseline']),
+  baseline_id: z.string(),
+  version: z.string(),
+  module: z.string(),
+  checks_passed: z.number(),
+  errors: z.array(z.string()),
+});
+
+export const studioErdSchema = z.object({
+  schema_version: z.literal('1').default('1'),
+  slice_id: z.string().nullable().default(null),
+  tables: z.array(
+    z.object({
+      name: z.string(),
+      model_name: z.string().nullable().optional(),
+      change: z.enum(['existing', 'added', 'modified']),
+      columns: z.array(
+        z.object({
+          name: z.string(),
+          type: z.string(),
+          nullable: z.boolean().default(true),
+          primary_key: z.boolean().default(false),
+          unique: z.boolean().default(false),
+          foreign_keys: z.array(z.string()),
+        }),
+      ),
+    }),
+  ),
+  edges: z.array(
+    z.object({
+      source: z.string(),
+      target: z.string(),
+      source_table: z.string(),
+      target_table: z.string(),
+    }),
+  ),
+});
+
+export const studioSettingsSchema = z.object({
+  schema_version: z.literal('1').default('1'),
+  env_path: z.string(),
+  env_vars: z.record(z.string(), z.string()),
+  env_entries: z.array(
+    z.object({
+      key: z.string(),
+      value: z.string(),
+      is_secret: z.boolean().default(false),
+    }),
+  ),
+  missing_env_keys: z.array(z.string()),
+  design_md_path: z.string(),
+  tokens_css_path: z.string(),
+  theme_preset: z.string().nullable().optional(),
+  theme_tokens: z.record(z.string(), z.string()),
+  design_md: z.string(),
+  tokens_css: z.string(),
+  available_presets: z.array(
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      category: z.string(),
+      description: z.string(),
+      accent: z.string().default(''),
+      bg: z.string().default(''),
+      fg: z.string().default(''),
+    }),
+  ),
+  outbounds: z.array(z.record(z.string(), jsonValueSchema)).optional(),
+  mock_sandbox: z.record(z.string(), jsonValueSchema).optional(),
+  webhook_deliveries: z.array(z.record(z.string(), jsonValueSchema)).optional(),
+});
+
+export const previewAuthSchema = z.object({
+  schema_version: z.literal('1').default('1'),
+  actors: z.array(
+    z.object({
+      actor_id: z.string(),
+      label: z.string(),
+      role: z.string(),
+      email_env: z.string().nullable().optional(),
+      password_env: z.string().nullable().optional(),
+      login_path: z.string().nullable().optional(),
+      available: z.boolean().default(false),
+      authenticated: z.boolean().default(true),
+    }),
+  ),
+  selected_actor_id: z.string().nullable().optional(),
+  authenticated: z.boolean().default(false),
+  access_token: z.string().nullable().optional(),
+  token_type: z.string().default('bearer'),
+  headers: z.record(z.string(), z.string()),
+  storage_state: z.record(z.string(), jsonValueSchema),
+});
+
+export const unifiedTestsSchema = z.object({
+  schema_version: z.literal('1').default('1'),
+  slice_id: z.string().nullable().default(null),
+  counts_by_family: z.record(testFamilySchema, z.number()),
+  counts_by_outcome: z.record(testOutcomeSchema, z.number()),
+  total_count: z.number(),
+  items: z.array(
+    z.object({
+      id: z.string(),
+      case_id: z.string(),
+      title: z.string(),
+      family: testFamilySchema,
+      module: z.string().default(''),
+      outcome: testOutcomeSchema,
+      source_path: z.string(),
+      execution_digest: z.string(),
+      first_divergence: z.string().nullable().optional(),
+      evidence_summary: z.string().default(''),
+      promoted: z.boolean().default(false),
+      run_count: z.number().default(0),
+    }),
+  ),
+});
+
+export const testRunStopSchema = z.object({
+  ok: z.boolean(),
+  run_id: z.string(),
+  status: z.string(),
+  lock_released: z.boolean(),
+  already_finished: z.boolean().optional(),
+});
+
+export const runInsightsSchema = z.object({
+  schema_version: z.literal('1').default('1'),
+  slice_id: z.string().nullable().default(null),
+  lifecycle: z.string(),
+  workflow_steps: z.array(z.record(z.string(), jsonValueSchema)),
+  attempts: z.array(
+    z.object({
+      order: z.number(),
+      role: z.string(),
+      stage: z.string(),
+      session_id: z.string(),
+      state: z.enum(['running', 'completed', 'failed']),
+      started_at: z.string(),
+      finished_at: z.string().nullable().optional(),
+      error_summary: z.string().nullable().optional(),
+    }),
+  ),
+  eval_summary: z.record(z.string(), jsonValueSchema).nullable(),
+  retro_ledger: z.record(z.string(), jsonValueSchema),
+  retro_items: z.array(z.record(z.string(), jsonValueSchema)),
+  retro_counts_by_layer: z.record(z.string(), z.number()),
+});
+
+export const retroDecisionSchema = z.object({
+  ok: z.boolean(),
+  candidate_id: z.string().optional(),
+  status: z.string().optional(),
+  ledger: z.record(z.string(), jsonValueSchema).optional(),
+});
+
+export const globalEditGuardSchema = z.object({
+  allowed: z.boolean(),
+  mode: z.enum(['global-chat', 'slice']).optional(),
+  reason: z.literal('schema_or_route_change').optional(),
+  blockedPaths: z.array(z.string()).optional(),
+  suggestedSliceTitle: z.string().optional(),
+});
+
+const previewTargetSchema = z.object({
+  workspaceKey: z.string(),
+  port: z.number(),
+  host: z.string(),
+  protocol: z.enum(['http', 'https']),
+});
+
+export const previewTargetListSchema = z.object({
+  targets: z.array(previewTargetSchema),
+});
+
+export const previewTargetRegisterSchema = z.object({
+  ok: z.boolean(),
+  target: previewTargetSchema,
+});
+
+export const previewTargetDeleteSchema = z.object({
+  ok: z.boolean(),
+  removed: z.boolean(),
+});
+
+export const errorPayloadSchema = z.object({
+  ok: z.boolean().optional(),
+  code: z.string().optional(),
+  error: z.string().optional(),
+  message: z.string().optional(),
+});
+
+export const ssePayloadSchema = z.record(z.string(), jsonValueSchema);

@@ -175,7 +175,7 @@ export function createNativeAssistantMessage(initial: AssistantMessageInput, ini
                 footer?.dispose();
                 footer = createNativeAssistantFooter(touchActions);
             }
-            footer.update(surface !== 'mini-chat' && stop, turn, context);
+            footer.update(surface !== 'mini-chat' && stop, turn, context, id);
         } else if (footer) {
             footer.dispose();
             footer = undefined;

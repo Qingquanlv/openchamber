@@ -76,9 +76,51 @@ export function createNativeAssistantFooter(touchActions: boolean) {
     let files = emptyFiles;
     let context: NativeContext;
     let turnId: string | undefined;
+    let groupTurnId: string | undefined;
+    let messageId = '';
     let latest = false;
     let expanded = false;
+    let revertUnsubscribe: (() => void) | null = null;
+    let subscribedRevertKey: string | null = null;
     const chips = new Map<string, { file: TurnChangedFile; interactive: boolean; node: HTMLElement }>();
+    const studioBar = el('div', 'flex flex-col gap-1 pt-0.5', { 'data-app-studio-turn-actions': 'true' });
+    const studioButtonsRow = el('div', 'flex flex-wrap items-center gap-1.5');
+    const studioRevertBtn = el('button', 'inline-flex h-6 items-center gap-1 rounded-md border border-border/80 bg-background/80 px-2 text-[0.6875rem] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50', { type: 'button', 'data-app-studio-turn-revert': 'true' });
+    const studioRevertLabel = el('span');
+    studioRevertLabel.textContent = '↺ 回退到此版本';
+    studioRevertBtn.append(iconElement('arrow-go-back', 'size-3 shrink-0'), studioRevertLabel);
+    const studioDiffBtn = el('button', 'inline-flex h-6 items-center gap-1 rounded-md border border-border/80 bg-background/80 px-2 text-[0.6875rem] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground', { type: 'button', 'data-app-studio-turn-diff': 'true' });
+    const studioDiffLabel = el('span');
+    studioDiffBtn.append(iconElement('code', 'size-3 shrink-0'), studioDiffLabel);
+    const studioRevertError = el('div', 'text-[0.6875rem] text-destructive', { role: 'alert', 'data-app-studio-turn-revert-error': 'true' });
+    studioButtonsRow.append(studioRevertBtn, studioDiffBtn);
+    studioBar.append(studioButtonsRow);
+    const applyRevertUiState = (pending: boolean, error: string | null) => {
+        studioRevertBtn.disabled = pending;
+        syncAttribute(studioRevertBtn, 'aria-busy', pending ? 'true' : undefined);
+        syncText(studioRevertLabel, pending ? '正在回退...' : '↺ 回退到此版本');
+        if (error) {
+            syncText(studioRevertError, error);
+            if (!studioRevertError.parentNode) studioBar.append(studioRevertError);
+        } else {
+            studioRevertError.remove();
+        }
+    };
+    studioRevertBtn.onclick = (event) => {
+        event.stopPropagation();
+        if (studioRevertBtn.disabled || !context?.assistant?.appStudio) return;
+        void context.assistant.appStudio.revertTurn({
+            targetDir: context.directory ?? null,
+            sessionId: context.sessionId ?? null,
+            messageId: messageId || groupTurnId || turnId || '',
+            turnId: groupTurnId ?? turnId,
+            paths: files.map((item) => item.file),
+        });
+    };
+    studioDiffBtn.onclick = (event) => {
+        event.stopPropagation();
+        context?.assistant?.appStudio?.openWalkthrough(context.directory ?? null);
+    };
 
     const open = (file: string) => context.assistant?.openTurnDiff({
         directory: context.directory ?? null, file, sessionId: context.sessionId, turnId: latest ? undefined : turnId,
@@ -127,10 +169,12 @@ export function createNativeAssistantFooter(touchActions: boolean) {
 
     return {
         element, facts, actions, touchActions,
-        update(showChangedFiles: boolean, turn: TurnGroupingContext | undefined, nextContext: NativeContext) {
+        update(showChangedFiles: boolean, turn: TurnGroupingContext | undefined, nextContext: NativeContext, nextMessageId = '') {
             const nextFiles = showChangedFiles ? turn?.changedFiles ?? emptyFiles : emptyFiles;
             const nextLatest = turn?.isLatestTurn === true;
             const nextTurnId = turn?.snapshotTurnId;
+            const nextGroupTurnId = turn?.turnId;
+            const nextStudioEnabled = Boolean(nextContext.assistant?.appStudio?.isAppStudioMode && showChangedFiles && nextFiles.length > 0);
             const newPresentation = context?.i18n !== nextContext.i18n
                 || context?.assistant?.theme?.metadata.variant !== nextContext.assistant?.theme?.metadata.variant;
             const needsPaint = newPresentation || files !== nextFiles || latest !== nextLatest || turnId !== nextTurnId;
@@ -138,10 +182,31 @@ export function createNativeAssistantFooter(touchActions: boolean) {
             files = nextFiles;
             latest = nextLatest;
             turnId = nextTurnId;
+            groupTurnId = nextGroupTurnId;
+            messageId = nextMessageId;
             if (!showChangedFiles) {
                 changed.remove();
                 expanded = false;
             } else if (!changed.parentNode) element.append(changed);
+            if (nextStudioEnabled) {
+                const nextRevertKey = messageId || groupTurnId || turnId || nextContext.assistant?.appStudio?.activeSliceId || 'turn';
+                if (subscribedRevertKey !== nextRevertKey) {
+                    revertUnsubscribe?.();
+                    subscribedRevertKey = nextRevertKey;
+                    revertUnsubscribe = nextContext.assistant?.appStudio?.subscribeRevertState(
+                        nextRevertKey,
+                        ({ pending, error }) => applyRevertUiState(pending, error),
+                    ) ?? null;
+                }
+                syncText(studioDiffLabel, `查看改动 (${nextFiles.length} 文件)`);
+                if (!studioBar.parentNode) element.append(studioBar);
+            } else {
+                revertUnsubscribe?.();
+                revertUnsubscribe = null;
+                subscribedRevertKey = null;
+                applyRevertUiState(false, null);
+                studioBar.remove();
+            }
             if (newPresentation) {
                 for (const { node } of chips.values()) node.remove();
                 chips.clear();
@@ -150,7 +215,13 @@ export function createNativeAssistantFooter(touchActions: boolean) {
         },
         dispose() {
             facts.dispose();
+            revertUnsubscribe?.();
+            revertUnsubscribe = null;
+            subscribedRevertKey = null;
             overflow.onclick = null;
+            studioRevertBtn.onclick = null;
+            studioDiffBtn.onclick = null;
+            studioBar.remove();
             element.remove();
         },
     };

@@ -1,0 +1,1407 @@
+import { afterAll, afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import React, { act } from 'react';
+import type { Root } from 'react-dom/client';
+import { Window } from 'happy-dom';
+import { z } from 'zod';
+import type { JsonValue } from '@/lib/app-studio/apiSchemas';
+import type { RuntimeAPIs } from '@/lib/api/types';
+
+const dom = new Window({ url: 'https://local.test/?preview-path=%2Forders' });
+const globals = {
+  window: dom,
+  document: dom.document,
+  navigator: dom.navigator,
+  location: dom.location,
+  history: dom.history,
+  localStorage: dom.localStorage,
+  Element: dom.Element,
+  HTMLElement: dom.HTMLElement,
+  HTMLInputElement: dom.HTMLInputElement,
+  HTMLButtonElement: dom.HTMLButtonElement,
+  HTMLIFrameElement: dom.HTMLIFrameElement,
+  Node: dom.Node,
+  Event: dom.Event,
+  MessageEvent: dom.MessageEvent,
+  CustomEvent: dom.CustomEvent,
+  KeyboardEvent: dom.KeyboardEvent,
+  MouseEvent: dom.MouseEvent,
+  MutationObserver: dom.MutationObserver,
+  ResizeObserver: dom.ResizeObserver,
+  getComputedStyle: dom.getComputedStyle.bind(dom),
+  requestAnimationFrame: dom.requestAnimationFrame.bind(dom),
+  cancelAnimationFrame: dom.cancelAnimationFrame.bind(dom),
+  IS_REACT_ACT_ENVIRONMENT: true,
+};
+
+const previous = new Map<string, PropertyDescriptor | undefined>();
+for (const [key, value] of Object.entries(globals)) {
+  previous.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+  Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+}
+
+for (const prop of ['offsetHeight', 'offsetWidth', 'clientHeight', 'clientWidth'] as const) {
+  Object.defineProperty(dom.HTMLElement.prototype, prop, {
+    configurable: true,
+    get: () => 600,
+  });
+}
+
+const previewAuthReqSchema = z.object({
+  target_dir: z.string(),
+  actor_id: z.string().optional(),
+});
+
+const settingsReqSchema = z.object({
+  target_dir: z.string(),
+  theme_preset: z.string().optional(),
+  env_updates: z.record(z.string(), z.string()).optional(),
+});
+
+const revertReqSchema = z.object({
+  target_dir: z.string(),
+  commit_sha: z.string().optional(),
+  paths: z.array(z.string()).optional(),
+});
+
+const guardReqSchema = z.object({
+  paths: z.array(z.string()),
+  mode: z.string().optional(),
+  prompt: z.string().optional(),
+});
+
+const postedHostMessageSchema = z.object({
+  source: z.string().optional(),
+  type: z.string().optional(),
+  payload: z
+    .object({
+      enabled: z.boolean().optional(),
+      path: z.string().optional(),
+      token: z.string().optional(),
+      storageKey: z.string().optional(),
+      reload: z.boolean().optional(),
+      cssText: z.string().optional(),
+      selector: z.string().optional(),
+    })
+    .optional(),
+});
+
+type PostedHostMessage = z.infer<typeof postedHostMessageSchema>;
+
+interface RecordedFetchState {
+  authRequests: Array<z.infer<typeof previewAuthReqSchema>>;
+  settingsUpdates: Array<z.infer<typeof settingsReqSchema>>;
+  buildRequests: number;
+  deepAcceptanceRequests: number;
+  finalizeRequests: number;
+  revertRequests: Array<z.infer<typeof revertReqSchema>>;
+  intakeRequests: number;
+  guardRequests: Array<z.infer<typeof guardReqSchema>>;
+  previewTargetsRegistered: Array<{ workspaceKey: string; port: number }>;
+  sliceStatus: 'clarifying' | 'preview_ready' | 'finalized';
+  previewReady: boolean;
+  previewDirty: boolean;
+  deepAcceptancePassed: boolean;
+  missingEnvKeys: string[];
+  themePreset: string | null;
+  revertErrorMessage: string | null;
+  deepAcceptanceStreamEvents: Array<{ event: string; data: { [key: string]: string | boolean | number | string[] } }> | null;
+}
+
+const stateRecord: RecordedFetchState = {
+  authRequests: [],
+  settingsUpdates: [],
+  buildRequests: 0,
+  deepAcceptanceRequests: 0,
+  finalizeRequests: 0,
+  revertRequests: [],
+  intakeRequests: 0,
+  guardRequests: [],
+  previewTargetsRegistered: [],
+  sliceStatus: 'preview_ready',
+  previewReady: true,
+  previewDirty: false,
+  deepAcceptancePassed: false,
+  missingEnvKeys: ['STRIPE_SECRET_KEY'],
+  themePreset: 'editorial',
+  revertErrorMessage: null,
+  deepAcceptanceStreamEvents: null,
+};
+
+function resetFetchState(): void {
+  stateRecord.authRequests = [];
+  stateRecord.settingsUpdates = [];
+  stateRecord.buildRequests = 0;
+  stateRecord.deepAcceptanceRequests = 0;
+  stateRecord.finalizeRequests = 0;
+  stateRecord.revertRequests = [];
+  stateRecord.intakeRequests = 0;
+  stateRecord.guardRequests = [];
+  stateRecord.previewTargetsRegistered = [];
+  stateRecord.sliceStatus = 'preview_ready';
+  stateRecord.previewReady = true;
+  stateRecord.previewDirty = false;
+  stateRecord.deepAcceptancePassed = false;
+  stateRecord.missingEnvKeys = ['STRIPE_SECRET_KEY'];
+  stateRecord.themePreset = 'editorial';
+  stateRecord.revertErrorMessage = null;
+  stateRecord.deepAcceptanceStreamEvents = null;
+}
+
+function makeSseResponse(
+  events: Array<{ event: string; data: { [key: string]: string | boolean | number | string[] } }>,
+): Response {
+  const chunks = events.map(
+    (entry) => `event: ${entry.event}\ndata: ${JSON.stringify(entry.data)}\n\n`,
+  );
+  const encoder = new TextEncoder();
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of chunks) {
+        controller.enqueue(encoder.encode(chunk));
+      }
+      controller.close();
+    },
+  });
+  return new Response(body, {
+    status: 200,
+    headers: { 'Content-Type': 'text/event-stream' },
+  });
+}
+
+const stateWaiters = new Set<() => void>();
+
+function notifyStateWaiters(): void {
+  for (const waiter of stateWaiters) {
+    waiter();
+  }
+}
+
+let testProjectId = 'proj-shop';
+
+async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const rawUrl = input instanceof Request ? input.url : String(input);
+  const url = new URL(rawUrl, 'https://local.test/');
+  const method = (init?.method ?? 'GET').toUpperCase();
+
+  if (url.pathname === '/api/session-warming') {
+    return Response.json({ revision: 0, enabled: false, minutes: 60, sessions: [] });
+  }
+  if (url.pathname === '/api/config/settings') {
+    return Response.json({
+      projects: [{ id: testProjectId, path: '/workspace/shop-app', label: 'shop-app' }],
+      activeProjectId: testProjectId,
+      homeDirectory: '/workspace',
+      lastDirectory: '/workspace/shop-app',
+    });
+  }
+  if (url.pathname.endsWith('/location') || url.pathname === '/api/opencode/path') {
+    return Response.json({ directory: '/workspace/shop-app', project: { directory: '/workspace/shop-app' } });
+  }
+  if (url.pathname.endsWith('/home')) {
+    return Response.json({ home: '/workspace', chatsRoot: '/workspace/chats' });
+  }
+  if (url.pathname === '/api/opencode/session' || url.pathname.endsWith('/session')) {
+    return Response.json({ data: [] });
+  }
+  if (url.pathname === '/api/fs/list') {
+    return Response.json({ entries: [{ name: 'package.json', isFile: true }] });
+  }
+
+  if (url.pathname === '/api/fda/projects/requirements') {
+    return Response.json({
+      schema_version: '1',
+      project_dir: '/workspace/shop-app',
+      project_name: 'shop-app',
+      worktrees_bucket: '/workspace/.worktrees/shop-app',
+      active: [
+        {
+          slice_id: 'cart-coupon',
+          title: '购物车优惠券',
+          requirement: '增加优惠券满减与状态同步',
+          track: 'feature',
+          scope: 'fullstack',
+          status: stateRecord.sliceStatus,
+          lifecycle: stateRecord.deepAcceptancePassed ? 'accepted' : 'verified',
+          worktree_dir: '/workspace/.worktrees/shop-app/cart-coupon',
+          branch: 'slice/cart-coupon',
+          main_session_id: 'ses-cart-main',
+          preview_ready: stateRecord.previewReady,
+          preview_dirty: stateRecord.previewDirty,
+          fast_verify_passed: stateRecord.previewReady,
+          deep_acceptance_passed: stateRecord.deepAcceptancePassed,
+          archived: stateRecord.sliceStatus === 'finalized',
+        },
+      ],
+      archived: [],
+    });
+  }
+
+  if (url.pathname === '/api/app-studio/preview/targets') {
+    if (method === 'POST') {
+      const parsed = z.object({ workspaceKey: z.string(), port: z.number() }).parse(JSON.parse(String(init?.body ?? '{}')));
+      stateRecord.previewTargetsRegistered.push(parsed);
+      return Response.json({
+        ok: true,
+        target: { workspaceKey: parsed.workspaceKey, port: parsed.port, host: '127.0.0.1', protocol: 'http' },
+      });
+    }
+    return Response.json({
+      targets: [{ workspaceKey: 'cart-coupon', port: 5173, host: '127.0.0.1', protocol: 'http' }],
+    });
+  }
+
+  if (url.pathname === '/api/app-studio/guard-global-edit') {
+    const parsed = guardReqSchema.parse(JSON.parse(String(init?.body ?? '{}')));
+    stateRecord.guardRequests.push(parsed);
+    const hasBackend = parsed.paths.some((p) => p.endsWith('.py') || p.endsWith('.sql'));
+    return Response.json(
+      hasBackend
+        ? {
+            allowed: false,
+            mode: 'global-chat',
+            reason: 'schema_or_route_change',
+            blockedPaths: parsed.paths.filter((p) => p.endsWith('.py') || p.endsWith('.sql')),
+            suggestedSliceTitle: parsed.prompt ?? '更新后端模型与接口',
+          }
+        : { allowed: true, mode: 'global-chat', blockedPaths: [] },
+    );
+  }
+
+  if (url.pathname === '/api/fda/studio/preview-auth') {
+    const parsed = previewAuthReqSchema.parse(JSON.parse(String(init?.body ?? '{}')));
+    stateRecord.authRequests.push(parsed);
+    const selected = parsed.actor_id ?? 'customer';
+    return Response.json({
+      schema_version: '1',
+      actors: [
+        { actor_id: 'guest', label: '游客（未登录）', role: 'anonymous', available: true, authenticated: false },
+        { actor_id: 'customer', label: '普通会员', role: 'customer', available: true, authenticated: true },
+        { actor_id: 'admin', label: '管理员', role: 'admin', available: true, authenticated: true },
+      ],
+      selected_actor_id: selected,
+      authenticated: selected !== 'guest',
+      access_token: selected === 'guest' ? '' : `token-for-${selected}`,
+      token_type: 'bearer',
+      headers: selected === 'guest' ? {} : { Authorization: `Bearer token-for-${selected}` },
+      storage_state: {
+        localStorage: [{ name: 'access_token', value: selected === 'guest' ? '' : `token-for-${selected}` }],
+      },
+    });
+  }
+
+  if (url.pathname === '/api/fda/studio/settings') {
+    if (method === 'POST') {
+      const parsed = settingsReqSchema.parse(JSON.parse(String(init?.body ?? '{}')));
+      stateRecord.settingsUpdates.push(parsed);
+      if (parsed.theme_preset) {
+        stateRecord.themePreset = parsed.theme_preset;
+      }
+      if (parsed.env_updates) {
+        stateRecord.missingEnvKeys = stateRecord.missingEnvKeys.filter(
+          (key) => !(parsed.env_updates && key in parsed.env_updates && parsed.env_updates[key].trim()),
+        );
+      }
+    }
+    return Response.json({
+      schema_version: '1',
+      env_path: '/workspace/.worktrees/shop-app/cart-coupon/.env',
+      env_vars: {},
+      env_entries: [],
+      missing_env_keys: stateRecord.missingEnvKeys,
+      design_md_path: '/workspace/.worktrees/shop-app/cart-coupon/DESIGN.md',
+      tokens_css_path: '/workspace/.worktrees/shop-app/cart-coupon/frontend/src/tokens.css',
+      theme_preset: stateRecord.themePreset,
+      theme_tokens: { '--accent': '#5e6ad2', '--bg': '#08090a', '--fg': '#f7f8f8' },
+      design_md: '# Design System',
+      tokens_css: ':root { --accent: #5e6ad2; --bg: #08090a; --fg: #f7f8f8; }',
+      available_presets: [],
+    });
+  }
+
+  if (url.pathname.endsWith('/build-stream')) {
+    stateRecord.buildRequests += 1;
+    stateRecord.sliceStatus = 'preview_ready';
+    stateRecord.previewReady = true;
+    return makeSseResponse([
+      { event: 'build_started', data: { slice_id: 'cart-coupon' } },
+      { event: 'stage_started', data: { stage: 'ignite' } },
+      { event: 'stage_finished', data: { stage: 'ignite', status: 'passed' } },
+      { event: 'stage_started', data: { stage: 'fast_api' } },
+      { event: 'build_finished', data: { status: 'preview_ready', passed: true, preview_ready: true, summary: 'Preview 已就绪' } },
+    ]);
+  }
+
+  if (url.pathname.endsWith('/deep-acceptance-stream')) {
+    stateRecord.deepAcceptanceRequests += 1;
+    stateRecord.deepAcceptancePassed = true;
+    stateRecord.previewDirty = false;
+    return makeSseResponse(
+      stateRecord.deepAcceptanceStreamEvents ?? [
+        { event: 'deep_acceptance_started', data: { slice_id: 'cart-coupon' } },
+        { event: 'stage_started', data: { stage: 'deep_acceptance' } },
+        { event: 'stage_finished', data: { stage: 'deep_acceptance', passed: true } },
+        { event: 'deep_acceptance_finished', data: { passed: true, deep_acceptance_passed: true, summary: 'E2E + Fuzz 全部通过' } },
+      ],
+    );
+  }
+
+  if (url.pathname.endsWith('/finalize')) {
+    stateRecord.finalizeRequests += 1;
+    stateRecord.sliceStatus = 'finalized';
+    return Response.json({
+      ok: true,
+      slice_id: 'cart-coupon',
+      lifecycle: 'finalized',
+      state: { lifecycle: 'finalized' },
+      kb_sync: { ok: true },
+    });
+  }
+
+  if (url.pathname.endsWith('/revert-checkpoint')) {
+    const parsed = revertReqSchema.parse(JSON.parse(String(init?.body ?? '{}')));
+    stateRecord.revertRequests.push(parsed);
+    if (stateRecord.revertErrorMessage) {
+      return Response.json({ error: stateRecord.revertErrorMessage }, { status: 500 });
+    }
+    return Response.json({
+      ok: true,
+      slice_id: 'cart-coupon',
+      worktree_dir: '/workspace/.worktrees/shop-app/cart-coupon',
+      reverted_to: parsed.commit_sha ?? 'abc1234',
+      reverted_paths: parsed.paths ?? ['frontend/src/Cart.tsx'],
+      preview_dirty: true,
+      deep_acceptance_passed: false,
+      contract_drifted: false,
+      drift_reasons: [],
+    });
+  }
+
+  if (url.pathname === '/api/fda/studio/slices/intake') {
+    stateRecord.intakeRequests += 1;
+    return Response.json({
+      ok: true,
+      slice_id: 'coupon-schema',
+      title: '给订单表新增优惠券字段',
+      scope: 'fullstack',
+      track: 'feature',
+      worktree_dir: '/workspace/.worktrees/shop-app/coupon-schema',
+      draft_intent_path: '.fda/drafts/coupon-schema/intent.json',
+      draft_c4_path: '.fda/drafts/coupon-schema/intent.c4',
+    });
+  }
+
+  if (url.pathname === '/api/fda/studio/insights') {
+    return Response.json({
+      schema_version: '1',
+      slice_id: 'cart-coupon',
+      lifecycle: 'verified',
+      workflow_steps: [],
+      attempts: [],
+      eval_summary: null,
+      retro_ledger: {
+        schema_version: '1',
+        candidates: [],
+        rejected_cooldowns: [],
+        verified_slice_ids: [],
+        latest_run_id: null,
+      },
+      retro_items: [],
+      retro_counts_by_layer: { sut_knowledge: 0, agent_skill: 0, platform_engine: 0 },
+    });
+  }
+
+  return Response.json({ ok: true });
+}
+
+const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+  try {
+    return await handleMockFetch(input, init);
+  } finally {
+    queueMicrotask(notifyStateWaiters);
+  }
+});
+
+const { createRoot } = await import('react-dom/client');
+const { I18nProvider } = await import('@/lib/i18n');
+const { TooltipProvider } = await import('@/components/ui/tooltip');
+const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
+const { useAppStudioStore } = await import('@/stores/useAppStudioStore');
+const {
+  normalizeRevertPaths,
+  reduceBuildStreamEvent,
+  useAppStudioStageStore,
+} = await import('@/stores/useAppStudioStageStore');
+const { useGlobalSessionsStore } = await import('@/stores/useGlobalSessionsStore');
+const { useInlineCommentDraftStore } = await import('@/stores/useInlineCommentDraftStore');
+const { useInputStore } = await import('@/sync/input-store');
+const { useSessionUIStore } = await import('@/sync/session-ui-store');
+const { useProjectsStore } = await import('@/stores/useProjectsStore');
+const { createProjectIdFromPath } = await import('@/lib/projectId');
+testProjectId = createProjectIdFromPath('/workspace/shop-app') ?? 'proj-shop';
+const { LivePreviewPane } = await import('./LivePreviewPane');
+const { DESIGN_THEME_PRESETS } = await import('./designThemePresets');
+const { AppStudioMainSplit } = await import('../AppStudioMainSplit');
+const { CodeWalkthroughDrawer } = await import('../CodeWalkthroughDrawer');
+const { AppStudioChatCards } = await import('../chat-cards/AppStudioChatCards');
+const { AppStudioTurnActionBar } = await import('../chat-cards/AppStudioTurnActionBar');
+const { checkGlobalChatEditBeforeSend } = await import('../chat-cards/globalChatGuardCheck');
+
+let mountedRoot: Root | null = null;
+let container: HTMLDivElement | null = null;
+const extraWindows: Window[] = [];
+
+function queryButton(root: ParentNode | null | undefined, selector: string): HTMLButtonElement | null {
+  const node = root?.querySelector(selector);
+  return node instanceof dom.HTMLButtonElement ? node : null;
+}
+
+function queryInput(root: ParentNode | null | undefined, selector: string): HTMLInputElement | null {
+  const node = root?.querySelector(selector);
+  return node instanceof dom.HTMLInputElement ? node : null;
+}
+
+function queryIframe(root: ParentNode | null | undefined, selector: string): HTMLIFrameElement | null {
+  const node = root?.querySelector(selector);
+  return node instanceof dom.HTMLIFrameElement ? node : null;
+}
+
+async function flushMicrotasks(): Promise<void> {
+  await act(async () => {
+    for (let i = 0; i < 40; i += 1) {
+      await Promise.resolve();
+    }
+  });
+}
+
+async function waitForCondition(predicate: () => boolean): Promise<void> {
+  for (let pass = 0; pass < 40; pass += 1) {
+    if (predicate()) return;
+    await act(async () => {
+      await Promise.resolve();
+    });
+  }
+  while (!predicate()) {
+    await new Promise<void>((resolve) => {
+      let settled = false;
+      let observer: MutationObserver | null = null;
+      let unsubStage: (() => void) | null = null;
+      let unsubApp: (() => void) | null = null;
+      const cleanup = () => {
+        stateWaiters.delete(wake);
+        unsubStage?.();
+        unsubApp?.();
+        observer?.disconnect();
+      };
+      const wake = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve();
+      };
+      unsubStage = useAppStudioStageStore.subscribe(wake);
+      unsubApp = useAppStudioStore.subscribe(wake);
+      if (container) {
+        const mutationObserver = new MutationObserver(wake);
+        observer = mutationObserver;
+        mutationObserver.observe(container, { childList: true, subtree: true, attributes: true });
+      }
+      stateWaiters.add(wake);
+    });
+    await act(async () => {
+      for (let i = 0; i < 10; i += 1) {
+        await Promise.resolve();
+      }
+    });
+  }
+}
+
+function mount(element: React.ReactElement): void {
+  act(() => {
+    mountedRoot?.render(
+      <I18nProvider>
+        <TooltipProvider>{element}</TooltipProvider>
+      </I18nProvider>,
+    );
+  });
+}
+
+function setupStudioContext(): void {
+  useProjectsStore.setState({
+    projects: [{ id: testProjectId, path: '/workspace/shop-app', label: 'shop-app' }],
+    activeProjectId: testProjectId,
+  });
+  useAppStudioStore.setState({
+    layoutModeByProject: { [testProjectId]: 'app-studio' },
+    activeStageTab: 'preview',
+    activeProjectId: testProjectId,
+    activeTargetDirectory: '/workspace/.worktrees/shop-app/cart-coupon',
+    activeSliceId: 'cart-coupon',
+    activeRequirementTitle: '购物车优惠券',
+    activeRequirementStatus: stateRecord.sliceStatus,
+    activeChatScopeKind: 'requirement',
+    previewPath: '/orders',
+    requirementsByProject: {
+      '/workspace/shop-app': {
+        schema_version: '1',
+        project_dir: '/workspace/shop-app',
+        project_name: 'shop-app',
+        worktrees_bucket: '/workspace/.worktrees/shop-app',
+        active: [
+          {
+            slice_id: 'cart-coupon',
+            title: '购物车优惠券',
+            requirement: '增加优惠券满减与状态同步',
+            track: 'feature',
+            scope: 'fullstack',
+            status: stateRecord.sliceStatus,
+            lifecycle: stateRecord.deepAcceptancePassed ? 'accepted' : 'verified',
+            worktree_dir: '/workspace/.worktrees/shop-app/cart-coupon',
+            branch: 'slice/cart-coupon',
+            main_session_id: 'ses-cart-main',
+            preview_ready: stateRecord.previewReady,
+            preview_dirty: stateRecord.previewDirty,
+            fast_verify_passed: stateRecord.previewReady,
+            deep_acceptance_passed: stateRecord.deepAcceptancePassed,
+            archived: stateRecord.sliceStatus === 'finalized',
+          },
+        ],
+        archived: [],
+      },
+    },
+  });
+  useInputStore.getState().setComposerAddress({
+    inline: { directory: '/workspace/.worktrees/shop-app/cart-coupon', sessionKey: 'ses-cart-main' },
+    attachments: null,
+  });
+}
+
+type HappyBrowserWindow = Window['window'];
+
+interface AttachedIframeMock {
+  frameWindow: HappyBrowserWindow;
+  posted: PostedHostMessage[];
+}
+
+function attachIframeMockWindow(iframe: HTMLIFrameElement): AttachedIframeMock {
+  const frameDom = new Window({ url: 'https://local.test/' });
+  extraWindows.push(frameDom);
+  const posted: PostedHostMessage[] = [];
+  const origPost = frameDom.window.postMessage.bind(frameDom.window);
+  spyOn(frameDom.window, 'postMessage').mockImplementation((message: Parameters<typeof origPost>[0]) => {
+    const parsed = postedHostMessageSchema.safeParse(message);
+    if (parsed.success) {
+      posted.push(parsed.data);
+    }
+  });
+  Object.defineProperty(iframe, 'contentWindow', {
+    configurable: true,
+    value: frameDom.window,
+  });
+  return { frameWindow: frameDom.window, posted };
+}
+
+function dispatchBridgeMessage(
+  origin: string,
+  source: HappyBrowserWindow | null,
+  data: JsonValue,
+): void {
+  const event = new dom.MessageEvent('message', { origin, source, data });
+  dom.window.dispatchEvent(event);
+}
+
+afterAll(() => {
+  fetchSpy.mockRestore();
+  for (const w of extraWindows) {
+    void w.happyDOM.close();
+  }
+  for (const [key] of Object.entries(globals)) {
+    const desc = previous.get(key);
+    if (desc) Object.defineProperty(globalThis, key, desc);
+    else Reflect.deleteProperty(globalThis, key);
+  }
+  void dom.happyDOM.close();
+});
+
+describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChatCards', () => {
+  beforeEach(() => {
+    resetFetchState();
+    dom.localStorage.clear();
+    dom.history.replaceState(null, '', 'https://local.test/?preview-path=%2Forders');
+    useAppStudioStore.getState().resetStudioStateForTests();
+    useAppStudioStageStore.getState().resetStageStateForTests();
+    useInputStore.getState().setComposerAddress(null);
+    useInputStore.getState().setPendingInputText(null);
+    setupStudioContext();
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    container = host;
+    mountedRoot = createRoot(host);
+  });
+
+  afterEach(async () => {
+    if (mountedRoot) {
+      await act(async () => {
+        mountedRoot?.unmount();
+      });
+      mountedRoot = null;
+    }
+    container?.remove();
+    container = null;
+  });
+
+  test('AppStudioStage renders single-line non-wrapping 4-pill topbar, dynamic CTA transitions, and opens CodeWalkthroughDrawer', async () => {
+    mount(
+      <AppStudioMainSplit>
+        <div data-mock-chat="true">Chat Pane</div>
+      </AppStudioMainSplit>,
+    );
+    await flushMicrotasks();
+
+    const splitNode = container?.querySelector('[data-app-studio-split="true"]');
+    expect(splitNode).not.toBeNull();
+    const chatPane = container?.querySelector('[data-app-studio-chat-pane="true"]');
+    expect(chatPane?.className).toContain('min-w-[320px]');
+
+    const tabs = Array.from(container?.querySelectorAll('[role="tab"]') ?? []);
+    expect(tabs.length).toBe(4);
+    expect(tabs.map((tab) => tab.textContent?.trim())).toEqual([
+      '🌐 Preview',
+      '🗄️ 数据与后台',
+      '🧪 接口与验证',
+      '📊 运行洞察',
+    ]);
+    for (const tab of tabs) {
+      expect(tab.className).toContain('whitespace-nowrap');
+      expect(tab.className).toContain('shrink-0');
+    }
+
+    const testsTab = queryButton(container, '[data-stage-tab="tests"]');
+    await act(async () => {
+      testsTab?.click();
+    });
+    expect(container?.querySelector('[data-tests-hub-pane="true"]')).not.toBeNull();
+    const insightsTab = queryButton(container, '[data-stage-tab="insights"]');
+    await act(async () => {
+      insightsTab?.click();
+    });
+    expect(container?.querySelector('[data-run-insights-pane="true"]')).not.toBeNull();
+    const previewTab = queryButton(container, '[data-stage-tab="preview"]');
+    await act(async () => {
+      previewTab?.click();
+    });
+
+    const cta = queryButton(container, '[data-stage-primary-cta="true"]');
+    expect(cta?.textContent).toContain('深度验收');
+    await act(async () => {
+      cta?.click();
+    });
+    await flushMicrotasks();
+    expect(stateRecord.deepAcceptanceRequests).toBe(1);
+
+    const updatedCta = queryButton(container, '[data-stage-primary-cta="true"]');
+    expect(updatedCta?.textContent).toContain('完成验收并执行 Retro');
+
+    await act(async () => {
+      updatedCta?.click();
+    });
+    await flushMicrotasks();
+    expect(stateRecord.finalizeRequests).toBe(1);
+
+    const drawerBtn = queryButton(container, '[data-stage-code-drawer-trigger="true"]');
+    expect(drawerBtn).not.toBeNull();
+    await act(async () => {
+      drawerBtn?.click();
+    });
+    await flushMicrotasks();
+
+    const drawer = container?.querySelector('[data-app-studio-code-drawer="true"]');
+    expect(drawer).not.toBeNull();
+
+    act(() => {
+      useAppStudioStageStore.getState().openCodeDrawer({
+        mode: 'file',
+        filePath: 'frontend/src/Cart.tsx',
+      });
+    });
+    await flushMicrotasks();
+    expect(container?.textContent).toContain('frontend/src/Cart.tsx');
+
+    const closeBtn = queryButton(container, '[data-code-drawer-close="true"]');
+    await act(async () => {
+      closeBtn?.click();
+    });
+    expect(container?.querySelector('[data-app-studio-code-drawer="true"]')).toBeNull();
+  });
+
+  test('LivePreviewPane verifies postMessage origin & source, attaches picked element chip, and syncs ?preview-path=', async () => {
+    mount(<LivePreviewPane />);
+    await flushMicrotasks();
+
+    const iframe = queryIframe(container, 'iframe[data-app-preview-iframe="true"]');
+    expect(iframe).not.toBeNull();
+    expect(iframe?.getAttribute('src')).toBe('/__app_preview/cart-coupon/orders');
+
+    if (!iframe) return;
+    const { frameWindow, posted } = attachIframeMockWindow(iframe);
+
+    const pickToggle = queryButton(container, '[data-preview-pick-toggle="true"]');
+    expect(pickToggle).not.toBeNull();
+    await act(async () => {
+      pickToggle?.click();
+    });
+    expect(
+      posted.some(
+        (m) =>
+          m.source === 'oc-app-preview-host' &&
+          m.type === 'set-pick-mode' &&
+          m.payload?.enabled === true,
+      ),
+    ).toBe(true);
+
+    await act(async () => {
+      dispatchBridgeMessage('https://evil.example', frameWindow, {
+        source: 'oc-app-preview',
+        type: 'route-changed',
+        payload: { path: '/hijacked' },
+      });
+    });
+    expect(useAppStudioStore.getState().previewPath).toBe('/orders');
+
+    await act(async () => {
+      dispatchBridgeMessage(window.location.origin, dom.window, {
+        source: 'oc-app-preview',
+        type: 'route-changed',
+        payload: { path: '/wrong-source' },
+      });
+    });
+    expect(useAppStudioStore.getState().previewPath).toBe('/orders');
+
+    await act(async () => {
+      dispatchBridgeMessage(window.location.origin, frameWindow, {
+        source: 'oc-app-preview',
+        type: 'element-picked',
+        payload: {
+          selector: 'button.apply-coupon',
+          tag: 'button',
+          classes: 'apply-coupon',
+          text: '使用优惠券',
+          outerHTML: '<button class="apply-coupon">使用优惠券</button>',
+          styles: { color: '#ffffff' },
+          rect: { x: 10, y: 20, width: 120, height: 36 },
+          debugSource: {
+            fileName: 'src/pages/Cart.tsx',
+            lineNumber: 88,
+            columnNumber: 4,
+            componentName: 'CartPage',
+          },
+          fileLine: 'src/pages/Cart.tsx:88',
+        },
+      });
+    });
+
+    const pickedChips = useAppStudioStageStore.getState().previewPickedChips;
+    expect(pickedChips.length).toBe(1);
+    expect(pickedChips[0]).toMatchObject({
+      selector: 'button.apply-coupon',
+      fileLine: 'src/pages/Cart.tsx:88',
+      snippet: '使用优惠券',
+    });
+
+    const drafts = useInlineCommentDraftStore.getState().getDrafts({
+      directory: '/workspace/.worktrees/shop-app/cart-coupon',
+      sessionKey: 'ses-cart-main',
+    });
+    expect(drafts.length).toBe(1);
+    expect(drafts[0]?.source).toBe('preview-annotation');
+    expect(drafts[0]?.fileLabel).toBe('src/pages/Cart.tsx:88');
+    expect(drafts[0]?.code).toContain('button.apply-coupon');
+
+    await act(async () => {
+      dispatchBridgeMessage(window.location.origin, frameWindow, {
+        source: 'oc-app-preview',
+        type: 'route-changed',
+        payload: {
+          path: '/checkout?step=2',
+          pathname: '/checkout',
+          search: '?step=2',
+          hash: '',
+          title: '结算',
+        },
+      });
+    });
+    expect(useAppStudioStore.getState().previewPath).toBe('/checkout?step=2');
+    expect(new URLSearchParams(window.location.search).get('preview-path')).toBe('/checkout?step=2');
+
+    const routeInput = queryInput(container, 'input[data-preview-route-input="true"]');
+    expect(routeInput?.value).toBe('/checkout?step=2');
+
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(dom.HTMLInputElement.prototype, 'value')?.set;
+      setter?.call(routeInput, '/pricing');
+      routeInput?.dispatchEvent(new Event('input', { bubbles: true }));
+      routeInput?.dispatchEvent(new Event('change', { bubbles: true }));
+      routeInput?.closest('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    expect(useAppStudioStore.getState().previewPath).toBe('/pricing');
+    expect(new URLSearchParams(window.location.search).get('preview-path')).toBe('/pricing');
+    expect(posted.some((m) => m.type === 'navigate' && m.payload?.path === '/pricing')).toBe(true);
+  });
+
+  test('LivePreviewPane switches preview roles, vendors all 22 themes, and shows runtime-error overlay with AI fix button', async () => {
+    expect(DESIGN_THEME_PRESETS.length).toBe(22);
+
+    mount(<LivePreviewPane />);
+    await flushMicrotasks();
+
+    const iframe = queryIframe(container, 'iframe[data-app-preview-iframe="true"]');
+    expect(iframe).not.toBeNull();
+    if (!iframe) return;
+    const { frameWindow, posted } = attachIframeMockWindow(iframe);
+
+    const roleTrigger = queryButton(container, '[data-preview-role-trigger="true"]');
+    await act(async () => {
+      roleTrigger?.click();
+    });
+    const adminOption = queryButton(container, '[data-preview-role-option="admin"]');
+    expect(adminOption).not.toBeNull();
+    await act(async () => {
+      adminOption?.click();
+    });
+    await flushMicrotasks();
+    expect(stateRecord.authRequests.some((r) => r.actor_id === 'admin')).toBe(true);
+    expect(
+      posted.some(
+        (m) =>
+          m.type === 'apply-auth-token' &&
+          m.payload?.token === 'token-for-admin' &&
+          m.payload?.reload === true,
+      ),
+    ).toBe(true);
+
+    const themeTrigger = queryButton(container, '[data-preview-theme-trigger="true"]');
+    await act(async () => {
+      themeTrigger?.click();
+    });
+    const themeOptions = container?.querySelectorAll('[data-preview-theme-option]');
+    expect(themeOptions?.length).toBe(22);
+
+    const linearOption = queryButton(container, '[data-preview-theme-option="linear-app"]');
+    await act(async () => {
+      linearOption?.click();
+    });
+    await flushMicrotasks();
+    expect(posted.some((m) => m.type === 'apply-theme-css')).toBe(true);
+    expect(stateRecord.settingsUpdates.some((u) => u.theme_preset === 'linear-app')).toBe(true);
+
+    await act(async () => {
+      dispatchBridgeMessage(window.location.origin, frameWindow, {
+        source: 'oc-app-preview',
+        type: 'runtime-error',
+        payload: {
+          kind: 'http-error',
+          status: 500,
+          url: '/api/coupons/apply',
+          message: 'HTTP 500 from /api/coupons/apply',
+        },
+      });
+    });
+
+    const banner = container?.querySelector('[data-preview-error-banner="true"]');
+    expect(banner?.textContent).toContain('HTTP 500 from /api/coupons/apply');
+    const fixBtn = queryButton(banner, '[data-preview-ai-fix-btn="true"]');
+    expect(fixBtn?.textContent).toContain('一键让 AI 修复');
+
+    await act(async () => {
+      fixBtn?.click();
+    });
+    expect(useInputStore.getState().pendingInputText).toContain('HTTP 500 from /api/coupons/apply');
+  });
+
+  test('AppStudioChatCards handles Plan Confirmation SSE stream, Missing Env card, Global Guard pre-send + upgrade card, and Turn revert/diff actions', async () => {
+    stateRecord.sliceStatus = 'clarifying';
+    stateRecord.previewReady = false;
+    useAppStudioStore.setState({
+      activeRequirementStatus: 'clarifying',
+      activeChatScopeKind: 'global-chat',
+      activeSliceId: null,
+    });
+
+    const allowed = await checkGlobalChatEditBeforeSend({
+      primaryText: '修改 backend/app/models.py 增加字段',
+      attachments: [],
+    });
+    expect(allowed).toBe(false);
+    expect(stateRecord.guardRequests.length).toBe(1);
+    expect(useAppStudioStageStore.getState().blockedGlobalEdit?.blockedPaths).toEqual([
+      'backend/app/models.py',
+    ]);
+
+    useAppStudioStore.setState({
+      activeChatScopeKind: 'requirement',
+      activeSliceId: 'cart-coupon',
+      activeRequirementStatus: 'clarifying',
+    });
+
+    mount(
+      <>
+        <AppStudioChatCards />
+        <AppStudioTurnActionBar
+          directory="/workspace/.worktrees/shop-app/cart-coupon"
+          sessionId="ses-cart-main"
+          messageId="msg-assistant-1"
+          turnId="turn-1"
+          changedFilesCount={2}
+          changedPaths={['frontend/src/Cart.tsx', 'backend/app/routes.py']}
+        />
+        <CodeWalkthroughDrawer />
+      </>,
+    );
+    await flushMicrotasks();
+
+    const confirmBtn = queryButton(container, '[data-app-studio-confirm-build="true"]');
+    expect(confirmBtn?.textContent).toContain('确认并开始构建');
+    await act(async () => {
+      confirmBtn?.click();
+    });
+    await waitForCondition(
+      () =>
+        useAppStudioStageStore.getState().buildStreamBySlice['cart-coupon']?.status === 'preview_ready' &&
+        container?.querySelector('[data-app-studio-build-progress="true"]') !== null,
+    );
+    expect(stateRecord.buildRequests).toBe(1);
+    expect(container?.querySelector('[data-app-studio-build-progress="true"]')).not.toBeNull();
+
+    await waitForCondition(
+      () => queryInput(container, 'input[data-missing-env-input="STRIPE_SECRET_KEY"]') !== null,
+    );
+    const envInput = queryInput(container, 'input[data-missing-env-input="STRIPE_SECRET_KEY"]');
+    expect(envInput).not.toBeNull();
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(dom.HTMLInputElement.prototype, 'value')?.set;
+      setter?.call(envInput, 'sk_test_123');
+      envInput?.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(envInput?.value).toBe('sk_test_123');
+    const saveEnvBtn = queryButton(container, '[data-missing-env-save="true"]');
+    expect(saveEnvBtn).not.toBeNull();
+    expect(saveEnvBtn?.disabled).toBe(false);
+    await act(async () => {
+      saveEnvBtn?.click();
+    });
+    await waitForCondition(
+      () => stateRecord.settingsUpdates.some((u) => u.env_updates?.STRIPE_SECRET_KEY === 'sk_test_123'),
+    );
+    expect(stateRecord.settingsUpdates.some((u) => u.env_updates?.STRIPE_SECRET_KEY === 'sk_test_123')).toBe(true);
+
+    const viewDiffBtn = queryButton(container, '[data-app-studio-turn-diff="true"]');
+    expect(viewDiffBtn?.textContent).toContain('查看改动 (2 文件)');
+    await act(async () => {
+      viewDiffBtn?.click();
+    });
+    expect(container?.querySelector('[data-app-studio-code-drawer="true"]')).not.toBeNull();
+
+    const revertBtn = queryButton(container, '[data-app-studio-turn-revert="true"]');
+    expect(revertBtn?.textContent).toContain('回退到此版本');
+    await act(async () => {
+      revertBtn?.click();
+    });
+    await waitForCondition(() => stateRecord.revertRequests.length === 1);
+    expect(stateRecord.revertRequests.length).toBe(1);
+
+    const upgradeBtn = queryButton(container, '[data-global-guard-upgrade="true"]');
+    expect(upgradeBtn).not.toBeNull();
+    await act(async () => {
+      upgradeBtn?.click();
+    });
+    await waitForCondition(() => stateRecord.intakeRequests === 1);
+    expect(stateRecord.intakeRequests).toBe(1);
+    expect(useAppStudioStore.getState().activeSliceId).toBe('coupon-schema');
+  });
+
+  test('preserves initial ?preview-path=%2Forders when store starts at /, and popstate navigates already-loaded iframe', async () => {
+    useAppStudioStore.setState({ previewPath: '/' });
+    dom.history.replaceState(null, '', 'https://local.test/?preview-path=%2Forders');
+
+    mount(<LivePreviewPane />);
+    await waitForCondition(() => useAppStudioStore.getState().previewPath === '/orders');
+    expect(new URLSearchParams(window.location.search).get('preview-path')).toBe('/orders');
+
+    const iframe = queryIframe(container, 'iframe[data-app-preview-iframe="true"]');
+    expect(iframe).not.toBeNull();
+    if (!iframe) return;
+    await waitForCondition(
+      () => iframe.getAttribute('src') === '/__app_preview/cart-coupon/orders',
+    );
+    expect(iframe.getAttribute('src')).toBe('/__app_preview/cart-coupon/orders');
+
+    const { frameWindow, posted } = attachIframeMockWindow(iframe);
+    await act(async () => {
+      dispatchBridgeMessage(window.location.origin, frameWindow, {
+        source: 'oc-app-preview',
+        type: 'route-changed',
+        payload: { path: '/checkout' },
+      });
+    });
+    expect(useAppStudioStore.getState().previewPath).toBe('/checkout');
+    expect(posted.some((m) => m.type === 'navigate')).toBe(false);
+
+    dom.history.replaceState(null, '', 'https://local.test/?preview-path=%2Forders');
+    await act(async () => {
+      dom.window.dispatchEvent(new dom.Event('popstate'));
+    });
+    await waitForCondition(
+      () => posted.some((m) => m.type === 'navigate' && m.payload?.path === '/orders'),
+    );
+    expect(useAppStudioStore.getState().previewPath).toBe('/orders');
+    expect(posted.some((m) => m.type === 'navigate' && m.payload?.path === '/orders')).toBe(true);
+  });
+
+  test('clears previewPickedChips on draft removal and message send, and restores on draft recovery', async () => {
+    mount(<LivePreviewPane />);
+    await flushMicrotasks();
+
+    const iframe = queryIframe(container, 'iframe[data-app-preview-iframe="true"]');
+    expect(iframe).not.toBeNull();
+    if (!iframe) return;
+    const { frameWindow } = attachIframeMockWindow(iframe);
+
+    await act(async () => {
+      dispatchBridgeMessage(window.location.origin, frameWindow, {
+        source: 'oc-app-preview',
+        type: 'element-picked',
+        payload: {
+          selector: 'button.pay',
+          tag: 'button',
+          classes: 'pay',
+          text: 'Pay Now',
+          outerHTML: '<button class="pay">Pay Now</button>',
+          fileLine: 'src/Pay.tsx:12',
+        },
+      });
+    });
+    const inlineTarget = { directory: '/workspace/.worktrees/shop-app/cart-coupon', sessionKey: 'ses-cart-main' };
+    const firstChip = useAppStudioStageStore.getState().previewPickedChips[0];
+    expect(firstChip?.inlineDraftId).toBeTruthy();
+    expect(container?.querySelector('[data-preview-picked-strip="true"]')).not.toBeNull();
+
+    await act(async () => {
+      if (firstChip?.inlineDraftId) {
+        useInlineCommentDraftStore.getState().removeDraft(inlineTarget, firstChip.inlineDraftId);
+      }
+    });
+    expect(useAppStudioStageStore.getState().previewPickedChips).toEqual([]);
+    expect(container?.querySelector('[data-preview-picked-strip="true"]')).toBeNull();
+
+    await act(async () => {
+      dispatchBridgeMessage(window.location.origin, frameWindow, {
+        source: 'oc-app-preview',
+        type: 'element-picked',
+        payload: {
+          selector: 'div.summary',
+          tag: 'div',
+          classes: 'summary',
+          text: 'Total Summary',
+          outerHTML: '<div class="summary">Total Summary</div>',
+          fileLine: 'src/Summary.tsx:5',
+        },
+      });
+    });
+    expect(useAppStudioStageStore.getState().previewPickedChips.length).toBe(1);
+
+    let consumedDrafts: ReturnType<ReturnType<typeof useInlineCommentDraftStore.getState>['consumeDrafts']> = [];
+    await act(async () => {
+      consumedDrafts = useInlineCommentDraftStore.getState().consumeDrafts(inlineTarget);
+    });
+    expect(useAppStudioStageStore.getState().previewPickedChips).toEqual([]);
+
+    await act(async () => {
+      useInlineCommentDraftStore.getState().restoreDrafts(inlineTarget, consumedDrafts);
+    });
+    expect(useAppStudioStageStore.getState().previewPickedChips.length).toBe(1);
+
+    await act(async () => {
+      useAppStudioStageStore.getState().clearPickedElementsForDirectory('/workspace/.worktrees/shop-app/cart-coupon');
+    });
+    expect(useAppStudioStageStore.getState().previewPickedChips).toEqual([]);
+  });
+
+  test('CodeWalkthroughDrawer views files read-only scoped to targetDirectory and rejects path traversal', async () => {
+    const readCalls: Array<{ path: string; directory?: string }> = [];
+    const unavailable = (): never => {
+      throw new Error('Unexpected runtime call');
+    };
+    const mockRuntime: RuntimeAPIs = {
+      runtime: { platform: 'web', isDesktop: false, isVSCode: false },
+      get terminal() {
+        return unavailable();
+      },
+      get git() {
+        return unavailable();
+      },
+      files: {
+        listDirectory: unavailable,
+        search: unavailable,
+        createDirectory: unavailable,
+        readFile: async (path, options) => {
+          readCalls.push({ path, directory: options?.directory });
+          return { path, content: 'export const couponRate = 0.2;\nreturn couponRate;' };
+        },
+      },
+      get settings() {
+        return unavailable();
+      },
+      get permissions() {
+        return unavailable();
+      },
+      get notifications() {
+        return unavailable();
+      },
+      get sourceControl() {
+        return unavailable();
+      },
+    };
+
+    mount(
+      <RuntimeAPIContext.Provider value={mockRuntime}>
+        <CodeWalkthroughDrawer />
+      </RuntimeAPIContext.Provider>,
+    );
+
+    await act(async () => {
+      useAppStudioStageStore.getState().openCodeDrawer({
+        mode: 'file',
+        filePath: 'frontend/src/Cart.tsx',
+        targetDirectory: '/workspace/.worktrees/shop-app/cart-coupon',
+      });
+    });
+
+    await waitForCondition(
+      () => container?.querySelector('[data-code-drawer-file-viewer="true"]') !== null,
+    );
+    expect(readCalls).toEqual([
+      {
+        path: '/workspace/.worktrees/shop-app/cart-coupon/frontend/src/Cart.tsx',
+        directory: '/workspace/.worktrees/shop-app/cart-coupon',
+      },
+    ]);
+    const viewer = container?.querySelector('[data-code-drawer-file-viewer="true"]');
+    expect(viewer?.getAttribute('data-code-drawer-readonly')).toBe('true');
+    expect(viewer?.getAttribute('data-code-drawer-resolved-path')).toBe(
+      '/workspace/.worktrees/shop-app/cart-coupon/frontend/src/Cart.tsx',
+    );
+    expect(viewer?.textContent).toContain('只读预览');
+    expect(viewer?.textContent).toContain('export const couponRate = 0.2;');
+    expect(viewer?.querySelector('textarea')).toBeNull();
+
+    await act(async () => {
+      useAppStudioStageStore.getState().openCodeDrawer({
+        mode: 'file',
+        filePath: null,
+        targetDirectory: '/workspace/.worktrees/shop-app/cart-coupon',
+      });
+    });
+    await waitForCondition(
+      () => container?.querySelector('[data-code-drawer-empty="true"]') !== null,
+    );
+    expect(container?.querySelector('[role="alert"]')).toBeNull();
+    expect(container?.querySelector('[data-code-drawer-empty="true"]')?.textContent).toContain('Git Diff');
+
+    await act(async () => {
+      useAppStudioStageStore.getState().openCodeDrawer({
+        mode: 'file',
+        filePath: '/workspace/.worktrees/shop-app/cart-coupon/../../etc/passwd',
+        targetDirectory: '/workspace/.worktrees/shop-app/cart-coupon',
+      });
+    });
+    await waitForCondition(
+      () => container?.querySelector('[data-code-drawer-file-error="true"]') !== null,
+    );
+    expect(readCalls.length).toBe(1);
+
+    await act(async () => {
+      useAppStudioStageStore.getState().openCodeDrawer({
+        mode: 'file',
+        filePath: '../../etc/passwd',
+        targetDirectory: '/workspace/.worktrees/shop-app/cart-coupon',
+      });
+    });
+    await waitForCondition(
+      () => container?.querySelector('[data-code-drawer-file-error="true"]') !== null,
+    );
+    expect(readCalls.length).toBe(1);
+    expect(container?.querySelector('[data-code-drawer-file-error="true"]')?.textContent).toContain('非法');
+  });
+
+  test('revertTurn normalizes paths, gates revertCheckpoint on commitSha for active sessions, and surfaces errors', async () => {
+    expect(
+      normalizeRevertPaths(
+        [
+          '/workspace/.worktrees/shop-app/cart-coupon/frontend/src/Cart.tsx',
+          './backend/app/routes.py',
+          '.fda/drafts/cart-coupon/intent.json',
+          'qa/.fda-run/state.json',
+          '/outside/repo/secret.ts',
+        ],
+        '/workspace/.worktrees/shop-app/cart-coupon',
+      ),
+    ).toEqual(['frontend/src/Cart.tsx', 'backend/app/routes.py']);
+
+    const previousSessions = useGlobalSessionsStore.getState().entityById;
+    const revertCalls: Array<{ sessionId: string; messageId: string }> = [];
+    const revertSpy = spyOn(useSessionUIStore.getState(), 'revertToMessage').mockImplementation(
+      async (sessionId, messageId) => {
+        revertCalls.push({ sessionId, messageId });
+        return { filesUnchanged: false };
+      },
+    );
+
+    try {
+      useGlobalSessionsStore.setState({
+        entityById: new Map(previousSessions).set('ses-cart-main', {
+          id: 'ses-cart-main',
+          projectID: testProjectId,
+          directory: '/workspace/.worktrees/shop-app/cart-coupon',
+          title: 'Cart Session',
+          cost: 0,
+          tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+          time: { created: 1, updated: 2 },
+          metadata: {},
+        }),
+      });
+
+      const sessionOnlyOk = await useAppStudioStageStore.getState().revertTurn({
+        sliceId: 'cart-coupon',
+        targetDir: '/workspace/.worktrees/shop-app/cart-coupon',
+        projectDir: '/workspace/shop-app',
+        sessionId: 'ses-cart-main',
+        messageId: 'msg-2',
+        turnId: 'turn-2',
+        paths: ['/workspace/.worktrees/shop-app/cart-coupon/frontend/src/Cart.tsx'],
+      });
+      expect(sessionOnlyOk).toBe(true);
+      expect(revertCalls).toEqual([{ sessionId: 'ses-cart-main', messageId: 'turn-2' }]);
+      expect(stateRecord.revertRequests.length).toBe(0);
+
+      const commitOk = await useAppStudioStageStore.getState().revertTurn({
+        sliceId: 'cart-coupon',
+        targetDir: '/workspace/.worktrees/shop-app/cart-coupon',
+        projectDir: '/workspace/shop-app',
+        sessionId: 'ses-cart-main',
+        messageId: 'msg-3',
+        turnId: 'turn-3',
+        commitSha: 'deadbeef1234',
+        paths: [
+          '/workspace/.worktrees/shop-app/cart-coupon/frontend/src/Cart.tsx',
+          '.fda/drafts/cart-coupon/intent.json',
+          'qa/.fda-run/state.json',
+        ],
+      });
+      expect(commitOk).toBe(true);
+      expect(stateRecord.revertRequests).toEqual([
+        {
+          target_dir: '/workspace/.worktrees/shop-app/cart-coupon',
+          commit_sha: 'deadbeef1234',
+          paths: ['frontend/src/Cart.tsx'],
+        },
+      ]);
+
+      useGlobalSessionsStore.setState({ entityById: previousSessions });
+      stateRecord.revertErrorMessage = 'Checkpoint commit deadbeef not found';
+      mount(
+        <AppStudioTurnActionBar
+          directory="/workspace/.worktrees/shop-app/cart-coupon"
+          sessionId="ses-cart-main"
+          messageId="msg-err"
+          turnId="turn-err"
+          commitSha="deadbeef"
+          changedFilesCount={1}
+          changedPaths={['/workspace/.worktrees/shop-app/cart-coupon/frontend/src/Cart.tsx']}
+        />,
+      );
+      const revertBtn = queryButton(container, '[data-app-studio-turn-revert="true"]');
+      await act(async () => {
+        revertBtn?.click();
+      });
+      await waitForCondition(
+        () => container?.querySelector('[data-app-studio-turn-revert-error="true"]') !== null,
+      );
+      expect(
+        container?.querySelector('[data-app-studio-turn-revert-error="true"]')?.textContent,
+      ).toContain('Checkpoint commit deadbeef not found');
+    } finally {
+      revertSpy.mockRestore();
+      useGlobalSessionsStore.setState({ entityById: previousSessions });
+    }
+  });
+
+  test('SSE reducers handle real fda boolean stage_finished, singular error, deep_acceptance stage, and AppStudioMainSplit preserves mounted preview on hideStage', async () => {
+    let buildState = reduceBuildStreamEvent(undefined, {
+      event: 'stage_started',
+      data: { stage: 'ignite' },
+    });
+    buildState = reduceBuildStreamEvent(buildState, {
+      event: 'stage_finished',
+      data: { stage: 'ignite', ready: true, errors: [] },
+    });
+    buildState = reduceBuildStreamEvent(buildState, {
+      event: 'stage_started',
+      data: { stage: 'clarify' },
+    });
+    buildState = reduceBuildStreamEvent(buildState, {
+      event: 'stage_finished',
+      data: { stage: 'clarify', valid: true, sealed: false, errors: ['Missing contract route'] },
+    });
+    expect(buildState.stages).toEqual([
+      { stage: 'ignite', status: 'passed', detail: undefined },
+      { stage: 'clarify', status: 'failed', detail: 'Missing contract route' },
+    ]);
+
+    const erroredBuild = reduceBuildStreamEvent(buildState, {
+      event: 'build_finished',
+      data: { status: 'error', passed: false, error: 'No active state ledger for slice' },
+    });
+    expect(erroredBuild.status).toBe('failed');
+    expect(erroredBuild.errors).toEqual(['No active state ledger for slice']);
+    expect(erroredBuild.summary).toBe('No active state ledger for slice');
+
+    const fastApiFailed = reduceBuildStreamEvent(buildState, {
+      event: 'stage_finished',
+      data: { stage: 'fast_api', passed: false, errors: ['Healthcheck 500'] },
+    });
+    expect(fastApiFailed.stages.find((item) => item.stage === 'fast_api')?.status).toBe('failed');
+
+    await act(async () => {
+      await useAppStudioStageStore
+        .getState()
+        .runDeepAcceptance('cart-coupon', '/workspace/.worktrees/shop-app/cart-coupon', '/workspace/shop-app');
+    });
+    const deepState = useAppStudioStageStore.getState().deepAcceptanceBySlice['cart-coupon'];
+    expect(deepState?.status).toBe('passed');
+    expect(deepState?.stages).toEqual([{ stage: 'deep_acceptance', status: 'passed', detail: undefined }]);
+
+    mount(
+      <AppStudioMainSplit hideStage={false}>
+        <div data-test-chat-child="true">Chat</div>
+      </AppStudioMainSplit>,
+    );
+    await flushMicrotasks();
+    const initialIframe = queryIframe(container, 'iframe[data-app-preview-iframe="true"]');
+    expect(initialIframe).not.toBeNull();
+
+    mount(
+      <AppStudioMainSplit hideStage>
+        <div data-test-chat-child="true">Chat</div>
+      </AppStudioMainSplit>,
+    );
+    expect(container?.querySelector('[data-app-studio-stage-hidden="true"]')).not.toBeNull();
+    expect(queryIframe(container, 'iframe[data-app-preview-iframe="true"]')).toBe(initialIframe);
+
+    mount(
+      <AppStudioMainSplit hideStage={false}>
+        <div data-test-chat-child="true">Chat</div>
+      </AppStudioMainSplit>,
+    );
+    expect(container?.querySelector('[data-app-studio-stage-hidden="true"]')).toBeNull();
+    expect(queryIframe(container, 'iframe[data-app-preview-iframe="true"]')).toBe(initialIframe);
+  });
+});

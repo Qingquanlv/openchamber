@@ -46,6 +46,8 @@ import { setChatCovered } from './rightSlot';
 import { ChatView } from '@/components/views/ChatView';
 import { DiagnosticDialogAvailableContext } from '@/lib/diagnostics/dialog-availability';
 import { registerCloseTabTarget } from '@/lib/closeTabTarget';
+import { AppStudioMainSplit } from '@/components/app-studio/AppStudioMainSplit';
+import { useActiveProjectLayoutMode } from '@/hooks/useAppStudioSync';
 
 const loadSettingsWindow = () => import('@/components/views/SettingsWindow').then(m => m.SettingsWindow);
 
@@ -160,6 +162,8 @@ export const MainLayout: React.FC = () => {
         };
     }, []);
     const { isMobile } = useDeviceInfo();
+    const { isAppStudioMode } = useActiveProjectLayoutMode();
+    const showAppStudioDesktop = isAppStudioMode && !isMobile;
 
     useUpdatePolling();
     useGuestUpdateNotice();
@@ -171,6 +175,31 @@ export const MainLayout: React.FC = () => {
             setIsMobile(isMobile);
         }
     }, [isMobile, setIsMobile]);
+
+    const mainElement = (
+        <main ref={mainRef} className="min-h-0 flex-1 overflow-hidden relative" data-page-scroll-lock="true">
+            <div ref={pinChatWidth} className={cn('absolute inset-0', isSurfacePageOpen && 'invisible')}>
+                <ErrorBoundary><ChatView active={!isSettingsDialogOpen && !isSurfacePageOpen} /></ErrorBoundary>
+            </div>
+            <ErrorBoundary><OnDemand needed={isRunOverviewOpen} load={loadRunOverview} onFailure={closeMainSurfaces} /></ErrorBoundary>
+            <ErrorBoundary><OnDemand needed={isScheduledTasksPageOpen} load={loadScheduledTasksDialog} onFailure={closeMainSurfaces} /></ErrorBoundary>
+            <ErrorBoundary><OnDemand needed={isArchivePageOpen} load={loadArchiveView} onFailure={closeMainSurfaces} /></ErrorBoundary>
+            <ErrorBoundary><OnDemand needed={isIntegrationsCatalogOpen} load={loadIntegrationsCatalogView} onFailure={closeMainSurfaces} /></ErrorBoundary>
+            {isUsageStatsPageOpen && (
+                <div className="absolute inset-0 z-10 bg-background">
+                    <ErrorBoundary><OnDemand needed load={loadUsageStatsView} onFailure={closeMainSurfaces} /></ErrorBoundary>
+                </div>
+            )}
+            <OnDemand needed={isSourceBoardOpen} load={loadSourceBoardView} onFailure={closeMainSurfaces} />
+            <ErrorBoundary><OnDemand needed={isOverviewOpen} load={loadOverviewView} onFailure={closeMainSurfaces} /></ErrorBoundary>
+            <ErrorBoundary><OnDemand needed={Boolean(worktreesPageProjectId)} load={loadWorktreesView} onFailure={closeMainSurfaces} /></ErrorBoundary>
+            {isSpacesPageOpen ? <ErrorBoundary><OnDemand needed load={loadSpacesView} onFailure={closeMainSurfaces} /></ErrorBoundary> : null}
+            {guestPage && <div className="absolute inset-0 z-10 bg-background">
+                <ErrorBoundary><PluginPane mode={`plugin:${guestPage.id}`} surface="page" item={null}
+                    onDismiss={() => useUIStore.getState().setOpenGuestPage(null)} /></ErrorBoundary>
+            </div>}
+        </main>
+    );
 
     return (
         <DiagnosticDialogAvailableContext.Provider value><DiffWorkerProvider>
@@ -203,50 +232,37 @@ export const MainLayout: React.FC = () => {
                     <div className="relative flex flex-1 min-w-0 flex-col overflow-hidden" data-page-scroll-lock="true">
                         <ThemeBackdrop />
                         <Header />
-                        <div className={cn('relative flex flex-1 min-h-0 overflow-hidden', railAtBottom && 'flex-col')} data-page-scroll-lock="true">
+                        <div className={cn('relative flex flex-1 min-h-0 overflow-hidden', railAtBottom && !showAppStudioDesktop && 'flex-col')} data-page-scroll-lock="true">
                             <div className="relative flex flex-1 min-h-0 min-w-0 flex-col overflow-hidden" data-page-scroll-lock="true">
                                 <div className="relative flex flex-1 min-h-0 overflow-hidden" data-page-scroll-lock="true" data-workspace-row="true">
-                                    {contextPanelDetached ? null : <ContextPanel zone="left" />}
+                                    {contextPanelDetached || showAppStudioDesktop ? null : <ContextPanel zone="left" />}
                                     <div className="relative flex flex-1 min-h-0 min-w-0 overflow-hidden" data-page-scroll-lock="true" data-chat-area="true">
-                                        <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" data-workspace-chat="true">
-                                        <main ref={mainRef} className="min-h-0 flex-1 overflow-hidden relative" data-page-scroll-lock="true">
-                                            <div ref={pinChatWidth} className={cn('absolute inset-0', isSurfacePageOpen && 'invisible')}>
-                                                <ErrorBoundary><ChatView active={!isSettingsDialogOpen && !isSurfacePageOpen} /></ErrorBoundary>
-                                            </div>
-                                            <ErrorBoundary><OnDemand needed={isRunOverviewOpen} load={loadRunOverview} onFailure={closeMainSurfaces} /></ErrorBoundary>
-                                            <ErrorBoundary><OnDemand needed={isScheduledTasksPageOpen} load={loadScheduledTasksDialog} onFailure={closeMainSurfaces} /></ErrorBoundary>
-                                            <ErrorBoundary><OnDemand needed={isArchivePageOpen} load={loadArchiveView} onFailure={closeMainSurfaces} /></ErrorBoundary>
-                                            <ErrorBoundary><OnDemand needed={isIntegrationsCatalogOpen} load={loadIntegrationsCatalogView} onFailure={closeMainSurfaces} /></ErrorBoundary>
-                                            {isUsageStatsPageOpen && (
-                                                <div className="absolute inset-0 z-10 bg-background">
-                                                    <ErrorBoundary><OnDemand needed load={loadUsageStatsView} onFailure={closeMainSurfaces} /></ErrorBoundary>
-                                                </div>
-                                            )}
-                                            <OnDemand needed={isSourceBoardOpen} load={loadSourceBoardView} onFailure={closeMainSurfaces} />
-                                            <ErrorBoundary><OnDemand needed={isOverviewOpen} load={loadOverviewView} onFailure={closeMainSurfaces} /></ErrorBoundary>
-                                            <ErrorBoundary><OnDemand needed={Boolean(worktreesPageProjectId)} load={loadWorktreesView} onFailure={closeMainSurfaces} /></ErrorBoundary>
-                                            {isSpacesPageOpen ? <ErrorBoundary><OnDemand needed load={loadSpacesView} onFailure={closeMainSurfaces} /></ErrorBoundary> : null}
-                                            {guestPage && <div className="absolute inset-0 z-10 bg-background">
-                                                <ErrorBoundary><PluginPane mode={`plugin:${guestPage.id}`} surface="page" item={null}
-                                                    onDismiss={() => useUIStore.getState().setOpenGuestPage(null)} /></ErrorBoundary>
-                                            </div>}
-                                        </main>
-                                        {contextPanelDetached ? null : <ContextPanel zone="bottom" />}
-                                        </div>
-                                        <ContextPanel zone="right" />
-                                        {contextPanelDetached ? null : (
+                                        {showAppStudioDesktop ? (
+                                            <AppStudioMainSplit hideStage={isSurfacePageOpen}>{mainElement}</AppStudioMainSplit>
+                                        ) : (
                                             <>
-                                                <ContextSurfacePanes />
-                                                <ZoneDropOverlay />
-                                                <ZoneFitArbiter />
+                                                <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" data-workspace-chat="true">
+                                                {mainElement}
+                                                {contextPanelDetached ? null : <ContextPanel zone="bottom" />}
+                                                </div>
+                                                <ContextPanel zone="right" />
+                                                {contextPanelDetached ? null : (
+                                                    <>
+                                                        <ContextSurfacePanes />
+                                                        <ZoneDropOverlay />
+                                                        <ZoneFitArbiter />
+                                                    </>
+                                                )}
                                             </>
                                         )}
                                     </div>
                                 </div>
                             </div>
-                            <div data-page-scroll-lock="true">
-                                <ErrorBoundary>{contextPanelDetached ? <DetachedPanelRail horizontal={railAtBottom} /> : <ContextPanelRail />}</ErrorBoundary>
-                            </div>
+                            {showAppStudioDesktop ? null : (
+                                <div data-page-scroll-lock="true">
+                                    <ErrorBoundary>{contextPanelDetached ? <DetachedPanelRail horizontal={railAtBottom} /> : <ContextPanelRail />}</ErrorBoundary>
+                                </div>
+                            )}
                             <ErrorBoundary><GuestHosts /></ErrorBoundary>
                         </div>
                     </div>

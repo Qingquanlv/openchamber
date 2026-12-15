@@ -1,0 +1,499 @@
+export const PREVIEW_BRIDGE_ROUTE = '/__app_preview_bridge.js';
+
+export const PREVIEW_BRIDGE_SCRIPT = String.raw`(function () {
+  'use strict';
+  if (window.__ocAppPreviewBridgeInstalled) return;
+  window.__ocAppPreviewBridgeInstalled = true;
+
+  var SOURCE = 'oc-app-preview';
+  var HOST_SOURCE = 'oc-app-preview-host';
+  var pickModeEnabled = false;
+  var outline = null;
+  var outlineLabel = null;
+  var savedCursor = '';
+  var cursorOverridden = false;
+  var highlightTimer = 0;
+  var rafId = 0;
+  var pendingTarget = null;
+  var lastRoute = null;
+
+  function emit(type, payload) {
+    try {
+      if (window.parent && window.parent !== window) {
+        window.parent.postMessage({ source: SOURCE, type: type, payload: payload }, window.location.origin);
+      }
+    } catch (e) {
+      void e;
+    }
+  }
+
+  function previewPrefix() {
+    var m = /^(\/__app_preview\/[^/]+)(?:\/.*)?$/.exec(window.location.pathname);
+    return m ? m[1] : '';
+  }
+
+  function currentPreviewPath() {
+    var prefix = previewPrefix();
+    var pathname = window.location.pathname;
+    if (prefix && pathname.indexOf(prefix) === 0) {
+      pathname = pathname.slice(prefix.length) || '/';
+    }
+    return {
+      path: pathname + window.location.search + window.location.hash,
+      pathname: pathname,
+      search: window.location.search,
+      hash: window.location.hash,
+      title: document.title || ''
+    };
+  }
+
+  function emitRouteIfChanged() {
+    var next = currentPreviewPath();
+    if (lastRoute === next.path) return;
+    lastRoute = next.path;
+    emit('route-changed', next);
+  }
+
+  function wrapHistory(method) {
+    var original = history[method];
+    if (typeof original !== 'function') return;
+    history[method] = function () {
+      var result = original.apply(this, arguments);
+      emitRouteIfChanged();
+      return result;
+    };
+  }
+  wrapHistory('pushState');
+  wrapHistory('replaceState');
+  window.addEventListener('popstate', emitRouteIfChanged);
+  window.addEventListener('hashchange', emitRouteIfChanged);
+  window.addEventListener('load', emitRouteIfChanged);
+  document.addEventListener('DOMContentLoaded', emitRouteIfChanged);
+  emitRouteIfChanged();
+
+  window.addEventListener('error', function (event) {
+    var err = event && event.error;
+    emit('runtime-error', {
+      kind: 'error',
+      message: String((event && event.message) || (err && err.message) || 'Runtime error'),
+      filename: event && event.filename ? String(event.filename) : '',
+      lineno: event && typeof event.lineno === 'number' ? event.lineno : 0,
+      colno: event && typeof event.colno === 'number' ? event.colno : 0,
+      stack: err && err.stack ? String(err.stack).slice(0, 4000) : ''
+    });
+  });
+
+  window.addEventListener('unhandledrejection', function (event) {
+    var reason = event ? event.reason : null;
+    var message = reason && reason.message ? String(reason.message) : String(reason || 'Unhandled promise rejection');
+    emit('runtime-error', {
+      kind: 'unhandledrejection',
+      message: message,
+      stack: reason && reason.stack ? String(reason.stack).slice(0, 4000) : ''
+    });
+  });
+
+  if (typeof window.fetch === 'function') {
+    var originalFetch = window.fetch;
+    window.fetch = function () {
+      var args = arguments;
+      var reqUrl = typeof args[0] === 'string' ? args[0] : (args[0] && args[0].url ? String(args[0].url) : '');
+      return originalFetch.apply(this, args).then(function (response) {
+        if (response && response.status >= 500) {
+          emit('runtime-error', {
+            kind: 'http-error',
+            status: response.status,
+            url: reqUrl,
+            message: 'HTTP ' + response.status + ' from ' + reqUrl
+          });
+        }
+        return response;
+      });
+    };
+  }
+
+  function cssEscape(value) {
+    if (window.CSS && typeof window.CSS.escape === 'function') return window.CSS.escape(value);
+    return String(value).replace(/[^a-zA-Z0-9_-]/g, function (ch) { return '\\' + ch; });
+  }
+
+  function selectorFor(el) {
+    if (!el || el.nodeType !== 1) return '';
+    if (el.id) return '#' + cssEscape(el.id);
+    var parts = [];
+    var node = el;
+    var depth = 0;
+    while (node && node.nodeType === 1 && depth < 6) {
+      var tag = node.tagName.toLowerCase();
+      var parent = node.parentElement;
+      if (parent) {
+        var index = 0;
+        var count = 0;
+        for (var i = 0; i < parent.children.length; i++) {
+          var child = parent.children[i];
+          if (child.tagName === node.tagName) {
+            count++;
+            if (child === node) index = count;
+          }
+        }
+        if (count > 1) tag += ':nth-of-type(' + index + ')';
+      }
+      parts.unshift(tag);
+      depth++;
+      if (node.id) {
+        parts[0] = '#' + cssEscape(node.id);
+        break;
+      }
+      node = parent;
+    }
+    return parts.join(' > ');
+  }
+
+  function stylesFor(el) {
+    var cs = window.getComputedStyle(el);
+    var keys = [
+      'fontFamily', 'fontSize', 'fontWeight', 'lineHeight', 'letterSpacing', 'textAlign',
+      'color', 'backgroundColor', 'borderTopWidth', 'borderStyle', 'borderColor', 'borderRadius',
+      'padding', 'margin', 'display', 'gap', 'width', 'height'
+    ];
+    var out = {};
+    for (var i = 0; i < keys.length; i++) {
+      out[keys[i]] = cs[keys[i]];
+    }
+    return out;
+  }
+
+  function normalizeSourceFile(rawFile) {
+    if (!rawFile || typeof rawFile !== 'string') return '';
+    var cleaned = rawFile.split('?')[0];
+    var previewMatch = /^https?:\/\/[^/]+\/__app_preview\/[^/]+\/(.+)$/.exec(cleaned);
+    if (previewMatch) return previewMatch[1];
+    var originMatch = /^https?:\/\/[^/]+\/(.+)$/.exec(cleaned);
+    if (originMatch) return originMatch[1];
+    return cleaned;
+  }
+
+  function componentNameOf(fiber) {
+    if (!fiber) return '';
+    var type = fiber.type || fiber.elementType;
+    if (typeof type === 'function') return type.displayName || type.name || '';
+    if (type && typeof type === 'object') return type.displayName || type.name || '';
+    return '';
+  }
+
+  function extractReactSource(el) {
+    var keys = Object.keys(el);
+    var fiber = null;
+    for (var i = 0; i < keys.length; i++) {
+      if (keys[i].indexOf('__reactFiber$') === 0 || keys[i].indexOf('__reactInternalInstance$') === 0) {
+        fiber = el[keys[i]];
+        break;
+      }
+    }
+    var visited = 0;
+    var cursor = fiber;
+    while (cursor && visited < 20) {
+      visited++;
+      var src = cursor._debugSource;
+      if (src && src.fileName) {
+        return {
+          fileName: normalizeSourceFile(String(src.fileName)),
+          lineNumber: typeof src.lineNumber === 'number' ? src.lineNumber : null,
+          columnNumber: typeof src.columnNumber === 'number' ? src.columnNumber : null,
+          componentName: componentNameOf(cursor)
+        };
+      }
+      var stack = cursor._debugStack && cursor._debugStack.stack ? String(cursor._debugStack.stack) : '';
+      if (stack) {
+        var lines = stack.split('\n');
+        for (var j = 0; j < lines.length; j++) {
+          var m = /(?:at\s+(?:([^\s(]+)\s+\()?|@)([^\s()]+):(\d+):(\d+)\)?/.exec(lines[j]);
+          if (!m) continue;
+          var candidate = normalizeSourceFile(m[2]);
+          if (!candidate || candidate.indexOf('node_modules') >= 0 || candidate.indexOf('__app_preview_bridge') >= 0) continue;
+          return {
+            fileName: candidate,
+            lineNumber: Number(m[3]),
+            columnNumber: Number(m[4]),
+            componentName: m[1] || componentNameOf(cursor)
+          };
+        }
+      }
+      cursor = cursor._debugOwner || cursor.return;
+    }
+    return null;
+  }
+
+  function extractVueSource(el) {
+    var cursor = el;
+    var depth = 0;
+    while (cursor && depth < 12) {
+      depth++;
+      var comp = cursor.__vueParentComponent;
+      var vnode = cursor.__vnode || (comp && comp.vnode);
+      var legacy = cursor.__vue__;
+      var file = (comp && comp.type && comp.type.__file)
+        || (vnode && vnode.type && vnode.type.__file)
+        || (legacy && legacy.$options && legacy.$options.__file);
+      if (file) {
+        var line = vnode && vnode.loc && vnode.loc.start && typeof vnode.loc.start.line === 'number'
+          ? vnode.loc.start.line
+          : null;
+        return {
+          fileName: normalizeSourceFile(String(file)),
+          lineNumber: line,
+          columnNumber: null,
+          componentName: (comp && comp.type && (comp.type.name || comp.type.__name)) || ''
+        };
+      }
+      cursor = cursor.parentElement;
+    }
+    return null;
+  }
+
+  function extractSourceLocation(el) {
+    var explicit = el.getAttribute && (el.getAttribute('data-source-loc') || el.getAttribute('data-fda-source'));
+    if (explicit) {
+      var parts = explicit.split(':');
+      var line = parts.length > 1 ? Number(parts[1]) : NaN;
+      return {
+        fileName: normalizeSourceFile(parts[0]),
+        lineNumber: Number.isFinite(line) ? line : null,
+        columnNumber: null,
+        componentName: ''
+      };
+    }
+    return extractReactSource(el) || extractVueSource(el);
+  }
+
+  function inOverlay(el) {
+    return !!(el && el.nodeType === 1 && el.closest && el.closest('[data-oc-preview-overlay]'));
+  }
+
+  function ensureOutline() {
+    if (outline && outline.isConnected) return outline;
+    outline = document.createElement('div');
+    outline.id = '__oc-app-preview-outline';
+    outline.setAttribute('data-oc-preview-overlay', '1');
+    outline.setAttribute('aria-hidden', 'true');
+    var s = outline.style;
+    s.position = 'fixed';
+    s.pointerEvents = 'none';
+    s.boxSizing = 'border-box';
+    s.border = '2px solid #3b82f6';
+    s.background = 'rgba(59,130,246,0.12)';
+    s.borderRadius = '2px';
+    s.zIndex = '2147483647';
+    s.top = '0px';
+    s.left = '0px';
+    s.width = '0px';
+    s.height = '0px';
+    s.display = 'none';
+    outlineLabel = document.createElement('div');
+    var ls = outlineLabel.style;
+    ls.position = 'absolute';
+    ls.top = '-18px';
+    ls.left = '-2px';
+    ls.maxWidth = '60vw';
+    ls.overflow = 'hidden';
+    ls.textOverflow = 'ellipsis';
+    ls.whiteSpace = 'nowrap';
+    ls.padding = '0 4px';
+    ls.borderRadius = '2px';
+    ls.background = '#3b82f6';
+    ls.color = '#ffffff';
+    ls.font = '11px/16px ui-monospace, SFMono-Regular, Menlo, monospace';
+    outline.appendChild(outlineLabel);
+    var host = document.body || document.documentElement;
+    if (host) host.appendChild(outline);
+    return outline;
+  }
+
+  function paint(picked) {
+    if (!outline) return;
+    outline.style.border = picked ? '2px solid #22c55e' : '2px solid #3b82f6';
+    outline.style.background = picked ? 'rgba(34,197,94,0.14)' : 'rgba(59,130,246,0.12)';
+    if (outlineLabel) outlineLabel.style.background = picked ? '#22c55e' : '#3b82f6';
+  }
+
+  function place(el) {
+    var box = ensureOutline();
+    if (!box) return;
+    var rect = el.getBoundingClientRect();
+    box.style.display = 'block';
+    box.style.top = rect.top + 'px';
+    box.style.left = rect.left + 'px';
+    box.style.width = rect.width + 'px';
+    box.style.height = rect.height + 'px';
+    if (outlineLabel) outlineLabel.textContent = el.tagName.toLowerCase() + ' ' + selectorFor(el);
+  }
+
+  function setCursor(on) {
+    var root = document.documentElement;
+    if (!root) return;
+    if (on && !cursorOverridden) {
+      savedCursor = root.style.cursor;
+      root.style.cursor = 'crosshair';
+      cursorOverridden = true;
+    } else if (!on && cursorOverridden) {
+      root.style.cursor = savedCursor;
+      cursorOverridden = false;
+    }
+  }
+
+  function hideOutline() {
+    if (outline) outline.style.display = 'none';
+    setCursor(false);
+  }
+
+  function schedulePlace(el) {
+    pendingTarget = el;
+    if (rafId) return;
+    rafId = window.requestAnimationFrame(function () {
+      rafId = 0;
+      var target = pendingTarget;
+      pendingTarget = null;
+      if (target && target.isConnected && !inOverlay(target)) {
+        paint(false);
+        place(target);
+      }
+    });
+  }
+
+  function onHover(e) {
+    if (pickModeEnabled || e.metaKey || e.ctrlKey) {
+      setCursor(true);
+      if (e.target && !inOverlay(e.target)) schedulePlace(e.target);
+    } else {
+      hideOutline();
+    }
+  }
+
+  document.addEventListener('mousemove', onHover, true);
+  document.addEventListener('mouseover', onHover, true);
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Meta' || e.key === 'Control') setCursor(true);
+  }, true);
+  document.addEventListener('keyup', function (e) {
+    if (!pickModeEnabled && (e.key === 'Meta' || e.key === 'Control')) hideOutline();
+  }, true);
+  window.addEventListener('blur', function () {
+    if (!pickModeEnabled) hideOutline();
+  }, true);
+
+  window.addEventListener('click', function (e) {
+    if (!pickModeEnabled && !(e.metaKey || e.ctrlKey)) return;
+    var path = typeof e.composedPath === 'function' ? e.composedPath() : null;
+    var el = (path && path.length && path[0]) || e.target;
+    if (!el || el.nodeType !== 1 || inOverlay(el)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    place(el);
+    paint(true);
+    var rect = el.getBoundingClientRect();
+    var debugSource = extractSourceLocation(el);
+    var fileLine = debugSource && debugSource.fileName
+      ? (debugSource.lineNumber ? debugSource.fileName + ':' + debugSource.lineNumber : debugSource.fileName)
+      : null;
+    emit('element-picked', {
+      selector: selectorFor(el),
+      tag: el.tagName.toLowerCase(),
+      classes: typeof el.className === 'string' ? el.className : '',
+      text: (el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 200),
+      outerHTML: (el.outerHTML || '').slice(0, 4000),
+      styles: stylesFor(el),
+      rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
+      debugSource: debugSource,
+      fileLine: fileLine
+    });
+  }, true);
+
+  window.addEventListener('message', function (event) {
+    if (event.origin !== window.location.origin) return;
+    var msg = event.data;
+    if (!msg || typeof msg !== 'object' || msg.source !== HOST_SOURCE) return;
+    if (msg.type === 'set-pick-mode') {
+      pickModeEnabled = Boolean(msg.payload && msg.payload.enabled);
+      if (pickModeEnabled) setCursor(true);
+      else hideOutline();
+      return;
+    }
+    if (msg.type === 'highlight-selector' && msg.payload && typeof msg.payload.selector === 'string') {
+      try {
+        var el = document.querySelector(msg.payload.selector);
+        if (el && !inOverlay(el)) {
+          if (highlightTimer) clearTimeout(highlightTimer);
+          place(el);
+          paint(false);
+          highlightTimer = window.setTimeout(hideOutline, 900);
+        }
+      } catch (e) {
+        void e;
+      }
+      return;
+    }
+    if (msg.type === 'clear-highlight') {
+      hideOutline();
+      return;
+    }
+    if (msg.type === 'navigate' && msg.payload && typeof msg.payload.path === 'string') {
+      var targetPath = msg.payload.path.charAt(0) === '/' ? msg.payload.path : '/' + msg.payload.path;
+      window.location.assign(previewPrefix() + targetPath);
+      return;
+    }
+    if (msg.type === 'apply-auth-token' && msg.payload && typeof msg.payload.token === 'string') {
+      var storageKey = typeof msg.payload.storageKey === 'string' && msg.payload.storageKey
+        ? msg.payload.storageKey
+        : 'auth_token';
+      try {
+        window.localStorage.setItem(storageKey, msg.payload.token);
+      } catch (e) {
+        void e;
+      }
+      if (msg.payload.reload) window.location.reload();
+      return;
+    }
+    if (msg.type === 'apply-theme-css' && msg.payload && typeof msg.payload.cssText === 'string') {
+      var styleEl = document.getElementById('__oc-preview-theme-override');
+      if (!styleEl) {
+        styleEl = document.createElement('style');
+        styleEl.id = '__oc-preview-theme-override';
+        (document.head || document.documentElement).appendChild(styleEl);
+      }
+      styleEl.textContent = msg.payload.cssText;
+    }
+  });
+
+  if (typeof MutationObserver === 'function') {
+    var seenOverlay = false;
+    var overlayObserver = new MutationObserver(function () {
+      var overlay = document.querySelector('vite-error-overlay');
+      if (!overlay) {
+        seenOverlay = false;
+        return;
+      }
+      if (seenOverlay) return;
+      seenOverlay = true;
+      var msgText = 'Vite build/runtime overlay error';
+      try {
+        if (overlay.shadowRoot) {
+          var body = overlay.shadowRoot.querySelector('.message-body') || overlay.shadowRoot;
+          if (body && body.textContent) msgText = body.textContent.trim().slice(0, 2000);
+        }
+      } catch (e) {
+        void e;
+      }
+      emit('runtime-error', { kind: 'compile-error', message: msgText });
+    });
+    var attachOverlayObserver = function () {
+      if (document.documentElement) {
+        overlayObserver.observe(document.documentElement, { childList: true, subtree: true });
+      }
+    };
+    attachOverlayObserver();
+  }
+})();`;
+
+export function renderPreviewBridgeScript(): string {
+  return PREVIEW_BRIDGE_SCRIPT;
+}

@@ -150,6 +150,15 @@ export default defineConfig({
         changeOrigin: true,
         ws: true,
       },
+      '/__app_preview': {
+        target: `http://127.0.0.1:${process.env.OPENCHAMBER_PORT || 3001}`,
+        changeOrigin: true,
+        ws: true,
+      },
+      '/__app_preview_bridge.js': {
+        target: `http://127.0.0.1:${process.env.OPENCHAMBER_PORT || 3001}`,
+        changeOrigin: true,
+      },
     },
   },
   build: {

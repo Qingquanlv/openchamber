@@ -1,0 +1,1282 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import http, { type IncomingMessage, type ServerResponse } from 'node:http';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import vm from 'node:vm';
+import zlib from 'node:zlib';
+import compression from 'compression';
+import express from 'express';
+import { afterEach, describe, expect, it } from 'vitest';
+import WebSocket, { WebSocketServer } from 'ws';
+import { z } from 'zod';
+
+import { createRemoteClientAuthRuntime } from '../client-auth/remote-clients.js';
+import { consumeRelayProof, relayProofHeaders } from '../relay/provenance.js';
+import { createRequestSecurityRuntime } from '../security/request-security.js';
+import { isString } from '../shared/object-guards.js';
+import { createTunnelAuth, hubBearerCheck } from '../tunnels/tunnel-auth.js';
+import { createUiAuth } from '../ui-auth/ui-auth.js';
+import { createFdaDaemonManager } from './fda-daemon.js';
+import { evaluateGlobalChatEditGuard } from './global-chat-guard.js';
+import { createPreviewProxy, createPreviewTargetRegistry } from './preview-proxy.js';
+import { isAppStudioRawBodyPath, isAppStudioUncompressedPath, registerAppStudioRoutes } from './routes.js';
+
+interface RunningServer {
+  baseUrl: string;
+  port: number;
+  server: http.Server;
+  close: () => Promise<void>;
+}
+
+interface HttpCapture {
+  status: number;
+  headers: http.IncomingHttpHeaders;
+  body: Buffer;
+}
+
+const healthSchema = z.object({ ok: z.boolean(), pid: z.number(), tokenMode: z.number().optional() });
+const forwardedEchoSchema = z.object({
+  method: z.string(),
+  url: z.string(),
+  hadCookie: z.boolean(),
+  body: z.string(),
+});
+const ssePayloadSchema = z.object({ case_id: z.string(), body: z.string() });
+const guardResponseSchema = z.object({
+  allowed: z.boolean(),
+  reason: z.string().optional(),
+  blockedPaths: z.array(z.string()),
+  suggestedSliceTitle: z.string().optional(),
+});
+const targetListSchema = z.object({
+  targets: z.array(z.object({ workspaceKey: z.string(), host: z.string(), port: z.number() })),
+});
+
+interface BridgeMessagePayload {
+  pathname?: string;
+  selector?: string;
+  fileLine?: string | null;
+  kind?: string;
+  message?: string;
+}
+
+interface BridgePostedMessage {
+  source: string;
+  type: string;
+  payload: BridgeMessagePayload;
+}
+
+interface FakeBridgeEvent {
+  metaKey?: boolean;
+  ctrlKey?: boolean;
+  target?: FakeBridgeElement;
+  composedPath?: () => FakeBridgeElement[];
+  preventDefault?: () => void;
+  stopPropagation?: () => void;
+  message?: string;
+  filename?: string;
+  lineno?: number;
+  colno?: number;
+}
+
+interface FakeBridgeElement {
+  nodeType: number;
+  id: string;
+  tagName: string;
+  className: string;
+  textContent: string;
+  outerHTML: string;
+  parentElement: null;
+  closest: () => null;
+  getBoundingClientRect: () => { x: number; y: number; width: number; height: number };
+  getAttribute: () => null;
+  __reactFiber$test: {
+    type: { name: string };
+    _debugSource: { fileName: string; lineNumber: number; columnNumber: number };
+  };
+}
+
+interface WsEchoState {
+  text?: string;
+  binary?: Buffer;
+}
+
+const listenLoopback = (server: http.Server): Promise<RunningServer> =>
+  new Promise((resolve, reject) => {
+    const onError = (error: Error) => {
+      server.off('listening', onListening);
+      reject(error);
+    };
+    const onListening = () => {
+      server.off('error', onError);
+      const addr = server.address();
+      if (!addr || isString(addr)) {
+        reject(new Error('Expected TCP address'));
+        return;
+      }
+      resolve({
+        baseUrl: `http://127.0.0.1:${addr.port}`,
+        port: addr.port,
+        server,
+        close: () =>
+          new Promise((closeResolve) => {
+            server.closeAllConnections?.();
+            server.close(() => closeResolve());
+          }),
+      });
+    };
+    server.once('error', onError);
+    server.once('listening', onListening);
+    server.listen(0, '127.0.0.1');
+  });
+
+const requestRaw = (
+  targetUrl: string,
+  options: { method?: string; headers?: Record<string, string>; body?: string | Buffer } = {},
+): Promise<HttpCapture> =>
+  new Promise((resolve, reject) => {
+    const url = new URL(targetUrl);
+    const req = http.request(
+      {
+        host: url.hostname,
+        port: Number(url.port),
+        path: `${url.pathname}${url.search}`,
+        method: options.method ?? 'GET',
+        headers: options.headers ?? {},
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (chunk: Buffer) => chunks.push(chunk));
+        res.on('end', () => {
+          resolve({
+            status: res.statusCode ?? 0,
+            headers: res.headers,
+            body: Buffer.concat(chunks),
+          });
+        });
+      },
+    );
+    req.on('error', reject);
+    if (options.body !== undefined) {
+      req.end(options.body);
+    } else {
+      req.end();
+    }
+  });
+
+const writeMockFdaScript = (dir: string): string => {
+  const scriptPath = path.join(dir, 'mock-fda-serve.mjs');
+  const script = `
+import fs from 'node:fs';
+import http from 'node:http';
+
+const argv = process.argv.slice(2);
+const readFlag = (name) => {
+  const idx = argv.indexOf(name);
+  return idx >= 0 ? argv[idx + 1] : undefined;
+};
+const command = argv[0];
+if (command !== 'serve') {
+  process.stderr.write('expected serve subcommand\\n');
+  process.exit(2);
+}
+const host = readFlag('--host') || '127.0.0.1';
+const tokenFile = readFlag('--token-file');
+const expectedToken = tokenFile ? fs.readFileSync(tokenFile, 'utf8').trim() : '';
+const tokenMode = tokenFile ? (fs.statSync(tokenFile).mode & 0o777) : 0;
+let sseAbortedResolve = null;
+
+const server = http.createServer((req, res) => {
+  const auth = req.headers.authorization || '';
+  if (req.url === '/health') {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ ok: true, pid: process.pid, tokenMode }));
+    return;
+  }
+  if (auth !== 'Bearer ' + expectedToken) {
+    res.writeHead(401, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ ok: false, code: 'unauthorized' }));
+    return;
+  }
+  if (req.url?.startsWith('/studio/tests/run')) {
+    const bodyChunks = [];
+    req.on('data', (c) => bodyChunks.push(c));
+    req.on('end', () => {
+      res.writeHead(200, {
+        'content-type': 'text/event-stream; charset=utf-8',
+        'cache-control': 'no-cache',
+      });
+      res.write('event: case_started\\ndata: ' + JSON.stringify({ case_id: 'c1', body: Buffer.concat(bodyChunks).toString('utf8') }) + '\\n\\n');
+      const onGone = () => {
+        if (sseAbortedResolve) {
+          sseAbortedResolve();
+          sseAbortedResolve = null;
+        }
+      };
+      req.on('aborted', onGone);
+      res.on('close', onGone);
+    });
+    return;
+  }
+  if (req.url === '/__test/wait-sse-abort') {
+    new Promise((resolve) => {
+      sseAbortedResolve = resolve;
+    }).then(() => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ aborted: true }));
+    });
+    return;
+  }
+  const bodyChunks = [];
+  req.on('data', (c) => bodyChunks.push(c));
+  req.on('end', () => {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({
+      method: req.method,
+      url: req.url,
+      pid: process.pid,
+      hadCookie: Boolean(req.headers.cookie),
+      forwardedAuth: auth,
+      body: Buffer.concat(bodyChunks).toString('utf8'),
+    }));
+  });
+});
+
+server.listen(0, host, () => {
+  const addr = server.address();
+  const ready = {
+    type: 'fda-serve-ready',
+    host,
+    port: addr.port,
+    pid: process.pid,
+    token_file: tokenFile,
+  };
+  process.stdout.write(JSON.stringify(ready) + '\\n');
+});
+
+process.on('SIGTERM', () => {
+  server.close(() => process.exit(0));
+});
+`;
+  fs.writeFileSync(scriptPath, script, 'utf8');
+  return scriptPath;
+};
+
+describe('App Studio server routes and proxies', () => {
+  const cleanups: Array<() => Promise<void>> = [];
+
+  afterEach(async () => {
+    while (cleanups.length > 0) {
+      const fn = cleanups.pop();
+      if (fn) {
+        await fn();
+      }
+    }
+  });
+
+  it('spawns fda serve, strips /api/fda prefix, attaches Bearer token, streams SSE unbuffered, aborts on disconnect, and auto-restarts on crash', async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-app-studio-test-'));
+    cleanups.push(async () => fs.rmSync(tempDir, { recursive: true, force: true }));
+    const mockScript = writeMockFdaScript(tempDir);
+
+    const daemon = createFdaDaemonManager({
+      fdaBin: process.execPath,
+      fdaArgsPrefix: [mockScript],
+      startupTimeoutMs: 5_000,
+    });
+
+    const monorepoBackendBlocked = evaluateGlobalChatEditGuard({
+      paths: [
+        'packages/backend/routes/orders.ts',
+        'apps/api/controllers/checkout.mjs',
+        'frontend/src/api/client.ts',
+      ],
+      mode: 'global-chat',
+    });
+    expect(monorepoBackendBlocked.allowed).toBe(false);
+    expect(monorepoBackendBlocked.blockedPaths).toEqual([
+      'packages/backend/routes/orders.ts',
+      'apps/api/controllers/checkout.mjs',
+    ]);
+
+    const app = express();
+    app.use(
+      compression({
+        filter: (req, res) => {
+          if (isAppStudioUncompressedPath(req.path || req.url || '')) {
+            return false;
+          }
+          return compression.filter(req, res);
+        },
+        threshold: 16,
+      }),
+    );
+    const httpServer = http.createServer(app);
+    const studio = registerAppStudioRoutes(app, httpServer, {
+      express,
+      fdaDaemon: daemon,
+    });
+    cleanups.push(async () => {
+      await studio.dispose();
+    });
+
+    const running = await listenLoopback(httpServer);
+    cleanups.push(running.close);
+
+    const health = await requestRaw(`${running.baseUrl}/api/fda/health`);
+    expect(health.status).toBe(200);
+    const healthJson = healthSchema.parse(JSON.parse(health.body.toString('utf8')));
+    expect(healthJson.ok).toBe(true);
+    expect(healthJson.tokenMode).toBe(0o600);
+    const firstPid = healthJson.pid;
+
+    const forwarded = await requestRaw(
+      `${running.baseUrl}/api/fda/studio/tests?targetDir=%2Ftmp%2Fproj&sliceId=s1`,
+      {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: 'Bearer client-secret-should-strip',
+          cookie: 'oc_ui_session=strip-me',
+        },
+        body: JSON.stringify({ hello: 'world' }),
+      },
+    );
+    expect(forwarded.status).toBe(200);
+    const forwardedJson = forwardedEchoSchema.parse(JSON.parse(forwarded.body.toString('utf8')));
+    expect(forwardedJson.method).toBe('POST');
+    expect(forwardedJson.url).toBe('/studio/tests?targetDir=%2Ftmp%2Fproj&sliceId=s1');
+    expect(forwardedJson.hadCookie).toBe(false);
+    expect(forwardedJson.body).toBe('{"hello":"world"}');
+
+    const abortSignalPromise = requestRaw(`${running.baseUrl}/api/fda/__test/wait-sse-abort`);
+
+    const sseFirstChunk = await new Promise<{ status: number; headers: http.IncomingHttpHeaders; chunk: string }>(
+      (resolve, reject) => {
+        const parsed = new URL(`${running.baseUrl}/api/fda/studio/tests/run`);
+        const req = http.request(
+          {
+            host: parsed.hostname,
+            port: Number(parsed.port),
+            path: parsed.pathname,
+            method: 'POST',
+            headers: {
+              'content-type': 'application/json',
+              'accept-encoding': 'gzip',
+            },
+          },
+          (res) => {
+            res.once('data', (chunk: Buffer) => {
+              const firstText = chunk.toString('utf8');
+              const headers = res.headers;
+              const status = res.statusCode ?? 0;
+              req.destroy();
+              res.destroy();
+              resolve({ status, headers, chunk: firstText });
+            });
+          },
+        );
+        req.on('error', reject);
+        req.end(JSON.stringify({ family: 'api' }));
+      },
+    );
+
+    expect(sseFirstChunk.status).toBe(200);
+    expect(sseFirstChunk.headers['content-type']).toContain('text/event-stream');
+    expect(sseFirstChunk.headers['content-encoding']).toBeUndefined();
+    expect(sseFirstChunk.headers['cache-control']).toContain('no-cache');
+    expect(sseFirstChunk.headers['x-accel-buffering']).toBe('no');
+    expect(sseFirstChunk.chunk).toContain('event: case_started');
+    const dataMatch = /^data:\s*(.+)$/m.exec(sseFirstChunk.chunk);
+    expect(dataMatch?.[1]).toBeTruthy();
+    const sseData = ssePayloadSchema.parse(JSON.parse(dataMatch?.[1] ?? '{}'));
+    expect(sseData.case_id).toBe('c1');
+    expect(sseData.body).toBe('{"family":"api"}');
+
+    const abortedAck = await abortSignalPromise;
+    expect(abortedAck.status).toBe(200);
+    expect(JSON.parse(abortedAck.body.toString('utf8'))).toEqual({ aborted: true });
+
+    process.kill(firstPid, 'SIGKILL');
+    const healthAfterCrash = await requestRaw(`${running.baseUrl}/api/fda/health`);
+    expect(healthAfterCrash.status).toBe(200);
+    const secondJson = healthSchema.parse(JSON.parse(healthAfterCrash.body.toString('utf8')));
+    expect(secondJson.ok).toBe(true);
+    expect(secondJson.pid).not.toBe(firstPid);
+  });
+
+  it('returns 503 when fda serve fails to start', async () => {
+    const failingDaemon = createFdaDaemonManager({
+      fdaBin: process.execPath,
+      fdaArgsPrefix: ['-e', 'process.stderr.write("boom"); process.exit(1)'],
+      startupTimeoutMs: 2_000,
+    });
+    const monorepoBackendBlocked = evaluateGlobalChatEditGuard({
+      paths: [
+        'packages/backend/routes/orders.ts',
+        'apps/api/controllers/checkout.mjs',
+        'frontend/src/api/client.ts',
+      ],
+      mode: 'global-chat',
+    });
+    expect(monorepoBackendBlocked.allowed).toBe(false);
+    expect(monorepoBackendBlocked.blockedPaths).toEqual([
+      'packages/backend/routes/orders.ts',
+      'apps/api/controllers/checkout.mjs',
+    ]);
+
+    const app = express();
+    const httpServer = http.createServer(app);
+    const studio = registerAppStudioRoutes(app, httpServer, {
+      express,
+      fdaDaemon: failingDaemon,
+    });
+    cleanups.push(async () => {
+      await studio.dispose();
+    });
+    const running = await listenLoopback(httpServer);
+    cleanups.push(running.close);
+
+    const res = await requestRaw(`${running.baseUrl}/api/fda/health`);
+    expect(res.status).toBe(503);
+    expect(JSON.parse(res.body.toString('utf8'))).toMatchObject({ ok: false, code: 'fda_unavailable' });
+  });
+
+  it('test_preview_proxy_injects_bridge_only_into_plain_html_and_preserves_assets_and_ws', async () => {
+    const jsBytes = Buffer.from('console.log("hello preview asset"); // </head></body>\n', 'utf8');
+    const gzipJsBytes = zlib.gzipSync(jsBytes);
+    const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0xff, 0x80]);
+    let lastHtmlAcceptEncoding = '';
+    let lastAssetAcceptEncoding = '';
+
+    const upstreamServer = http.createServer((req: IncomingMessage, res: ServerResponse) => {
+      if (req.url === '/') {
+        lastHtmlAcceptEncoding = String(req.headers['accept-encoding'] ?? '');
+        res.writeHead(200, {
+          'content-type': 'text/html; charset=utf-8',
+          'x-frame-options': 'DENY',
+          'content-security-policy': "default-src 'self'; frame-ancestors 'none'; script-src 'self'",
+        });
+        res.end('<!doctype html><html><head><title>Preview</title></head><body><div id="root"></div></body></html>');
+        return;
+      }
+      if (req.url === '/body-only') {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+        res.end('<html><body><main>App</main></body></html>');
+        return;
+      }
+      if (req.url === '/app.js') {
+        lastAssetAcceptEncoding = String(req.headers['accept-encoding'] ?? '');
+        res.writeHead(200, {
+          'content-type': 'application/javascript; charset=utf-8',
+          'content-encoding': 'gzip',
+          'content-length': String(gzipJsBytes.length),
+        });
+        res.end(gzipJsBytes);
+        return;
+      }
+      if (req.url === '/plain.js') {
+        res.writeHead(200, {
+          'content-type': 'application/javascript; charset=utf-8',
+          'content-length': String(jsBytes.length),
+        });
+        res.end(jsBytes);
+        return;
+      }
+      if (req.url === '/logo.png') {
+        res.writeHead(200, {
+          'content-type': 'image/png',
+          'content-length': String(pngBytes.length),
+        });
+        res.end(pngBytes);
+        return;
+      }
+      if (req.url === '/not-modified') {
+        res.writeHead(304, {
+          'content-type': 'text/html; charset=utf-8',
+          etag: '"v1"',
+        });
+        res.end();
+        return;
+      }
+      if (req.url === '/missing') {
+        res.writeHead(404, { 'content-type': 'text/html; charset=utf-8' });
+        res.end('<html><head></head><body>Not Found</body></html>');
+        return;
+      }
+      res.writeHead(500, { 'content-type': 'application/json' });
+      res.end('{"error":"boom"}');
+    });
+
+    const wss = new WebSocketServer({ noServer: true });
+    let wsSeenPath = '';
+    let wsSeenProtocol = '';
+    wss.on('connection', (socket, req) => {
+      wsSeenPath = req.url ?? '';
+      wsSeenProtocol = socket.protocol;
+      socket.on('message', (data, isBinary) => {
+        socket.send(data, { binary: isBinary });
+      });
+    });
+    upstreamServer.on('upgrade', (req, socket, head) => {
+      wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
+    });
+
+    const upstream = await listenLoopback(upstreamServer);
+    cleanups.push(async () => {
+      wss.close();
+      await upstream.close();
+    });
+
+    const previewTargets = createPreviewTargetRegistry();
+    expect(() => previewTargets.register('bad-host', { host: '10.0.0.5', port: 5173 })).toThrow();
+    expect(() => previewTargets.register('bad-domain', { host: 'example.com', port: 5173 })).toThrow();
+
+    const monorepoBackendBlocked = evaluateGlobalChatEditGuard({
+      paths: [
+        'packages/backend/routes/orders.ts',
+        'apps/api/controllers/checkout.mjs',
+        'frontend/src/api/client.ts',
+      ],
+      mode: 'global-chat',
+    });
+    expect(monorepoBackendBlocked.allowed).toBe(false);
+    expect(monorepoBackendBlocked.blockedPaths).toEqual([
+      'packages/backend/routes/orders.ts',
+      'apps/api/controllers/checkout.mjs',
+    ]);
+
+    const app = express();
+    const httpServer = http.createServer(app);
+    const studio = registerAppStudioRoutes(app, httpServer, {
+      express,
+      previewTargets,
+      fdaDaemon: createFdaDaemonManager({
+        fdaBin: process.execPath,
+        fdaArgsPrefix: ['-e', 'process.exit(0)'],
+      }),
+    });
+    cleanups.push(async () => {
+      await studio.dispose();
+    });
+    const proxy = await listenLoopback(httpServer);
+    cleanups.push(proxy.close);
+
+    expect(isAppStudioRawBodyPath('/api/fda/studio/tests')).toBe(true);
+    expect(isAppStudioRawBodyPath('/__app_preview/ws-demo/form')).toBe(true);
+    expect(isAppStudioRawBodyPath('/api/app-studio/global-guard/check')).toBe(false);
+
+    const missingWorkspace = await requestRaw(`${proxy.baseUrl}/__app_preview/missing-ws/`);
+    expect(missingWorkspace.status).toBe(404);
+
+    const rejectedTarget = await requestRaw(`${proxy.baseUrl}/api/app-studio/preview/targets`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ workspaceKey: 'bad', host: '192.168.1.5', port: 5173 }),
+    });
+    expect(rejectedTarget.status).toBe(400);
+
+    const registeredTarget = await requestRaw(`${proxy.baseUrl}/api/app-studio/preview/targets`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ workspaceKey: 'ws-demo', host: '127.0.0.1', port: upstream.port }),
+    });
+    expect(registeredTarget.status).toBe(200);
+
+    const targetList = targetListSchema.parse(
+      JSON.parse((await requestRaw(`${proxy.baseUrl}/api/app-studio/preview/targets`)).body.toString('utf8')),
+    );
+    expect(targetList.targets.map((entry) => entry.workspaceKey)).toEqual(['ws-demo']);
+
+    const bridgeResp = await requestRaw(`${proxy.baseUrl}/__app_preview_bridge.js`);
+    expect(bridgeResp.status).toBe(200);
+    expect(bridgeResp.headers['content-type']).toContain('javascript');
+    const bridgeCode = bridgeResp.body.toString('utf8');
+
+    const postedMessages: BridgePostedMessage[] = [];
+    const listeners = new Map<string, Array<(event: FakeBridgeEvent) => void>>();
+    const addListener = (type: string, fn: (event: FakeBridgeEvent) => void) => {
+      const list = listeners.get(type) ?? [];
+      list.push(fn);
+      listeners.set(type, list);
+    };
+    const outlineStyle: Record<string, string> = {};
+    const fakeOutline = {
+      id: '',
+      isConnected: true,
+      style: outlineStyle,
+      setAttribute: () => {},
+      appendChild: () => {},
+    };
+    const fakeElement: FakeBridgeElement = {
+      nodeType: 1,
+      id: 'hero-cta',
+      tagName: 'BUTTON',
+      className: 'btn-primary',
+      textContent: 'Launch Studio',
+      outerHTML: '<button id="hero-cta" class="btn-primary">Launch Studio</button>',
+      parentElement: null,
+      closest: () => null,
+      getBoundingClientRect: () => ({ x: 10, y: 20, width: 120, height: 40 }),
+      getAttribute: () => null,
+      __reactFiber$test: {
+        type: { name: 'HeroButton' },
+        _debugSource: {
+          fileName: 'http://127.0.0.1:5173/__app_preview/ws-demo/src/components/HeroButton.tsx',
+          lineNumber: 42,
+          columnNumber: 7,
+        },
+      },
+    };
+    const fakeWindow = {
+      location: {
+        origin: 'http://127.0.0.1:5173',
+        pathname: '/__app_preview/ws-demo/orders',
+        search: '?tab=active',
+        hash: '#summary',
+        assign: () => {},
+        reload: () => {},
+      },
+      parent: {
+        postMessage: (msg: BridgePostedMessage) => {
+          postedMessages.push(msg);
+        },
+      },
+      addEventListener: addListener,
+      getComputedStyle: () => ({
+        fontFamily: 'Inter',
+        fontSize: '14px',
+        fontWeight: '600',
+        lineHeight: '20px',
+        letterSpacing: '0px',
+        textAlign: 'center',
+        color: 'rgb(0, 0, 0)',
+        backgroundColor: 'rgb(255, 255, 255)',
+        borderTopWidth: '1px',
+        borderStyle: 'solid',
+        borderColor: 'rgb(0, 0, 0)',
+        borderRadius: '6px',
+        padding: '8px 16px',
+        margin: '0px',
+        display: 'inline-flex',
+        gap: '8px',
+        width: '120px',
+        height: '40px',
+      }),
+      CSS: { escape: (v: string) => v },
+      requestAnimationFrame: (cb: () => void) => {
+        cb();
+        return 1;
+      },
+      setTimeout,
+      clearTimeout,
+    };
+    const fakeHistory = {
+      pushState: () => {},
+      replaceState: () => {},
+    };
+    const fakeDocument = {
+      title: 'Orders',
+      documentElement: { style: { cursor: '' } },
+      body: { appendChild: () => {} },
+      addEventListener: addListener,
+      createElement: () => ({ ...fakeOutline }),
+      querySelector: () => null,
+    };
+    vm.runInNewContext(bridgeCode, {
+      window: fakeWindow,
+      document: fakeDocument,
+      history: fakeHistory,
+      CSS: fakeWindow.CSS,
+    });
+
+    expect(postedMessages.some((m) => m.source === 'oc-app-preview' && m.type === 'route-changed')).toBe(true);
+    fakeWindow.location.pathname = '/__app_preview/ws-demo/settings';
+    fakeHistory.pushState();
+    expect(postedMessages.at(-1)).toMatchObject({
+      source: 'oc-app-preview',
+      type: 'route-changed',
+      payload: { pathname: '/settings' },
+    });
+
+    const clickHandler = listeners.get('click')?.[0];
+    expect(clickHandler).toBeTypeOf('function');
+    clickHandler?.({
+      metaKey: true,
+      ctrlKey: false,
+      target: fakeElement,
+      composedPath: () => [fakeElement],
+      preventDefault: () => {},
+      stopPropagation: () => {},
+    });
+    const pickEvent = postedMessages.find((m) => m.type === 'element-picked');
+    expect(pickEvent?.payload).toMatchObject({
+      selector: '#hero-cta',
+      fileLine: 'src/components/HeroButton.tsx:42',
+    });
+
+    const errorHandler = listeners.get('error')?.[0];
+    errorHandler?.({ message: 'TypeError: broken', filename: 'app.tsx', lineno: 9, colno: 2 });
+    expect(postedMessages.find((m) => m.type === 'runtime-error')?.payload).toMatchObject({
+      kind: 'error',
+      message: 'TypeError: broken',
+    });
+
+    const htmlResp = await requestRaw(`${proxy.baseUrl}/__app_preview/ws-demo/`, {
+      headers: {
+        accept: 'text/html,application/xhtml+xml',
+        'accept-encoding': 'gzip, br',
+      },
+    });
+    expect(htmlResp.status).toBe(200);
+    expect(lastHtmlAcceptEncoding).toBe('identity');
+    expect(htmlResp.headers['x-frame-options']).toBeUndefined();
+    expect(htmlResp.headers['content-security-policy']).toBe("default-src 'self'; script-src 'self'");
+    const htmlBody = htmlResp.body.toString('utf8');
+    expect(htmlBody).toContain('<script src="/__app_preview_bridge.js"');
+    expect(htmlBody.indexOf('<script src="/__app_preview_bridge.js"')).toBeLessThan(htmlBody.indexOf('</head>'));
+
+    const bodyOnlyResp = await requestRaw(`${proxy.baseUrl}/__app_preview/ws-demo/body-only`);
+    expect(bodyOnlyResp.status).toBe(200);
+    expect(bodyOnlyResp.body.toString('utf8')).toContain('<script src="/__app_preview_bridge.js"></script></body>');
+
+    const gzipAssetResp = await requestRaw(`${proxy.baseUrl}/__app_preview/ws-demo/app.js`, {
+      headers: {
+        accept: '*/*',
+        'accept-encoding': 'gzip, deflate',
+      },
+    });
+    expect(gzipAssetResp.status).toBe(200);
+    expect(lastAssetAcceptEncoding).toBe('gzip, deflate');
+    expect(gzipAssetResp.headers['content-encoding']).toBe('gzip');
+    expect(gzipAssetResp.body.equals(gzipJsBytes)).toBe(true);
+
+    const plainAssetResp = await requestRaw(`${proxy.baseUrl}/__app_preview/ws-demo/plain.js`);
+    expect(plainAssetResp.status).toBe(200);
+    expect(plainAssetResp.body.equals(jsBytes)).toBe(true);
+    expect(plainAssetResp.body.toString('utf8')).not.toContain('/__app_preview_bridge.js');
+
+    const pngResp = await requestRaw(`${proxy.baseUrl}/__app_preview/ws-demo/logo.png`);
+    expect(pngResp.status).toBe(200);
+    expect(pngResp.body.equals(pngBytes)).toBe(true);
+
+    const notModifiedResp = await requestRaw(`${proxy.baseUrl}/__app_preview/ws-demo/not-modified`);
+    expect(notModifiedResp.status).toBe(304);
+    expect(notModifiedResp.body.length).toBe(0);
+
+    const missingResp = await requestRaw(`${proxy.baseUrl}/__app_preview/ws-demo/missing`);
+    expect(missingResp.status).toBe(404);
+    expect(missingResp.body.toString('utf8')).toBe('<html><head></head><body>Not Found</body></html>');
+
+    const wsEcho = await new Promise<{ text: string; binary: Buffer; protocol: string }>((resolve, reject) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${proxy.port}/__app_preview/ws-demo/?token=hmr`, ['vite-hmr']);
+      const received: WsEchoState = {};
+      ws.on('error', reject);
+      ws.on('open', () => {
+        ws.send('{"type":"ping"}');
+        ws.send(Buffer.from([1, 2, 3, 4]));
+      });
+      ws.on('message', (data, isBinary) => {
+        if (isBinary) {
+          received.binary = Buffer.isBuffer(data) ? data : Buffer.from(JSON.stringify(data));
+        } else {
+          received.text = data.toString();
+        }
+        if (received.text !== undefined && received.binary !== undefined) {
+          const proto = ws.protocol;
+          ws.close();
+          resolve({ text: received.text, binary: received.binary, protocol: proto });
+        }
+      });
+    });
+
+    expect(wsSeenPath).toBe('/?token=hmr');
+    expect(wsSeenProtocol).toBe('vite-hmr');
+    expect(wsEcho.protocol).toBe('vite-hmr');
+    expect(wsEcho.text).toBe('{"type":"ping"}');
+    expect(wsEcho.binary.equals(Buffer.from([1, 2, 3, 4]))).toBe(true);
+  });
+
+  it('test_global_chat_guard_flags_alembic_and_orm_mutations', async () => {
+    const allowed = evaluateGlobalChatEditGuard({
+      paths: [
+        'frontend/src/components/Hero.tsx',
+        'frontend/src/styles/tokens.css',
+        'frontend/src/routes/About.tsx',
+        'DESIGN.md',
+      ],
+      mode: 'global-chat',
+    });
+    expect(allowed.allowed).toBe(true);
+    expect(allowed.blockedPaths).toEqual([]);
+
+    const blocked = evaluateGlobalChatEditGuard({
+      paths: [
+        'frontend/src/components/Hero.tsx',
+        'alembic/versions/0002_add_orders.py',
+        'backend/app/models.py',
+        'app/routers/orders.py',
+        'openapi.json',
+      ],
+      mode: 'global-chat',
+      prompt: 'Add order status column and API endpoint',
+    });
+    expect(blocked.allowed).toBe(false);
+    expect(blocked.reason).toBe('schema_or_route_change');
+    expect(blocked.blockedPaths).toEqual([
+      'alembic/versions/0002_add_orders.py',
+      'backend/app/models.py',
+      'app/routers/orders.py',
+      'openapi.json',
+    ]);
+    expect(blocked.suggestedSliceTitle).toBeTruthy();
+
+    const allowedInSlice = evaluateGlobalChatEditGuard({
+      paths: ['alembic/versions/0002_add_orders.py', 'backend/app/models.py'],
+      mode: 'requirement',
+    });
+    expect(allowedInSlice.allowed).toBe(true);
+
+    const monorepoBackendBlocked = evaluateGlobalChatEditGuard({
+      paths: [
+        'packages/backend/routes/orders.ts',
+        'apps/api/controllers/checkout.mjs',
+        'frontend/src/api/client.ts',
+      ],
+      mode: 'global-chat',
+    });
+    expect(monorepoBackendBlocked.allowed).toBe(false);
+    expect(monorepoBackendBlocked.blockedPaths).toEqual([
+      'packages/backend/routes/orders.ts',
+      'apps/api/controllers/checkout.mjs',
+    ]);
+
+    const app = express();
+    const httpServer = http.createServer(app);
+    const studio = registerAppStudioRoutes(app, httpServer, {
+      express,
+      fdaDaemon: createFdaDaemonManager({
+        fdaBin: process.execPath,
+        fdaArgsPrefix: ['-e', 'process.exit(0)'],
+      }),
+    });
+    cleanups.push(async () => {
+      await studio.dispose();
+    });
+    const running = await listenLoopback(httpServer);
+    cleanups.push(running.close);
+
+    const badPayload = await requestRaw(`${running.baseUrl}/api/app-studio/global-guard/check`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ mode: 'global-chat' }),
+    });
+    expect(badPayload.status).toBe(400);
+
+    for (const endpoint of ['/api/app-studio/global-guard/check', '/api/app-studio/guard-global-edit']) {
+      const resp = await requestRaw(`${running.baseUrl}${endpoint}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          paths: ['backend/models.py', 'frontend/src/App.tsx'],
+          mode: 'global-chat',
+        }),
+      });
+      expect(resp.status).toBe(200);
+      const json = guardResponseSchema.parse(JSON.parse(resp.body.toString('utf8')));
+      expect(json.allowed).toBe(false);
+      expect(json.reason).toBe('schema_or_route_change');
+      expect(json.blockedPaths).toEqual(['backend/models.py']);
+      expect(json.suggestedSliceTitle).toBeTruthy();
+    }
+  });
+
+  it('enforces tunnel session/hub bearer and relay client auth on /__app_preview HTTP and WS upgrades', async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-app-studio-auth-'));
+    cleanups.push(async () => fs.rmSync(tempDir, { recursive: true, force: true }));
+
+    const seenUpstreamCookies: Array<string | undefined> = [];
+    const upstreamServer = http.createServer((req, res) => {
+      seenUpstreamCookies.push(req.headers.cookie);
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      res.end('<html><head></head><body>ok</body></html>');
+    });
+    const wss = new WebSocketServer({ noServer: true });
+    wss.on('connection', (socket) => {
+      socket.on('message', (data, isBinary) => {
+        socket.send(data, { binary: isBinary });
+      });
+    });
+    upstreamServer.on('upgrade', (req, socket, head) => {
+      wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
+    });
+    const upstream = await listenLoopback(upstreamServer);
+    cleanups.push(async () => {
+      wss.close();
+      await upstream.close();
+    });
+
+    const remoteClients = createRemoteClientAuthRuntime({
+      fsPromises: fs.promises,
+      path,
+      crypto,
+      storePath: path.join(tempDir, 'clients.json'),
+    });
+    const hubClient = await remoteClients.createClient({
+      label: 'hub',
+      clientKind: 'hub',
+      authMethod: 'pairing',
+      dedupeKey: 'hub:hub-server-123456',
+    });
+    const relayClient = await remoteClients.createClient({
+      label: 'relay-client',
+      clientKind: 'mobile',
+      authMethod: 'pairing',
+      usesRelay: true,
+    });
+
+    const tunnelOrigin = 'https://preview.example.test';
+    const tunnelAuthController = createTunnelAuth({
+      authenticateHubBearer: hubBearerCheck((token, req) => remoteClients.authenticateBearerToken(token, req)),
+      subscribeClientRevoked: remoteClients.subscribeRevoked,
+    });
+    tunnelAuthController.setActiveTunnel({
+      tunnelId: 'tun_preview_1',
+      publicUrl: tunnelOrigin,
+      mode: 'managed-remote',
+    });
+    const bootstrap = tunnelAuthController.issueBootstrapToken({ ttlMs: 60_000 });
+
+    const { isRequestOriginAllowed, rejectWebSocketUpgrade } = createRequestSecurityRuntime({
+      readSettingsFromDiskMigrated: async () => ({ publicOrigin: tunnelOrigin }),
+    });
+
+    const connectWsAndCheck = (
+      port: number,
+      headers: Record<string, string>,
+    ): Promise<{ ok: true; echo: string } | { ok: false; status: number }> =>
+      new Promise((resolve) => {
+        let settled = false;
+        const ws = new WebSocket(`ws://127.0.0.1:${port}/__app_preview/ws-auth/`, ['vite-hmr'], { headers });
+        ws.on('unexpected-response', (_req, res) => {
+          if (settled) return;
+          settled = true;
+          res.resume();
+          resolve({ ok: false, status: res.statusCode ?? 0 });
+        });
+        ws.on('open', () => {
+          ws.send('hmr-ping');
+        });
+        ws.on('message', (data) => {
+          if (settled) return;
+          settled = true;
+          const text = data.toString();
+          ws.close();
+          resolve({ ok: true, echo: text });
+        });
+        ws.on('error', () => {
+          if (settled) return;
+          settled = true;
+          resolve({ ok: false, status: 0 });
+        });
+      });
+
+    const startAuthProxyServer = async (password: string | null) => {
+      const uiAuthController = createUiAuth({
+        password,
+        clientAuthController: remoteClients,
+        readSettingsFromDiskMigrated: async () => ({}),
+      });
+      cleanups.push(async () => uiAuthController.dispose());
+
+      const monorepoBackendBlocked = evaluateGlobalChatEditGuard({
+      paths: [
+        'packages/backend/routes/orders.ts',
+        'apps/api/controllers/checkout.mjs',
+        'frontend/src/api/client.ts',
+      ],
+      mode: 'global-chat',
+    });
+    expect(monorepoBackendBlocked.allowed).toBe(false);
+    expect(monorepoBackendBlocked.blockedPaths).toEqual([
+      'packages/backend/routes/orders.ts',
+      'apps/api/controllers/checkout.mjs',
+    ]);
+
+    const app = express();
+      app.use((req, _res, next) => {
+        consumeRelayProof(req);
+        next();
+      });
+      app.get('/__test-tunnel-exchange', (req, res) => {
+        const token = isString(req.query?.t) ? req.query.t : '';
+        const outcome = tunnelAuthController.exchangeBootstrapToken({
+          req,
+          res,
+          token,
+          sessionTtlMs: 60_000,
+        });
+        res.json(outcome);
+      });
+
+      const httpServer = http.createServer(app);
+      httpServer.prependListener('upgrade', (req) => consumeRelayProof(req));
+
+      const previewTargets = createPreviewTargetRegistry();
+      previewTargets.register('ws-auth', { host: '127.0.0.1', port: upstream.port });
+      const studio = registerAppStudioRoutes(app, httpServer, {
+        express,
+        previewTargets,
+        uiAuthController,
+        tunnelAuthController,
+        isRequestOriginAllowed,
+        rejectWebSocketUpgrade,
+        fdaDaemon: createFdaDaemonManager({
+          fdaBin: process.execPath,
+          fdaArgsPrefix: ['-e', 'process.exit(0)'],
+        }),
+      });
+      cleanups.push(async () => studio.dispose());
+
+      const running = await listenLoopback(httpServer);
+      cleanups.push(running.close);
+      return running;
+    };
+
+    const passwordlessProxy = await startAuthProxyServer(null);
+    const exchangeResp = await requestRaw(
+      `${passwordlessProxy.baseUrl}/__test-tunnel-exchange?t=${encodeURIComponent(bootstrap.token)}`,
+      { headers: { host: 'preview.example.test', 'x-forwarded-proto': 'https' } },
+    );
+    expect(exchangeResp.status).toBe(200);
+    const rawSetCookie = exchangeResp.headers['set-cookie'];
+    const cookieHeader = Array.isArray(rawSetCookie) ? (rawSetCookie[0] ?? '') : (rawSetCookie ?? '');
+    const tunnelCookie = cookieHeader.split(';', 1)[0] ?? '';
+    expect(tunnelCookie).toContain('oc_tunnel_session=');
+
+    const unauthTunnelHttp = await requestRaw(`${passwordlessProxy.baseUrl}/__app_preview/ws-auth/`, {
+      headers: { host: 'preview.example.test' },
+    });
+    expect(unauthTunnelHttp.status).toBe(401);
+
+    const cookieTunnelHttp = await requestRaw(`${passwordlessProxy.baseUrl}/__app_preview/ws-auth/`, {
+      headers: {
+        host: 'preview.example.test',
+        cookie: `${tunnelCookie}; oc_ui_session_3000=ui-secret; app_session=keep-me`,
+      },
+    });
+    expect(cookieTunnelHttp.status).toBe(200);
+    expect(seenUpstreamCookies.at(-1)).toBe('app_session=keep-me');
+
+    const hubTunnelHttp = await requestRaw(`${passwordlessProxy.baseUrl}/__app_preview/ws-auth/`, {
+      headers: { host: 'preview.example.test', authorization: `Bearer ${hubClient.token}` },
+    });
+    expect(hubTunnelHttp.status).toBe(200);
+
+    const unauthTunnelWs = await connectWsAndCheck(passwordlessProxy.port, {
+      host: 'preview.example.test',
+      origin: tunnelOrigin,
+    });
+    expect(unauthTunnelWs).toEqual({ ok: false, status: 401 });
+
+    const cookieTunnelWs = await connectWsAndCheck(passwordlessProxy.port, {
+      host: 'preview.example.test',
+      origin: tunnelOrigin,
+      cookie: tunnelCookie,
+    });
+    expect(cookieTunnelWs).toEqual({ ok: true, echo: 'hmr-ping' });
+
+    const hubTunnelWs = await connectWsAndCheck(passwordlessProxy.port, {
+      host: 'preview.example.test',
+      origin: tunnelOrigin,
+      authorization: `Bearer ${hubClient.token}`,
+    });
+    expect(hubTunnelWs).toEqual({ ok: true, echo: 'hmr-ping' });
+
+    const unauthRelayHttp = await requestRaw(`${passwordlessProxy.baseUrl}/__app_preview/ws-auth/`, {
+      headers: { ...relayProofHeaders() },
+    });
+    expect(unauthRelayHttp.status).toBe(401);
+
+    const authRelayHttp = await requestRaw(`${passwordlessProxy.baseUrl}/__app_preview/ws-auth/`, {
+      headers: { ...relayProofHeaders(), authorization: `Bearer ${relayClient.token}` },
+    });
+    expect(authRelayHttp.status).toBe(200);
+
+    const unauthRelayWs = await connectWsAndCheck(passwordlessProxy.port, {
+      ...relayProofHeaders(),
+      origin: passwordlessProxy.baseUrl,
+    });
+    expect(unauthRelayWs).toEqual({ ok: false, status: 401 });
+
+    const authRelayWs = await connectWsAndCheck(passwordlessProxy.port, {
+      ...relayProofHeaders(),
+      origin: passwordlessProxy.baseUrl,
+      authorization: `Bearer ${relayClient.token}`,
+    });
+    expect(authRelayWs).toEqual({ ok: true, echo: 'hmr-ping' });
+
+    const localHttp = await requestRaw(`${passwordlessProxy.baseUrl}/__app_preview/ws-auth/`);
+    expect(localHttp.status).toBe(200);
+    const localWs = await connectWsAndCheck(passwordlessProxy.port, {
+      origin: passwordlessProxy.baseUrl,
+    });
+    expect(localWs).toEqual({ ok: true, echo: 'hmr-ping' });
+
+    const passwordProxy = await startAuthProxyServer('studio-pass');
+    const pwTunnelHttp = await requestRaw(`${passwordProxy.baseUrl}/__app_preview/ws-auth/`, {
+      headers: { host: 'preview.example.test', cookie: tunnelCookie },
+    });
+    expect(pwTunnelHttp.status).toBe(200);
+
+    const pwTunnelWs = await connectWsAndCheck(passwordProxy.port, {
+      host: 'preview.example.test',
+      origin: tunnelOrigin,
+      cookie: tunnelCookie,
+    });
+    expect(pwTunnelWs).toEqual({ ok: true, echo: 'hmr-ping' });
+
+    const pwTunnelNoCookieWs = await connectWsAndCheck(passwordProxy.port, {
+      host: 'preview.example.test',
+      origin: tunnelOrigin,
+    });
+    expect(pwTunnelNoCookieWs).toEqual({ ok: false, status: 401 });
+  });
+
+  it('uses https.request for https preview targets and releases auth when upgrade socket is destroyed mid-flight', async () => {
+    let sawTlsClientHello = false;
+    let firstUpstreamByte: number | undefined;
+    const tlsProbeServer = net.createServer((socket) => {
+      socket.once('data', (chunk) => {
+        firstUpstreamByte = chunk[0];
+        if (chunk[0] === 0x16) {
+          sawTlsClientHello = true;
+        }
+        socket.destroy();
+      });
+    });
+    const tlsProbe = await new Promise<{ port: number; close: () => Promise<void> }>((resolve, reject) => {
+      tlsProbeServer.once('error', reject);
+      tlsProbeServer.listen(0, '127.0.0.1', () => {
+        const addr = tlsProbeServer.address();
+        if (!addr || isString(addr)) {
+          reject(new Error('Expected TCP address'));
+          return;
+        }
+        resolve({
+          port: addr.port,
+          close: () => new Promise((done) => tlsProbeServer.close(() => done())),
+        });
+      });
+    });
+    cleanups.push(tlsProbe.close);
+
+    const previewTargets = createPreviewTargetRegistry();
+    previewTargets.register('https-ws', {
+      host: '127.0.0.1',
+      port: tlsProbe.port,
+      protocol: 'https',
+    });
+
+    const app = express();
+    const httpServer = http.createServer(app);
+    const studio = registerAppStudioRoutes(app, httpServer, {
+      express,
+      previewTargets,
+      fdaDaemon: createFdaDaemonManager({
+        fdaBin: process.execPath,
+        fdaArgsPrefix: ['-e', 'process.exit(0)'],
+      }),
+    });
+    cleanups.push(async () => studio.dispose());
+    const proxyRunning = await listenLoopback(httpServer);
+    cleanups.push(proxyRunning.close);
+
+    const httpsResp = await requestRaw(`${proxyRunning.baseUrl}/__app_preview/https-ws/api/health`);
+    expect(httpsResp.status).toBe(502);
+    expect(firstUpstreamByte).toBe(0x16);
+    expect(sawTlsClientHello).toBe(true);
+
+    const runDestroyedUpgradeCase = async (destroyDuring: 'auth' | 'resolve') => {
+      let releaseCount = 0;
+      let resolveTargetCount = 0;
+      let releaseResolve: (() => void) | null = null;
+      const released = new Promise<void>((resolve) => {
+        releaseResolve = resolve;
+      });
+      let authSocket: net.Socket | null = null;
+      let serverSocketRef: import('node:stream').Duplex | null = null;
+      let markAuthEntered: (() => void) | null = null;
+      const authEntered = new Promise<void>((resolve) => {
+        markAuthEntered = resolve;
+      });
+
+      const directProxy = createPreviewProxy({
+        previewTargets: createPreviewTargetRegistry(),
+        authorizePreviewUpgrade: async () => {
+          markAuthEntered?.();
+          if (destroyDuring === 'auth') {
+            serverSocketRef?.destroy();
+          }
+          return {
+            ok: true,
+            release: () => {
+              releaseCount += 1;
+              releaseResolve?.();
+            },
+            bind: () => {
+              if (destroyDuring === 'auth') {
+                throw new Error('bind should not run on already-destroyed socket');
+              }
+              return true;
+            },
+          };
+        },
+        resolvePreviewTarget: async () => {
+          resolveTargetCount += 1;
+          if (destroyDuring === 'resolve') {
+            serverSocketRef?.destroy();
+          }
+          return { host: '127.0.0.1', port: 5173 };
+        },
+      });
+
+      const rawHttpServer = http.createServer();
+      rawHttpServer.on('upgrade', (req, socket, head) => {
+        serverSocketRef = socket;
+        if (destroyDuring === 'resolve') {
+          socket.once('close', () => {
+            releaseCount += 1;
+            releaseResolve?.();
+          });
+        }
+        directProxy.handleUpgrade(req, socket, head);
+      });
+      const srv = await listenLoopback(rawHttpServer);
+      cleanups.push(srv.close);
+
+      authSocket = net.connect({ host: '127.0.0.1', port: srv.port });
+      await new Promise<void>((resolve, reject) => {
+        authSocket?.once('connect', () => resolve());
+        authSocket?.once('error', reject);
+      });
+      authSocket.write(
+        'GET /__app_preview/ws-dead/ HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n',
+      );
+      await authEntered;
+      await released;
+      authSocket.destroy();
+      return { releaseCount, resolveTargetCount };
+    };
+
+    const authCase = await runDestroyedUpgradeCase('auth');
+    expect(authCase.releaseCount).toBe(1);
+    expect(authCase.resolveTargetCount).toBe(0);
+
+    const resolveCase = await runDestroyedUpgradeCase('resolve');
+    expect(resolveCase.releaseCount).toBeGreaterThanOrEqual(1);
+    expect(resolveCase.resolveTargetCount).toBe(1);
+  });
+});

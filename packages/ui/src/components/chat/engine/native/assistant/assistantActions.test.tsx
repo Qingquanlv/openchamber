@@ -5,6 +5,10 @@ import { installDom } from '../testing/dom';
 const dom = installDom();
 const { ParityHarness } = await import('../testing/parity');
 const { createNativeAssistantMessage } = await import('./assistantMessage');
+const { createNativeAssistantFooter } = await import('./assistantFooter');
+const { useProjectsStore } = await import('@/stores/useProjectsStore');
+const { useAppStudioStore } = await import('@/stores/useAppStudioStore');
+const { useAppStudioStageStore } = await import('@/stores/useAppStudioStageStore');
 afterAll(() => dom.restore());
 
 const settle = () => act(async () => { await Promise.resolve(); });
@@ -60,6 +64,80 @@ test('pressing the trigger of an open menu closes it and does not open it again'
         expect(trigger.getAttribute('aria-expanded')).toBe('false');
     } finally {
         await harness.commit(view.dispose);
+        await harness.dispose();
+    }
+});
+
+test('native assistant footer disables App Studio revert while pending, prevents double-clicks, and shows errors', async () => {
+    const prevProjects = useProjectsStore.getState();
+    useProjectsStore.setState({
+        projects: [{ id: 'proj-native', path: '/project', label: 'project' }],
+        activeProjectId: 'proj-native',
+    });
+    useAppStudioStore.setState({ layoutModeByProject: { 'proj-native': 'app-studio' }, activeSliceId: 'slice-a' });
+    useAppStudioStageStore.getState().resetStageStateForTests();
+
+    const harness = new ParityHarness('native-footer-sess', '/project');
+    const context = await harness.render();
+    const footer = createNativeAssistantFooter(false);
+    let revertClicks = 0;
+    const contextWithSpy = {
+        ...context,
+        assistant: context.assistant
+            ? {
+                ...context.assistant,
+                appStudio: {
+                    ...context.assistant.appStudio,
+                    revertTurn: async () => {
+                        revertClicks += 1;
+                        return false;
+                    },
+                },
+            }
+            : context.assistant,
+    };
+
+    try {
+        footer.update(
+            true,
+            {
+                turnId: 'turn-native-1',
+                snapshotTurnId: 'snap-1',
+                isFirstAssistantInTurn: true,
+                isLastAssistantInTurn: true,
+                isLatestTurn: true,
+                hasTools: true,
+                hasReasoning: false,
+                isWorking: false,
+                userMessageCreatedAt: 100,
+                changedFiles: [{ file: 'src/App.tsx', additions: 1, deletions: 0 }],
+            },
+            contextWithSpy,
+            'msg-native-1',
+        );
+        const revertBtn = footer.element.querySelector<HTMLButtonElement>('[data-app-studio-turn-revert="true"]');
+        expect(revertBtn).not.toBeNull();
+        expect(revertBtn?.disabled).toBe(false);
+
+        useAppStudioStageStore.setState({ revertPendingByKey: { 'msg-native-1': true } });
+        expect(revertBtn?.disabled).toBe(true);
+        expect(revertBtn?.getAttribute('aria-busy')).toBe('true');
+        revertBtn?.click();
+        expect(revertClicks).toBe(0);
+
+        useAppStudioStageStore.setState({
+            revertPendingByKey: { 'msg-native-1': false },
+            revertErrorByKey: { 'msg-native-1': 'Checkpoint failed' },
+        });
+        expect(revertBtn?.disabled).toBe(false);
+        expect(footer.element.querySelector('[data-app-studio-turn-revert-error="true"]')?.textContent).toContain(
+            'Checkpoint failed',
+        );
+    } finally {
+        footer.dispose();
+        useAppStudioStageStore.getState().resetStageStateForTests();
+        useAppStudioStore.getState().resetStudioStateForTests();
+        useProjectsStore.setState(prevProjects, true);
         await harness.dispose();
     }
 });

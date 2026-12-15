@@ -1,0 +1,1778 @@
+import { afterAll, afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import React, { act } from 'react';
+import type { Root } from 'react-dom/client';
+import { Window } from 'happy-dom';
+import { z } from 'zod';
+import type { Message, Session } from '@/lib/opencode/model';
+
+const dom = new Window({ url: 'https://local.test/' });
+const globals = {
+  window: dom,
+  document: dom.document,
+  navigator: dom.navigator,
+  location: dom.location,
+  history: dom.history,
+  localStorage: dom.localStorage,
+  Element: dom.Element,
+  HTMLElement: dom.HTMLElement,
+  HTMLInputElement: dom.HTMLInputElement,
+  HTMLSelectElement: dom.HTMLSelectElement,
+  HTMLButtonElement: dom.HTMLButtonElement,
+  SVGElement: dom.SVGElement,
+  Node: dom.Node,
+  Event: dom.Event,
+  CustomEvent: dom.CustomEvent,
+  KeyboardEvent: dom.KeyboardEvent,
+  MouseEvent: dom.MouseEvent,
+  MutationObserver: dom.MutationObserver,
+  ResizeObserver: dom.ResizeObserver,
+  getComputedStyle: dom.getComputedStyle.bind(dom),
+  requestAnimationFrame: dom.requestAnimationFrame.bind(dom),
+  cancelAnimationFrame: dom.cancelAnimationFrame.bind(dom),
+  IS_REACT_ACT_ENVIRONMENT: true,
+};
+
+const previous = new Map<string, PropertyDescriptor | undefined>();
+for (const [key, value] of Object.entries(globals)) {
+  previous.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+  Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+}
+
+for (const prop of ['offsetHeight', 'offsetWidth', 'clientHeight', 'clientWidth'] as const) {
+  Object.defineProperty(dom.HTMLElement.prototype, prop, {
+    configurable: true,
+    get: () => 600,
+  });
+}
+
+const DUMMY_SHA = 'a'.repeat(64);
+const DUMMY_SHA_B = 'b'.repeat(64);
+const DUMMY_SHA_C = 'c'.repeat(64);
+const OUT_IGNITE_DIGEST = '1'.repeat(64);
+const OUT_VERIFY_DIGEST = '2'.repeat(64);
+
+const retroDecideBodySchema = z.object({
+  target_dir: z.string(),
+  action: z.enum(['apply', 'reject']),
+  slice_id: z.string().optional(),
+  note: z.string().optional(),
+  yes: z.boolean().optional(),
+});
+
+interface MockRetroCandidate {
+  id: string;
+  layer: 'sut_knowledge' | 'agent_skill' | 'platform_engine';
+  state:
+    | 'proposed'
+    | 'applied_observing'
+    | 'verified_keep'
+    | 'ineffective'
+    | 'rolled_back'
+    | 'rejected'
+    | 'superseded'
+    | 'reported';
+  event: {
+    layer: 'sut_knowledge' | 'agent_skill' | 'platform_engine';
+    key: string;
+    stage: string;
+    module: string;
+  };
+  fingerprint: string;
+  proposed_at_run_id: string;
+  applied_at_run_id: string | null;
+  applied_at: string | null;
+  watch_fingerprints: string[];
+  baseline_regressions: string[];
+  observed_slice_ids: string[];
+  observe_runs: number;
+  artifact: { path: string; sha256: string; previous_sha256: null } | null;
+  note: string;
+  expected_delta?: { [key: string]: number };
+}
+
+interface MockInsightsMetric {
+  key: string;
+  group: 'readiness' | 'spec_quality' | 'implementation' | 'verification' | 'orchestration';
+  kind: 'rate' | 'count' | 'duration';
+  status: 'measured' | 'not_applicable' | 'unavailable';
+  value: number | null;
+  numerator: number | null;
+  denominator: number | null;
+  unit: 'ratio' | 'operations' | 'seconds';
+  lower_is_better: boolean;
+  reason: string | null;
+  source_refs: string[];
+}
+
+function buildTwentyFiveEvalMetrics(): MockInsightsMetric[] {
+  return [
+    {
+      key: 'ignition_ready_rate',
+      group: 'readiness',
+      kind: 'rate',
+      status: 'measured',
+      value: 1,
+      numerator: 4,
+      denominator: 4,
+      unit: 'ratio',
+      lower_is_better: false,
+      reason: null,
+      source_refs: ['.fda/runtime/ignition-receipt.json'],
+    },
+    {
+      key: 'ignition_first_pass_rate',
+      group: 'readiness',
+      kind: 'rate',
+      status: 'measured',
+      value: 1,
+      numerator: 1,
+      denominator: 1,
+      unit: 'ratio',
+      lower_is_better: false,
+      reason: null,
+      source_refs: ['qa/.fda-run/state.json'],
+    },
+    {
+      key: 'product_diff_hygiene_pass_rate',
+      group: 'readiness',
+      kind: 'rate',
+      status: 'measured',
+      value: 1,
+      numerator: 1,
+      denominator: 1,
+      unit: 'ratio',
+      lower_is_better: false,
+      reason: null,
+      source_refs: ['qa/.fda-run/state.json'],
+    },
+    {
+      key: 'env_interruption_count',
+      group: 'readiness',
+      kind: 'count',
+      status: 'measured',
+      value: 0,
+      numerator: 0,
+      denominator: 1,
+      unit: 'operations',
+      lower_is_better: true,
+      reason: null,
+      source_refs: ['qa/.fda-run/state.json'],
+    },
+    {
+      key: 'spec_review_first_pass_rate',
+      group: 'spec_quality',
+      kind: 'rate',
+      status: 'measured',
+      value: 1,
+      numerator: 1,
+      denominator: 1,
+      unit: 'ratio',
+      lower_is_better: false,
+      reason: null,
+      source_refs: ['.fda/reviews/cart-coupon/spec-review-round-1.json'],
+    },
+    {
+      key: 'spec_review_rounds',
+      group: 'spec_quality',
+      kind: 'count',
+      status: 'measured',
+      value: 1,
+      numerator: 1,
+      denominator: 1,
+      unit: 'operations',
+      lower_is_better: true,
+      reason: null,
+      source_refs: ['qa/.fda-run/state.json'],
+    },
+    {
+      key: 'spec_blocking_findings_caught',
+      group: 'spec_quality',
+      kind: 'count',
+      status: 'measured',
+      value: 2,
+      numerator: 2,
+      denominator: 1,
+      unit: 'operations',
+      lower_is_better: false,
+      reason: null,
+      source_refs: ['.fda/reviews/cart-coupon/spec-review-round-1.json'],
+    },
+    {
+      key: 'post_seal_reconfirm_count',
+      group: 'spec_quality',
+      kind: 'count',
+      status: 'measured',
+      value: 0,
+      numerator: 0,
+      denominator: 1,
+      unit: 'operations',
+      lower_is_better: true,
+      reason: null,
+      source_refs: ['qa/.fda-run/state.json'],
+    },
+    {
+      key: 'ut_pass_rate',
+      group: 'implementation',
+      kind: 'rate',
+      status: 'measured',
+      value: 0.9,
+      numerator: 9,
+      denominator: 10,
+      unit: 'ratio',
+      lower_is_better: false,
+      reason: null,
+      source_refs: ['.fda/ut-report.json'],
+    },
+    {
+      key: 'ut_added_count',
+      group: 'implementation',
+      kind: 'count',
+      status: 'measured',
+      value: 4,
+      numerator: 4,
+      denominator: 1,
+      unit: 'operations',
+      lower_is_better: false,
+      reason: null,
+      source_refs: ['.fda/ut-report.json'],
+    },
+    {
+      key: 'defs_lock_compliance_rate',
+      group: 'implementation',
+      kind: 'rate',
+      status: 'measured',
+      value: 1,
+      numerator: 1,
+      denominator: 1,
+      unit: 'ratio',
+      lower_is_better: false,
+      reason: null,
+      source_refs: ['qa/.fda-run/state.json'],
+    },
+    {
+      key: 'impl_rounds',
+      group: 'implementation',
+      kind: 'count',
+      status: 'measured',
+      value: 2,
+      numerator: 2,
+      denominator: 1,
+      unit: 'operations',
+      lower_is_better: true,
+      reason: null,
+      source_refs: ['qa/.fda-run/state.json'],
+    },
+    {
+      key: 'end_to_end_pass_rate',
+      group: 'verification',
+      kind: 'rate',
+      status: 'measured',
+      value: 0,
+      numerator: 0,
+      denominator: 1,
+      unit: 'ratio',
+      lower_is_better: false,
+      reason: null,
+      source_refs: ['qa/.fda-run/verify-report.json'],
+    },
+    {
+      key: 'backend_scenario_pass_rate',
+      group: 'verification',
+      kind: 'rate',
+      status: 'measured',
+      value: 0.666667,
+      numerator: 2,
+      denominator: 3,
+      unit: 'ratio',
+      lower_is_better: false,
+      reason: null,
+      source_refs: ['qa/.fda-run/verify-report.json'],
+    },
+    {
+      key: 'fullstack_scenario_pass_rate',
+      group: 'verification',
+      kind: 'rate',
+      status: 'not_applicable',
+      value: null,
+      numerator: null,
+      denominator: null,
+      unit: 'ratio',
+      lower_is_better: false,
+      reason: 'This slice uses backend verification only.',
+      source_refs: ['qa/.fda-run/verify-report.json'],
+    },
+    {
+      key: 'scenario_executable_rate',
+      group: 'verification',
+      kind: 'rate',
+      status: 'measured',
+      value: 1,
+      numerator: 3,
+      denominator: 3,
+      unit: 'ratio',
+      lower_is_better: false,
+      reason: null,
+      source_refs: ['qa/.fda-run/verify-report.json'],
+    },
+    {
+      key: 'strict_span_match_rate',
+      group: 'verification',
+      kind: 'rate',
+      status: 'unavailable',
+      value: null,
+      numerator: null,
+      denominator: null,
+      unit: 'ratio',
+      lower_is_better: false,
+      reason: 'No complete strict comparison for all executed mode traces.',
+      source_refs: ['qa/.fda-run/verify-report.json'],
+    },
+    {
+      key: 'full_run_completed_rate',
+      group: 'orchestration',
+      kind: 'rate',
+      status: 'measured',
+      value: 0,
+      numerator: 0,
+      denominator: 1,
+      unit: 'ratio',
+      lower_is_better: false,
+      reason: null,
+      source_refs: ['qa/.fda-run/state.json'],
+    },
+    {
+      key: 'required_stages_sealed_rate',
+      group: 'orchestration',
+      kind: 'rate',
+      status: 'measured',
+      value: 0.75,
+      numerator: 6,
+      denominator: 8,
+      unit: 'ratio',
+      lower_is_better: false,
+      reason: null,
+      source_refs: ['qa/.fda-run/state.json'],
+    },
+    {
+      key: 'stage_first_pass_rate',
+      group: 'orchestration',
+      kind: 'rate',
+      status: 'measured',
+      value: 0.5,
+      numerator: 1,
+      denominator: 2,
+      unit: 'ratio',
+      lower_is_better: false,
+      reason: null,
+      source_refs: ['qa/.fda-run/state.json'],
+    },
+    {
+      key: 'total_delegations',
+      group: 'orchestration',
+      kind: 'count',
+      status: 'measured',
+      value: 3,
+      numerator: 3,
+      denominator: 1,
+      unit: 'operations',
+      lower_is_better: true,
+      reason: null,
+      source_refs: ['qa/.fda-run/state.json'],
+    },
+    {
+      key: 'ui_heal_rounds',
+      group: 'orchestration',
+      kind: 'count',
+      status: 'not_applicable',
+      value: null,
+      numerator: null,
+      denominator: null,
+      unit: 'operations',
+      lower_is_better: true,
+      reason: 'This slice uses backend verification only.',
+      source_refs: ['qa/.fda-run/state.json'],
+    },
+    {
+      key: 'budget_utilization_max',
+      group: 'orchestration',
+      kind: 'rate',
+      status: 'measured',
+      value: 0.4,
+      numerator: 2,
+      denominator: 5,
+      unit: 'ratio',
+      lower_is_better: true,
+      reason: null,
+      source_refs: ['qa/.fda-run/state.json'],
+    },
+    {
+      key: 'active_execution_seconds',
+      group: 'orchestration',
+      kind: 'duration',
+      status: 'measured',
+      value: 125,
+      numerator: 125,
+      denominator: 1,
+      unit: 'seconds',
+      lower_is_better: true,
+      reason: null,
+      source_refs: ['qa/.fda-run/state.json'],
+    },
+    {
+      key: 'wall_time_seconds',
+      group: 'orchestration',
+      kind: 'duration',
+      status: 'measured',
+      value: 310,
+      numerator: 310,
+      denominator: 1,
+      unit: 'seconds',
+      lower_is_better: true,
+      reason: null,
+      source_refs: ['qa/.fda-run/state.json'],
+    },
+  ];
+}
+
+function defaultRetroCandidates(): MockRetroCandidate[] {
+  return [
+    {
+      id: `improvement-${'a'.repeat(24)}`,
+      layer: 'sut_knowledge',
+      state: 'proposed',
+      event: {
+        layer: 'sut_knowledge',
+        key: 'coupons.missing_min_spend_invariant',
+        stage: 'verify',
+        module: 'coupons',
+      },
+      fingerprint: DUMMY_SHA,
+      proposed_at_run_id: 'cart-coupon@run1',
+      applied_at_run_id: null,
+      applied_at: null,
+      watch_fingerprints: [DUMMY_SHA],
+      baseline_regressions: [],
+      observed_slice_ids: [],
+      observe_runs: 2,
+      artifact: null,
+      note: 'Record coupon minimum spend invariant in domain KB.',
+      expected_delta: { strict_span_match_rate: 0.15, env_interruption_count: -0.15 },
+    },
+    {
+      id: `improvement-${'b'.repeat(24)}`,
+      layer: 'agent_skill',
+      state: 'proposed',
+      event: {
+        layer: 'agent_skill',
+        key: 'spec_author.empty_coupon_code',
+        stage: 'spec',
+        module: 'coupons',
+      },
+      fingerprint: DUMMY_SHA_B,
+      proposed_at_run_id: 'cart-coupon@run1',
+      applied_at_run_id: null,
+      applied_at: null,
+      watch_fingerprints: [DUMMY_SHA_B],
+      baseline_regressions: [],
+      observed_slice_ids: [],
+      observe_runs: 2,
+      artifact: null,
+      note: 'Warn spec author to check blank coupon strings.',
+    },
+    {
+      id: `improvement-${'c'.repeat(24)}`,
+      layer: 'platform_engine',
+      state: 'reported',
+      event: {
+        layer: 'platform_engine',
+        key: 'verify_runner.otlp_flush_delay',
+        stage: 'verify',
+        module: 'engine',
+      },
+      fingerprint: DUMMY_SHA_C,
+      proposed_at_run_id: 'cart-coupon@run1',
+      applied_at_run_id: 'cart-coupon@run1',
+      applied_at: '2026-12-14T10:15:00Z',
+      watch_fingerprints: [DUMMY_SHA_C],
+      baseline_regressions: [],
+      observed_slice_ids: ['cart-coupon'],
+      observe_runs: 2,
+      artifact: {
+        path: `qa/improvements/issues/improvement-${'c'.repeat(24)}.json`,
+        sha256: DUMMY_SHA_C,
+        previous_sha256: null,
+      },
+      note: 'Platform issue logged for OTLP span flush.',
+    },
+  ];
+}
+
+interface MockWorkflowStep {
+  step_number: number;
+  stage: string;
+  label_zh: string;
+  label_en: string;
+  execution_kind: 'command' | 'agent' | 'gate';
+  status: string;
+  attempt_count: number;
+  summary: string;
+  error_summary?: string;
+  route_decision?: string;
+  output_refs: never[];
+}
+
+interface MockInsightsState {
+  getCalls: Array<{ targetDir: string | null; sliceId: string | null }>;
+  decideCalls: Array<{ candidateId: string; body: z.infer<typeof retroDecideBodySchema> }>;
+  candidates: MockRetroCandidate[];
+  customSteps: MockWorkflowStep[] | null;
+  holdInsightsUntilRelease: boolean;
+  releaseInsights: (() => void) | null;
+  abortedSignalsCount: number;
+  holdDecideUntilRelease: boolean;
+  releaseDecide: (() => void) | null;
+  decideErrorMessage: string | null;
+  getErrorMessage: string | null;
+}
+
+const mockState: MockInsightsState = {
+  getCalls: [],
+  decideCalls: [],
+  candidates: defaultRetroCandidates(),
+  customSteps: null,
+  holdInsightsUntilRelease: false,
+  releaseInsights: null,
+  abortedSignalsCount: 0,
+  holdDecideUntilRelease: false,
+  releaseDecide: null,
+  decideErrorMessage: null,
+  getErrorMessage: null,
+};
+
+function resetMockState(): void {
+  mockState.getCalls = [];
+  mockState.decideCalls = [];
+  mockState.candidates = defaultRetroCandidates();
+  mockState.customSteps = null;
+  mockState.holdInsightsUntilRelease = false;
+  mockState.releaseInsights = null;
+  mockState.abortedSignalsCount = 0;
+  mockState.holdDecideUntilRelease = false;
+  mockState.releaseDecide = null;
+  mockState.decideErrorMessage = null;
+  mockState.getErrorMessage = null;
+}
+
+const stateWaiters = new Set<() => void>();
+function notifyWaiters(): void {
+  for (const waiter of stateWaiters) {
+    waiter();
+  }
+}
+
+function buildInsightsResponse(sliceId: string | null, targetDir: string | null) {
+  const isBilling = Boolean(targetDir?.includes('billing-ws') || sliceId === 'billing-ws');
+  if (isBilling) {
+    return {
+      schema_version: '1',
+      slice_id: 'billing-ws',
+      lifecycle: 'finalized',
+      workflow_steps: mockState.customSteps ?? [
+        {
+          step_number: 1,
+          stage: 'ignite',
+          label_zh: '环境点火',
+          label_en: 'Environment ignition',
+          execution_kind: 'command',
+          status: 'passed',
+          attempt_count: 1,
+          summary: 'Billing env ready',
+          output_refs: [],
+        },
+        {
+          step_number: 2,
+          stage: 'evolve',
+          label_zh: '演进与交付',
+          label_en: 'Delivery',
+          execution_kind: 'gate',
+          status: 'passed',
+          attempt_count: 1,
+          summary: 'Billing slice finalized',
+          output_refs: [],
+        },
+      ],
+      attempts: [
+        {
+          order: 1,
+          role: 'billing-agent',
+          stage: 'implement',
+          session_id: 'ses-billing-1',
+          state: 'completed',
+          started_at: '2026-12-14T11:00:00Z',
+          finished_at: '2026-12-14T11:01:30Z',
+          error_summary: null,
+        },
+      ],
+      eval_summary: null,
+      retro_ledger: {
+        schema_version: '1',
+        candidates: [],
+        rejected_cooldowns: [],
+        verified_slice_ids: ['billing-ws'],
+        latest_run_id: 'billing-ws@run1',
+      },
+      retro_items: [],
+      retro_counts_by_layer: { sut_knowledge: 0, agent_skill: 0, platform_engine: 0 },
+    };
+  }
+
+  const counts = { sut_knowledge: 0, agent_skill: 0, platform_engine: 0 };
+  for (const c of mockState.candidates) {
+    counts[c.layer] += 1;
+  }
+
+  return {
+    schema_version: '1',
+    slice_id: sliceId ?? 'cart-coupon',
+    lifecycle: 'paused',
+    workflow_steps: mockState.customSteps ?? [
+      {
+        step_number: 1,
+        stage: 'ignite',
+        label_zh: '环境点火',
+        label_en: 'Environment ignition',
+        execution_kind: 'command',
+        status: 'passed',
+        attempt_count: 1,
+        max_rounds: null,
+        started_at: '2026-12-14T09:50:00Z',
+        ended_at: '2026-12-14T09:50:12Z',
+        summary: 'PG baseline ready',
+        output_refs: [
+          {
+            output_id: OUT_IGNITE_DIGEST,
+            kind: 'ignition',
+            logical_path: '.fda/runtime/ignition-receipt.json',
+            digest: OUT_IGNITE_DIGEST,
+            step_number: 1,
+          },
+        ],
+      },
+      {
+        step_number: 2,
+        stage: 'clarify',
+        label_zh: '需求澄清',
+        label_en: 'Clarify',
+        execution_kind: 'agent',
+        status: 'passed',
+        attempt_count: 1,
+        started_at: '2026-12-14T09:50:12Z',
+        ended_at: '2026-12-14T09:50:42Z',
+        summary: 'Clarify confirmed',
+        output_refs: [],
+      },
+      {
+        step_number: 3,
+        stage: 'skeleton',
+        label_zh: '立骨架',
+        label_en: 'Skeleton',
+        execution_kind: 'agent',
+        status: 'passed',
+        attempt_count: 1,
+        started_at: '2026-12-14T09:50:42Z',
+        ended_at: '2026-12-14T09:51:12Z',
+        summary: 'Skeleton locked',
+        output_refs: [],
+      },
+      {
+        step_number: 4,
+        stage: 'spec',
+        label_zh: '生成流程图',
+        label_en: 'Specification',
+        execution_kind: 'agent',
+        status: 'passed',
+        attempt_count: 1,
+        started_at: '2026-12-14T09:51:12Z',
+        ended_at: '2026-12-14T09:51:50Z',
+        summary: '3 vertical scenarios sealed',
+        output_refs: [],
+      },
+      {
+        step_number: 5,
+        stage: 'implement',
+        label_zh: '写代码',
+        label_en: 'Implement',
+        execution_kind: 'agent',
+        status: 'passed',
+        attempt_count: 2,
+        max_rounds: 3,
+        latest_session_id: 'ses-impl-2',
+        started_at: '2026-12-14T09:52:00Z',
+        ended_at: '2026-12-14T09:54:00Z',
+        summary: 'UT 9/10 passed',
+        output_refs: [],
+      },
+      {
+        step_number: 6,
+        stage: 'verify',
+        label_zh: '跑封存用例',
+        label_en: 'Independent verification',
+        execution_kind: 'command',
+        status: 'failed',
+        attempt_count: 1,
+        started_at: '2026-12-14T09:54:00Z',
+        ended_at: '2026-12-14T09:54:25Z',
+        summary: '1/3 scenarios failed in verify',
+        error_summary: 'Assertion failed at step s2 in coupons.case.yaml',
+        route_decision: 'fix_code',
+        output_refs: [
+          {
+            output_id: OUT_VERIFY_DIGEST,
+            kind: 'verify',
+            logical_path: 'qa/.fda-run/verify-report.json',
+            digest: OUT_VERIFY_DIGEST,
+            step_number: 6,
+          },
+        ],
+      },
+      {
+        step_number: 7,
+        stage: 'evolve',
+        label_zh: '演进与交付',
+        label_en: 'Delivery',
+        execution_kind: 'gate',
+        status: 'waiting',
+        attempt_count: 0,
+        summary: 'Awaiting verify pass before finalize',
+        error_summary: 'Gate paused: pending fix_code round',
+        output_refs: [],
+      },
+    ],
+    attempts: [
+      {
+        order: 1,
+        role: 'backend-implementer',
+        stage: 'implement',
+        session_id: 'ses-impl-1',
+        state: 'failed',
+        started_at: '2026-12-14T09:52:00Z',
+        finished_at: '2026-12-14T09:52:45Z',
+        error_summary: 'Missing alembic revision for coupons table',
+      },
+      {
+        order: 2,
+        role: 'backend-implementer',
+        stage: 'implement',
+        session_id: 'ses-impl-2',
+        state: 'completed',
+        started_at: '2026-12-14T09:53:00Z',
+        finished_at: '2026-12-14T09:54:00Z',
+        error_summary: null,
+      },
+    ],
+    eval_summary: {
+      schema_version: '1',
+      eval_version: 'fda-eval-tier1-v1',
+      slice_id: sliceId ?? 'cart-coupon',
+      track: 'feature',
+      verify_mode: 'backend',
+      verify_mode_known: true,
+      lifecycle: 'paused',
+      computed_at: '2026-12-14T09:54:30Z',
+      state_digest: DUMMY_SHA,
+      evidence_digest: DUMMY_SHA_B,
+      source_path: 'qa/.fda-run/eval-metrics.json',
+      overall: {
+        measured: 22,
+        not_applicable: 2,
+        unavailable: 1,
+        passed_scenarios: 2,
+        failed_scenarios: 1,
+        not_reached_scenarios: 0,
+        total_scenarios: 3,
+        unknown_scenarios: 0,
+        issue_breakdown: {
+          l0_env: 0,
+          l1_adapter: 0,
+          l2_spec: 0,
+          l3_code: 1,
+          unknown: 0,
+        },
+      },
+      metrics: buildTwentyFiveEvalMetrics(),
+    },
+    retro_ledger: {
+      schema_version: '1',
+      candidates: mockState.candidates,
+      rejected_cooldowns: [
+        {
+          fingerprint: DUMMY_SHA_C,
+          candidate_id: `improvement-${'d'.repeat(24)}`,
+          resume_after_slice_count: 5,
+          reason: 'Deferred until coupon refactor lands',
+        },
+      ],
+      verified_slice_ids: ['cart-coupon'],
+      latest_run_id: 'cart-coupon@run1',
+    },
+    retro_items: mockState.candidates,
+    retro_counts_by_layer: counts,
+  };
+}
+
+const testProjectId = 'proj-shop';
+
+async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const rawUrl = input instanceof Request ? input.url : String(input);
+  const url = new URL(rawUrl, 'https://local.test/');
+
+  if (url.pathname === '/api/session-warming') {
+    return Response.json({ revision: 0, enabled: false, minutes: 60, sessions: [] });
+  }
+  if (url.pathname === '/api/config/settings') {
+    return Response.json({
+      projects: [{ id: testProjectId, path: '/workspace/shop-app', label: 'shop-app' }],
+      activeProjectId: testProjectId,
+      homeDirectory: '/workspace',
+      lastDirectory: '/workspace/shop-app',
+    });
+  }
+  if (url.pathname.endsWith('/location') || url.pathname === '/api/opencode/path') {
+    return Response.json({ directory: '/workspace/shop-app', project: { directory: '/workspace/shop-app' } });
+  }
+  if (url.pathname.endsWith('/home')) {
+    return Response.json({ home: '/workspace', chatsRoot: '/workspace/chats' });
+  }
+  if (url.pathname === '/api/opencode/session' || url.pathname.endsWith('/session')) {
+    return Response.json({ data: [] });
+  }
+  if (url.pathname === '/api/fs/list') {
+    return Response.json({ entries: [{ name: 'package.json', isFile: true }] });
+  }
+  if (url.pathname === '/api/fda/projects/requirements') {
+    return Response.json({
+      schema_version: '1',
+      project_dir: '/workspace/shop-app',
+      project_name: 'shop-app',
+      worktrees_bucket: '/workspace/.worktrees/shop-app',
+      active: [],
+      archived: [],
+    });
+  }
+  if (url.pathname === '/api/app-studio/preview/targets') {
+    return Response.json({ targets: [] });
+  }
+
+  if (url.pathname === '/api/fda/studio/insights') {
+    const targetDir = url.searchParams.get('targetDir');
+    const sliceId = url.searchParams.get('sliceId');
+    mockState.getCalls.push({ targetDir, sliceId });
+
+    const signal = init?.signal;
+    if (signal) {
+      signal.addEventListener(
+        'abort',
+        () => {
+          mockState.abortedSignalsCount += 1;
+          notifyWaiters();
+        },
+        { once: true },
+      );
+    }
+
+    if (mockState.holdInsightsUntilRelease) {
+      await new Promise<void>((resolve) => {
+        if (signal?.aborted) {
+          resolve();
+          return;
+        }
+        const onAbort = () => resolve();
+        signal?.addEventListener('abort', onAbort, { once: true });
+        mockState.releaseInsights = () => {
+          signal?.removeEventListener('abort', onAbort);
+          resolve();
+        };
+      });
+      if (signal?.aborted) {
+        throw new DOMException('Aborted', 'AbortError');
+      }
+    }
+
+    if (mockState.getErrorMessage) {
+      return Response.json({ error: mockState.getErrorMessage }, { status: 500 });
+    }
+    return Response.json(buildInsightsResponse(sliceId, targetDir));
+  }
+
+  const decideMatch = /^\/api\/fda\/studio\/retro\/([^/]+)\/decide$/.exec(url.pathname);
+  if (decideMatch) {
+    const candidateId = decodeURIComponent(decideMatch[1] ?? '');
+    const parsed = retroDecideBodySchema.parse(JSON.parse(String(init?.body ?? '{}')));
+    mockState.decideCalls.push({ candidateId, body: parsed });
+
+    if (mockState.holdDecideUntilRelease) {
+      await new Promise<void>((resolve) => {
+        mockState.releaseDecide = resolve;
+      });
+    }
+
+    if (mockState.decideErrorMessage) {
+      return Response.json({ ok: false, error: mockState.decideErrorMessage }, { status: 422 });
+    }
+
+    const nextState = parsed.action === 'apply' ? 'applied_observing' : 'rejected';
+    mockState.candidates = mockState.candidates.map((cand) =>
+      cand.id === candidateId
+        ? {
+            ...cand,
+            state: cand.layer === 'platform_engine' && parsed.action === 'apply' ? 'reported' : nextState,
+            applied_at_run_id: parsed.action === 'apply' ? 'cart-coupon@run1' : cand.applied_at_run_id,
+            applied_at: parsed.action === 'apply' ? '2026-12-14T10:30:00Z' : cand.applied_at,
+            artifact:
+              parsed.action === 'apply'
+                ? {
+                    path:
+                      cand.layer === 'sut_knowledge'
+                        ? `knowledge/adr/${cand.id}.md`
+                        : `qa/improvements/drafts/${cand.id}.patch`,
+                    sha256: DUMMY_SHA,
+                    previous_sha256: null,
+                  }
+                : cand.artifact,
+            note: parsed.note ?? cand.note,
+          }
+        : cand,
+    );
+    return Response.json({
+      ok: true,
+      candidate_id: candidateId,
+      status: nextState,
+      ledger: { schema_version: '1', candidates: mockState.candidates },
+    });
+  }
+
+  return Response.json({ ok: true });
+}
+
+const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+  try {
+    return await handleMockFetch(input, init);
+  } finally {
+    queueMicrotask(notifyWaiters);
+  }
+});
+
+const { createRoot } = await import('react-dom/client');
+const { I18nProvider } = await import('@/lib/i18n');
+const { TooltipProvider } = await import('@/components/ui/tooltip');
+const { useAppStudioStore } = await import('@/stores/useAppStudioStore');
+const { useAppStudioStageStore } = await import('@/stores/useAppStudioStageStore');
+const { useGlobalSessionsStore } = await import('@/stores/useGlobalSessionsStore');
+const { useSessionUIStore } = await import('@/sync/session-ui-store');
+const { OpenCode } = await import('@opencode/client');
+const { ChildStoreManager } = await import('@/sync/child-store');
+const { SessionMessageLoader } = await import('@/sync/session-message-loader');
+const { SyncRuntimeContext } = await import('@/sync/sync-runtime-context');
+const { useProjectsStore } = await import('@/stores/useProjectsStore');
+const { createProjectIdFromPath } = await import('@/lib/projectId');
+const resolvedProjectId = createProjectIdFromPath('/workspace/shop-app') ?? 'proj-shop';
+const { AppStudioStage } = await import('../AppStudioStage');
+const { RunInsightsPane } = await import('./RunInsightsPane');
+
+let mountedRoot: Root | null = null;
+let container: HTMLDivElement | null = null;
+
+async function flushMicrotasks(): Promise<void> {
+  await act(async () => {
+    for (let i = 0; i < 40; i += 1) {
+      await Promise.resolve();
+    }
+  });
+}
+
+async function waitForCondition(predicate: () => boolean): Promise<void> {
+  for (let pass = 0; pass < 40; pass += 1) {
+    if (predicate()) return;
+    await act(async () => {
+      await Promise.resolve();
+    });
+  }
+  while (!predicate()) {
+    await new Promise<void>((resolve) => {
+      let settled = false;
+      let observer: MutationObserver | null = null;
+      let unsubApp: (() => void) | null = null;
+      let unsubStage: (() => void) | null = null;
+      const cleanup = () => {
+        stateWaiters.delete(wake);
+        unsubApp?.();
+        unsubStage?.();
+        observer?.disconnect();
+      };
+      const wake = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve();
+      };
+      unsubApp = useAppStudioStore.subscribe(wake);
+      unsubStage = useAppStudioStageStore.subscribe(wake);
+      if (container) {
+        const mutationObserver = new MutationObserver(wake);
+        observer = mutationObserver;
+        mutationObserver.observe(container, { childList: true, subtree: true, attributes: true });
+      }
+      stateWaiters.add(wake);
+    });
+    await act(async () => {
+      for (let i = 0; i < 10; i += 1) {
+        await Promise.resolve();
+      }
+    });
+  }
+}
+
+function mount(element: React.ReactElement): void {
+  act(() => {
+    mountedRoot?.render(
+      <I18nProvider>
+        <TooltipProvider>{element}</TooltipProvider>
+      </I18nProvider>,
+    );
+  });
+}
+
+function setupStudioContext(overrides?: {
+  targetDirectory?: string;
+  sliceId?: string;
+  mainSessionId?: string | null;
+}): void {
+  const targetDir = overrides?.targetDirectory ?? '/workspace/.worktrees/shop-app/cart-coupon';
+  const sliceId = overrides?.sliceId ?? 'cart-coupon';
+  const mainSessionId = overrides?.mainSessionId ?? 'ses-cart-main';
+
+  useProjectsStore.setState({
+    projects: [{ id: resolvedProjectId, path: '/workspace/shop-app', label: 'shop-app' }],
+    activeProjectId: resolvedProjectId,
+  });
+  useAppStudioStore.setState({
+    layoutModeByProject: { [resolvedProjectId]: 'app-studio' },
+    activeStageTab: 'insights',
+    activeProjectId: resolvedProjectId,
+    activeTargetDirectory: targetDir,
+    activeSliceId: sliceId,
+    activeRequirementTitle: '购物车优惠券',
+    activeRequirementStatus: 'needs_attention',
+    activeChatScopeKind: 'requirement',
+    requirementsByProject: {
+      '/workspace/shop-app': {
+        schema_version: '1',
+        project_dir: '/workspace/shop-app',
+        project_name: 'shop-app',
+        worktrees_bucket: '/workspace/.worktrees/shop-app',
+        active: [
+          {
+            slice_id: sliceId,
+            title: '购物车优惠券',
+            requirement: '增加优惠券满减与状态同步',
+            track: 'feature',
+            scope: 'fullstack',
+            status: 'needs_attention',
+            lifecycle: 'paused',
+            worktree_dir: '/workspace/.worktrees/shop-app/cart-coupon',
+            branch: `slice/${sliceId}`,
+            main_session_id: mainSessionId,
+            preview_ready: false,
+            preview_dirty: false,
+            fast_verify_passed: false,
+            deep_acceptance_passed: false,
+            archived: false,
+          },
+        ],
+        archived: [],
+      },
+    },
+  });
+}
+
+function makeMockSession(input: {
+  id: string;
+  parentID?: string;
+  directory: string;
+  cost: number;
+  inputTokens: number;
+  outputTokens: number;
+  reasoningTokens: number;
+  cacheRead: number;
+  cacheWrite: number;
+}): Session {
+  return {
+    id: input.id,
+    parentID: input.parentID,
+    projectID: resolvedProjectId,
+    directory: input.directory,
+    title: input.id,
+    cost: input.cost,
+    tokens: {
+      input: input.inputTokens,
+      output: input.outputTokens,
+      reasoning: input.reasoningTokens,
+      cache: { read: input.cacheRead, write: input.cacheWrite },
+    },
+    time: { created: 1000, updated: 2000 },
+  };
+}
+
+describe('RunInsightsPane (Tab 4 运行洞察)', () => {
+  beforeEach(() => {
+    resetMockState();
+    useAppStudioStore.getState().resetStudioStateForTests();
+    useAppStudioStageStore.getState().resetStageStateForTests();
+    useGlobalSessionsStore.getState().applySnapshot([], [], 'ready');
+    useSessionUIStore.setState({ currentSessionId: null, currentSessionDirectory: null });
+    setupStudioContext();
+    const div = document.createElement('div');
+    document.body.appendChild(div);
+    container = div;
+    mountedRoot = createRoot(div);
+  });
+
+  afterEach(async () => {
+    if (mountedRoot) {
+      await act(async () => {
+        mountedRoot?.unmount();
+      });
+      mountedRoot = null;
+    }
+    container?.remove();
+    container = null;
+  });
+
+  afterAll(() => {
+    fetchSpy.mockRestore();
+    for (const [key, descriptor] of previous.entries()) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+    void dom.happyDOM.close();
+  });
+
+  test('renders strictly 3 navigation rows in order and wires RunInsightsPane into AppStudioStage Tab 4', async () => {
+    useAppStudioStore.setState({ activeStageTab: 'preview' });
+    mount(<AppStudioStage />);
+    await flushMicrotasks();
+
+    const insightsTab = container?.querySelector('[data-stage-tab="insights"]');
+    expect(insightsTab instanceof HTMLButtonElement).toBe(true);
+    await act(async () => {
+      insightsTab?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+
+    await waitForCondition(() => Boolean(container?.querySelector('[data-run-insights-pane="true"]')));
+
+    const navButtons = Array.from(container?.querySelectorAll('[data-run-insights-nav-item]') ?? []);
+    expect(navButtons.map((el) => el.getAttribute('data-run-insights-nav-item'))).toEqual([
+      'workflow',
+      'eval',
+      'retro',
+    ]);
+    expect(navButtons.map((el) => el.textContent?.trim())).toEqual([
+      'Workflow 执行流',
+      'Eval 评测指标',
+      'Retro 复盘指标',
+    ]);
+  });
+
+  test('Row 1 WorkflowTimelineView renders stage timeline, gate status, attempts history, and expandable output_refs', async () => {
+    mount(<RunInsightsPane initialSection="workflow" />);
+    await flushMicrotasks();
+
+    await waitForCondition(() => Boolean(container?.querySelector('[data-workflow-timeline="true"]')));
+
+    expect(container?.querySelector('[data-workflow-lifecycle="paused"]')).not.toBeNull();
+    expect(container?.textContent).toContain('fix_code');
+    expect(container?.textContent).toContain('Assertion failed at step s2 in coupons.case.yaml');
+
+    const stages = Array.from(container?.querySelectorAll('[data-workflow-step-stage]') ?? []).map((el) =>
+      el.getAttribute('data-workflow-step-stage'),
+    );
+    expect(stages).toEqual(['ignite', 'clarify', 'skeleton', 'spec', 'implement', 'verify', 'evolve']);
+
+    const attempts = Array.from(container?.querySelectorAll('[data-workflow-attempt]') ?? []);
+    expect(attempts.length).toBe(2);
+    expect(attempts[0]?.textContent).toContain('#1');
+    expect(attempts[0]?.textContent).toContain('backend-implementer');
+    expect(attempts[0]?.textContent).toContain('45.0s');
+    expect(attempts[0]?.textContent).toContain('Missing alembic revision for coupons table');
+    expect(attempts[1]?.textContent).toContain('#2');
+    expect(attempts[1]?.textContent).toContain('1m 00s');
+
+    const toggleOutputsBtn = container?.querySelector('[data-workflow-outputs-toggle="6"]');
+    expect(toggleOutputsBtn instanceof HTMLButtonElement).toBe(true);
+    await act(async () => {
+      toggleOutputsBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await waitForCondition(() => Boolean(container?.querySelector('[data-workflow-output-path="qa/.fda-run/verify-report.json"]')));
+
+    const openOutputBtn = container?.querySelector('[data-workflow-output-path="qa/.fda-run/verify-report.json"]');
+    await act(async () => {
+      openOutputBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    const drawerState = useAppStudioStageStore.getState();
+    expect(drawerState.codeDrawerOpen).toBe(true);
+    expect(drawerState.codeDrawerMode).toBe('file');
+    expect(drawerState.codeDrawerFilePath).toBe('qa/.fda-run/verify-report.json');
+  });
+
+  test('Row 2 EvalMetricsView renders 25 tri-state metrics without faking unavailable as 0% and surfaces live session telemetry with — fallback', async () => {
+    mount(<RunInsightsPane initialSection="eval" />);
+    await flushMicrotasks();
+
+    await waitForCondition(() => Boolean(container?.querySelector('[data-eval-metrics-view="true"]')));
+
+    const allMetricRows = Array.from(container?.querySelectorAll('[data-eval-metric-key]') ?? []);
+    expect(allMetricRows.length).toBe(25);
+
+    const unavailRow = container?.querySelector('[data-eval-metric-key="strict_span_match_rate"]');
+    expect(unavailRow?.getAttribute('data-eval-metric-status')).toBe('unavailable');
+    expect(unavailRow?.textContent).toContain('—');
+    expect(unavailRow?.textContent).not.toContain('0%');
+    expect(unavailRow?.textContent).toContain('No complete strict comparison');
+
+    const naRow = container?.querySelector('[data-eval-metric-key="fullstack_scenario_pass_rate"]');
+    expect(naRow?.getAttribute('data-eval-metric-status')).toBe('not_applicable');
+    expect(naRow?.textContent).toContain('—');
+    expect(naRow?.textContent).not.toContain('0%');
+
+    const zeroMeasuredRow = container?.querySelector('[data-eval-metric-key="end_to_end_pass_rate"]');
+    expect(zeroMeasuredRow?.getAttribute('data-eval-metric-status')).toBe('measured');
+    expect(zeroMeasuredRow?.textContent).toContain('0%');
+
+    const telemetryPanel = container?.querySelector('[data-eval-live-telemetry="true"]');
+    expect(telemetryPanel?.textContent).toContain('—');
+    expect(telemetryPanel?.textContent).not.toContain('$0.00');
+
+    await act(async () => {
+      useGlobalSessionsStore.getState().applySnapshot(
+        [
+          makeMockSession({
+            id: 'ses-cart-main',
+            directory: '/workspace/.worktrees/shop-app/cart-coupon',
+            cost: 0.0425,
+            inputTokens: 1000,
+            outputTokens: 500,
+            reasoningTokens: 200,
+            cacheRead: 3000,
+            cacheWrite: 0,
+          }),
+          makeMockSession({
+            id: 'ses-impl-2',
+            parentID: 'ses-cart-main',
+            directory: '/workspace/.worktrees/shop-app/cart-coupon',
+            cost: 0.0175,
+            inputTokens: 1000,
+            outputTokens: 300,
+            reasoningTokens: 0,
+            cacheRead: 1000,
+            cacheWrite: 0,
+          }),
+        ],
+        [],
+        'ready',
+      );
+      useSessionUIStore.setState({
+        currentSessionId: 'ses-cart-main',
+        currentSessionDirectory: '/workspace/.worktrees/shop-app/cart-coupon',
+      });
+    });
+
+    await waitForCondition(
+      () => (container?.querySelector('[data-eval-live-telemetry="true"]')?.textContent ?? '').includes('$0.06'),
+    );
+    const liveText = container?.querySelector('[data-eval-live-telemetry="true"]')?.textContent ?? '';
+    expect(liveText).toContain('7.0K');
+    expect(liveText).toContain('66.7%');
+    expect(liveText).toContain('$0.06');
+
+    const unavailFilter = container?.querySelector('[data-eval-filter="unavailable"]');
+    expect(unavailFilter instanceof HTMLButtonElement).toBe(true);
+    await act(async () => {
+      unavailFilter?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    const filteredRows = Array.from(container?.querySelectorAll('[data-eval-metric-key]') ?? []);
+    expect(filteredRows.length).toBe(1);
+    expect(filteredRows[0]?.getAttribute('data-eval-metric-key')).toBe('strict_span_match_rate');
+  });
+
+  test('Row 3 RetroLedgerView renders 3 layers, handles apply/reject mutations, locks per item while in-flight, and surfaces errors', async () => {
+    mount(<RunInsightsPane initialSection="retro" />);
+    await flushMicrotasks();
+
+    await waitForCondition(() => Boolean(container?.querySelector('[data-retro-ledger-view="true"]')));
+
+    const layerSections = Array.from(container?.querySelectorAll('[data-retro-layer]') ?? []).map((el) =>
+      el.getAttribute('data-retro-layer'),
+    );
+    expect(layerSections).toEqual(['sut_knowledge', 'agent_skill', 'platform_engine']);
+
+    const candA = `improvement-${'a'.repeat(24)}`;
+    const candB = `improvement-${'b'.repeat(24)}`;
+
+    mockState.holdDecideUntilRelease = true;
+    const applyBtnA = container?.querySelector(`[data-retro-apply="${candA}"]`);
+    const rejectBtnA = container?.querySelector(`[data-retro-reject="${candA}"]`);
+    const applyBtnB = container?.querySelector(`[data-retro-apply="${candB}"]`);
+    expect(applyBtnA instanceof HTMLButtonElement).toBe(true);
+    expect(rejectBtnA instanceof HTMLButtonElement).toBe(true);
+    expect(applyBtnB instanceof HTMLButtonElement).toBe(true);
+
+    await act(async () => {
+      applyBtnA?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await flushMicrotasks();
+
+    const lockedApplyA = container?.querySelector(`[data-retro-apply="${candA}"]`);
+    const lockedRejectA = container?.querySelector(`[data-retro-reject="${candA}"]`);
+    const unlockedApplyB = container?.querySelector(`[data-retro-apply="${candB}"]`);
+    expect(lockedApplyA instanceof HTMLButtonElement && lockedApplyA.disabled).toBe(true);
+    expect(lockedRejectA instanceof HTMLButtonElement && lockedRejectA.disabled).toBe(true);
+    expect(unlockedApplyB instanceof HTMLButtonElement && unlockedApplyB.disabled).toBe(false);
+
+    await act(async () => {
+      container?.querySelector(`[data-retro-apply="${candA}"]`)?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(mockState.decideCalls.length).toBe(1);
+
+    mockState.holdDecideUntilRelease = false;
+    await act(async () => {
+      mockState.releaseDecide?.();
+      mockState.releaseDecide = null;
+    });
+
+    await waitForCondition(
+      () =>
+        container?.querySelector(`[data-retro-card="${candA}"]`)?.getAttribute('data-retro-state') ===
+        'applied_observing',
+    );
+    expect(mockState.decideCalls[0]).toEqual({
+      candidateId: candA,
+      body: {
+        target_dir: '/workspace/.worktrees/shop-app/cart-coupon',
+        action: 'apply',
+        slice_id: 'cart-coupon',
+        yes: true,
+      },
+    });
+
+    mockState.decideErrorMessage = 'Improvement conflicts with an authored L1 invariant';
+    await act(async () => {
+      container?.querySelector(`[data-retro-reject="${candB}"]`)?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+
+    await waitForCondition(() => Boolean(container?.querySelector(`[data-retro-error="${candB}"]`)));
+    expect(container?.querySelector(`[data-retro-error="${candB}"]`)?.textContent).toContain(
+      'Improvement conflicts with an authored L1 invariant',
+    );
+    const unlockedRejectB = container?.querySelector(`[data-retro-reject="${candB}"]`);
+    expect(unlockedRejectB instanceof HTMLButtonElement && unlockedRejectB.disabled).toBe(false);
+
+    mockState.decideErrorMessage = null;
+    await act(async () => {
+      container?.querySelector(`[data-retro-reject="${candB}"]`)?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+
+    await waitForCondition(
+      () =>
+        container?.querySelector(`[data-retro-card="${candB}"]`)?.getAttribute('data-retro-state') ===
+        'rejected',
+    );
+    expect(mockState.decideCalls.at(-1)).toEqual({
+      candidateId: candB,
+      body: {
+        target_dir: '/workspace/.worktrees/shop-app/cart-coupon',
+        action: 'reject',
+        slice_id: 'cart-coupon',
+        yes: false,
+      },
+    });
+  });
+
+  test('normalizes trailing-slash targetDirectory, resets local state on slice switch, and aborts in-flight fetch on switch/unmount', async () => {
+    setupStudioContext({
+      targetDirectory: '/workspace/.worktrees/shop-app/cart-coupon/',
+      sliceId: 'cart-coupon',
+    });
+
+    mount(<RunInsightsPane initialSection="eval" />);
+    await flushMicrotasks();
+
+    await waitForCondition(() => Boolean(container?.querySelector('[data-eval-metrics-view="true"]')));
+    expect(mockState.getCalls[0]).toEqual({
+      targetDir: '/workspace/.worktrees/shop-app/cart-coupon',
+      sliceId: 'cart-coupon',
+    });
+
+    const unavailFilter = container?.querySelector('[data-eval-filter="unavailable"]');
+    await act(async () => {
+      unavailFilter?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(container?.querySelectorAll('[data-eval-metric-key]').length).toBe(1);
+
+    mockState.holdInsightsUntilRelease = true;
+    await act(async () => {
+      useAppStudioStore.setState({
+        activeTargetDirectory: '/workspace/.worktrees/shop-app/billing-ws',
+        activeSliceId: 'billing-ws',
+      });
+    });
+    await flushMicrotasks();
+
+    mockState.holdInsightsUntilRelease = false;
+    await act(async () => {
+      mockState.releaseInsights?.();
+      mockState.releaseInsights = null;
+    });
+
+    await waitForCondition(
+      () =>
+        mockState.getCalls.some((call) => call.sliceId === 'billing-ws') &&
+        (container?.textContent ?? '').includes('暂无 Eval 评测摘要'),
+    );
+
+    await act(async () => {
+      container?.querySelector('[data-run-insights-nav-item="workflow"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await waitForCondition(() => Boolean(container?.querySelector('[data-workflow-attempt]')));
+    expect(container?.textContent).toContain('billing-agent');
+    expect(container?.textContent).not.toContain('backend-implementer');
+
+    mockState.holdInsightsUntilRelease = true;
+    await act(async () => {
+      useAppStudioStore.setState({
+        activeTargetDirectory: '/workspace/.worktrees/shop-app/cart-coupon',
+        activeSliceId: 'cart-coupon',
+      });
+    });
+    await flushMicrotasks();
+    const abortsBeforeUnmount = mockState.abortedSignalsCount;
+
+    await act(async () => {
+      mountedRoot?.unmount();
+    });
+    mountedRoot = null;
+    expect(mockState.abortedSignalsCount).toBeGreaterThan(abortsBeforeUnmount);
+    mockState.holdInsightsUntilRelease = false;
+    mockState.releaseInsights?.();
+    mockState.releaseInsights = null;
+  });
+
+  test('isolates Token/USD telemetry across projects sharing the same slice_id and guards liveSessionsById when currentSessionDirectory is null', async () => {
+    const childStores = new ChildStoreManager();
+    const sdk = OpenCode.make({ baseUrl: 'http://run-insights-guard.test' });
+    const runtime = {
+      runtimeKey: 'guard-runtime',
+      childStores,
+      messageLoader: new SessionMessageLoader(childStores, {
+        sdk: { getSessionMessages: async () => ({ items: [], cursor: {} }) },
+        runtimeKey: 'guard-runtime',
+      }),
+      sdk,
+      currentDirectory: {
+        get: () => '/workspace/.worktrees/shop-app/cart-coupon',
+        subscribe: () => () => undefined,
+      },
+    };
+
+    try {
+      const otherDir = '/workspace/.worktrees/billing-app/cart-coupon';
+      const otherLiveStore = childStores.ensureChild(otherDir, { bootstrap: false });
+      otherLiveStore.setState({
+        session: [
+          makeMockSession({
+            id: 'ses-other-live-current',
+            directory: otherDir,
+            cost: 1.5,
+            inputTokens: 9000,
+            outputTokens: 1000,
+            reasoningTokens: 0,
+            cacheRead: 0,
+            cacheWrite: 0,
+          }),
+        ],
+      });
+
+      useAppStudioStore.setState({
+        activeTargetDirectory: '/workspace/.worktrees/shop-app/cart-coupon',
+        activeSliceId: 'cart-coupon',
+        requirementsByProject: {
+          '/workspace/shop-app': {
+            schema_version: '1',
+            project_dir: '/workspace/shop-app',
+            project_name: 'shop-app',
+            worktrees_bucket: '/workspace/.worktrees/shop-app',
+            active: [
+              {
+                slice_id: 'cart-coupon',
+                title: 'Shop Coupon',
+                requirement: 'Shop requirement',
+                track: 'feature',
+                scope: 'fullstack',
+                status: 'needs_attention',
+                lifecycle: 'paused',
+                worktree_dir: '/workspace/.worktrees/shop-app/cart-coupon',
+                branch: 'slice/cart-coupon',
+                main_session_id: 'ses-shop-main',
+                preview_ready: false,
+                preview_dirty: false,
+                fast_verify_passed: false,
+                deep_acceptance_passed: false,
+                archived: false,
+              },
+            ],
+            archived: [],
+          },
+          '/workspace/billing-app': {
+            schema_version: '1',
+            project_dir: '/workspace/billing-app',
+            project_name: 'billing-app',
+            worktrees_bucket: '/workspace/.worktrees/billing-app',
+            active: [
+              {
+                slice_id: 'cart-coupon',
+                title: 'Billing Coupon',
+                requirement: 'Other project slice with colliding ID',
+                track: 'feature',
+                scope: 'fullstack',
+                status: 'needs_attention',
+                lifecycle: 'paused',
+                worktree_dir: otherDir,
+                branch: 'slice/cart-coupon',
+                main_session_id: 'ses-billing-main',
+                preview_ready: false,
+                preview_dirty: false,
+                fast_verify_passed: false,
+                deep_acceptance_passed: false,
+                archived: false,
+              },
+            ],
+            archived: [],
+          },
+        },
+      });
+
+      useGlobalSessionsStore.getState().applySnapshot(
+        [
+          makeMockSession({
+            id: 'ses-shop-main',
+            directory: '/workspace/.worktrees/shop-app/cart-coupon',
+            cost: 0.05,
+            inputTokens: 1000,
+            outputTokens: 500,
+            reasoningTokens: 0,
+            cacheRead: 0,
+            cacheWrite: 0,
+          }),
+          makeMockSession({
+            id: 'ses-billing-main',
+            directory: otherDir,
+            cost: 0.9,
+            inputTokens: 8000,
+            outputTokens: 2000,
+            reasoningTokens: 0,
+            cacheRead: 0,
+            cacheWrite: 0,
+          }),
+          makeMockSession({
+            id: 'ses-billing-child',
+            parentID: 'ses-billing-main',
+            directory: otherDir,
+            cost: 0.4,
+            inputTokens: 4000,
+            outputTokens: 1000,
+            reasoningTokens: 0,
+            cacheRead: 0,
+            cacheWrite: 0,
+          }),
+        ],
+        [],
+        'ready',
+      );
+      useSessionUIStore.setState({
+        currentSessionId: 'ses-other-live-current',
+        currentSessionDirectory: null,
+      });
+
+      mount(
+        <SyncRuntimeContext.Provider value={runtime}>
+          <RunInsightsPane initialSection="eval" />
+        </SyncRuntimeContext.Provider>,
+      );
+      await flushMicrotasks();
+
+      await waitForCondition(() =>
+        Boolean(container?.querySelector('[data-eval-live-telemetry="true"]')),
+      );
+      const liveText = container?.querySelector('[data-eval-live-telemetry="true"]')?.textContent ?? '';
+      expect(liveText).toContain('1.5K');
+      expect(liveText).toContain('$0.05');
+      expect(liveText).not.toContain('$1.35');
+      expect(liveText).not.toContain('$2.85');
+      expect(liveText).toContain('已关联 1 个活跃/历史会话');
+    } finally {
+      if (mountedRoot) {
+        await act(async () => {
+          mountedRoot?.unmount();
+        });
+        mountedRoot = null;
+      }
+      childStores.disposeAll();
+    }
+  });
+
+  test('reactively updates telemetry when SyncRuntimeContext child store receives assistant message updates without global mutationRevision changing', async () => {
+    const shopWorktree = '/workspace/.worktrees/shop-app/cart-coupon';
+    const childStores = new ChildStoreManager();
+    const sdk = OpenCode.make({ baseUrl: 'http://run-insights-stream.test' });
+    const runtime = {
+      runtimeKey: 'stream-runtime',
+      childStores,
+      messageLoader: new SessionMessageLoader(childStores, {
+        sdk: { getSessionMessages: async () => ({ items: [], cursor: {} }) },
+        runtimeKey: 'stream-runtime',
+      }),
+      sdk,
+      currentDirectory: {
+        get: () => shopWorktree,
+        subscribe: () => () => undefined,
+      },
+    };
+
+    try {
+      const dirStore = childStores.ensureChild(shopWorktree, { bootstrap: false });
+      dirStore.setState({
+        session: [
+          makeMockSession({
+            id: 'ses-stream-only',
+            directory: shopWorktree,
+            cost: 0,
+            inputTokens: 0,
+            outputTokens: 0,
+            reasoningTokens: 0,
+            cacheRead: 0,
+            cacheWrite: 0,
+          }),
+        ],
+        message: {},
+      });
+      useSessionUIStore.setState({
+        currentSessionId: 'ses-stream-only',
+        currentSessionDirectory: shopWorktree,
+      });
+      const initialMutationRevision = useGlobalSessionsStore.getState().mutationRevision;
+
+      mount(
+        <SyncRuntimeContext.Provider value={runtime}>
+          <RunInsightsPane initialSection="eval" />
+        </SyncRuntimeContext.Provider>,
+      );
+      await flushMicrotasks();
+
+      await waitForCondition(() =>
+        Boolean(container?.querySelector('[data-eval-live-telemetry="true"]')),
+      );
+      const beforeText = container?.querySelector('[data-eval-live-telemetry="true"]')?.textContent ?? '';
+      expect(beforeText).toContain('—');
+      expect(beforeText).not.toContain('$0.08');
+
+      const streamedAssistantMsg: Message = {
+        id: 'msg-assistant-stream-1',
+        sessionID: 'ses-stream-only',
+        role: 'assistant',
+        time: { created: 10 },
+        agent: 'build',
+        providerID: 'test',
+        modelID: 'test',
+        tokens: {
+          input: 1200,
+          output: 300,
+          reasoning: 0,
+          cache: { read: 1500, write: 0 },
+        },
+        cost: 0.08,
+      };
+
+      await act(async () => {
+        dirStore.setState({
+          message: { 'ses-stream-only': [streamedAssistantMsg] },
+        });
+      });
+
+      await waitForCondition(() =>
+        (container?.querySelector('[data-eval-live-telemetry="true"]')?.textContent ?? '').includes('$0.08'),
+      );
+      expect(useGlobalSessionsStore.getState().mutationRevision).toBe(initialMutationRevision);
+      const afterText = container?.querySelector('[data-eval-live-telemetry="true"]')?.textContent ?? '';
+      expect(afterText).toContain('3.0K');
+      expect(afterText).toContain('55.6%');
+      expect(afterText).toContain('$0.08');
+    } finally {
+      if (mountedRoot) {
+        await act(async () => {
+          mountedRoot?.unmount();
+        });
+        mountedRoot = null;
+      }
+      childStores.disposeAll();
+    }
+  });
+
+  test('prioritizes failed/blocked workflow steps over earlier waiting gates and formats negative retro deltas without emerald styling', async () => {
+    const origGetInsights = mockState.customSteps;
+    mockState.customSteps = [
+      {
+        step_number: 1,
+        stage: 'clarify',
+        label_zh: '需求澄清',
+        label_en: 'Clarify',
+        execution_kind: 'gate',
+        status: 'waiting',
+        attempt_count: 0,
+        summary: 'Waiting for secondary check',
+        error_summary: 'Waiting gate notice should not shadow failed step',
+        output_refs: [],
+      },
+      {
+        step_number: 2,
+        stage: 'verify',
+        label_zh: '跑封存用例',
+        label_en: 'Independent verification',
+        execution_kind: 'command',
+        status: 'failed',
+        attempt_count: 1,
+        summary: 'Verify failed',
+        error_summary: 'Actual failed step diagnostic',
+        route_decision: 'fix_code',
+        output_refs: [],
+      },
+    ];
+    try {
+      mount(<RunInsightsPane initialSection="workflow" />);
+      await flushMicrotasks();
+      await waitForCondition(() => Boolean(container?.querySelector('[data-workflow-gate-notice="true"]')));
+      const noticeText = container?.querySelector('[data-workflow-gate-notice="true"]')?.textContent ?? '';
+      expect(noticeText).toContain('Actual failed step diagnostic');
+      expect(noticeText).not.toContain('Waiting gate notice should not shadow failed step');
+
+      await act(async () => {
+        container?.querySelector('[data-run-insights-nav-item="retro"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      });
+      await waitForCondition(() => Boolean(container?.querySelector('[data-retro-delta-metric="env_interruption_count"]')));
+      const negBadge = container?.querySelector('[data-retro-delta-metric="env_interruption_count"]');
+      expect(negBadge?.textContent).toContain('-15%');
+      expect(negBadge?.className).toContain('rose');
+      expect(negBadge?.className).not.toContain('emerald');
+    } finally {
+      mockState.customSteps = origGetInsights;
+    }
+  });
+});
