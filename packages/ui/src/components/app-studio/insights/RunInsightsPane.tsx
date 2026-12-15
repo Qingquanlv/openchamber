@@ -166,7 +166,12 @@ export const RunInsightsPane: React.FC<RunInsightsPaneProps> = ({
                 attempts={data.attempts}
               />
             ) : activeSection === 'report' ? (
-              <QualityReportView key={scopeKey} report={data.qualityReport} />
+              <QualityReportView
+                key={scopeKey}
+                targetDirectory={normalizedTargetDirectory}
+                report={data.qualityReport}
+                summary={data.qualityReportSummary}
+              />
             ) : activeSection === 'eval' ? (
               <EvalMetricsView
                 key={scopeKey}
