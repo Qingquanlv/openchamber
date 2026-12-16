@@ -46,8 +46,11 @@ import { setChatCovered } from './rightSlot';
 import { ChatView } from '@/components/views/ChatView';
 import { DiagnosticDialogAvailableContext } from '@/lib/diagnostics/dialog-availability';
 import { registerCloseTabTarget } from '@/lib/closeTabTarget';
-import { AppStudioMainSplit } from '@/components/app-studio/AppStudioMainSplit';
-import { useActiveProjectLayoutMode } from '@/hooks/useAppStudioSync';
+import {
+    AppStudioLayoutProvider,
+    AppStudioMainSplit,
+    useActiveProjectLayoutMode,
+} from '@/components/app-studio/host';
 
 const loadSettingsWindow = () => import('@/components/views/SettingsWindow').then(m => m.SettingsWindow);
 
@@ -202,7 +205,7 @@ export const MainLayout: React.FC = () => {
     );
 
     return (
-        <DiagnosticDialogAvailableContext.Provider value><DiffWorkerProvider>
+        <AppStudioLayoutProvider><DiagnosticDialogAvailableContext.Provider value><DiffWorkerProvider>
             <ProjectActionsProvider>
             <div
                 data-page-scroll-lock="true"
@@ -279,6 +282,6 @@ export const MainLayout: React.FC = () => {
                 ) : null}
             </div>
             </ProjectActionsProvider>
-        </DiffWorkerProvider></DiagnosticDialogAvailableContext.Provider>
+        </DiffWorkerProvider></DiagnosticDialogAvailableContext.Provider></AppStudioLayoutProvider>
     );
 };

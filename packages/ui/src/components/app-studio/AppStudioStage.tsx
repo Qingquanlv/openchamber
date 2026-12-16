@@ -111,8 +111,8 @@ export const AppStudioStage: React.FC = () => {
   const projectDir = activeReq?.projectDirectory ?? activeProject?.path ?? null;
   const isPreviewTab = activeStageTab === 'preview';
   const compactTabs = isPreviewTab || (headerWidth > 0 && headerWidth < 760);
-  const compactPreviewControls = headerWidth > 0 && headerWidth < 880;
-  const ultraCompactPreviewControls = headerWidth > 0 && headerWidth < 520;
+  const compactPreviewControls = headerWidth > 0 && headerWidth < 960;
+  const ultraCompactPreviewControls = headerWidth > 0 && headerWidth < 560;
   const compactDrawerLabel = isPreviewTab || (headerWidth > 0 && headerWidth < 720);
 
   return (

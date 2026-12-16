@@ -5,6 +5,7 @@ import { useOpenApiDocument } from '@/hooks/useAppStudioDataBackend';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import { cn } from '@/lib/utils';
 import {
+  resolveEffectivePreviewTarget,
   resolvePreviewWorkspaceKey,
   useAppStudioStageStore,
 } from '@/stores/useAppStudioStageStore';
@@ -132,10 +133,13 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
   } | null>(null);
 
   const previewTargets = useAppStudioStageStore((state) => state.previewTargets);
+  const defaultPreviewTarget = useAppStudioStageStore((state) => state.defaultPreviewTarget);
   const previewAuth = useAppStudioStageStore((state) => state.previewAuthByDir[targetDirectory]);
 
   const workspaceKey = resolvePreviewWorkspaceKey(sliceId, targetDirectory);
-  const hasRegisteredTarget = previewTargets.some((item) => item.workspaceKey === workspaceKey);
+  const hasRegisteredTarget = Boolean(
+    resolveEffectivePreviewTarget(previewTargets, defaultPreviewTarget, workspaceKey),
+  );
   const defaultBaseUrl = hasRegisteredTarget ? `/__app_preview/${encodeURIComponent(workspaceKey)}` : '';
   const effectiveBaseUrl = baseUrlOverride ?? defaultBaseUrl;
   const cleanBaseUrl = effectiveBaseUrl.trim().replace(/\/+$/, '');

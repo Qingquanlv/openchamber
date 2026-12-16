@@ -7,7 +7,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { useDeferredActionRestart } from '@/hooks/useAppStudioDataBackend';
 import type { DevServerDiscovery } from '@/lib/browser/devServers';
-import { useAppStudioStageStore } from '@/stores/useAppStudioStageStore';
+import { resolveEffectivePreviewTarget, useAppStudioStageStore } from '@/stores/useAppStudioStageStore';
 
 interface SettingsDevServerSectionProps {
   workspaceKey: string;
@@ -21,6 +21,7 @@ export const SettingsDevServerSection: React.FC<SettingsDevServerSectionProps> =
   refreshDevServers,
 }) => {
   const previewTargets = useAppStudioStageStore((state) => state.previewTargets);
+  const defaultPreviewTarget = useAppStudioStageStore((state) => state.defaultPreviewTarget);
   const registerPreviewTarget = useAppStudioStageStore((state) => state.registerPreviewTarget);
 
   const runner = useProjectActions();
@@ -30,7 +31,7 @@ export const SettingsDevServerSection: React.FC<SettingsDevServerSectionProps> =
   const [portError, setPortError] = React.useState<string | null>(null);
   const [pendingRestartActionId, setPendingRestartActionId] = React.useState<string | null>(null);
 
-  const boundTarget = previewTargets.find((item) => item.workspaceKey === workspaceKey) ?? null;
+  const boundTarget = resolveEffectivePreviewTarget(previewTargets, defaultPreviewTarget, workspaceKey);
   const devAction = runner?.available ? (runner.shown ?? runner.actions[0] ?? null) : null;
   const devActionRun = devAction && runner ? runner.runOf(devAction) : null;
 

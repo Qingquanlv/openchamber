@@ -386,6 +386,48 @@ export const studioKbSyncSchema = z.object({
 
 export type StudioKbProjectionV1 = z.infer<typeof studioKbSchema>;
 
+export const outboundBindingKindSchema = z.enum([
+  'db',
+  'redis',
+  'http',
+  'mq',
+  'email',
+  'storage',
+]);
+export type OutboundBindingKind = z.infer<typeof outboundBindingKindSchema>;
+
+export const egressGuardModeSchema = z.enum(['block_unmocked', 'warn', 'off']);
+export type EgressGuardMode = z.infer<typeof egressGuardModeSchema>;
+
+export const outboundBindingSchema = z.object({
+  def_ref: z.string().default(''),
+  kind: outboundBindingKindSchema.default('http'),
+  method: z.string().default('*'),
+  url_pattern: z.string().default(''),
+  base_url_env: z.string().default(''),
+  path: z.string().default(''),
+  smtp_host_env: z.string().default('SMTP_HOST'),
+  smtp_port_env: z.string().default('SMTP_PORT'),
+  enabled: z.boolean().default(true),
+  default_status: z.number().int().min(100).max(599).default(200),
+  latency_ms: z.number().int().min(0).default(0),
+  default_behavior: z.string().default('status_200'),
+  default_response: z.record(z.string(), jsonValueSchema).default({}),
+});
+export type OutboundBindingV1 = z.infer<typeof outboundBindingSchema>;
+
+export const mockSandboxConfigSchema = z.object({
+  schema_version: z.literal('1').default('1'),
+  enabled: z.boolean().default(true),
+  egress_guard: egressGuardModeSchema.default('block_unmocked'),
+  egress_allowlist: z.array(z.string()).default([]),
+  default_status: z.number().int().min(100).max(599).default(200),
+  latency_ms: z.number().int().min(0).default(0),
+  disabled_ids: z.array(z.string()).default([]),
+  bindings: z.record(z.string(), outboundBindingSchema).default({}),
+});
+export type MockSandboxConfigV1 = z.infer<typeof mockSandboxConfigSchema>;
+
 export const studioSettingsSchema = z.object({
   schema_version: z.literal('1').default('1'),
   env_path: z.string(),
@@ -416,7 +458,7 @@ export const studioSettingsSchema = z.object({
     }),
   ),
   outbounds: z.array(z.record(z.string(), jsonValueSchema)).optional(),
-  mock_sandbox: z.record(z.string(), jsonValueSchema).optional(),
+  mock_sandbox: mockSandboxConfigSchema.optional(),
   webhook_deliveries: z.array(z.record(z.string(), jsonValueSchema)).optional(),
 });
 
@@ -616,15 +658,19 @@ export const globalEditGuardSchema = z.object({
   suggestedSliceTitle: z.string().optional(),
 });
 
-const previewTargetSchema = z.object({
-  workspaceKey: z.string(),
+const defaultPreviewTargetSchema = z.object({
   port: z.number(),
   host: z.string(),
   protocol: z.enum(['http', 'https']),
 });
 
+const previewTargetSchema = defaultPreviewTargetSchema.extend({
+  workspaceKey: z.string(),
+});
+
 export const previewTargetListSchema = z.object({
   targets: z.array(previewTargetSchema),
+  defaultTarget: defaultPreviewTargetSchema.nullable().optional(),
 });
 
 export const previewTargetRegisterSchema = z.object({

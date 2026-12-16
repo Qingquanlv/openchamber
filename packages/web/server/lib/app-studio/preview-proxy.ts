@@ -8,6 +8,12 @@ import zlib from 'node:zlib';
 import type { Request, Response } from '../shared/http-contracts.js';
 import { isString } from '../shared/object-guards.js';
 import { PREVIEW_BRIDGE_ROUTE } from './preview-bridge-client.js';
+import {
+  PREVIEW_STATUS_HEADER,
+  PREVIEW_STATUS_UPSTREAM_UNREACHABLE,
+  renderUnregisteredPreviewHtml,
+  renderUpstreamUnavailablePreviewHtml,
+} from './preview-status-pages.js';
 
 export const APP_PREVIEW_PREFIX = '/__app_preview';
 export const BRIDGE_SCRIPT_TAG = `<script src="${PREVIEW_BRIDGE_ROUTE}"></script>`;
@@ -16,6 +22,12 @@ export interface PreviewTargetInput {
   host?: string | undefined;
   port: number;
   protocol?: 'http' | 'https' | undefined;
+}
+
+export interface PreviewTargetEndpoint {
+  host: string;
+  port: number;
+  protocol: 'http' | 'https';
 }
 
 export interface PreviewTarget {
@@ -85,10 +97,7 @@ export const isLoopbackPreviewHost = (host: string): boolean => {
 export const isValidWorkspaceKey = (workspaceKey: string): boolean =>
   WORKSPACE_KEY_PATTERN.test(workspaceKey);
 
-const normalizeTarget = (workspaceKey: string, input: PreviewTargetInput): PreviewTarget => {
-  if (!isValidWorkspaceKey(workspaceKey)) {
-    throw new Error(`Invalid preview workspaceKey: ${workspaceKey}`);
-  }
+export const normalizePreviewTargetEndpoint = (input: PreviewTargetInput): PreviewTargetEndpoint => {
   const host = (input.host ?? '127.0.0.1').trim() || '127.0.0.1';
   if (!isLoopbackPreviewHost(host)) {
     throw new Error(`Refusing non-loopback preview host: ${host}`);
@@ -99,10 +108,71 @@ const normalizeTarget = (workspaceKey: string, input: PreviewTargetInput): Previ
   }
   const protocol = input.protocol === 'https' ? 'https' : 'http';
   return {
-    workspaceKey,
     host: host.replace(/^\[|\]$/g, ''),
     port,
     protocol,
+  };
+};
+
+export const resolveDefaultPreviewTargetFromEnv = (
+  env: NodeJS.ProcessEnv = process.env,
+  logger?: Pick<Console, 'warn'>,
+): PreviewTargetEndpoint | null => {
+  const rawUrl = env.OPENCHAMBER_PREVIEW_TARGET_URL?.trim();
+  if (rawUrl) {
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        throw new Error(`Unsupported preview protocol: ${parsed.protocol}`);
+      }
+      const protocol = parsed.protocol === 'https:' ? 'https' : 'http';
+      const rawPort = parsed.port ? Number(parsed.port) : protocol === 'https' ? 443 : 80;
+      return normalizePreviewTargetEndpoint({
+        host: parsed.hostname,
+        port: rawPort,
+        protocol,
+      });
+    } catch (error) {
+      logger?.warn?.(
+        '[app-studio] ignoring invalid OPENCHAMBER_PREVIEW_TARGET_URL:',
+        error instanceof Error ? error.message : String(error),
+      );
+      return null;
+    }
+  }
+
+  const rawPort = env.OPENCHAMBER_PREVIEW_TARGET_PORT?.trim();
+  if (!rawPort) return null;
+  const parsedPort = Number(rawPort);
+  const rawHost = env.OPENCHAMBER_PREVIEW_TARGET_HOST?.trim() || undefined;
+  const rawProtocol = env.OPENCHAMBER_PREVIEW_TARGET_PROTOCOL?.trim().toLowerCase();
+  if (rawProtocol && rawProtocol !== 'http' && rawProtocol !== 'https') {
+    logger?.warn?.(`[app-studio] ignoring invalid OPENCHAMBER_PREVIEW_TARGET_PROTOCOL: ${rawProtocol}`);
+    return null;
+  }
+  try {
+    return normalizePreviewTargetEndpoint({
+      host: rawHost,
+      port: parsedPort,
+      protocol: rawProtocol === 'https' ? 'https' : 'http',
+    });
+  } catch (error) {
+    logger?.warn?.(
+      '[app-studio] ignoring invalid OPENCHAMBER_PREVIEW_TARGET_* env config:',
+      error instanceof Error ? error.message : String(error),
+    );
+    return null;
+  }
+};
+
+const normalizeTarget = (workspaceKey: string, input: PreviewTargetInput): PreviewTarget => {
+  if (!isValidWorkspaceKey(workspaceKey)) {
+    throw new Error(`Invalid preview workspaceKey: ${workspaceKey}`);
+  }
+  const endpoint = normalizePreviewTargetEndpoint(input);
+  return {
+    workspaceKey,
+    ...endpoint,
     updatedAt: Date.now(),
   };
 };
@@ -186,14 +256,6 @@ const firstHeaderString = (value: IncomingHttpHeaders[string]): string => {
   return isString(value) ? value : '';
 };
 
-const escapeHtmlText = (value: string): string =>
-  value
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;');
-
 const isBrowserDocumentNavigation = (headers: IncomingHttpHeaders, upstreamPath: string): boolean => {
   const secFetchDest = firstHeaderString(headers['sec-fetch-dest']).trim().toLowerCase();
   if (secFetchDest === 'document' || secFetchDest === 'iframe') return true;
@@ -202,52 +264,6 @@ const isBrowserDocumentNavigation = (headers: IncomingHttpHeaders, upstreamPath:
   if (NON_HTML_EXTENSION.test(pathname)) return false;
   const accept = firstHeaderString(headers.accept).trim().toLowerCase();
   return accept.includes('text/html') || accept.includes('application/xhtml+xml');
-};
-
-const renderUnregisteredPreviewHtml = (workspaceKey: string): string => {
-  const safeKey = escapeHtmlText(workspaceKey);
-  return `<!doctype html>
-<html lang="zh-CN">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>App Studio Preview — ${safeKey}</title>
-  <style>
-    :root { color-scheme: light dark; }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background: #f8f7f4; color: #1c1917; padding: 24px;
-    }
-    .card {
-      max-width: 420px; width: 100%; background: #ffffff;
-      border: 1px solid rgba(28,25,23,0.1); border-radius: 14px;
-      padding: 28px 24px; text-align: center; box-shadow: 0 4px 20px rgba(0,0,0,0.04);
-    }
-    .badge {
-      display: inline-block; font-size: 12px; font-weight: 500;
-      padding: 4px 10px; border-radius: 999px; background: #f3f1ec; color: #57534e;
-      margin-bottom: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    }
-    h1 { margin: 0 0 8px; font-size: 16px; font-weight: 600; }
-    .muted { margin: 0; font-size: 13px; line-height: 1.6; color: #57534e; }
-    @media (prefers-color-scheme: dark) {
-      body { background: #141413; color: #f5f5f4; }
-      .card { background: #1c1c1a; border-color: rgba(255,255,255,0.1); }
-      .muted { color: #a8a29e; }
-      .badge { background: rgba(255,255,255,0.08); color: #e7e5e4; }
-    }
-  </style>
-</head>
-<body>
-  <div class="card">
-    <div class="badge">${safeKey}</div>
-    <h1>暂无运行中的预览服务</h1>
-    <p class="muted">等待 AI 完成构建并启动本地服务，或点击右上角「端口」手动连接当前项目的本地开发端口。</p>
-  </div>
-</body>
-</html>`;
 };
 
 export const isLikelyHtmlDocumentRequest = (headers: IncomingHttpHeaders, upstreamPath: string): boolean => {
@@ -460,11 +476,20 @@ export function createPreviewProxy({
       upstreamReq.on('error', (error) => {
         logger.warn?.('[app-studio] preview proxy error:', error.message);
         if (!res.headersSent && !res.writableEnded) {
-          res.status(502).json({
-            ok: false,
-            code: 'preview_upstream_error',
-            error: 'Preview dev server is unreachable',
-          });
+          res.setHeader(PREVIEW_STATUS_HEADER, PREVIEW_STATUS_UPSTREAM_UNREACHABLE);
+          res.setHeader('Cache-Control', 'no-store');
+          if ((req.method || 'GET').toUpperCase() === 'GET' && isBrowserDocumentNavigation(req.headers, parsed.upstreamPath)) {
+            res
+              .status(502)
+              .setHeader('Content-Type', 'text/html; charset=utf-8')
+              .end(renderUpstreamUnavailablePreviewHtml(parsed.workspaceKey, target));
+          } else {
+            res.status(502).json({
+              ok: false,
+              code: 'preview_upstream_error',
+              error: 'Preview dev server is unreachable',
+            });
+          }
         } else if (!res.writableEnded && !res.destroyed) {
           res.end();
         }

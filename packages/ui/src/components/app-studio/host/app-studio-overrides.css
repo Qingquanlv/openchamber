@@ -1,0 +1,10 @@
+:root {
+  --oc-glass-opacity: 84%;
+  --oc-glass-popover-opacity: 86%;
+}
+
+.dark {
+  --oc-glass-opacity: 82%;
+  --oc-glass-popover-opacity: 84%;
+  --oc-glass-tooltip-opacity: 86%;
+}

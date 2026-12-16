@@ -7,6 +7,7 @@ import {
   normalizePath,
 } from '@/components/views/files/view/fileViewPaths';
 import type { FilesAPI } from '@/lib/api/files-api';
+import { subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
 import {
   buildPreviewIframeSrc,
@@ -14,12 +15,31 @@ import {
   type PreviewRuntimeErrorState,
 } from '@/stores/useAppStudioStageStore';
 
+const ancestorEntrySchema = z.object({
+  selector: z.string(),
+  tag: z.string(),
+  label: z.string(),
+  fileLine: z.string().nullable().optional(),
+});
+
 const elementPickedPayloadSchema = z.object({
   selector: z.string().default(''),
   tag: z.string().default('div'),
   classes: z.string().default(''),
   text: z.string().default(''),
   outerHTML: z.string().default(''),
+  styles: z.record(z.string(), z.string()).optional(),
+  rect: z
+    .object({
+      x: z.number(),
+      y: z.number(),
+      width: z.number(),
+      height: z.number(),
+    })
+    .optional(),
+  ancestors: z.array(ancestorEntrySchema).optional(),
+  editableText: z.boolean().optional(),
+  attachToChat: z.boolean().optional(),
   fileLine: z.string().nullable().optional(),
   debugSource: z
     .object({
@@ -29,6 +49,37 @@ const elementPickedPayloadSchema = z.object({
     .nullable()
     .optional(),
 });
+
+const elementTextEditedPayloadSchema = z.object({
+  selector: z.string(),
+  originalText: z.string(),
+  nextText: z.string(),
+  fileLine: z.string().nullable().optional(),
+  tag: z.string().default('div'),
+  live: z.boolean().optional(),
+});
+
+export interface PreviewPickedElementInspection {
+  selector: string;
+  tag: string;
+  classes: string;
+  text: string;
+  outerHTML: string;
+  fileLine: string | null;
+  styles: Record<string, string>;
+  rect: { x: number; y: number; width: number; height: number } | null;
+  ancestors: Array<{ selector: string; tag: string; label: string; fileLine?: string | null }>;
+  editableText: boolean;
+}
+
+export interface PreviewElementTextEdited {
+  selector: string;
+  originalText: string;
+  nextText: string;
+  fileLine: string | null;
+  tag: string;
+  live: boolean;
+}
 
 const routeChangedPayloadSchema = z.object({
   path: z.string(),
@@ -58,7 +109,13 @@ const runtimeErrorPayloadSchema = z.object({
 
 const previewBridgeEnvelopeSchema = z.object({
   source: z.literal('oc-app-preview'),
-  type: z.enum(['element-picked', 'route-changed', 'routes-discovered', 'runtime-error']),
+  type: z.enum([
+    'element-picked',
+    'element-text-edited',
+    'route-changed',
+    'routes-discovered',
+    'runtime-error',
+  ]),
   payload: z.unknown(),
 });
 
@@ -66,13 +123,31 @@ export type HostToPreviewMessage =
   | { source: 'oc-app-preview-host'; type: 'set-pick-mode'; payload: { enabled: boolean } }
   | { source: 'oc-app-preview-host'; type: 'highlight-selector'; payload: { selector: string } }
   | { source: 'oc-app-preview-host'; type: 'clear-highlight'; payload: { clear: true } }
+  | { source: 'oc-app-preview-host'; type: 'select-element-by-selector'; payload: { selector: string } }
+  | { source: 'oc-app-preview-host'; type: 'start-inline-text-edit'; payload: { selector: string } }
+  | {
+      source: 'oc-app-preview-host';
+      type: 'apply-element-preview-edit';
+      payload: {
+        selector: string;
+        text?: string;
+        styles?: Record<string, string>;
+      };
+    }
+  | { source: 'oc-app-preview-host'; type: 'revert-element-preview-edit'; payload: { selector: string } }
+  | { source: 'oc-app-preview-host'; type: 'commit-element-text-baseline'; payload: { selector: string; text: string } }
+  | { source: 'oc-app-preview-host'; type: 'reset-all-preview-edits'; payload: { clear: true } }
   | { source: 'oc-app-preview-host'; type: 'navigate'; payload: { path: string } }
   | {
       source: 'oc-app-preview-host';
       type: 'apply-auth-token';
       payload: { token: string; storageKey?: string; reload?: boolean };
     }
-  | { source: 'oc-app-preview-host'; type: 'apply-theme-css'; payload: { cssText: string } };
+  | {
+      source: 'oc-app-preview-host';
+      type: 'apply-theme-css';
+      payload: { cssText: string; colorMode?: 'light' | 'dark' | null };
+    };
 
 function normalizePreviewRoutePath(path: string): string {
   const trimmed = path.trim();
@@ -250,8 +325,20 @@ export function usePreviewPostMessageBridge(options: {
   previewPath: string;
   onRouteSync?: (path: string) => void;
   onRoutesDiscovered?: (routes: ReadonlyArray<{ path: string; label?: string }>) => void;
+  onElementPicked?: (inspection: PreviewPickedElementInspection) => void;
+  onElementTextEdited?: (edit: PreviewElementTextEdited) => void;
 }): void {
-  const { enabled, iframeRef, targetDirectory, sessionId, previewPath, onRouteSync, onRoutesDiscovered } = options;
+  const {
+    enabled,
+    iframeRef,
+    targetDirectory,
+    sessionId,
+    previewPath,
+    onRouteSync,
+    onRoutesDiscovered,
+    onElementPicked,
+    onElementTextEdited,
+  } = options;
   const previewPathRef = React.useRef(previewPath);
   previewPathRef.current = previewPath;
   const targetDirRef = React.useRef(targetDirectory);
@@ -262,6 +349,10 @@ export function usePreviewPostMessageBridge(options: {
   onRouteSyncRef.current = onRouteSync;
   const onRoutesDiscoveredRef = React.useRef(onRoutesDiscovered);
   onRoutesDiscoveredRef.current = onRoutesDiscovered;
+  const onElementPickedRef = React.useRef(onElementPicked);
+  onElementPickedRef.current = onElementPicked;
+  const onElementTextEditedRef = React.useRef(onElementTextEdited);
+  onElementTextEditedRef.current = onElementTextEdited;
 
   React.useEffect(() => {
     if (!enabled) return;
@@ -287,16 +378,44 @@ export function usePreviewPostMessageBridge(options: {
               : rawSource.fileName
             : null);
 
-        useAppStudioStageStore.getState().attachPickedElement({
+        if (parsed.data.attachToChat !== false) {
+          useAppStudioStageStore.getState().attachPickedElement({
+            selector: parsed.data.selector,
+            tag: parsed.data.tag,
+            classes: parsed.data.classes,
+            text: parsed.data.text,
+            outerHTML: parsed.data.outerHTML,
+            fileLine: derivedFileLine,
+            previewPath: previewPathRef.current,
+            targetDirectory: targetDirRef.current,
+            sessionId: sessionIdRef.current,
+          });
+        }
+        onElementPickedRef.current?.({
           selector: parsed.data.selector,
           tag: parsed.data.tag,
           classes: parsed.data.classes,
           text: parsed.data.text,
           outerHTML: parsed.data.outerHTML,
           fileLine: derivedFileLine,
-          previewPath: previewPathRef.current,
-          targetDirectory: targetDirRef.current,
-          sessionId: sessionIdRef.current,
+          styles: parsed.data.styles ?? {},
+          rect: parsed.data.rect ?? null,
+          ancestors: parsed.data.ancestors ?? [],
+          editableText: Boolean(parsed.data.editableText),
+        });
+        return;
+      }
+
+      if (type === 'element-text-edited') {
+        const parsed = elementTextEditedPayloadSchema.safeParse(payload);
+        if (!parsed.success) return;
+        onElementTextEditedRef.current?.({
+          selector: parsed.data.selector,
+          originalText: parsed.data.originalText,
+          nextText: parsed.data.nextText,
+          fileLine: parsed.data.fileLine ?? null,
+          tag: parsed.data.tag,
+          live: Boolean(parsed.data.live),
         });
         return;
       }
@@ -354,6 +473,9 @@ export function useAppStudioRuntimeBootstrap(options: {
   React.useEffect(() => {
     if (!enabled) return;
     void useAppStudioStageStore.getState().loadPreviewTargets();
+    return subscribeRuntimeEndpointChanged(() => {
+      void useAppStudioStageStore.getState().loadPreviewTargets();
+    });
   }, [enabled]);
 
   React.useEffect(() => {

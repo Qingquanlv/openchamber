@@ -14,16 +14,22 @@ import {
   APP_PREVIEW_PREFIX,
   createPreviewProxy,
   createPreviewTargetRegistry,
+  normalizePreviewTargetEndpoint,
+  resolveDefaultPreviewTargetFromEnv,
   type PreviewProxyOptions,
+  type PreviewTargetEndpoint,
   type PreviewTargetInput,
   type PreviewTargetRegistry,
 } from './preview-proxy.js';
+
+export { resolveDefaultPreviewTargetFromEnv };
 
 export interface AppStudioRouteDeps {
   express: Pick<ExpressFactory, 'json'>;
   fdaDaemon?: FdaDaemonManager | undefined;
   fdaDaemonOptions?: FdaDaemonOptions | undefined;
   previewTargets?: PreviewTargetRegistry | undefined;
+  defaultPreviewTarget?: PreviewTargetInput | null | undefined;
   resolvePreviewTarget?: ((workspaceKey: string) => PreviewTargetInput | null | Promise<PreviewTargetInput | null>) | undefined;
   uiAuthController?: ReturnType<typeof createUiAuth> | null | undefined;
   tunnelAuthController?: ReturnType<typeof createTunnelAuth> | null | undefined;
@@ -106,9 +112,36 @@ export function registerAppStudioRoutes(
   const logger = deps.logger ?? console;
   const jsonParser = deps.express.json({ limit: '1mb' });
 
+  let validatedDefaultTarget: PreviewTargetEndpoint | null = null;
+  const rawDefaultTarget =
+    deps.defaultPreviewTarget !== undefined
+      ? deps.defaultPreviewTarget
+      : resolveDefaultPreviewTargetFromEnv(process.env, logger);
+  if (rawDefaultTarget) {
+    try {
+      validatedDefaultTarget = normalizePreviewTargetEndpoint(rawDefaultTarget);
+    } catch (error) {
+      logger.warn?.(
+        '[app-studio] ignoring invalid default preview target:',
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+  }
+
+  const effectiveResolvePreviewTarget: PreviewProxyOptions['resolvePreviewTarget'] =
+    deps.resolvePreviewTarget || validatedDefaultTarget
+      ? async (workspaceKey) => {
+          if (deps.resolvePreviewTarget) {
+            const resolved = await deps.resolvePreviewTarget(workspaceKey);
+            if (resolved) return resolved;
+          }
+          return validatedDefaultTarget;
+        }
+      : undefined;
+
   const previewProxy = createPreviewProxy({
     previewTargets,
-    resolvePreviewTarget: deps.resolvePreviewTarget,
+    resolvePreviewTarget: effectiveResolvePreviewTarget,
     authorizePreviewRequest: buildHttpAuthorizer(deps.uiAuthController, deps.tunnelAuthController),
     authorizePreviewUpgrade: buildWsAuthorizer(deps.uiAuthController, deps.tunnelAuthController, deps.isRequestOriginAllowed),
     rejectWebSocketUpgrade: deps.rejectWebSocketUpgrade,
@@ -153,7 +186,10 @@ export function registerAppStudioRoutes(
   app.post('/api/app-studio/guard-global-edit', jsonParser, handleGlobalGuardCheck);
 
   app.get('/api/app-studio/preview/targets', (_req, res) => {
-    res.status(200).json({ targets: previewTargets.list() });
+    res.status(200).json({
+      targets: previewTargets.list(),
+      defaultTarget: validatedDefaultTarget,
+    });
   });
 
   app.post('/api/app-studio/preview/targets', jsonParser, (req, res) => {

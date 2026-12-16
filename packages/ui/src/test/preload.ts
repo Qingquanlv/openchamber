@@ -3,6 +3,7 @@
 // suites do not install. Nothing animates in happy-dom; this flag is Base UI's
 // switch for test environments and takes the same path happy-dom 18 took.
 import { afterEach } from 'bun:test';
+import '@/lib/fileTypeIcons';
 import { resetMiniChatWindowForTests } from '@/lib/miniChatWindow';
 
 Object.assign(globalThis, { BASE_UI_ANIMATIONS_DISABLED: true });

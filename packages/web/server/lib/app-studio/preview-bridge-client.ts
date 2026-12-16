@@ -1,6 +1,8 @@
+import { PREVIEW_BRIDGE_VISUAL_HELPERS } from './preview-bridge-visual.js';
+
 export const PREVIEW_BRIDGE_ROUTE = '/__app_preview_bridge.js';
 
-export const PREVIEW_BRIDGE_SCRIPT = String.raw`(function () {
+export const PREVIEW_BRIDGE_SCRIPT = `${String.raw`(function () {
   'use strict';
   if (window.__ocAppPreviewBridgeInstalled) return;
   window.__ocAppPreviewBridgeInstalled = true;
@@ -17,7 +19,9 @@ export const PREVIEW_BRIDGE_SCRIPT = String.raw`(function () {
   var pendingTarget = null;
   var lastRoute = null;
   var lastDiscoveredRoutesKey = '';
-  var routeScanTimer = 0;
+  var routeScanTimer = 0;`}
+${PREVIEW_BRIDGE_VISUAL_HELPERS}
+${String.raw`
 
   function collectDiscoveredRoutes() {
     var prefix = previewPrefix();
@@ -429,30 +433,26 @@ export const PREVIEW_BRIDGE_SCRIPT = String.raw`(function () {
   }, true);
 
   window.addEventListener('click', function (e) {
+    if (activeInlineEdit && e.target === activeInlineEdit.el) return;
     if (!pickModeEnabled && !(e.metaKey || e.ctrlKey)) return;
     var path = typeof e.composedPath === 'function' ? e.composedPath() : null;
     var el = (path && path.length && path[0]) || e.target;
     if (!el || el.nodeType !== 1 || inOverlay(el)) return;
     e.preventDefault();
     e.stopPropagation();
-    place(el);
-    paint(true);
-    var rect = el.getBoundingClientRect();
-    var debugSource = extractSourceLocation(el);
-    var fileLine = debugSource && debugSource.fileName
-      ? (debugSource.lineNumber ? debugSource.fileName + ':' + debugSource.lineNumber : debugSource.fileName)
-      : null;
-    emit('element-picked', {
-      selector: selectorFor(el),
-      tag: el.tagName.toLowerCase(),
-      classes: typeof el.className === 'string' ? el.className : '',
-      text: (el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 200),
-      outerHTML: (el.outerHTML || '').slice(0, 4000),
-      styles: stylesFor(el),
-      rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
-      debugSource: debugSource,
-      fileLine: fileLine
-    });
+    emitElementPicked(el, e.detail <= 1);
+  }, true);
+
+  window.addEventListener('dblclick', function (e) {
+    if (!pickModeEnabled) return;
+    var path = typeof e.composedPath === 'function' ? e.composedPath() : null;
+    var el = (path && path.length && path[0]) || e.target;
+    if (!el || el.nodeType !== 1 || inOverlay(el)) return;
+    if (!isLeafTextEditable(el)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    emitElementPicked(el, false);
+    startInlineTextEdit(el);
   }, true);
 
   window.addEventListener('message', function (event) {
@@ -500,14 +500,99 @@ export const PREVIEW_BRIDGE_SCRIPT = String.raw`(function () {
       if (msg.payload.reload) window.location.reload();
       return;
     }
+    if (msg.type === 'select-element-by-selector' && msg.payload && typeof msg.payload.selector === 'string') {
+      try {
+        var nextEl = document.querySelector(msg.payload.selector);
+        if (nextEl && !inOverlay(nextEl)) emitElementPicked(nextEl, false);
+      } catch (e) {
+        void e;
+      }
+      return;
+    }
+    if (msg.type === 'commit-element-text-baseline' && msg.payload && typeof msg.payload.selector === 'string' && typeof msg.payload.text === 'string') {
+      for (var ci = 0; ci < savedOriginals.length; ci++) {
+        if (savedOriginals[ci].selector === msg.payload.selector) {
+          savedOriginals[ci].text = msg.payload.text;
+          savedOriginals[ci].hasTextChange = false;
+        }
+      }
+      return;
+    }
+    if (msg.type === 'start-inline-text-edit' && msg.payload && typeof msg.payload.selector === 'string') {
+      try {
+        var editEl = document.querySelector(msg.payload.selector);
+        if (editEl && !inOverlay(editEl)) startInlineTextEdit(editEl);
+      } catch (e) {
+        void e;
+      }
+      return;
+    }
+    if (msg.type === 'apply-element-preview-edit' && msg.payload && typeof msg.payload.selector === 'string') {
+      try {
+        var targetEl = document.querySelector(msg.payload.selector);
+        if (targetEl && !inOverlay(targetEl)) {
+          var savedEntry = ensureSavedOriginal(targetEl, msg.payload.selector);
+          if (typeof msg.payload.text === 'string' && isLeafTextContainer(targetEl)) {
+            savedEntry.hasTextChange = true;
+            targetEl.textContent = msg.payload.text;
+          }
+          if (msg.payload.styles && typeof msg.payload.styles === 'object') {
+            for (var si = 0; si < LIVE_STYLE_KEYS.length; si++) {
+              var sKey = LIVE_STYLE_KEYS[si];
+              if (typeof msg.payload.styles[sKey] === 'string') {
+                targetEl.style[sKey] = msg.payload.styles[sKey];
+              }
+            }
+          }
+          place(targetEl);
+          paint(true);
+        }
+      } catch (e) {
+        void e;
+      }
+      return;
+    }
+    if (msg.type === 'revert-element-preview-edit' && msg.payload && typeof msg.payload.selector === 'string') {
+      for (var ri = savedOriginals.length - 1; ri >= 0; ri--) {
+        if (savedOriginals[ri].selector === msg.payload.selector) {
+          restoreOriginalEntry(savedOriginals[ri]);
+          savedOriginals.splice(ri, 1);
+        }
+      }
+      return;
+    }
+    if (msg.type === 'reset-all-preview-edits') {
+      stopInlineTextEdit(false);
+      for (var ai = savedOriginals.length - 1; ai >= 0; ai--) {
+        restoreOriginalEntry(savedOriginals[ai]);
+      }
+      savedOriginals = [];
+      return;
+    }
     if (msg.type === 'apply-theme-css' && msg.payload && typeof msg.payload.cssText === 'string') {
       var styleEl = document.getElementById('__oc-preview-theme-override');
-      if (!styleEl) {
-        styleEl = document.createElement('style');
-        styleEl.id = '__oc-preview-theme-override';
-        (document.head || document.documentElement).appendChild(styleEl);
+      if (!msg.payload.cssText) {
+        if (styleEl && styleEl.parentNode) styleEl.parentNode.removeChild(styleEl);
+      } else {
+        if (!styleEl) {
+          styleEl = document.createElement('style');
+          styleEl.id = '__oc-preview-theme-override';
+          (document.head || document.documentElement).appendChild(styleEl);
+        }
+        styleEl.textContent = msg.payload.cssText;
       }
-      styleEl.textContent = msg.payload.cssText;
+      if (msg.payload.colorMode === 'dark') {
+        document.documentElement.classList.add('dark');
+        document.documentElement.setAttribute('data-theme', 'dark');
+        document.documentElement.style.colorScheme = 'dark';
+      } else if (msg.payload.colorMode === 'light') {
+        document.documentElement.classList.remove('dark');
+        document.documentElement.setAttribute('data-theme', 'light');
+        document.documentElement.style.colorScheme = 'light';
+      } else if (!msg.payload.cssText) {
+        document.documentElement.removeAttribute('data-theme');
+        document.documentElement.style.colorScheme = '';
+      }
     }
   });
 
@@ -540,7 +625,7 @@ export const PREVIEW_BRIDGE_SCRIPT = String.raw`(function () {
     };
     attachOverlayObserver();
   }
-})();`;
+})();`}`;
 
 export function renderPreviewBridgeScript(): string {
   return PREVIEW_BRIDGE_SCRIPT;

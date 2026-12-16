@@ -41,13 +41,34 @@ import { useVirtualFileTree } from './sidebarFilesTree/useVirtualFileTree';
 import { traitsOf } from '@/lib/locations/traits';
 
 
-export const SidebarFilesTree: React.FC<{ visible?: boolean }> = ({ visible = true }) => {
-  const runtimeKey = useGitStore((state) => state.runtimeKey);
+const SidebarFilesTreeFromEffectiveDirectory: React.FC<{ visible: boolean; runtimeKey: string }> = ({
+  visible,
+  runtimeKey,
+}) => {
   const panelDirectory = useEffectiveDirectory() ?? '';
   const draftSpace = useDraftRemoteTarget();
   const directory = panelContentDirectory(draftSpace, panelDirectory) ?? '';
   if (draftSpace?.kind === 'preparing') return <SpacePreparing />;
   return <SidebarFilesTreeContent key={JSON.stringify([runtimeKey, directory])} visible={visible} currentDirectory={directory} panelDirectory={panelDirectory} />;
+};
+
+export const SidebarFilesTree: React.FC<{ visible?: boolean; directoryOverride?: string }> = ({
+  visible = true,
+  directoryOverride,
+}) => {
+  const runtimeKey = useGitStore((state) => state.runtimeKey);
+  const trimmedOverride = directoryOverride?.trim() ?? '';
+  if (trimmedOverride) {
+    return (
+      <SidebarFilesTreeContent
+        key={JSON.stringify([runtimeKey, trimmedOverride])}
+        visible={visible}
+        currentDirectory={trimmedOverride}
+        panelDirectory={trimmedOverride}
+      />
+    );
+  }
+  return <SidebarFilesTreeFromEffectiveDirectory visible={visible} runtimeKey={runtimeKey} />;
 };
 
 const SidebarFilesTreeContent: React.FC<{ visible: boolean; currentDirectory: string; panelDirectory: string }> = ({ visible, currentDirectory, panelDirectory }) => {
@@ -81,17 +102,21 @@ const SidebarFilesTreeContent: React.FC<{ visible: boolean; currentDirectory: st
   const EMPTY_PATHS: string[] = React.useMemo(() => [], []);
   const EMPTY_CONTEXT_TABS: Array<{ mode: string; targetPath: string | null }> = React.useMemo(() => [], []);
   const expandedPaths = useFilesViewTabsStore((state) => (root ? (state.byRoot[root]?.expandedPaths ?? EMPTY_PATHS) : EMPTY_PATHS));
+  const openTabPaths = useFilesViewTabsStore((state) => (root ? (state.byRoot[root]?.openPaths ?? EMPTY_PATHS) : EMPTY_PATHS));
   const expandedPathSet = React.useMemo(() => new Set(expandedPaths), [expandedPaths]);
   const selectedPath = useFilesViewTabsStore((state) => (root ? (state.byRoot[root]?.selectedPath ?? null) : null));
   const expandPath = useFilesViewTabsStore((state) => state.expandPath);
   const collapseAllExpandedPaths = useFilesViewTabsStore((state) => state.collapseAllExpandedPaths);
   const contextTabs = useUIStore((state) => (panelRoot ? (state.contextPanelByDirectory[normalizeContextPanelDirectoryKey(panelRoot)]?.tabs ?? EMPTY_CONTEXT_TABS) : EMPTY_CONTEXT_TABS));
-  const openContextFilePaths = React.useMemo(() => new Set(
-    contextTabs
-      .map((tab) => (tab.mode === 'file' ? tab.targetPath : null))
-      .filter((targetPath): targetPath is string => typeof targetPath === 'string' && targetPath.length > 0)
-      .map((targetPath) => normalizePath(targetPath))
-  ), [contextTabs]);
+  const openContextFilePaths = React.useMemo(() => {
+    const merged = new Set<string>(openTabPaths.map((p) => normalizePath(p)));
+    for (const tab of contextTabs) {
+      if (tab.mode === 'file' && typeof tab.targetPath === 'string' && tab.targetPath.length > 0) {
+        merged.add(normalizePath(tab.targetPath));
+      }
+    }
+    return merged;
+  }, [contextTabs, openTabPaths]);
 
   const { childrenByDir, loadErrorsByDir, loadedDirsRef, loadDirectory, refreshRoot, refreshDirectory } = useFileTreeListing({
     root,

@@ -6,11 +6,31 @@ import { useAppStudioStore } from '@/stores/useAppStudioStore';
 import type { InlineCommentDraftTarget } from '@/stores/useInlineCommentDraftStore';
 
 export type CodeDrawerMode = 'walkthrough' | 'diff' | 'file';
-export type PreviewViewportMode = 'desktop' | 'mobile';
+export type PreviewViewportMode = 'desktop' | 'tablet' | 'mobile' | 'custom';
 
 export type StudioSettingsData = Awaited<ReturnType<typeof appStudioApi.getSettings>>;
 export type PreviewAuthData = Awaited<ReturnType<typeof appStudioApi.mintPreviewAuth>>;
 export type PreviewTargetEntry = Awaited<ReturnType<typeof appStudioApi.listPreviewTargets>>['targets'][number];
+export interface DefaultPreviewTarget {
+  port: number;
+  host: string;
+  protocol: 'http' | 'https';
+}
+
+export function resolveEffectivePreviewTarget(
+  previewTargets: readonly PreviewTargetEntry[],
+  defaultPreviewTarget: DefaultPreviewTarget | null,
+  workspaceKey: string,
+): DefaultPreviewTarget | null {
+  return previewTargets.find((item) => item.workspaceKey === workspaceKey) ?? defaultPreviewTarget ?? null;
+}
+
+export function formatPreviewTargetOrigin(target: DefaultPreviewTarget): string {
+  const host = target.host.includes(':') && !target.host.startsWith('[')
+    ? `[${target.host}]`
+    : target.host;
+  return `${target.protocol}://${host}:${target.port}`;
+}
 
 export interface PickedPreviewElementChip {
   id: string;
