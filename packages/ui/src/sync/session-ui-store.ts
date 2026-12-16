@@ -1,3 +1,5 @@
+import type { NewSessionDraftState, NewSessionDraftTarget } from "./new-session-draft-state"
+export type { NewSessionDraftState } from "./new-session-draft-state"
 
 import type { ContextPartMetadata } from "@/lib/messages/contextParts"
 import { readEffortRevision, rememberEffort } from "@/lib/modelEfforts"
@@ -281,30 +283,6 @@ function notifyMessageSent(sessionId: string): void {
     .catch(() => { /* ignore */ })
 }
 
-
-type NewSessionDraftTarget = "chat" | "project"
-
-export type NewSessionDraftState = {
-  draftId: number
-  open: boolean
-  selectedProjectId?: string | null
-  directoryOverride: string | null
-  permissionMode?: PermissionMode
-  pendingWorktreeRequestId?: string | null
-  bootstrapPendingDirectory?: string | null
-  worktreeStartDirectory?: { worktreeRoot: string; directory: string | null } | null
-  preserveDirectoryOverride?: boolean
-  parentID: string | null
-  title?: string
-  initialPrompt?: string
-  syntheticParts?: SyntheticContextPart[]
-  targetFolderId?: string
-  projectContextPins?: { notes: string[]; plans: string[] }
-  target: NewSessionDraftTarget
-  preparedChatDirectory?: string | null
-  workDraftId?: string
-  lead?: boolean
-}
 
 export type SetCurrentSessionOptions = {
   transition?: "submitted-draft"
@@ -1436,6 +1414,7 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
       preserveDirectoryOverride: options?.preserveDirectoryOverride === true || traitsOf(directory).isolated,
       parentID: options?.parentID ?? null,
       title: options?.title,
+      beforeFirstPrompt: options?.beforeFirstPrompt,
       initialPrompt: options?.initialPrompt,
       syntheticParts: options?.syntheticParts,
       targetFolderId: options?.targetFolderId,
@@ -1532,6 +1511,7 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
       preserveDirectoryOverride: false,
       parentID: null,
       title: undefined,
+      beforeFirstPrompt: undefined,
       initialPrompt: undefined,
       syntheticParts: undefined,
       targetFolderId: undefined,
@@ -1813,6 +1793,7 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
               void deleteSessionAction(created.id).catch(() => undefined)
               throw new Error("Failed to create session")
             }
+            await draft.beforeFirstPrompt?.(sessionId, normalizePath(created.directory ?? null))
             resolveSessionCreated(true)
             setPendingDraftSend(sessionId, { draftId: draft.draftId, sessionCreated: true })
             if (draft.workDraftId) void useSessionDraftsStore.getState().discard(draft.workDraftId, { final: true }).catch(() => undefined)

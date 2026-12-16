@@ -1,3 +1,6 @@
+import { useI18n } from '@/lib/i18n';
+import { QualityRoundReview } from './QualityRoundReview';
+import { useAppStudioStageStore, resolvePreviewWorkspaceKey } from '@/stores/useAppStudioStageStore';
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
@@ -18,33 +21,39 @@ interface RunInsightsPaneProps {
   initialSection?: InsightsSectionId;
 }
 
-export const RunInsightsPane: React.FC<RunInsightsPaneProps> = ({
-  initialSection = 'workflow',
-}) => {
-  const [activeSection, setActiveSection] = React.useState<InsightsSectionId>(initialSection);
+export const RunInsightsPane: React.FC<RunInsightsPaneProps> = ({ initialSection = 'workflow' }) => {
+  const { t } = useI18n();
+  const [selection, setSelection] = React.useState<{
+    workspace: string;
+    revision: number;
+    section: InsightsSectionId;
+  }>();
   const activeTargetDirectory = useAppStudioStore((state) => state.activeTargetDirectory);
   const activeSliceId = useAppStudioStore((state) => state.activeSliceId);
   const normalizedTargetDirectory = activeTargetDirectory
     ? normalizeStudioDirectory(activeTargetDirectory) || activeTargetDirectory
     : null;
 
-  const {
-    status,
-    data,
-    error,
-    pendingById,
-    decisionErrorById,
-    refresh,
-    decideRetro,
-  } = useAppStudioRunInsights({
-    enabled: Boolean(normalizedTargetDirectory),
-    targetDirectory: normalizedTargetDirectory,
-    sliceId: activeSliceId,
-  });
+  const finalized = useAppStudioStore((state) => state.activeRequirementStatus === 'finalized');
+  const workspace = resolvePreviewWorkspaceKey(activeSliceId, normalizedTargetDirectory);
+  const revision = useAppStudioStageStore((state) =>
+    state.qualityOpen?.workspace === workspace ? state.qualityOpen.revision : 0,
+  );
+  const activeSection =
+    selection?.workspace === workspace && selection.revision === revision
+      ? selection.section
+      : revision
+        ? 'report'
+        : initialSection;
+  const { status, data, error, pendingById, decisionErrorById, refresh, decideRetro } =
+    useAppStudioRunInsights({
+      revision,
+      enabled: Boolean(normalizedTargetDirectory),
+      targetDirectory: normalizedTargetDirectory,
+      sliceId: activeSliceId,
+    });
 
-  const scopeKey = normalizedTargetDirectory
-    ? `${normalizedTargetDirectory}::${activeSliceId ?? ''}`
-    : '';
+  const scopeKey = normalizedTargetDirectory ? `${normalizedTargetDirectory}::${activeSliceId ?? ''}` : '';
 
   const attemptSessionIds = React.useMemo(() => {
     if (!data) return [];
@@ -59,10 +68,7 @@ export const RunInsightsPane: React.FC<RunInsightsPaneProps> = ({
   }, [data]);
 
   return (
-    <div
-      data-run-insights-pane="true"
-      className="flex h-full min-h-0 w-full overflow-hidden bg-background"
-    >
+    <div data-run-insights-pane="true" className="flex h-full min-h-0 w-full overflow-hidden bg-background">
       <nav
         aria-label="运行洞察子视图导航"
         data-run-insights-nav="true"
@@ -79,7 +85,7 @@ export const RunInsightsPane: React.FC<RunInsightsPaneProps> = ({
               role="tab"
               aria-selected={active}
               data-run-insights-nav-item={item.id}
-              onClick={() => setActiveSection(item.id)}
+              onClick={() => setSelection({ workspace, revision, section: item.id })}
               className={cn(
                 'flex items-center gap-2 rounded-md px-2.5 py-1.5 text-start text-xs transition-colors',
                 active
@@ -91,7 +97,9 @@ export const RunInsightsPane: React.FC<RunInsightsPaneProps> = ({
                 name={item.icon}
                 className={cn('size-3.5 shrink-0', active ? 'text-foreground' : 'text-muted-foreground')}
               />
-              <span className="truncate">{item.label}</span>
+              <span className="truncate">
+                {item.id === 'report' ? t('studio.quality.report') : item.label}
+              </span>
             </button>
           );
         })}
@@ -162,6 +170,7 @@ export const RunInsightsPane: React.FC<RunInsightsPaneProps> = ({
                 targetDirectory={normalizedTargetDirectory}
                 sliceId={data.sliceId ?? activeSliceId}
                 lifecycle={data.lifecycle}
+                qualityProgress={data.qualityProgress}
                 steps={data.workflowSteps}
                 attempts={data.attempts}
               />
@@ -171,12 +180,29 @@ export const RunInsightsPane: React.FC<RunInsightsPaneProps> = ({
                 targetDirectory={normalizedTargetDirectory}
                 report={data.qualityReport}
                 summary={data.qualityReportSummary}
-              />
+              >
+              {data.quality ? (
+                <QualityRoundReview
+                  key={scopeKey + data.quality.summary.report_sha256}
+                  report={data.quality.report}
+                  summary={data.quality.summary}
+                  readOnly={
+                    finalized ||
+                    data.lifecycle === 'finalized' ||
+                    data.quality.summary.closure_state === 'finalized' ||
+                    !activeSliceId
+                  }
+                  targetDir={normalizedTargetDirectory}
+                  refresh={refresh}
+                />
+              ) : null}
+              </QualityReportView>
             ) : activeSection === 'eval' ? (
               <EvalMetricsView
                 key={scopeKey}
                 targetDirectory={normalizedTargetDirectory}
                 sliceId={data.sliceId ?? activeSliceId}
+                quality={data.quality?.summary}
                 evalSummary={data.evalSummary}
                 attemptSessionIds={attemptSessionIds}
               />

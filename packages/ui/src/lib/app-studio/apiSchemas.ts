@@ -33,6 +33,7 @@ const requirementSliceItemSchema = z.object({
   deep_acceptance_passed: z.boolean().default(false),
   started_at: z.string().nullable().optional(),
   terminal_at: z.string().nullable().optional(),
+  delivery_gate: z.enum(['approval','blocked','ready']).nullish(),
   archived: z.boolean().default(false),
 });
 
@@ -239,21 +240,21 @@ export const studioBaselineResetSchema = z.object({
   errors: z.array(z.string()),
 });
 
-export const studioBaselineCheckSchema = z.object({
+const studioBaselineCheckSchema = z.object({
   table: z.string(),
   column: z.string(),
   value: z.string(),
   expect: z.enum(['present', 'absent']).default('present'),
 });
 
-export const studioBaselineGuaranteeSchema = z.object({
+const studioBaselineGuaranteeSchema = z.object({
   name: z.string(),
   description: z.string().default(''),
   auth_login_path: z.string().nullable().default(null),
   checks: z.array(studioBaselineCheckSchema).default([]),
 });
 
-export const studioBaselineEntrySchema = z.object({
+const studioBaselineEntrySchema = z.object({
   module: z.string(),
   baseline_id: z.string(),
   version: z.string(),
@@ -291,7 +292,6 @@ export const studioBaselineInitSchema = z.object({
 
 export type StudioBaselineEntryV1 = z.infer<typeof studioBaselineEntrySchema>;
 export type StudioBaselinesProjectionV1 = z.infer<typeof studioBaselinesSchema>;
-export type StudioBaselineInitResponseV1 = z.infer<typeof studioBaselineInitSchema>;
 
 export const studioErdSchema = z.object({
   schema_version: z.literal('1').default('1'),
@@ -323,13 +323,13 @@ export const studioErdSchema = z.object({
   ),
 });
 
-export const studioKbInvariantSchema = z.object({
+const studioKbInvariantSchema = z.object({
   id: z.string(),
   statement: z.string(),
   severity: z.enum(['critical', 'high', 'medium']).default('critical'),
 });
 
-export const studioKbDomainSchema = z.object({
+const studioKbDomainSchema = z.object({
   id: z.string(),
   summary: z.string(),
   code_paths: z.array(z.string()).default([]),
@@ -341,13 +341,13 @@ export const studioKbDomainSchema = z.object({
   decisions: z.array(z.string()).default([]),
 });
 
-export const studioKbFileSchema = z.object({
+const studioKbFileSchema = z.object({
   path: z.string(),
   category: z.enum(['index', 'domain', 'ui_map', 'memory', 'generated', 'other']).default('other'),
   size_bytes: z.number().default(0),
 });
 
-export const studioKbLintSchema = z.object({
+const studioKbLintSchema = z.object({
   valid: z.boolean(),
   errors: z.array(z.string()).default([]),
   warnings: z.array(z.string()).default([]),
@@ -385,7 +385,6 @@ export const studioKbSyncSchema = z.object({
 });
 
 export type StudioKbProjectionV1 = z.infer<typeof studioKbSchema>;
-export type StudioKbSyncResponseV1 = z.infer<typeof studioKbSyncSchema>;
 
 export const studioSettingsSchema = z.object({
   schema_version: z.literal('1').default('1'),
@@ -475,7 +474,106 @@ export const testRunStopSchema = z.object({
   already_finished: z.boolean().optional(),
 });
 
+const digest = z.string().regex(/^[0-9a-f]{64}$/);
+const choice = z.enum(['known_issue', 'not_issue', 'fix_now']);
+export type IssueDecision = { issue_id: string; decision: z.infer<typeof choice> };
+export const decisionResult = z.object({
+  ok: z.literal(true),
+  slice_id: z.string(),
+  report_sha256: digest,
+  dispatch_id: digest.nullable(),
+  fix_now: z.array(z.string()),
+});
+export const approvalResult = z.object({ ok: z.literal(true), report_sha256: digest });
+const latency = z
+  .object({
+    total: z.number(),
+    p50_ms: z.number().nullable(),
+    p95_ms: z.number().nullable(),
+    error_rate: z.number(),
+    breaches: z.array(z.string()).default([]),
+  })
+  .nullable();
+export const qualityReport = z.object({
+  slice_id: z.string(),
+  round_number: z.number().default(0),
+  verdict_summary: z.string(),
+  release_recommendation: z.enum(['block', 'conditional', 'ready']),
+  performance: z
+    .object({
+      status: z.string(),
+      reason: z.string(),
+      rows: z.array(
+        z.object({
+          case: z.object({ scenario_id: z.string() }),
+          baseline: latency,
+          candidate: latency,
+          reason: z.string(),
+        }),
+      ),
+    })
+    .nullish(),
+  issues: z.array(
+    z.object({
+      issue_id: z.string(),
+      origin: z.string(),
+      title: z.string(),
+      status: z.string(),
+      expected: z.string().default(''),
+      actual: z.string().default(''),
+      first_seen_anchor: z.string(),
+      category: z.string().optional(),
+      route: z.string().nullish(),
+      dismissal_reason: z.string().nullish(),
+      decision: choice.nullish(),
+      retest: z.string().nullish(),
+      open_reason: z.string().nullish(),
+      evidence_refs: z.array(z.string()).default([]),
+      sample_ids: z.array(z.string()).default([]),
+      known_issue_confirmation: z
+        .object({
+          module: z.string(),
+          confirmed_root_cause: z.string().nullish(),
+          fingerprint: z.string(),
+        })
+        .nullish(),
+    }),
+  ),
+});
+const rates = z.record(z.string(), z.object({ value: z.number().nullable(), samples: z.number() }));
+export const qualitySummary = z.object({
+  report_sha256: digest.nullish(),
+  closure_state: z.string(),
+  round_number: z.number().default(0),
+  sealed: z.boolean().default(false),
+  approved: z.boolean().default(false),
+  awaiting_decision: z.boolean().default(false),
+  mandatory_passed: z.boolean().default(false),
+  skipped_reasons: z.record(z.string(), z.string()).default({}),
+  quality_metrics: z.record(z.string(), z.number().nullable()).default({}),
+  history: z
+    .array(z.object({ role: z.string(), model: z.string(), lifetime: rates, recent: rates }))
+    .default([]),
+  families: z.array(
+    z.object({
+      family: z.string(),
+      collected: z.number(),
+      passed: z.number(),
+      failed: z.number(),
+      skipped: z.number(),
+      warnings: z.number().default(0),
+    }),
+  ),
+  coverage_boundaries: z.array(z.object({ summary: z.string() })).default([]),
+  risks: z.array(z.object({ summary: z.string() })).default([]),
+});
+export type QualityReport = z.infer<typeof qualityReport>;
+export type QualitySummary = z.infer<typeof qualitySummary>;
+
 export const runInsightsSchema = z.object({
+  implementation_round: z.number().int().default(0),
+  quality_baseline_progress: z.record(z.string(), z.string()).default({}),
+  preview_checks: z.record(z.string(), z.string()).default({}),
   schema_version: z.literal('1').default('1'),
   slice_id: z.string().nullable().default(null),
   lifecycle: z.string(),
@@ -546,4 +644,29 @@ export const errorPayloadSchema = z.object({
   message: z.string().optional(),
 });
 
+export const explorationBriefSchema = z.object({
+  attempt_id: z.string().regex(/^att-[a-f0-9]{16}$/),
+  attempt_order: z.number().int().positive(),
+  slice_id: z.string(),
+  worktree_path: z.string(),
+  role: z.literal('explore'),
+  stage: z.literal('exploratory'),
+  allowed_fda_tools: z.array(z.string()),
+  allowed_write_prefixes: z.array(z.string()),
+  excluded_write_prefixes: z.array(z.string()),
+  guidance_stripped: z.boolean().optional(),
+  snapshot_file_count: z.number().int().optional(),
+  prompt: z.string().min(1),
+});
 export const ssePayloadSchema = z.record(z.string(), jsonValueSchema);
+
+export const autoRepairContextSchema = z.object({
+  slice_id: z.string(),
+  failed_stage: z.string(),
+  diagnostics: z.array(z.string()),
+  retest_cases: z.array(z.string()),
+  implementation_round: z.number().int().nonnegative(),
+  next_action: z.enum(['delegate_implement', 'pause_budget']),
+});
+
+export const previewUrlSchema = z.string().url();

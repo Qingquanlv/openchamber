@@ -17,6 +17,7 @@ interface WorkflowTimelineViewProps {
   sliceId: string | null;
   lifecycle: string;
   steps: WorkflowStepView[];
+  qualityProgress?: Record<string, string>;
   attempts: RunAttemptSummary[];
 }
 
@@ -26,6 +27,7 @@ export const WorkflowTimelineView: React.FC<WorkflowTimelineViewProps> = ({
   lifecycle,
   steps,
   attempts,
+  qualityProgress = {},
 }) => {
   const [expandedSteps, setExpandedSteps] = React.useState<Set<number>>(() => new Set());
   const openCodeDrawer = useAppStudioStageStore((state) => state.openCodeDrawer);
@@ -56,6 +58,9 @@ export const WorkflowTimelineView: React.FC<WorkflowTimelineViewProps> = ({
       data-workflow-timeline="true"
       className="flex h-full min-h-0 flex-col gap-4 overflow-y-auto p-4"
     >
+      {Object.entries(qualityProgress).map(([name, status]) => (
+        <div key={name} className="text-xs">{name} · {status}</div>
+      ))}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-3">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <Icon name="git-branch" className="size-3.5 shrink-0 text-muted-foreground" />

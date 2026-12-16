@@ -54,8 +54,8 @@ describe('projectRequirementModel', () => {
               requirement: '修复结算接口 500 超时',
               track: 'bugfix',
               scope: 'backend',
-              status: 'needs_attention',
-              lifecycle: 'paused',
+              status: 'finalized',
+              lifecycle: 'finalized',
               worktree_dir: '/workspace/.worktrees/shop-app/checkout-fix',
               branch: 'slice/checkout-fix',
               main_session_id: 'ses-checkout-main',
@@ -187,6 +187,7 @@ describe('projectRequirementModel', () => {
       sessionId: 'ses-cart-main',
       archived: false,
     });
+    expect(shopGroup.activeRequirements[1]).toMatchObject({status:'finalized', archived:false});
     expect(shopGroup.activeRequirements[1].sessionId).toBe('ses-checkout-main');
     expect(shopGroup.activeRequirements[2]).toMatchObject({
       sliceId: 'orphan-hotfix',

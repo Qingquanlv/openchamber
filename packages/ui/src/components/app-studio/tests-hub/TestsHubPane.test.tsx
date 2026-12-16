@@ -4,6 +4,8 @@ import type { Root } from 'react-dom/client';
 import { Window } from 'happy-dom';
 import { z } from 'zod';
 
+const cartPreviewKey = () => resolvePreviewWorkspaceKey('cart-coupon', '/workspace/.worktrees/shop-app/cart-coupon');
+
 const dom = new Window({ url: 'https://local.test/' });
 const globals = {
   window: dom,
@@ -341,7 +343,7 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
   }
   if (url.pathname === '/api/app-studio/preview/targets') {
     return Response.json({
-      targets: [{ workspaceKey: 'cart-coupon', port: 5173, host: '127.0.0.1', protocol: 'http' }],
+      targets: [{ workspaceKey: cartPreviewKey(), port: 5173, host: '127.0.0.1', protocol: 'http' }],
     });
   }
 
@@ -444,6 +446,7 @@ const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input, ini
   }
 });
 
+const { resolvePreviewWorkspaceKey } = await import('@/stores/appStudioStageHelpers');
 const { createRoot } = await import('react-dom/client');
 const { I18nProvider } = await import('@/lib/i18n');
 const { TooltipProvider } = await import('@/components/ui/tooltip');

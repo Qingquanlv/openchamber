@@ -1,3 +1,6 @@
+import { qualityReport as roundReportSchema, qualitySummary as roundSummarySchema, type QualityReport as RoundReport, type QualitySummary } from '@/lib/app-studio/apiSchemas';
+import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
+import { delay } from '@/lib/timing/delay';
 import React from 'react';
 import { z } from 'zod';
 import { normalizeStudioDirectory } from '@/components/app-studio/sidebar/projectRequirementModel';
@@ -342,6 +345,8 @@ export type QualityReportSummary = z.infer<typeof qualityReportSummarySchema>;
 export interface ParsedRunInsights {
   sliceId: string | null;
   lifecycle: string;
+  quality?: {report:RoundReport; summary:QualitySummary};
+  qualityProgress?: Record<string, string>;
   workflowSteps: WorkflowStepView[];
   attempts: RunAttemptSummary[];
   qualityReport: QualityReport | null;
@@ -430,6 +435,11 @@ function parseRunInsightsPayload(raw: RawRunInsightsData): ParsedRunInsights {
     }
   }
 
+  const report = roundReportSchema.safeParse(raw.quality_report).data;
+  const summary = roundSummarySchema.safeParse(raw.quality_report_summary).data;
+  if (report && summary && (report.slice_id !== raw.slice_id || report.round_number !== summary.round_number)) {
+    throw new Error('FDA report mismatch');
+  }
   const retroRecordParsed = raw.retro_record ? retroRecordSchema.safeParse(raw.retro_record) : null;
   const retroRecord = retroRecordParsed && retroRecordParsed.success ? retroRecordParsed.data : null;
 
@@ -454,8 +464,10 @@ function parseRunInsightsPayload(raw: RawRunInsightsData): ParsedRunInsights {
     parsedHotspots.length > 0 ? parsedHotspots : (retroRecord?.episodic?.hotspots ?? []);
 
   return {
+    quality: report && summary && summary.round_number > 0 ? { report, summary } : undefined,
     sliceId: raw.slice_id,
     lifecycle: raw.lifecycle,
+    qualityProgress: { ...raw.quality_baseline_progress, ...raw.preview_checks },
     workflowSteps,
     attempts,
     qualityReport,
@@ -471,6 +483,7 @@ function parseRunInsightsPayload(raw: RawRunInsightsData): ParsedRunInsights {
 }
 
 export function useAppStudioRunInsights(options: {
+  revision?: number;
   enabled: boolean;
   targetDirectory: string | null;
   sliceId: string | null;
@@ -480,7 +493,7 @@ export function useAppStudioRunInsights(options: {
     ? normalizeStudioDirectory(targetDirectory) || targetDirectory
     : null;
   const scopeKey =
-    enabled && normalizedTargetDir ? `${normalizedTargetDir}::${sliceId ?? ''}` : '';
+    enabled && normalizedTargetDir ? `${getRuntimeKey()}::${normalizedTargetDir}::${sliceId ?? ''}` : '';
 
   const [nonce, setNonce] = React.useState(0);
   const [state, setState] = React.useState<{
@@ -519,6 +532,7 @@ export function useAppStudioRunInsights(options: {
       return;
     }
 
+    const current = captureRuntimeInstance();
     const controller = new AbortController();
     setState((prev) => ({
       scopeKey,
@@ -530,12 +544,16 @@ export function useAppStudioRunInsights(options: {
     void appStudioApi
       .getInsights(normalizedTargetDir, sliceId ?? undefined, controller.signal)
       .then((raw) => {
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || !current()) return;
+        if (sliceId && raw.slice_id && raw.slice_id !== sliceId) throw new Error('FDA slice mismatch');
+        if (Object.values(raw.quality_baseline_progress).some((status) => ['running', 'queued'].includes(status))) {
+          void delay(2500).then(() => { if (!controller.signal.aborted) setNonce((value) => value + 1); });
+        }
         const parsed = parseRunInsightsPayload(raw);
         setState({ scopeKey, status: 'loaded', data: parsed, error: null });
       })
       .catch((cause: unknown) => {
-        if (controller.signal.aborted || isAbortCause(cause)) return;
+        if (controller.signal.aborted || !current() || isAbortCause(cause)) return;
         setState((prev) => ({
           scopeKey,
           status: 'error',
@@ -547,7 +565,7 @@ export function useAppStudioRunInsights(options: {
     return () => {
       controller.abort();
     };
-  }, [enabled, nonce, normalizedTargetDir, scopeKey, sliceId]);
+  }, [options.revision, enabled, nonce, normalizedTargetDir, scopeKey, sliceId]);
 
   const refresh = React.useCallback(() => {
     setNonce((prev) => prev + 1);

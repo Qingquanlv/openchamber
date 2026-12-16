@@ -1,3 +1,4 @@
+import { studioQualityI18n } from './studio-quality.i18n';
 import { settingsDict } from './de.settings';
 import { linearIssuePickerI18n } from './linear-issue-picker.i18n';
 import { machineWorkI18n } from './machine-work.i18n';
@@ -237,6 +238,7 @@ export const dict = {
   'gitView.publish.stale': 'Der Branch oder seine Remotes haben sich inzwischen geändert. Es wurde nichts gepusht; wähle das Ziel erneut.',
   'gitView.publish.cancelled': 'Push abgebrochen. Es wurde nichts gesendet.',
   'gitView.publish.succeeded': 'Gepusht',
+  ...studioQualityI18n['de'],
   ...linearIssuePickerI18n.de,
   ...machineWorkI18n.de,
   ...referencePickerI18n.de,

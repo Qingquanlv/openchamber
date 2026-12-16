@@ -1,3 +1,4 @@
+import { studioQualityI18n } from './studio-quality.i18n';
 import type { I18nKey } from './en';
 import { settingsDict } from './zh-CN.settings';
 import { linearIssuePickerI18n } from './linear-issue-picker.i18n';
@@ -238,6 +239,7 @@ export const dict: Record<I18nKey, string> = {
   'gitView.publish.stale': '分支或其远程在此期间发生了变化。没有 push 任何内容；请重新选择 push 目标。',
   'gitView.publish.cancelled': '已取消 push，没有发送任何内容。',
   'gitView.publish.succeeded': '已 push',
+  ...studioQualityI18n['zh-CN'],
   ...linearIssuePickerI18n['zh-CN'],
   ...machineWorkI18n['zh-CN'],
   ...referencePickerI18n['zh-CN'],

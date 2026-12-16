@@ -72,6 +72,7 @@ export interface RequirementRowNode {
   previewReady: boolean;
   previewDirty: boolean;
   fastVerifyPassed: boolean;
+  deliveryGate?: 'ready'|'approval'|'blocked'|null;
   deepAcceptancePassed: boolean;
   startedAt: string | null;
   terminalAt: string | null;
@@ -260,10 +261,11 @@ function mapSliceToRequirementNode(
     previewReady: slice.preview_ready,
     previewDirty: slice.preview_dirty,
     fastVerifyPassed: slice.fast_verify_passed,
+    deliveryGate:slice.delivery_gate,
     deepAcceptancePassed: slice.deep_acceptance_passed,
     startedAt: slice.started_at ?? null,
     terminalAt: slice.terminal_at ?? null,
-    archived: slice.archived || slice.status === 'finalized',
+    archived: slice.archived,
   };
 }
 
