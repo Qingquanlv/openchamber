@@ -214,7 +214,7 @@ describe('projectRequirementModel', () => {
     });
   });
 
-  test('test_default_layout_mode_detects_web_or_fda_projects_and_preserves_user_override', () => {
+  test('test_default_layout_mode_always_uses_app_studio', () => {
     expect(
       resolveDefaultWorkspaceLayoutMode({
         hasFrontendPackageJson: true,
@@ -226,26 +226,12 @@ describe('projectRequirementModel', () => {
     expect(
       resolveDefaultWorkspaceLayoutMode({
         hasFrontendPackageJson: false,
-        hasPackageJson: true,
+        hasPackageJson: false,
         hasFdaMetadata: false,
       }),
     ).toBe('app-studio');
 
-    expect(
-      resolveDefaultWorkspaceLayoutMode({
-        hasFrontendPackageJson: false,
-        hasPackageJson: false,
-        hasFdaMetadata: true,
-      }),
-    ).toBe('app-studio');
-
-    expect(
-      resolveDefaultWorkspaceLayoutMode({
-        hasFrontendPackageJson: false,
-        hasPackageJson: false,
-        hasFdaMetadata: false,
-      }),
-    ).toBe('standard-ide');
+    expect(resolveDefaultWorkspaceLayoutMode(undefined)).toBe('app-studio');
 
     const overrides = {
       'proj-web': 'standard-ide',
@@ -258,7 +244,7 @@ describe('projectRequirementModel', () => {
         { hasFrontendPackageJson: true, hasFdaMetadata: true },
         overrides,
       ),
-    ).toBe('standard-ide');
+    ).toBe('app-studio');
 
     expect(
       resolveEffectiveWorkspaceLayoutMode(

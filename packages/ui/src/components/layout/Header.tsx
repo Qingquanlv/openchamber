@@ -61,7 +61,7 @@ import { titlebarControlsWidthReaderRef } from './titlebarControlsWidth';
 import { useLayoutAnimationMs } from '@/hooks/useLayoutAnimationMs';
 import { LAYOUT_ANIMATION_EASING } from '@/lib/layoutAnimation';
 import { findWorktreeHoldingDirectory } from '@/lib/worktrees/worktreePaths';
-import { AppStudioModeToggle, AppStudioRequirementSwitcher } from '@/components/app-studio/sidebar/AppStudioHeaderControls';
+import { AppStudioRequirementSwitcher } from '@/components/app-studio/sidebar/AppStudioHeaderControls';
 import { useActiveProjectLayoutMode } from '@/hooks/useAppStudioSync';
 
 const normalize = (value: string): string => {
@@ -973,7 +973,6 @@ export const Header: React.FC = () => {
         <div className="flex shrink-0 items-center gap-2">
           {!isVSCode && !activeSurfaceHeader ? (
             <>
-              <AppStudioModeToggle />
               <HeaderContextUsage buttonClassName={DESKTOP_HEADER_ICON_BUTTON_CLASS} />
               <HeaderProjectControls buttonClassName={DESKTOP_HEADER_QUIET_ICON_BUTTON_CLASS} />
             </>
