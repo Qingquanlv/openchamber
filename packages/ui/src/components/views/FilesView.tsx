@@ -49,7 +49,7 @@ import { renderFileTreePanel } from './files/view/renderFileTreePanel';
 import { useFileImageFullscreen } from './files/view/useFileImageFullscreen';
 import { renderFileImageFullscreen } from './files/view/renderFileImageFullscreen';
 
-export const FilesView: React.FC<FilesViewProps> = ({ visible = true, onCloseFile }) => {
+export const FilesView: React.FC<FilesViewProps> = ({ visible = true, onCloseFile, directoryOverride }) => {
   const { t } = useI18n();
   const { files, runtime, git } = useRuntimeAPIs();
   const { isMobile, isTablet } = useDeviceInfo();
@@ -57,7 +57,7 @@ export const FilesView: React.FC<FilesViewProps> = ({ visible = true, onCloseFil
   const isBrowserClient = isBrowserClientRuntime(runtime.platform);
   const alwaysShowActions = isMobile || isTablet;
   const themes = useFileThemes();
-  const scope = useFileScope({ isMobile, visible });
+  const scope = useFileScope({ isMobile, visible, directoryOverride });
   const layout = useFileLayout({ isMobile });
   const tabs = useFileTabs({ scope });
   const viewModes = useFileViewModes();

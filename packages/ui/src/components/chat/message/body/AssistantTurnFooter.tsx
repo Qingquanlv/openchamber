@@ -11,7 +11,7 @@ import { builtinAgentLabel } from '@/lib/agentLabel';
 import { AgentModelIcon } from './AgentModelIcon';
 import { MESSAGE_FOOTER_CONTAINER_STYLE } from './messageBodyStyles';
 import { TurnChangedFilePills } from './TurnChangedFilePills';
-import { AppStudioTurnActionBar } from '@/components/app-studio/chat-cards/AppStudioTurnActionBar';
+import { AppStudioTurnActionBar } from '@/components/app-studio/host';
 import type { FooterSheetAction } from './useFooterSheetActions';
 
 export const AssistantTurnFooter = ({

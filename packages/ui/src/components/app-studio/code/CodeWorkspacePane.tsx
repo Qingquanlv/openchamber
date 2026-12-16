@@ -1,19 +1,28 @@
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
+import { FileTypeIcon } from '@/components/icons/FileTypeIcon';
+import { SidebarFilesTree } from '@/components/layout/SidebarFilesTree';
 import { Button } from '@/components/ui/button';
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
+import { normalizePath } from '@/components/views/files/view/fileViewPaths';
 import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
 import { useActiveProjectLayoutMode } from '@/hooks/useAppStudioSync';
-import {
-  normalizeCodeDirPath,
-  toCodeRelativePath,
-  useCodeWorkspaceTree,
-} from '@/hooks/useAppStudioWorkspaceHooks';
+import { closeFilesKeepingDrafts, fileDraftKey, useFileDraftsStore } from '@/lib/fileDrafts';
+import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
-import { CodeDrawerFileViewer } from '../CodeDrawerFileViewer';
+import { useFilesViewTabsStore } from '@/stores/useFilesViewTabsStore';
+import { useUIStore } from '@/stores/useUIStore';
 
 type CodeWorkspaceSubView = 'files' | 'diff' | 'walkthrough';
+
+const EMPTY_PATHS: string[] = [];
+
+const LazyFilesView = React.lazy(() =>
+  import('@/components/views/FilesView').then((mod) => ({
+    default: mod.FilesView,
+  })),
+);
 
 const LazyDiffView = React.lazy(() =>
   import('@/components/views/DiffView').then((mod) => ({
@@ -32,95 +41,44 @@ function basenameOf(filePath: string): string {
   return segments[segments.length - 1] ?? filePath;
 }
 
+function extensionOf(filePath: string): string | undefined {
+  const name = basenameOf(filePath);
+  return name.includes('.') ? name.split('.').pop()?.toLowerCase() : undefined;
+}
+
 export const CodeWorkspacePane: React.FC = () => {
+  const { t } = useI18n();
   const { activeProject } = useActiveProjectLayoutMode();
   const activeTargetDir = useAppStudioStore((state) => state.activeTargetDirectory);
   const runtimeApis = React.useContext(RuntimeAPIContext);
+  const fileTreeSide = useUIStore((state) => state.fileTreeSide);
 
-  const rootDirectory = normalizeCodeDirPath(activeTargetDir || activeProject?.path || '');
-  const filesApi = runtimeApis?.files;
+  const rootDirectory = normalizePath((activeTargetDir || activeProject?.path || '').trim());
+  const openPaths = useFilesViewTabsStore((state) =>
+    rootDirectory ? (state.byRoot[rootDirectory]?.openPaths ?? EMPTY_PATHS) : EMPTY_PATHS,
+  );
+  const selectedPath = useFilesViewTabsStore((state) =>
+    rootDirectory ? (state.byRoot[rootDirectory]?.selectedPath ?? null) : null,
+  );
+  const setSelectedPath = useFilesViewTabsStore((state) => state.setSelectedPath);
+  const removeOpenPath = useFilesViewTabsStore((state) => state.removeOpenPath);
+  const drafts = useFileDraftsStore((state) => state.drafts);
 
   const [subView, setSubView] = React.useState<CodeWorkspaceSubView>('files');
   const [treeCollapsed, setTreeCollapsed] = React.useState(false);
 
-  const {
-    searchQuery,
-    setSearchQuery,
-    searchResults,
-    searching,
-    entriesByDir,
-    loadingDirs,
-    expandedDirs,
-    rootError,
-    openTabs,
-    activeFilePath,
-    setActiveFilePath,
-    loadDirectory,
-    handleOpenFile,
-    handleCloseTab,
-    handleToggleDirectory,
-  } = useCodeWorkspaceTree({ rootDirectory, filesApi });
+  const hasOpenEditorFile = openPaths.length > 0;
+  const activeFilePath = selectedPath ?? openPaths[0] ?? null;
 
-  const renderTreeNodes = (dirPath: string, depth: number): React.ReactNode => {
-    const entries = entriesByDir[dirPath];
-    if (!entries) {
-      if (loadingDirs[dirPath]) {
-        return (
-          <div className="px-3 py-1.5 text-[0.6875rem] text-muted-foreground">正在加载...</div>
-        );
-      }
-      return null;
-    }
-
-    return entries.map((entry) => {
-      const normPath = normalizeCodeDirPath(entry.path);
-      const relPath = toCodeRelativePath(rootDirectory, normPath);
-      const isExpanded = Boolean(expandedDirs[normPath]);
-      const isSelected = !entry.isDirectory && activeFilePath === relPath;
-      const paddingStart = `${10 + depth * 12}px`;
-
-      return (
-        <React.Fragment key={normPath}>
-          <button
-            type="button"
-            data-code-tree-item={relPath}
-            data-code-tree-kind={entry.isDirectory ? 'directory' : 'file'}
-            onClick={() => {
-              if (entry.isDirectory) {
-                handleToggleDirectory(entry);
-              } else {
-                handleOpenFile(normPath);
-              }
-            }}
-            style={{ paddingInlineStart: paddingStart }}
-            className={cn(
-              'flex w-full items-center gap-1.5 rounded-md pe-2 py-1 text-start text-xs transition-colors',
-              isSelected
-                ? 'bg-interactive-selection font-medium text-foreground'
-                : 'text-foreground hover:bg-interactive-hover',
-            )}
-          >
-            {entry.isDirectory ? (
-              <Icon
-                name={isExpanded ? 'arrow-down-s' : 'arrow-right-s'}
-                className="size-3.5 shrink-0 text-muted-foreground"
-              />
-            ) : (
-              <span className="w-3.5 shrink-0" />
-            )}
-            <Icon
-              name={entry.isDirectory ? (isExpanded ? 'folder-open' : 'folder') : 'file-code'}
-              className="size-3.5 shrink-0 text-muted-foreground"
-            />
-            <span dir="auto" className="min-w-0 flex-1 truncate">
-              {entry.name}
-            </span>
-          </button>
-          {entry.isDirectory && isExpanded ? renderTreeNodes(normPath, depth + 1) : null}
-        </React.Fragment>
-      );
-    });
-  };
+  const handleCloseFile = React.useCallback(
+    (path: string) => {
+      if (!rootDirectory) return;
+      closeFilesKeepingDrafts([path], () => {
+        removeOpenPath(rootDirectory, path);
+      });
+    },
+    [removeOpenPath, rootDirectory],
+  );
 
   if (!rootDirectory) {
     return (
@@ -131,7 +89,7 @@ export const CodeWorkspacePane: React.FC = () => {
       >
         <Icon name="folder-open" className="size-6 text-muted-foreground" />
         <div className="font-medium text-foreground">暂未绑定项目工作区</div>
-        <p className="max-w-sm">在左侧选择项目或打开会话后，可在此直接浏览完整代码目录、Diff 与改动走查。</p>
+        <p className="max-w-sm">在左侧选择项目或打开会话后，可在此直接浏览和编辑项目代码、查看 Diff 与改动走查。</p>
       </div>
     );
   }
@@ -143,20 +101,6 @@ export const CodeWorkspacePane: React.FC = () => {
     >
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-edge-muted bg-background px-3 py-1.5">
         <div className="flex min-w-0 items-center gap-1.5">
-          {subView === 'files' ? (
-            <Button
-              type="button"
-              size="icon"
-              variant="ghost"
-              aria-label={treeCollapsed ? '展开文件树' : '收起文件树'}
-              aria-pressed={!treeCollapsed}
-              onClick={() => setTreeCollapsed((prev) => !prev)}
-              className="h-7 w-7 shrink-0"
-            >
-              <Icon name="folder" className="size-3.5" />
-            </Button>
-          ) : null}
-
           <div
             role="tablist"
             aria-label="代码视图切换"
@@ -187,13 +131,64 @@ export const CodeWorkspacePane: React.FC = () => {
               </button>
             ))}
           </div>
+
+          {subView === 'files' && openPaths.length > 0 ? (
+            <div
+              data-code-open-tabs="true"
+              className="no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
+            >
+              {openPaths.map((tabPath) => {
+                const active = activeFilePath === tabPath;
+                const hasDraft = Boolean(drafts[fileDraftKey(tabPath)]);
+                return (
+                  <div
+                    key={tabPath}
+                    className={cn(
+                      'inline-flex h-6 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs transition-colors',
+                      active
+                        ? 'bg-interactive-selection font-medium text-foreground'
+                        : 'text-muted-foreground hover:bg-interactive-hover hover:text-foreground',
+                    )}
+                  >
+                    <button
+                      type="button"
+                      title={tabPath}
+                      onClick={() => setSelectedPath(rootDirectory, tabPath)}
+                      className="inline-flex max-w-[12rem] items-center gap-1.5 truncate font-mono text-[0.6875rem]"
+                    >
+                      <FileTypeIcon
+                        filePath={tabPath}
+                        extension={extensionOf(tabPath)}
+                        className="size-3.5 shrink-0"
+                      />
+                      <span className="truncate">{basenameOf(tabPath)}</span>
+                      {hasDraft ? (
+                        <span
+                          aria-label="未保存修改"
+                          className="size-1.5 shrink-0 rounded-full bg-[var(--status-info)]"
+                        />
+                      ) : null}
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`关闭 ${basenameOf(tabPath)}`}
+                      onClick={() => handleCloseFile(tabPath)}
+                      className="inline-flex size-3.5 shrink-0 items-center justify-center rounded hover:bg-muted"
+                    >
+                      <Icon name="close" className="size-2.5" />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          ) : null}
         </div>
 
-        <div className="flex min-w-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5">
           <span
             dir="ltr"
             title={rootDirectory}
-            className="hidden min-w-0 max-w-[18rem] truncate font-mono text-[0.6875rem] text-muted-foreground sm:inline"
+            className="hidden max-w-[12rem] truncate font-mono text-[0.6875rem] text-muted-foreground lg:inline"
           >
             {basenameOf(rootDirectory)}
           </span>
@@ -202,142 +197,76 @@ export const CodeWorkspacePane: React.FC = () => {
               type="button"
               size="icon"
               variant="ghost"
-              aria-label="刷新文件树"
-              onClick={() => void loadDirectory(rootDirectory)}
+              aria-label={treeCollapsed ? '展开文件树' : '收起文件树'}
+              title={treeCollapsed ? '展开文件树' : '收起文件树'}
+              aria-pressed={!treeCollapsed}
+              onClick={() => setTreeCollapsed((prev) => !prev)}
               className="h-7 w-7 shrink-0"
             >
-              <Icon name="refresh" className="size-3.5" />
+              <Icon name="folder" className="size-3.5" />
             </Button>
           ) : null}
         </div>
       </div>
 
-      {subView === 'files' ? (
-        <div className="flex min-h-0 flex-1 overflow-hidden">
+      {!runtimeApis ? (
+        <div className="flex h-full items-center justify-center p-6 text-xs text-muted-foreground">
+          当前运行环境不支持加载项目代码视图
+        </div>
+      ) : subView === 'files' ? (
+        <div
+          className={cn(
+            'flex min-h-0 flex-1 overflow-hidden',
+            fileTreeSide === 'left' && 'flex-row-reverse',
+          )}
+        >
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background">
+            {hasOpenEditorFile ? (
+              <ErrorBoundary>
+                <React.Suspense
+                  fallback={
+                    <div className="flex h-full items-center justify-center gap-2 text-xs text-muted-foreground">
+                      <Icon name="loader-4" className="size-4 animate-spin" />
+                      <span>正在加载代码编辑器...</span>
+                    </div>
+                  }
+                >
+                  <LazyFilesView
+                    visible
+                    directoryOverride={rootDirectory}
+                    onCloseFile={handleCloseFile}
+                  />
+                </React.Suspense>
+              </ErrorBoundary>
+            ) : (
+              <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
+                <Icon name="file-code" className="size-10 text-muted-foreground/50" />
+                <div className="typography-ui-header text-foreground">
+                  {t('contextPanel.editorEmpty.title')}
+                </div>
+                <div className="max-w-sm typography-micro text-muted-foreground">
+                  {t('contextPanel.editorEmpty.description')}
+                </div>
+              </div>
+            )}
+          </div>
+
           {!treeCollapsed ? (
             <aside
               aria-label="项目文件目录树"
               data-code-file-tree="true"
-              className="flex w-56 shrink-0 flex-col border-e border-edge-muted bg-background sm:w-64"
+              className={cn(
+                'flex w-[min(16rem,45%)] min-w-[10rem] shrink-0 flex-col overflow-hidden bg-background',
+                fileTreeSide === 'left'
+                  ? 'border-e border-edge-muted'
+                  : 'border-s border-edge-muted',
+              )}
             >
-              <div className="p-2">
-                <div className="oc-raised oc-field flex h-7 items-center gap-1.5 rounded-md px-2">
-                  <Icon name="search" className="size-3.5 shrink-0 text-muted-foreground" />
-                  <input
-                    type="text"
-                    value={searchQuery}
-                    onChange={(event) => setSearchQuery(event.target.value)}
-                    data-code-tree-search="true"
-                    aria-label="搜索项目文件"
-                    placeholder="搜索文件..."
-                    className="h-full w-full min-w-0 bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none"
-                  />
-                  {searchQuery ? (
-                    <button
-                      type="button"
-                      aria-label="清空文件搜索"
-                      onClick={() => setSearchQuery('')}
-                      className="inline-flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground"
-                    >
-                      <Icon name="close" className="size-3" />
-                    </button>
-                  ) : null}
-                </div>
-              </div>
-
-              <div className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-2">
-                {!filesApi ? (
-                  <div className="px-2 py-3 text-xs text-muted-foreground">当前运行环境不支持读取文件树</div>
-                ) : rootError ? (
-                  <div className="px-2 py-3 text-xs text-destructive">{rootError}</div>
-                ) : searchQuery.trim() ? (
-                  searching ? (
-                    <div className="px-2 py-2 text-xs text-muted-foreground">搜索中...</div>
-                  ) : searchResults.length === 0 ? (
-                    <div className="px-2 py-2 text-xs text-muted-foreground">未找到匹配文件</div>
-                  ) : (
-                    searchResults.map((hit) => {
-                      const rel = toCodeRelativePath(rootDirectory, hit.path);
-                      const isSelected = activeFilePath === rel;
-                      return (
-                        <button
-                          key={hit.path}
-                          type="button"
-                          data-code-search-result={rel}
-                          onClick={() => handleOpenFile(hit.path)}
-                          className={cn(
-                            'flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-start text-xs transition-colors',
-                            isSelected
-                              ? 'bg-interactive-selection font-medium text-foreground'
-                              : 'text-foreground hover:bg-interactive-hover',
-                          )}
-                        >
-                          <Icon name="file-code" className="size-3.5 shrink-0 text-muted-foreground" />
-                          <span dir="ltr" className="min-w-0 flex-1 truncate font-mono text-[0.6875rem]">
-                            {rel}
-                          </span>
-                        </button>
-                      );
-                    })
-                  )
-                ) : (
-                  renderTreeNodes(rootDirectory, 0)
-                )}
-              </div>
+              <ErrorBoundary>
+                <SidebarFilesTree visible directoryOverride={rootDirectory} />
+              </ErrorBoundary>
             </aside>
           ) : null}
-
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-            {openTabs.length > 0 ? (
-              <div
-                data-code-open-tabs="true"
-                className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-edge-muted bg-background px-2 py-1"
-              >
-                {openTabs.map((tabPath) => {
-                  const active = activeFilePath === tabPath;
-                  return (
-                    <div
-                      key={tabPath}
-                      className={cn(
-                        'inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-2 text-xs transition-colors',
-                        active
-                          ? 'bg-interactive-selection font-medium text-foreground'
-                          : 'text-muted-foreground hover:bg-interactive-hover hover:text-foreground',
-                      )}
-                    >
-                      <button
-                        type="button"
-                        title={tabPath}
-                        onClick={() => setActiveFilePath(tabPath)}
-                        className="max-w-[12rem] truncate font-mono text-[0.6875rem]"
-                      >
-                        {basenameOf(tabPath)}
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={`关闭 ${basenameOf(tabPath)}`}
-                        onClick={() => handleCloseTab(tabPath)}
-                        className="inline-flex size-3.5 shrink-0 items-center justify-center rounded hover:bg-muted"
-                      >
-                        <Icon name="close" className="size-2.5" />
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            ) : null}
-
-            <div className="min-h-0 flex-1 overflow-hidden">
-              <ErrorBoundary>
-                <CodeDrawerFileViewer
-                  visible
-                  targetDirectory={rootDirectory}
-                  filePath={activeFilePath}
-                  readFile={filesApi?.readFile}
-                />
-              </ErrorBoundary>
-            </div>
-          </div>
         </div>
       ) : (
         <div className="min-h-0 flex-1 overflow-hidden">

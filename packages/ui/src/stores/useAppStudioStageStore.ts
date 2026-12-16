@@ -18,15 +18,18 @@ import {
   DEFAULT_CHAT_PANEL_RATIO,
   extractStorageAuthEntries,
   findProjectDirForTarget,
+  formatPreviewTargetOrigin,
   MAX_CHAT_PANEL_RATIO,
   MIN_CHAT_PANEL_RATIO,
   normalizeRevertPaths,
   parseLineNumberFromFileLine,
   reduceBuildStreamEvent,
+  resolveEffectivePreviewTarget,
   resolvePreviewWorkspaceKey,
   type AttachPickedElementInput,
   type BlockedGlobalEditState,
   type CodeDrawerMode,
+  type DefaultPreviewTarget,
   type DeepAcceptanceProgressState,
   type PickedPreviewElementChip,
   type PreviewAuthData,
@@ -41,10 +44,13 @@ import {
 export {
   buildPreviewIframeSrc,
   extractStorageAuthEntries,
+  formatPreviewTargetOrigin,
   normalizeRevertPaths,
   reduceBuildStreamEvent,
+  resolveEffectivePreviewTarget,
   resolvePreviewWorkspaceKey,
   type CodeDrawerMode,
+  type DefaultPreviewTarget,
   type PreviewRuntimeErrorState,
 };
 
@@ -58,9 +64,11 @@ export interface AppStudioStageState {
   codeDrawerTargetDirectory: string | null;
   chatPanelRatio: number;
   previewViewport: PreviewViewportMode;
+  previewCustomWidth: number | null;
   previewPickMode: boolean;
   previewReloadByWorkspace: Record<string, number>;
   previewTargets: PreviewTargetEntry[];
+  defaultPreviewTarget: DefaultPreviewTarget | null;
   previewTargetsLoaded: boolean;
   previewPortInput: string;
   previewTargetRegistration: (() => boolean) | null;
@@ -93,6 +101,7 @@ export interface AppStudioStageState {
   closeCodeDrawer: () => void;
   setChatPanelRatio: (ratio: number) => void;
   setPreviewViewport: (viewport: PreviewViewportMode) => void;
+  setPreviewCustomWidth: (width: number | null) => void;
   setPreviewPickMode: (enabled: boolean) => void;
   bumpPreviewReload: (workspaceKey: string) => void;
   setPreviewPortInput: (value: string) => void;
@@ -146,9 +155,11 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
   codeDrawerTargetDirectory: null,
   chatPanelRatio: DEFAULT_CHAT_PANEL_RATIO,
   previewViewport: 'desktop',
+  previewCustomWidth: null,
   previewPickMode: false,
   previewReloadByWorkspace: {},
   previewTargets: [],
+  defaultPreviewTarget: null,
   previewTargetsLoaded: false,
   previewPortInput: '5173',
   previewTargetRegistration: null,
@@ -195,7 +206,19 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
   },
 
   setPreviewViewport: (viewport) => {
-    set({ previewViewport: viewport });
+    set((state) => ({
+      previewViewport: viewport,
+      previewCustomWidth: viewport === 'custom' ? (state.previewCustomWidth ?? 640) : null,
+    }));
+  },
+
+  setPreviewCustomWidth: (width) => {
+    if (width === null) {
+      set({ previewCustomWidth: null, previewViewport: 'desktop' });
+      return;
+    }
+    const clamped = Math.round(Math.max(320, Math.min(2400, width)));
+    set({ previewCustomWidth: clamped, previewViewport: 'custom' });
   },
 
   setPreviewPickMode: (enabled) => {
@@ -216,10 +239,22 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
   },
 
   loadPreviewTargets: async () => {
+    const current = captureRuntimeInstance();
     try {
       const response = await appStudioApi.listPreviewTargets();
-      set({ previewTargets: response.targets, previewTargetsLoaded: true });
+      if (!current()) return;
+      const defaultTarget = response.defaultTarget ?? null;
+      set((state) => ({
+        previewTargets: response.targets,
+        defaultPreviewTarget: defaultTarget,
+        previewTargetsLoaded: true,
+        previewPortInput:
+          !state.previewTargetsLoaded && defaultTarget && state.previewPortInput === '5173'
+            ? String(defaultTarget.port)
+            : state.previewPortInput,
+      }));
     } catch {
+      if (!current()) return;
       set({ previewTargetsLoaded: true });
     }
   },
@@ -628,9 +663,11 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
       codeDrawerTargetDirectory: null,
       chatPanelRatio: DEFAULT_CHAT_PANEL_RATIO,
       previewViewport: 'desktop',
+      previewCustomWidth: null,
       previewPickMode: false,
       previewReloadByWorkspace: {},
       previewTargets: [],
+      defaultPreviewTarget: null,
       previewTargetsLoaded: false,
       previewPortInput: '5173',
       previewTargetRegistration: null,
@@ -709,6 +746,10 @@ useInlineCommentDraftStore.subscribe((state, prevState) => {
 
 subscribeRuntimeEndpointChanged(() => {
   useAppStudioStageStore.setState({
+    previewTargets: [],
+    defaultPreviewTarget: null,
+    previewTargetsLoaded: false,
+    previewPortInput: '5173',
     deepAcceptanceBySlice: {},
     qualityOpen: null,
     finalizePendingBySlice: {},

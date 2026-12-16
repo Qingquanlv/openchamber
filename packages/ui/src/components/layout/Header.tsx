@@ -61,8 +61,7 @@ import { titlebarControlsWidthReaderRef } from './titlebarControlsWidth';
 import { useLayoutAnimationMs } from '@/hooks/useLayoutAnimationMs';
 import { LAYOUT_ANIMATION_EASING } from '@/lib/layoutAnimation';
 import { findWorktreeHoldingDirectory } from '@/lib/worktrees/worktreePaths';
-import { AppStudioRequirementSwitcher } from '@/components/app-studio/sidebar/AppStudioHeaderControls';
-import { useActiveProjectLayoutMode } from '@/hooks/useAppStudioSync';
+import { AppStudioHeaderSlot, useActiveProjectLayoutMode } from '@/components/app-studio/host';
 
 const normalize = (value: string): string => {
   if (!value) return '';
@@ -788,7 +787,7 @@ export const Header: React.FC = () => {
             {isCurrentSessionAiRenaming ? <Icon name="loader-4" className="me-1 size-3 shrink-0 animate-spin text-primary" aria-label={t('sessions.aiRename.generating')} /> : null}
             {!isSidebarOpen ? (
               isAppStudioMode && !isVSCode ? (
-                <AppStudioRequirementSwitcher />
+                <AppStudioHeaderSlot />
               ) : (
                 <Tooltip>
                 <SessionSwitcherDropdown align="start">
@@ -908,7 +907,7 @@ export const Header: React.FC = () => {
           </div>
         ) : (
           <div className="flex h-full min-w-0 flex-1 items-center gap-0.5 text-start">
-            {!isSidebarOpen && isAppStudioMode && !isVSCode ? <AppStudioRequirementSwitcher className="me-1.5" /> : null}
+            <AppStudioHeaderSlot visible={!isSidebarOpen} className="me-1.5" />
             <SessionTabsStrip
               renderMenu={renderSessionTabMenu}
               suppressActiveTabControls={isRenamingHeaderSession}

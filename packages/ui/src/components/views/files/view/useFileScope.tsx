@@ -8,16 +8,19 @@ import { useDraftRemoteTarget } from '@/lib/locations/useDraftRemoteTarget';
 import { panelContentDirectory } from '@/lib/spaces/space-creation-requests';
 import { normalizePath } from './fileViewPaths';
 
-export function useFileScope({ isMobile, visible }: {
+export function useFileScope({ isMobile, visible, directoryOverride }: {
   isMobile: boolean;
   visible: boolean;
+  directoryOverride?: string;
 }) {
   const showHidden = useDirectoryShowHidden();
   const showGitignored = useFilesViewShowGitignored();
   const zoneInteractive = useZoneInteractive();
 
-  const panelDirectory = useEffectiveDirectory() ?? '';
-  const currentDirectory = panelContentDirectory(useDraftRemoteTarget(), panelDirectory) ?? '';
+  const effectiveDirectory = useEffectiveDirectory() ?? '';
+  const draftRemoteTarget = useDraftRemoteTarget();
+  const panelDirectory = directoryOverride?.trim() || effectiveDirectory;
+  const currentDirectory = directoryOverride?.trim() || (panelContentDirectory(draftRemoteTarget, panelDirectory) ?? '');
   const root = normalizePath(currentDirectory.trim());
   const panelRoot = normalizePath(panelDirectory.trim());
   const treeEnabled = isMobile;

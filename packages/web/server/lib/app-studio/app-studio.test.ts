@@ -21,7 +21,12 @@ import { createUiAuth } from '../ui-auth/ui-auth.js';
 import { createFdaDaemonManager } from './fda-daemon.js';
 import { evaluateGlobalChatEditGuard } from './global-chat-guard.js';
 import { createPreviewProxy, createPreviewTargetRegistry } from './preview-proxy.js';
-import { isAppStudioRawBodyPath, isAppStudioUncompressedPath, registerAppStudioRoutes } from './routes.js';
+import {
+  isAppStudioRawBodyPath,
+  isAppStudioUncompressedPath,
+  registerAppStudioRoutes,
+  resolveDefaultPreviewTargetFromEnv,
+} from './routes.js';
 
 interface RunningServer {
   baseUrl: string;
@@ -1278,5 +1283,158 @@ describe('App Studio server routes and proxies', () => {
     const resolveCase = await runDestroyedUpgradeCase('resolve');
     expect(resolveCase.releaseCount).toBeGreaterThanOrEqual(1);
     expect(resolveCase.resolveTargetCount).toBe(1);
+  });
+
+  it('resolves fixed default preview targets from env while rejecting non-loopback hosts', () => {
+    expect(resolveDefaultPreviewTargetFromEnv({})).toBeNull();
+    expect(resolveDefaultPreviewTargetFromEnv({ OPENCHAMBER_PREVIEW_TARGET_PORT: '4173' })).toEqual({
+      host: '127.0.0.1',
+      port: 4173,
+      protocol: 'http',
+    });
+    expect(
+      resolveDefaultPreviewTargetFromEnv({
+        OPENCHAMBER_PREVIEW_TARGET_URL: 'https://localhost:8443/ignored',
+      }),
+    ).toEqual({
+      host: 'localhost',
+      port: 8443,
+      protocol: 'https',
+    });
+    expect(
+      resolveDefaultPreviewTargetFromEnv({
+        OPENCHAMBER_PREVIEW_TARGET_URL: 'http://10.0.0.5:5173',
+      }),
+    ).toBeNull();
+    expect(
+      resolveDefaultPreviewTargetFromEnv({
+        OPENCHAMBER_PREVIEW_TARGET_HOST: 'example.com',
+        OPENCHAMBER_PREVIEW_TARGET_PORT: '5173',
+      }),
+    ).toBeNull();
+    expect(
+      resolveDefaultPreviewTargetFromEnv({
+        OPENCHAMBER_PREVIEW_TARGET_PORT: '99999',
+      }),
+    ).toBeNull();
+  });
+
+  it('proxies unregistered workspaces to defaultPreviewTarget, exposes defaultTarget, and serves auto-retrying 502 HTML for document navigations', async () => {
+    const defaultUpstream = await listenLoopback(
+      http.createServer((_req, res) => {
+        res.statusCode = 200;
+        res.setHeader('content-type', 'text/html; charset=utf-8');
+        res.end('<html><head></head><body><h1>Default Container Preview</h1></body></html>');
+      }),
+    );
+    cleanups.push(defaultUpstream.close);
+
+    const overrideUpstream = await listenLoopback(
+      http.createServer((_req, res) => {
+        res.statusCode = 200;
+        res.setHeader('content-type', 'text/html; charset=utf-8');
+        res.end('<html><head></head><body><h1>Override Preview</h1></body></html>');
+      }),
+    );
+    cleanups.push(overrideUpstream.close);
+
+    // Reserve and immediately close a loopback port so it refuses connections for the 502 test.
+    const deadServer = await listenLoopback(http.createServer());
+    const deadPort = deadServer.port;
+    await deadServer.close();
+
+    const app = express();
+    const httpServer = http.createServer(app);
+    const studio = registerAppStudioRoutes(app, httpServer, {
+      express,
+      defaultPreviewTarget: { host: '127.0.0.1', port: defaultUpstream.port, protocol: 'http' },
+      logger: { warn: () => undefined, error: () => undefined },
+    });
+    const proxy = await listenLoopback(httpServer);
+    cleanups.push(async () => {
+      await studio.dispose();
+      await proxy.close();
+    });
+
+    const targetListRes = await requestRaw(`${proxy.baseUrl}/api/app-studio/preview/targets`);
+    expect(targetListRes.status).toBe(200);
+    const parsedTargetList = z
+      .object({
+        targets: z.array(z.unknown()),
+        defaultTarget: z.object({ host: z.string(), port: z.number(), protocol: z.string() }).nullable(),
+      })
+      .parse(JSON.parse(targetListRes.body.toString('utf8')));
+    expect(parsedTargetList.targets).toEqual([]);
+    expect(parsedTargetList.defaultTarget).toEqual({
+      host: '127.0.0.1',
+      port: defaultUpstream.port,
+      protocol: 'http',
+    });
+
+    const defaultResp = await requestRaw(`${proxy.baseUrl}/__app_preview/any-session-workspace/`, {
+      headers: { accept: 'text/html', 'sec-fetch-dest': 'iframe' },
+    });
+    expect(defaultResp.status).toBe(200);
+    expect(defaultResp.body.toString('utf8')).toContain('Default Container Preview');
+    expect(defaultResp.body.toString('utf8')).toContain('/__app_preview_bridge.js');
+
+    // Explicit per-workspace registration overrides defaultPreviewTarget.
+    const registerOverride = await requestRaw(`${proxy.baseUrl}/api/app-studio/preview/targets`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        workspaceKey: 'any-session-workspace',
+        host: '127.0.0.1',
+        port: overrideUpstream.port,
+      }),
+    });
+    expect(registerOverride.status).toBe(200);
+
+    const overrideResp = await requestRaw(`${proxy.baseUrl}/__app_preview/any-session-workspace/`);
+    expect(overrideResp.status).toBe(200);
+    expect(overrideResp.body.toString('utf8')).toContain('Override Preview');
+
+    // Pointing a workspace at an unreachable port serves auto-retry HTML for document navigations
+    // and JSON for non-document probes, both tagged with X-OpenChamber-Preview-Status.
+    await requestRaw(`${proxy.baseUrl}/api/app-studio/preview/targets`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        workspaceKey: 'starting-ws',
+        host: '127.0.0.1',
+        port: deadPort,
+      }),
+    });
+
+    const doc502 = await requestRaw(`${proxy.baseUrl}/__app_preview/starting-ws/`, {
+      headers: { accept: 'text/html', 'sec-fetch-dest': 'iframe' },
+    });
+    expect(doc502.status).toBe(502);
+    expect(doc502.headers['content-type']).toContain('text/html');
+    expect(doc502.headers['x-openchamber-preview-status']).toBe('upstream-unreachable');
+    expect(doc502.headers['cache-control']).toBe('no-store');
+    expect(doc502.body.toString('utf8')).toContain('data-preview-upstream-unavailable="true"');
+    expect(doc502.body.toString('utf8')).toContain(`:${deadPort}`);
+
+    const probe502 = await requestRaw(`${proxy.baseUrl}/__app_preview/starting-ws/`, {
+      headers: { accept: 'application/json' },
+    });
+    expect(probe502.status).toBe(502);
+    expect(probe502.headers['content-type']).toContain('application/json');
+    expect(probe502.headers['x-openchamber-preview-status']).toBe('upstream-unreachable');
+    expect(JSON.parse(probe502.body.toString('utf8'))).toMatchObject({
+      ok: false,
+      code: 'preview_upstream_error',
+    });
+  });
+
+  it('preview bridge script handles theme colorMode and live element preview edit/reset cleanly', async () => {
+    const { PREVIEW_BRIDGE_SCRIPT } = await import('./preview-bridge-client.js');
+    // Verify the composed bridge script compiles as valid JavaScript without syntax errors.
+    expect(() => new vm.Script(PREVIEW_BRIDGE_SCRIPT)).not.toThrow();
+    expect(PREVIEW_BRIDGE_SCRIPT).toContain('select-element-by-selector');
+    expect(PREVIEW_BRIDGE_SCRIPT).toContain('apply-element-preview-edit');
+    expect(PREVIEW_BRIDGE_SCRIPT).toContain('reset-all-preview-edits');
+    expect(PREVIEW_BRIDGE_SCRIPT).toContain('element-text-edited');
   });
 });

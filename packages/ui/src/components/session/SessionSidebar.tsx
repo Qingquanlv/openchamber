@@ -73,8 +73,7 @@ import type { ContentSearchStatus } from '@/hooks/useConversationSearch';
 import { useMachineProjects, useOwnWorktreesByProject } from './sidebar/list/useMachineProjects';
 import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
 import { sidebarOpensVSCodeSessionTabs } from '@/lib/vscodeBootstrap';
-import { RequirementTreeSidebar } from '@/components/app-studio/sidebar/RequirementTreeSidebar';
-import { useActiveProjectLayoutMode, useAppStudioSync } from '@/hooks/useAppStudioSync';
+import { AppStudioSidebarSlot, useActiveProjectLayoutMode } from '@/components/app-studio/host';
 
 const PROJECT_ACTIVE_SESSION_STORAGE_KEY = 'oc.sessions.activeSessionByProject';
 const activeSessionByProjectSchema = z.record(z.string(), z.string().min(1).catch(''));
@@ -177,7 +176,6 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
   const gitBranches = useGitAllBranches(isVisible);
 
   const isVSCode = React.useMemo(() => isVSCodeRuntime(), []);
-  useAppStudioSync({ enabled: isVisible && !isVSCode });
   const worktreeMetadata = useSessionUIStore((state) => state.worktreeMetadata);
   const availableWorktreesByProject = useOwnWorktreesByProject();
   const openNewSessionDraft = useSessionUIStore((state) => state.openNewSessionDraft);
@@ -719,7 +717,7 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
       )}
     >
       {isAppStudioMode && !isVSCode ? (
-        <RequirementTreeSidebar isVisible={isVisible} mobileVariant={mobileVariant} hideDirectoryControls={hideDirectoryControls} listControlsSlot={listControlsSlot} onSessionSelected={onSessionSelected} onOpenSettings={handleOpenSettings} onOpenUpdate={handleOpenUpdateDialog} showRuntimeButtons={!isVSCode} showUpdateButton={showSidebarUpdateButton} />
+        <AppStudioSidebarSlot isVisible={isVisible} mobileVariant={mobileVariant} hideDirectoryControls={hideDirectoryControls} listControlsSlot={listControlsSlot} onSessionSelected={onSessionSelected} onOpenSettings={handleOpenSettings} onOpenUpdate={handleOpenUpdateDialog} showRuntimeButtons={!isVSCode} showUpdateButton={showSidebarUpdateButton} />
       ) : (
         <>
           <SidebarHeader

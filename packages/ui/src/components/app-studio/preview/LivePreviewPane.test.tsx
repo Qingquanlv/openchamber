@@ -16,9 +16,11 @@ const globals = {
   location: dom.location,
   history: dom.history,
   localStorage: dom.localStorage,
+  customElements: dom.customElements,
   Element: dom.Element,
   HTMLElement: dom.HTMLElement,
   HTMLInputElement: dom.HTMLInputElement,
+  HTMLTextAreaElement: dom.HTMLTextAreaElement,
   HTMLButtonElement: dom.HTMLButtonElement,
   HTMLIFrameElement: dom.HTMLIFrameElement,
   Node: dom.Node,
@@ -82,7 +84,10 @@ const postedHostMessageSchema = z.object({
       storageKey: z.string().optional(),
       reload: z.boolean().optional(),
       cssText: z.string().optional(),
+      colorMode: z.enum(['light', 'dark']).nullable().optional(),
       selector: z.string().optional(),
+      text: z.string().optional(),
+      styles: z.record(z.string(), z.string()).optional(),
     })
     .optional(),
 });
@@ -99,6 +104,10 @@ interface RecordedFetchState {
   intakeRequests: number;
   guardRequests: Array<z.infer<typeof guardReqSchema>>;
   previewTargetsRegistered: Array<{ workspaceKey: string; port: number }>;
+  previewTargetsOverride: {
+    targets: Array<{ workspaceKey: string; port: number; host: string; protocol: 'http' | 'https' }>;
+    defaultTarget?: { port: number; host: string; protocol: 'http' | 'https' } | null;
+  } | null;
   sliceStatus: 'clarifying' | 'preview_ready' | 'finalized';
   previewReady: boolean;
   previewDirty: boolean;
@@ -119,6 +128,7 @@ const stateRecord: RecordedFetchState = {
   intakeRequests: 0,
   guardRequests: [],
   previewTargetsRegistered: [],
+  previewTargetsOverride: null,
   sliceStatus: 'preview_ready',
   previewReady: true,
   previewDirty: false,
@@ -139,6 +149,7 @@ function resetFetchState(): void {
   stateRecord.intakeRequests = 0;
   stateRecord.guardRequests = [];
   stateRecord.previewTargetsRegistered = [];
+  stateRecord.previewTargetsOverride = null;
   stateRecord.sliceStatus = 'preview_ready';
   stateRecord.previewReady = true;
   stateRecord.previewDirty = false;
@@ -246,6 +257,9 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
         ok: true,
         target: { workspaceKey: parsed.workspaceKey, port: parsed.port, host: '127.0.0.1', protocol: 'http' },
       });
+    }
+    if (stateRecord.previewTargetsOverride) {
+      return Response.json(stateRecord.previewTargetsOverride);
     }
     return Response.json({
       targets: [{ workspaceKey: cartPreviewKey(), port: 5173, host: '127.0.0.1', protocol: 'http' }],
@@ -1871,16 +1885,27 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     });
     await flushMicrotasks();
 
-    expect(container?.querySelector('[data-code-file-tree="true"]')).not.toBeNull();
-    expect(container?.textContent).toContain('shop-app');
+    const treeAside = container?.querySelector('[data-code-file-tree="true"]');
+    expect(treeAside).not.toBeNull();
+    expect(treeAside?.textContent).toContain('package.json');
 
-    const appFileBtn = queryButton(container, '[data-code-tree-item="src/App.tsx"]');
-    expect(appFileBtn).not.toBeNull();
+    const { useFilesViewTabsStore } = await import('@/stores/useFilesViewTabsStore');
     await act(async () => {
-      appFileBtn?.click();
+      useFilesViewTabsStore.getState().addOpenPath(worktreeRoot, `${worktreeRoot}/package.json`);
+      useFilesViewTabsStore.getState().setSelectedPath(worktreeRoot, `${worktreeRoot}/package.json`);
     });
     await flushMicrotasks();
-    expect(container?.textContent).toContain('/checkout');
+
+    const openTabsStrip = container?.querySelector('[data-code-open-tabs="true"]');
+    expect(openTabsStrip?.textContent).toContain('package.json');
+
+    const closeTabBtn = queryButton(openTabsStrip, 'button[aria-label="关闭 package.json"]');
+    expect(closeTabBtn).not.toBeNull();
+    await act(async () => {
+      closeTabBtn?.click();
+    });
+    await flushMicrotasks();
+    expect(useFilesViewTabsStore.getState().byRoot[worktreeRoot]?.openPaths ?? []).toEqual([]);
   });
 
   test('AppStudioNextStepSuggestions builds project-aware chips and fills composer input on click', async () => {
@@ -1915,5 +1940,387 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
       firstChip?.click();
     });
     expect(useInputStore.getState().pendingInputText).toBeTruthy();
+  });
+
+  test('LivePreviewPane uses server defaultTarget when no explicit workspace target is registered and lets explicit overrides win', async () => {
+    stateRecord.previewTargetsOverride = {
+      targets: [],
+      defaultTarget: { host: '127.0.0.1', port: 4173, protocol: 'http' },
+    };
+
+    mount(<LivePreviewPane />);
+    await waitForCondition(() => useAppStudioStageStore.getState().defaultPreviewTarget?.port === 4173);
+
+    const portTrigger = queryButton(container, '[data-preview-port-trigger="true"]');
+    expect(portTrigger?.textContent).toContain(':4173');
+    expect(useAppStudioStageStore.getState().previewPortInput).toBe('4173');
+
+    // User editing the port input back to 5173 must not be overwritten by later refreshes.
+    useAppStudioStageStore.getState().setPreviewPortInput('5173');
+    await useAppStudioStageStore.getState().loadPreviewTargets();
+    expect(useAppStudioStageStore.getState().previewPortInput).toBe('5173');
+
+    const { formatPreviewTargetOrigin } = await import('@/stores/appStudioStageHelpers');
+    expect(formatPreviewTargetOrigin({ host: '::1', port: 4173, protocol: 'http' })).toBe('http://[::1]:4173');
+
+    await act(async () => {
+      await useAppStudioStageStore.getState().registerPreviewTarget({
+        workspaceKey: cartPreviewKey(),
+        port: 8080,
+      });
+    });
+    await flushMicrotasks();
+
+    expect(queryButton(container, '[data-preview-port-trigger="true"]')?.textContent).toContain(':8080');
+  });
+
+  test('Unified theme customizer emits standard shadcn/Tailwind tokens, toggles Light/Dark, and persists directly to project CSS without FDA', async () => {
+    const {
+      buildDraftFromPreset,
+      detectCssTokenFormat,
+      renderUnifiedThemeCss,
+      upsertManagedThemeBlock,
+    } = await import('./themeTokenBridge');
+
+    expect(detectCssTokenFormat(':root { --primary: 222.2 47.4% 11.2%; }')).toBe('hsl-triplet');
+    expect(detectCssTokenFormat(':root { --primary: #2563eb; }')).toBe('color');
+
+    const linearPreset = DESIGN_THEME_PRESETS.find((p) => p.id === 'linear-app');
+    const draft = buildDraftFromPreset(linearPreset);
+    expect(draft.mode).toBe('dark');
+    const unifiedCss = renderUnifiedThemeCss(draft, linearPreset);
+    expect(unifiedCss).toContain('--background:');
+    expect(unifiedCss).toContain('--primary:');
+    expect(unifiedCss).toContain('--radius:');
+    expect(unifiedCss).toContain('--bg:');
+
+    const firstUpsert = upsertManagedThemeBlock('body { margin: 0; }', ':root { --primary: #111111; }');
+    expect(firstUpsert).toContain('body { margin: 0; }');
+    expect(firstUpsert).toContain('/* openchamber:theme:start */');
+    const secondUpsert = upsertManagedThemeBlock(firstUpsert, ':root { --primary: #222222; }');
+    expect(secondUpsert.match(/openchamber:theme:start/g)?.length).toBe(1);
+    expect(secondUpsert).toContain('--primary: #222222;');
+
+    const writtenFiles = new Map<string, string>();
+    const existingCssPath = '/workspace/.worktrees/shop-app/cart-coupon/frontend/src/index.css';
+    writtenFiles.set(existingCssPath, '@tailwind base;\n:root { --primary: 221 83% 53%; }\n');
+    const unavailable = (): never => {
+      throw new Error('Unexpected runtime call');
+    };
+    const mockFiles: RuntimeAPIs['files'] = {
+      listDirectory: async (dir) => ({ directory: dir, entries: [] }),
+      search: async () => [],
+      createDirectory: async (p) => ({ success: true, path: p }),
+      readFile: async (p) => {
+        const hit = writtenFiles.get(p);
+        if (hit === undefined) throw new Error('ENOENT');
+        return { path: p, content: hit };
+      },
+      writeFile: async (p, content) => {
+        writtenFiles.set(p, content);
+        return { success: true, path: p };
+      },
+    };
+    const mockRuntime: RuntimeAPIs = {
+      runtime: { platform: 'web', isDesktop: false, isVSCode: false },
+      get terminal() { return unavailable(); },
+      get git() { return unavailable(); },
+      files: mockFiles,
+      get settings() { return unavailable(); },
+      get permissions() { return unavailable(); },
+      get notifications() { return unavailable(); },
+      get sourceControl() { return unavailable(); },
+    };
+
+    mount(
+      <RuntimeAPIContext.Provider value={mockRuntime}>
+        <LivePreviewPane />
+      </RuntimeAPIContext.Provider>,
+    );
+    await flushMicrotasks();
+
+    const iframe = queryIframe(container, 'iframe[data-app-preview-iframe="true"]');
+    expect(iframe).not.toBeNull();
+    if (!iframe) return;
+    const { posted } = attachIframeMockWindow(iframe);
+
+    const themeTrigger = queryButton(container, '[data-preview-theme-trigger="true"]');
+    await act(async () => {
+      themeTrigger?.click();
+    });
+    expect(container?.querySelector('[data-preview-theme-menu="true"]')).not.toBeNull();
+
+    const darkBtn = queryButton(container, '[data-theme-mode="dark"]');
+    await act(async () => {
+      darkBtn?.click();
+    });
+    const radiusBtn = queryButton(container, '[data-theme-radius="12"]');
+    await act(async () => {
+      radiusBtn?.click();
+    });
+
+    const themePosts = posted.filter((m) => m.type === 'apply-theme-css');
+    expect(themePosts.length).toBeGreaterThanOrEqual(2);
+    expect(themePosts[themePosts.length - 1]?.payload?.colorMode).toBe('dark');
+    expect(String(themePosts[themePosts.length - 1]?.payload?.cssText ?? '')).toContain('--radius: 12px;');
+
+    const persistBtn = queryButton(container, '[data-theme-persist-css="true"]');
+    await act(async () => {
+      persistBtn?.click();
+    });
+    await waitForCondition(() =>
+      Boolean(container?.querySelector('[data-theme-save-status="true"]')?.textContent?.includes('frontend/src/index.css')),
+    );
+    const savedCss = writtenFiles.get(existingCssPath) ?? '';
+    expect(savedCss).toContain('@tailwind base;');
+    expect(savedCss).toContain('/* openchamber:theme:start */');
+    expect(savedCss).toContain('--radius: 12px;');
+
+    // Verify optional readFile returning empty string on ENOENT does not create a bogus frontend/src/index.css
+    const { persistThemeToProjectCss } = await import('./themeTokenBridge');
+    const secondFiles = new Map<string, string>([['/repo/src/index.css', ':root { --primary: #111111; }\n']]);
+    const persistRes = await persistThemeToProjectCss({
+      targetDirectory: '/repo',
+      draft,
+      preset: linearPreset,
+      filesApi: {
+        listDirectory: async (dir) => ({ directory: dir, entries: [] }),
+        search: async () => [],
+        createDirectory: async (p) => ({ success: true, path: p }),
+        statFile: async (p) => ({ path: p, isFile: secondFiles.has(p), size: secondFiles.get(p)?.length ?? 0 }),
+        readFile: async (p) => ({ path: p, content: secondFiles.get(p) ?? '' }),
+        writeFile: async (p, c) => {
+          secondFiles.set(p, c);
+          return { success: true, path: p };
+        },
+      },
+    });
+    expect(persistRes).toEqual({ ok: true, relativePath: 'src/index.css' });
+    expect(secondFiles.has('/repo/frontend/src/index.css')).toBe(false);
+  });
+
+  test('Visual Inspector navigates ancestor breadcrumbs, live-previews text/styles, patches file:line text directly, and batches styles to AI', async () => {
+    const heroPath = '/workspace/.worktrees/shop-app/cart-coupon/src/Hero.tsx';
+    const fileStore = new Map<string, string>([
+      [
+        heroPath,
+        [
+          'export function Hero() {',
+          '  return (',
+          '    <section className="hero">',
+          '      <button className="cta">Buy Now</button>',
+          '    </section>',
+          '  );',
+          '}',
+        ].join('\n'),
+      ],
+    ]);
+
+    const unavailable = (): never => {
+      throw new Error('Unexpected runtime call');
+    };
+    const mockFiles: RuntimeAPIs['files'] = {
+      listDirectory: async (dir) => ({ directory: dir, entries: [] }),
+      search: async () => [],
+      createDirectory: async (p) => ({ success: true, path: p }),
+      readFile: async (p) => {
+        const hit = fileStore.get(p);
+        if (hit === undefined) throw new Error('ENOENT');
+        return { path: p, content: hit };
+      },
+      writeFile: async (p, content) => {
+        fileStore.set(p, content);
+        return { success: true, path: p };
+      },
+    };
+    const mockRuntime: RuntimeAPIs = {
+      runtime: { platform: 'web', isDesktop: false, isVSCode: false },
+      get terminal() { return unavailable(); },
+      get git() { return unavailable(); },
+      files: mockFiles,
+      get settings() { return unavailable(); },
+      get permissions() { return unavailable(); },
+      get notifications() { return unavailable(); },
+      get sourceControl() { return unavailable(); },
+    };
+
+    mount(
+      <RuntimeAPIContext.Provider value={mockRuntime}>
+        <LivePreviewPane />
+      </RuntimeAPIContext.Provider>,
+    );
+    await flushMicrotasks();
+
+    const iframe = queryIframe(container, 'iframe[data-app-preview-iframe="true"]');
+    expect(iframe).not.toBeNull();
+    if (!iframe) return;
+    const { frameWindow, posted } = attachIframeMockWindow(iframe);
+
+    await act(async () => {
+      dispatchBridgeMessage(window.location.origin, frameWindow, {
+        source: 'oc-app-preview',
+        type: 'element-picked',
+        payload: {
+          selector: 'section.hero > button.cta',
+          tag: 'button',
+          classes: 'cta',
+          text: 'Buy Now',
+          outerHTML: '<button class="cta">Buy Now</button>',
+          fileLine: 'src/Hero.tsx:4',
+          editableText: true,
+          styles: {
+            color: 'rgb(255, 255, 255)',
+            backgroundColor: 'rgb(37, 99, 235)',
+            fontSize: '14px',
+            fontWeight: '600',
+            borderRadius: '8px',
+            padding: '8px 16px',
+            margin: '0px',
+            textAlign: 'center',
+          },
+          ancestors: [
+            { selector: 'section.hero', tag: 'section', label: 'section.hero', fileLine: 'src/Hero.tsx:3' },
+            { selector: 'section.hero > button.cta', tag: 'button', label: 'button.cta', fileLine: 'src/Hero.tsx:4' },
+          ],
+        },
+      });
+    });
+
+    const inspector = container?.querySelector('[data-preview-visual-inspector="true"]');
+    expect(inspector).not.toBeNull();
+
+    // Clicking parent breadcrumb posts select-element-by-selector to iframe
+    const parentCrumb = queryButton(inspector, '[data-inspector-crumb="section.hero"]');
+    await act(async () => {
+      parentCrumb?.click();
+    });
+    expect(
+      posted.some((m) => m.type === 'select-element-by-selector' && m.payload?.selector === 'section.hero'),
+    ).toBe(true);
+
+    // Edit text and font size live
+    const textInputNode = inspector?.querySelector('[data-inspector-text-input="true"]');
+    const textInput = textInputNode instanceof HTMLTextAreaElement ? textInputNode : null;
+    expect(textInput?.value).toBe('Buy Now');
+    await act(async () => {
+      if (!textInput) return;
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+      setter?.call(textInput, 'Order Today');
+      textInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const weightBtn = queryButton(inspector, '[data-inspector-weight="700"]');
+    await act(async () => {
+      weightBtn?.click();
+    });
+
+    expect(
+      posted.some(
+        (m) =>
+          m.type === 'apply-element-preview-edit' &&
+          m.payload?.selector === 'section.hero > button.cta',
+      ),
+    ).toBe(true);
+
+    // Direct source patch writes text straight into src/Hero.tsx
+    const directBtn = queryButton(inspector, '[data-inspector-apply-direct="true"]');
+    expect(directBtn).not.toBeNull();
+    await act(async () => {
+      directBtn?.click();
+    });
+    await waitForCondition(() => (fileStore.get(heroPath) ?? '').includes('Order Today'));
+    expect(fileStore.get(heroPath)).toContain('<button className="cta">Order Today</button>');
+
+    // Verify absolute file:line paths, $ replacement safety, and multi-occurrence line safety
+    const { applyDirectTextEditsToSource } = await import('./visualEditTypes');
+    const absPath = '/repo/src/Price.tsx';
+    const absStore = new Map<string, string>([
+      [absPath, 'export const Price = () => (\n  <div>\n    <span>$99</span>\n    <button aria-label="Save">Save</button>\n  </div>\n);\n'],
+    ]);
+    const absFiles: RuntimeAPIs['files'] = {
+      listDirectory: async (dir) => ({ directory: dir, entries: [] }),
+      search: async () => [],
+      createDirectory: async (p) => ({ success: true, path: p }),
+      readFile: async (p) => ({ path: p, content: absStore.get(p) ?? '' }),
+      writeFile: async (p, c) => {
+        absStore.set(p, c);
+        return { success: true, path: p };
+      },
+    };
+    const patchRes = await applyDirectTextEditsToSource({
+      targetDirectory: '/repo',
+      filesApi: absFiles,
+      edits: [
+        {
+          selector: 'span',
+          tag: 'span',
+          fileLine: '/repo/src/Price.tsx:3',
+          originalText: '$99',
+          nextText: '$$19',
+          originalStyles: {},
+          nextStyles: {},
+        },
+        {
+          selector: 'button',
+          tag: 'button',
+          fileLine: '/repo/src/Price.tsx:4',
+          originalText: 'Save',
+          nextText: 'Submit',
+          originalStyles: {},
+          nextStyles: {},
+        },
+      ],
+    });
+    expect(patchRes.appliedCount).toBe(1);
+    expect(absStore.get(absPath)).toContain('<span>$$19</span>');
+    expect(absStore.get(absPath)).toContain('<button aria-label="Save">Save</button>');
+    expect(patchRes.remainingEdits.length).toBe(1);
+
+    // Remaining style edit dispatches cleanly to AI composer
+    const aiBatchBtn = queryButton(inspector, '[data-inspector-apply-ai="true"]');
+    expect(aiBatchBtn?.disabled).toBe(false);
+    await act(async () => {
+      aiBatchBtn?.click();
+    });
+    expect(useInputStore.getState().pendingInputText).toContain('fontWeight');
+    expect(useInputStore.getState().pendingInputText).toContain('src/Hero.tsx:4');
+  });
+
+  test('Draw annotation overlay and tablet/custom responsive viewport controls work cleanly', async () => {
+    mount(<LivePreviewPane />);
+    await flushMicrotasks();
+
+    const tabletBtn = queryButton(container, '[data-preview-viewport="tablet"]');
+    expect(tabletBtn).not.toBeNull();
+    await act(async () => {
+      tabletBtn?.click();
+    });
+    expect(container?.querySelector('[data-preview-viewport-frame="tablet"]')).not.toBeNull();
+
+    await act(async () => {
+      useAppStudioStageStore.getState().setPreviewCustomWidth(620);
+    });
+    expect(container?.querySelector('[data-preview-viewport-frame="custom"]')).not.toBeNull();
+    expect(container?.querySelector('[data-preview-viewport-width-badge="true"]')?.textContent).toContain('620px');
+
+    const drawToggle = queryButton(container, '[data-preview-draw-toggle="true"]');
+    expect(drawToggle).not.toBeNull();
+    await act(async () => {
+      drawToggle?.click();
+    });
+    const overlay = container?.querySelector('[data-preview-draw-overlay="true"]');
+    expect(overlay).not.toBeNull();
+
+    const { buildAnnotationPromptText } = await import('./previewAnnotationCapture');
+    const prompt = buildAnnotationPromptText({
+      previewPath: '/listing',
+      viewportWidth: 620,
+      strokesCount: 2,
+      note: '把这两个卡片改成两列对齐',
+      touchedElements: [{ selector: 'div.product-card', tag: 'div', text: 'VOLT Headphones' }],
+    });
+    expect(prompt).toContain('/listing');
+    expect(prompt).toContain('620px');
+    expect(prompt).toContain('把这两个卡片改成两列对齐');
+    expect(prompt).toContain('div.product-card');
   });
 });

@@ -62,8 +62,11 @@ export function useProjectRequirementGroups(): ProjectRequirementGroup[] {
   );
 }
 
-export function useAppStudioSync(options?: { enabled?: boolean }): void {
-  const enabled = options?.enabled ?? true;
+export const AppStudioSyncHostContext = React.createContext(false);
+
+export function useAppStudioSync(options?: { enabled?: boolean; hostManaged?: boolean }): void {
+  const managedByHost = React.useContext(AppStudioSyncHostContext);
+  const enabled = (options?.enabled ?? true) && (options?.hostManaged === true || !managedByHost);
   const projects = useProjectsStore((state) => state.projects);
   const activeProject = useResolvedActiveProject();
   const { isAppStudioMode } = useActiveProjectLayoutMode();
@@ -75,6 +78,7 @@ export function useAppStudioSync(options?: { enabled?: boolean }): void {
   const warmupProjectSilent = useAppStudioStore((state) => state.warmupProjectSilent);
   const syncScopeFromDirectory = useAppStudioStore((state) => state.syncScopeFromDirectory);
   const currentSessionId = useSessionUIStore((state) => state.currentSessionId);
+  const currentSessionDirectory = useSessionUIStore((state) => state.currentSessionDirectory);
   const newSessionDraftOpen = useSessionUIStore((state) => Boolean(state.newSessionDraft?.open));
   const newSessionDraftDir = useSessionUIStore((state) => state.newSessionDraft?.directoryOverride ?? null);
   const currentDirectory = useDirectoryStore((state) => state.currentDirectory);
@@ -125,12 +129,14 @@ export function useAppStudioSync(options?: { enabled?: boolean }): void {
   React.useEffect(() => {
     if (!enabled || !isAppStudioMode) return;
     const targetDir = newSessionDraftOpen
-      ? newSessionDraftDir || currentDirectory
-      : currentSessionDir || currentDirectory;
+      ? newSessionDraftDir || currentDirectory || activeProjectDir
+      : currentSessionDirectory || currentSessionDir || currentDirectory || activeProjectDir;
     syncScopeFromDirectory(targetDir, groups, { currentSessionId });
   }, [
+    activeProjectDir,
     currentDirectory,
     currentSessionDir,
+    currentSessionDirectory,
     currentSessionId,
     enabled,
     groups,

@@ -10,20 +10,45 @@ import {
   usePreviewPostMessageBridge,
   useUrlPreviewPathSync,
   writePreviewPathQueryParam,
+  type PreviewElementTextEdited,
+  type PreviewPickedElementInspection,
 } from '@/hooks/useAppStudioPreviewBridge';
+import {
+  usePreviewViewportResize,
+  useResetOnWorkspaceChange,
+} from '@/hooks/useAppStudioPreviewDesign';
 import { useActiveProjectLayoutMode } from '@/hooks/useAppStudioSync';
 import { usePreviewDiscoveredRoutes } from '@/hooks/useAppStudioWorkspaceHooks';
 import { cn } from '@/lib/utils';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
 import {
   extractStorageAuthEntries,
+  resolveEffectivePreviewTarget,
   resolvePreviewWorkspaceKey,
   useAppStudioStageStore,
 } from '@/stores/useAppStudioStageStore';
+import { useInputStore } from '@/sync/input-store';
 import { useSessionUIStore } from '@/sync/session-ui-store';
-import { resolveThemeCssText } from './designThemePresets';
+import { getDesignThemePreset } from './designThemePresets';
+import { PreviewDrawOverlay } from './PreviewDrawOverlay';
 import { normalizeRoutePath } from './previewRoutes';
 import { PreviewToolbar } from './PreviewToolbar';
+import { PreviewVisualInspector } from './PreviewVisualInspector';
+import {
+  buildDraftFromPreset,
+  persistThemeToProjectCss,
+  renderUnifiedThemeCss,
+  type ThemeColorMode,
+  type ThemeCustomizerDraft,
+  type ThemeFontPresetId,
+} from './themeTokenBridge';
+import {
+  applyDirectTextEditsToSource,
+  buildVisualEditsBatchPrompt,
+  hasStagedChanges,
+  type EditableStyleKey,
+  type StagedVisualEdit,
+} from './visualEditTypes';
 
 interface LivePreviewPaneProps {
   enabled?: boolean;
@@ -48,14 +73,18 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
   const runtimeApis = React.useContext(RuntimeAPIContext);
 
   const previewViewport = useAppStudioStageStore((state) => state.previewViewport);
+  const previewCustomWidth = useAppStudioStageStore((state) => state.previewCustomWidth);
   const setPreviewViewport = useAppStudioStageStore((state) => state.setPreviewViewport);
+  const setPreviewCustomWidth = useAppStudioStageStore((state) => state.setPreviewCustomWidth);
   const previewPickMode = useAppStudioStageStore((state) => state.previewPickMode);
   const setPreviewPickMode = useAppStudioStageStore((state) => state.setPreviewPickMode);
+  const openCodeDrawer = useAppStudioStageStore((state) => state.openCodeDrawer);
   const effectiveTargetDir = activeTargetDir || activeProject?.path || null;
   const workspaceKey = resolvePreviewWorkspaceKey(activeSliceId, effectiveTargetDir);
   const previewReloadNonce = useAppStudioStageStore((state) => state.previewReloadByWorkspace[workspaceKey] ?? 0);
   const bumpPreviewReload = useAppStudioStageStore((state) => state.bumpPreviewReload);
   const previewTargets = useAppStudioStageStore((state) => state.previewTargets);
+  const defaultPreviewTarget = useAppStudioStageStore((state) => state.defaultPreviewTarget);
   const previewPortInput = useAppStudioStageStore((state) => state.previewPortInput);
   const setPreviewPortInput = useAppStudioStageStore((state) => state.setPreviewPortInput);
   const registerPreviewTarget = useAppStudioStageStore((state) => state.registerPreviewTarget);
@@ -72,7 +101,39 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
   const selectPreviewActor = useAppStudioStageStore((state) => state.selectPreviewActor);
 
   const iframeRef = React.useRef<HTMLIFrameElement | null>(null);
-  const matchedTarget = previewTargets.find((item) => item.workspaceKey === workspaceKey) ?? null;
+  const canvasHostRef = React.useRef<HTMLDivElement | null>(null);
+  const frameBoxRef = React.useRef<HTMLDivElement | null>(null);
+  const matchedTarget = resolveEffectivePreviewTarget(previewTargets, defaultPreviewTarget, workspaceKey);
+
+  const themeRequestGenRef = React.useRef(0);
+  const [drawMode, setDrawMode] = React.useState(false);
+  const {
+    resizingWidth,
+    handleResizePointerDown,
+    handleResizePointerMove,
+    handleResizePointerEnd,
+  } = usePreviewViewportResize({
+    canvasHostRef,
+    frameBoxRef,
+    onWidthChange: setPreviewCustomWidth,
+  });
+  const [activeInspection, setActiveInspection] = React.useState<PreviewPickedElementInspection | null>(null);
+  const [stagedEditsBySelector, setStagedEditsBySelector] = React.useState<Record<string, StagedVisualEdit>>({});
+  const [inspectorStatus, setInspectorStatus] = React.useState<{ ok: boolean; text: string } | null>(null);
+  const [applyingDirectEdits, setApplyingDirectEdits] = React.useState(false);
+  const [themeDraftOverride, setThemeDraftOverride] = React.useState<ThemeCustomizerDraft | null>(null);
+  const [themeSaving, setThemeSaving] = React.useState(false);
+  const [themeSaveStatus, setThemeSaveStatus] = React.useState<{ ok: boolean; message: string } | null>(null);
+
+  useResetOnWorkspaceChange(workspaceKey, () => {
+    themeRequestGenRef.current += 1;
+    setDrawMode(false);
+    setActiveInspection(null);
+    setStagedEditsBySelector({});
+    setInspectorStatus(null);
+    setThemeDraftOverride(null);
+    setThemeSaveStatus(null);
+  });
 
   useUrlPreviewPathSync(enabled);
   const {
@@ -104,11 +165,44 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
   const activeAuth = activeTargetDir ? previewAuthByDir[activeTargetDir] : undefined;
   const selectedActorId = activeTargetDir ? selectedActorIdByDir[activeTargetDir] : null;
   const selectedThemeId = activeSettings?.theme_preset ?? null;
+  const effectiveThemeDraft: ThemeCustomizerDraft =
+    themeDraftOverride ?? buildDraftFromPreset(getDesignThemePreset(selectedThemeId));
   const actors = activeAuth?.actors ?? [
     { actor_id: 'guest', label: '游客（未登录）', role: 'anonymous', available: true, authenticated: false },
   ];
   const activeActorLabel =
     actors.find((actor) => actor.actor_id === selectedActorId)?.label ?? '预览角色';
+
+  const handleElementPicked = React.useCallback((inspection: PreviewPickedElementInspection) => {
+    setActiveInspection(inspection);
+    setInspectorStatus(null);
+  }, []);
+
+  const handleElementTextEdited = React.useCallback((edit: PreviewElementTextEdited) => {
+    setInspectorStatus(null);
+    setStagedEditsBySelector((prev) => {
+      const existing = prev[edit.selector];
+      const next: StagedVisualEdit = existing
+        ? {
+            ...existing,
+            nextText: edit.nextText,
+          }
+        : {
+            selector: edit.selector,
+            tag: edit.tag,
+            fileLine: edit.fileLine,
+            originalText: edit.originalText,
+            nextText: edit.nextText,
+            originalStyles: {},
+            nextStyles: {},
+          };
+      if (!hasStagedChanges(next)) {
+        const { [edit.selector]: _removed, ...rest } = prev;
+        return rest;
+      }
+      return { ...prev, [edit.selector]: next };
+    });
+  }, []);
 
   useAppStudioRuntimeBootstrap({
     enabled,
@@ -123,10 +217,13 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
     previewPath,
     onRouteSync: markRouteChangedFromIframe,
     onRoutesDiscovered: handleRoutesDiscovered,
+    onElementPicked: handleElementPicked,
+    onElementTextEdited: handleElementTextEdited,
   });
 
   const handleTogglePickMode = () => {
     const next = !previewPickMode;
+    if (next) setDrawMode(false);
     setPreviewPickMode(next);
     postMessageToPreviewFrame(iframeRef.current, {
       source: 'oc-app-preview-host',
@@ -135,13 +232,43 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
     });
   };
 
+  const handleToggleDrawMode = () => {
+    const next = !drawMode;
+    if (next && previewPickMode) {
+      setPreviewPickMode(false);
+      postMessageToPreviewFrame(iframeRef.current, {
+        source: 'oc-app-preview-host',
+        type: 'set-pick-mode',
+        payload: { enabled: false },
+      });
+    }
+    setDrawMode(next);
+  };
+
   const handleRefresh = () => {
     setPreviewRuntimeError(null);
+    setActiveInspection(null);
+    setStagedEditsBySelector({});
+    setInspectorStatus(null);
     bumpPreviewReload(workspaceKey);
     try {
       iframeRef.current?.contentWindow?.location.reload();
     } catch {
       void 0;
+    }
+  };
+
+  const handleIframeLoad = () => {
+    markIframeLoaded();
+    if (previewPickMode) {
+      postMessageToPreviewFrame(iframeRef.current, {
+        source: 'oc-app-preview-host',
+        type: 'set-pick-mode',
+        payload: { enabled: true },
+      });
+    }
+    if (themeDraftOverride) {
+      pushThemeDraftToIframe(themeDraftOverride);
     }
   };
 
@@ -175,24 +302,212 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
     });
   };
 
+  const pushThemeDraftToIframe = (nextDraft: ThemeCustomizerDraft) => {
+    const preset = getDesignThemePreset(nextDraft.presetId);
+    const cssText = renderUnifiedThemeCss(nextDraft, preset);
+    postMessageToPreviewFrame(iframeRef.current, {
+      source: 'oc-app-preview-host',
+      type: 'apply-theme-css',
+      payload: { cssText, colorMode: nextDraft.mode },
+    });
+  };
+
   const handleSelectTheme = async (presetId: string) => {
-    const immediateCss = resolveThemeCssText(presetId);
-    if (immediateCss) {
-      postMessageToPreviewFrame(iframeRef.current, {
-        source: 'oc-app-preview-host',
-        type: 'apply-theme-css',
-        payload: { cssText: immediateCss },
-      });
-    }
+    const requestGen = ++themeRequestGenRef.current;
+    const preset = getDesignThemePreset(presetId);
+    const nextDraft = buildDraftFromPreset(preset);
+    setThemeDraftOverride(nextDraft);
+    setThemeSaveStatus(null);
+    pushThemeDraftToIframe(nextDraft);
     if (!activeTargetDir) return;
     const updated = await applyThemePreset(activeTargetDir, presetId);
-    if (updated?.tokens_css) {
+    if (themeRequestGenRef.current !== requestGen) return;
+    if (!preset && updated?.tokens_css) {
       postMessageToPreviewFrame(iframeRef.current, {
         source: 'oc-app-preview-host',
         type: 'apply-theme-css',
-        payload: { cssText: updated.tokens_css },
+        payload: { cssText: updated.tokens_css, colorMode: nextDraft.mode },
       });
     }
+  };
+
+  const handleUpdateThemeDraft = (patch: Partial<ThemeCustomizerDraft>) => {
+    themeRequestGenRef.current += 1;
+    const nextDraft: ThemeCustomizerDraft = { ...effectiveThemeDraft, ...patch };
+    setThemeDraftOverride(nextDraft);
+    setThemeSaveStatus(null);
+    pushThemeDraftToIframe(nextDraft);
+  };
+
+  const handlePersistThemeCss = async () => {
+    if (!effectiveTargetDir || !runtimeApis?.files) return;
+    setThemeSaving(true);
+    setThemeSaveStatus(null);
+    try {
+      const preset = getDesignThemePreset(effectiveThemeDraft.presetId);
+      const result = await persistThemeToProjectCss({
+        targetDirectory: effectiveTargetDir,
+        filesApi: runtimeApis.files,
+        draft: effectiveThemeDraft,
+        preset,
+      });
+      if (result.ok) {
+        setThemeSaveStatus({ ok: true, message: `已写入 ${result.relativePath}` });
+      } else {
+        setThemeSaveStatus({ ok: false, message: result.error });
+      }
+    } finally {
+      setThemeSaving(false);
+    }
+  };
+
+  const handleResetTheme = () => {
+    themeRequestGenRef.current += 1;
+    setThemeDraftOverride(null);
+    setThemeSaveStatus(null);
+    postMessageToPreviewFrame(iframeRef.current, {
+      source: 'oc-app-preview-host',
+      type: 'apply-theme-css',
+      payload: { cssText: '', colorMode: null },
+    });
+  };
+
+  const stagedEditsList = Object.values(stagedEditsBySelector).filter(hasStagedChanges);
+  const currentStagedEdit = activeInspection
+    ? (stagedEditsBySelector[activeInspection.selector] ?? null)
+    : null;
+
+  const updateActiveElementEdit = (patch: {
+    text?: string;
+    styleKey?: EditableStyleKey;
+    styleValue?: string;
+  }) => {
+    if (!activeInspection) return;
+    setInspectorStatus(null);
+    const selector = activeInspection.selector;
+    setStagedEditsBySelector((prev) => {
+      const base: StagedVisualEdit = prev[selector] ?? {
+        selector,
+        tag: activeInspection.tag,
+        fileLine: activeInspection.fileLine,
+        originalText: activeInspection.text,
+        originalStyles: { ...activeInspection.styles },
+        nextStyles: {},
+      };
+      const nextStyles = { ...base.nextStyles };
+      if (patch.styleKey) {
+        if (patch.styleValue !== undefined && patch.styleValue !== '') {
+          nextStyles[patch.styleKey] = patch.styleValue;
+        } else {
+          delete nextStyles[patch.styleKey];
+        }
+      }
+      const next: StagedVisualEdit = {
+        ...base,
+        nextText: patch.text !== undefined ? patch.text : base.nextText,
+        nextStyles,
+      };
+      if (!hasStagedChanges(next)) {
+        const { [selector]: _removed, ...rest } = prev;
+        return rest;
+      }
+      return { ...prev, [selector]: next };
+    });
+
+    postMessageToPreviewFrame(iframeRef.current, {
+      source: 'oc-app-preview-host',
+      type: 'apply-element-preview-edit',
+      payload: {
+        selector,
+        text: patch.text,
+        styles: patch.styleKey && patch.styleValue !== undefined
+          ? { [patch.styleKey]: patch.styleValue }
+          : undefined,
+      },
+    });
+  };
+
+  const handleApplyDirectToSource = async () => {
+    if (!effectiveTargetDir || !runtimeApis?.files || stagedEditsList.length === 0) return;
+    setApplyingDirectEdits(true);
+    setInspectorStatus(null);
+    try {
+      const result = await applyDirectTextEditsToSource({
+        edits: stagedEditsList,
+        targetDirectory: effectiveTargetDir,
+        filesApi: runtimeApis.files,
+      });
+      const nextRecord: Record<string, StagedVisualEdit> = {};
+      for (const rem of result.remainingEdits) {
+        if (hasStagedChanges(rem)) nextRecord[rem.selector] = rem;
+      }
+      setStagedEditsBySelector(nextRecord);
+      for (const [selector, committedText] of Object.entries(result.appliedTextBySelector)) {
+        postMessageToPreviewFrame(iframeRef.current, {
+          source: 'oc-app-preview-host',
+          type: 'commit-element-text-baseline',
+          payload: { selector, text: committedText },
+        });
+      }
+      setActiveInspection((prev) =>
+        prev && result.appliedTextBySelector[prev.selector] !== undefined
+          ? { ...prev, text: result.appliedTextBySelector[prev.selector] }
+          : prev,
+      );
+      if (result.appliedCount > 0) {
+        const remainNote =
+          result.remainingEdits.length > 0
+            ? `，其余 ${result.remainingEdits.length} 处样式可点击「批量发给 AI」`
+            : '';
+        setInspectorStatus({
+          ok: true,
+          text: `已直接写入 ${result.appliedFiles.join('、')}${remainNote}`,
+        });
+      } else {
+        setInspectorStatus({
+          ok: false,
+          text: result.errors[0] ?? '未匹配到可直写的文案位置，请点击「批量发给 AI」。',
+        });
+      }
+    } finally {
+      setApplyingDirectEdits(false);
+    }
+  };
+
+  const handleDispatchBatchToAi = () => {
+    if (stagedEditsList.length === 0) return;
+    const prompt = buildVisualEditsBatchPrompt(stagedEditsList, previewPath);
+    useInputStore.getState().setPendingInputText(prompt, 'append');
+    setInspectorStatus({
+      ok: true,
+      text: `已将 ${stagedEditsList.length} 个元素的修改写入对话输入框`,
+    });
+  };
+
+  const handleResetAllVisualEdits = () => {
+    setStagedEditsBySelector({});
+    setInspectorStatus(null);
+    postMessageToPreviewFrame(iframeRef.current, {
+      source: 'oc-app-preview-host',
+      type: 'reset-all-preview-edits',
+      payload: { clear: true },
+    });
+  };
+
+  const handleAttachAnnotation = async (payload: { file: File | null; promptText: string }) => {
+    const inputStore = useInputStore.getState();
+    let attachedFilename: string | null = null;
+    if (payload.file) {
+      await inputStore.addAttachedFile(
+        payload.file,
+        inputStore.composerAddress?.attachments,
+        (files) => {
+          attachedFilename = files[0]?.filename ?? null;
+        },
+      );
+    }
+    const citationPrefix = attachedFilename ? `@${attachedFilename}\n` : '';
+    inputStore.setPendingInputText(`${citationPrefix}${payload.promptText}`, 'append');
   };
 
   const handleConnectPort = async (event: React.FormEvent<HTMLFormElement>) => {
@@ -208,19 +523,25 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
       compactToolbar={compactToolbar}
       ultraCompactToolbar={ultraCompactToolbar}
       previewPickMode={previewPickMode}
+      previewDrawMode={drawMode}
       previewViewport={previewViewport}
+      previewCustomWidth={previewCustomWidth}
       previewPath={previewPath}
       routeDraft={routeDraft}
       routeOptions={routeOptions}
       actors={actors}
       activeActorLabel={activeActorLabel}
       selectedActorId={selectedActorId}
-      selectedThemeId={selectedThemeId}
+      themeDraft={effectiveThemeDraft}
+      themeSaving={themeSaving}
+      themeSaveStatus={themeSaveStatus}
+      canPersistThemeCss={Boolean(effectiveTargetDir && runtimeApis?.files?.writeFile)}
       matchedPort={matchedTarget?.port ?? null}
       previewPortInput={previewPortInput}
       previewTargetRegistering={previewTargetRegistering}
       iframeSrc={iframeSrc}
       onTogglePickMode={handleTogglePickMode}
+      onToggleDrawMode={handleToggleDrawMode}
       onSelectViewport={setPreviewViewport}
       onRefresh={handleRefresh}
       onRouteDraftChange={setRouteDraft}
@@ -228,10 +549,21 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
       onSubmitRoute={handleRouteSubmit}
       onSelectActor={(id) => void handleSelectActor(id)}
       onSelectTheme={(id) => void handleSelectTheme(id)}
+      onChangeThemeMode={(mode: ThemeColorMode) => handleUpdateThemeDraft({ mode })}
+      onChangeThemeAccent={(accentColor: string) => handleUpdateThemeDraft({ accentColor })}
+      onChangeThemeRadius={(radiusPx: number) => handleUpdateThemeDraft({ radiusPx })}
+      onChangeThemeFont={(fontPreset: ThemeFontPresetId) => handleUpdateThemeDraft({ fontPreset })}
+      onPersistThemeCss={() => void handlePersistThemeCss()}
+      onResetTheme={handleResetTheme}
       onPortInputChange={setPreviewPortInput}
       onConnectPort={(event) => void handleConnectPort(event)}
     />
   );
+
+  const frameWidthStyle =
+    previewViewport === 'custom' && previewCustomWidth
+      ? { width: `${previewCustomWidth}px` }
+      : undefined;
 
   return (
     <div data-live-preview-pane="true" className="relative flex h-full min-h-0 flex-col bg-background">
@@ -277,25 +609,108 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
         </div>
       ) : null}
 
-      <div className="relative flex min-h-0 flex-1 items-stretch justify-center overflow-hidden bg-muted/30">
+      <div
+        ref={canvasHostRef}
+        className="relative flex min-h-0 flex-1 items-stretch justify-center overflow-hidden bg-muted/30"
+      >
         <div
+          ref={frameBoxRef}
+          data-preview-viewport-frame={previewViewport}
+          style={frameWidthStyle}
           className={cn(
-            'relative h-full bg-background transition-[width]',
-            previewViewport === 'mobile'
-              ? 'w-[390px] max-w-full border-x border-border shadow-xl'
-              : 'w-full',
+            'relative h-full max-w-full bg-background',
+            !resizingWidth && 'transition-[width]',
+            previewViewport === 'mobile' && 'w-[390px] border-x border-border shadow-xl',
+            previewViewport === 'tablet' && 'w-[768px] border-x border-border shadow-xl',
+            previewViewport === 'custom' && 'border-x border-border shadow-xl',
+            previewViewport === 'desktop' && 'w-full',
           )}
         >
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="拖动调整预览宽度（起始侧）"
+            data-preview-resize-handle="start"
+            onPointerDown={handleResizePointerDown('start')}
+            onPointerMove={handleResizePointerMove}
+            onPointerUp={handleResizePointerEnd}
+            onPointerCancel={handleResizePointerEnd}
+            onLostPointerCapture={handleResizePointerEnd}
+            className="absolute inset-y-0 inset-s-0 z-10 w-1.5 cursor-ew-resize bg-transparent transition-colors hover:bg-primary/40"
+          />
           <iframe
             key={`${workspaceKey}:${previewReloadNonce}`}
             ref={iframeRef}
             title="App Studio Live Preview"
             data-app-preview-iframe="true"
             src={iframeSrc}
-            onLoad={markIframeLoaded}
-            className="h-full w-full border-0 bg-background"
+            onLoad={handleIframeLoad}
+            className={cn('h-full w-full border-0 bg-background', resizingWidth && 'pointer-events-none')}
           />
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="拖动调整预览宽度（结束侧）"
+            data-preview-resize-handle="end"
+            onPointerDown={handleResizePointerDown('end')}
+            onPointerMove={handleResizePointerMove}
+            onPointerUp={handleResizePointerEnd}
+            onPointerCancel={handleResizePointerEnd}
+            onLostPointerCapture={handleResizePointerEnd}
+            className="absolute inset-y-0 inset-e-0 z-10 w-1.5 cursor-ew-resize bg-transparent transition-colors hover:bg-primary/40"
+          />
+
+          {drawMode ? (
+            <PreviewDrawOverlay
+              iframeRef={iframeRef}
+              previewPath={previewPath}
+              onAttachCapture={handleAttachAnnotation}
+              onClose={() => setDrawMode(false)}
+            />
+          ) : null}
         </div>
+
+        {activeInspection && !drawMode ? (
+          <PreviewVisualInspector
+            key={activeInspection.selector}
+            inspection={activeInspection}
+            targetDirectory={effectiveTargetDir}
+            currentEdit={currentStagedEdit}
+            stagedEdits={stagedEditsList}
+            applyingDirect={applyingDirectEdits}
+            statusMessage={inspectorStatus}
+            onSelectAncestor={(selector) => {
+              postMessageToPreviewFrame(iframeRef.current, {
+                source: 'oc-app-preview-host',
+                type: 'select-element-by-selector',
+                payload: { selector },
+              });
+            }}
+            onStartInlineTextEdit={(selector) => {
+              postMessageToPreviewFrame(iframeRef.current, {
+                source: 'oc-app-preview-host',
+                type: 'start-inline-text-edit',
+                payload: { selector },
+              });
+            }}
+            onChangeText={(nextText) => updateActiveElementEdit({ text: nextText })}
+            onChangeStyle={(styleKey, styleValue) =>
+              updateActiveElementEdit({ styleKey, styleValue })
+            }
+            onOpenSourceFile={(fileLine) => {
+              const filePath = fileLine.replace(/:\d+$/, '');
+              openCodeDrawer({
+                mode: 'file',
+                filePath,
+                targetDirectory: effectiveTargetDir,
+              });
+            }}
+            onApplyDirectToSource={() => void handleApplyDirectToSource()}
+            onDispatchBatchToAi={handleDispatchBatchToAi}
+            onResetAll={handleResetAllVisualEdits}
+            onClose={() => setActiveInspection(null)}
+          />
+        ) : null}
 
         {previewRuntimeError ? (
           <div

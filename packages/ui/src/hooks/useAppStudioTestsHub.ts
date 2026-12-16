@@ -3,6 +3,8 @@ import { z } from 'zod';
 import { normalizeStudioDirectory } from '@/components/app-studio/sidebar/projectRequirementModel';
 import { appStudioApi, AppStudioApiError, type AppStudioSseEvent } from '@/lib/app-studio/apiClient';
 import {
+  formatPreviewTargetOrigin,
+  resolveEffectivePreviewTarget,
   resolvePreviewWorkspaceKey,
   useAppStudioStageStore,
 } from '@/stores/useAppStudioStageStore';
@@ -449,11 +451,14 @@ export function useUnifiedTestsHub(options: {
       });
 
       const workspaceKey = resolvePreviewWorkspaceKey(sliceId, normalizedTargetDir);
-      const matchedTarget = useAppStudioStageStore
-        .getState()
-        .previewTargets.find((entry) => entry.workspaceKey === workspaceKey);
+      const stageState = useAppStudioStageStore.getState();
+      const matchedTarget = resolveEffectivePreviewTarget(
+        stageState.previewTargets,
+        stageState.defaultPreviewTarget,
+        workspaceKey,
+      );
       const frontendBaseUrl = matchedTarget
-        ? `${matchedTarget.protocol}://${matchedTarget.host}:${matchedTarget.port}`
+        ? formatPreviewTargetOrigin(matchedTarget)
         : undefined;
 
       let sawRunFinished = false;

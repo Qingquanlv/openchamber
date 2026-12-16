@@ -6,7 +6,13 @@ import { cn } from '@/lib/utils';
 import type { PreviewViewportMode } from '@/stores/appStudioStageHelpers';
 import { DESIGN_THEME_PRESETS } from './designThemePresets';
 import { PreviewRouteCombobox } from './PreviewRouteCombobox';
+import { PreviewThemePopover } from './PreviewThemePopover';
 import { normalizeRoutePath, type PreviewRouteOption } from './previewRoutes';
+import type {
+  ThemeColorMode,
+  ThemeCustomizerDraft,
+  ThemeFontPresetId,
+} from './themeTokenBridge';
 
 interface PreviewActorItem {
   actor_id: string;
@@ -19,19 +25,25 @@ interface PreviewToolbarProps {
   compactToolbar: boolean;
   ultraCompactToolbar: boolean;
   previewPickMode: boolean;
+  previewDrawMode: boolean;
   previewViewport: PreviewViewportMode;
+  previewCustomWidth: number | null;
   previewPath: string;
   routeDraft: string;
   routeOptions: readonly PreviewRouteOption[];
   actors: readonly PreviewActorItem[];
   activeActorLabel: string;
   selectedActorId: string | null;
-  selectedThemeId: string | null;
+  themeDraft: ThemeCustomizerDraft;
+  themeSaving: boolean;
+  themeSaveStatus: { ok: boolean; message: string } | null;
+  canPersistThemeCss: boolean;
   matchedPort: number | null;
   previewPortInput: string;
   previewTargetRegistering: boolean;
   iframeSrc: string;
   onTogglePickMode: () => void;
+  onToggleDrawMode: () => void;
   onSelectViewport: (viewport: PreviewViewportMode) => void;
   onRefresh: () => void;
   onRouteDraftChange: (value: string) => void;
@@ -39,6 +51,12 @@ interface PreviewToolbarProps {
   onSubmitRoute: (event: React.FormEvent<HTMLFormElement>) => void;
   onSelectActor: (actorId: string) => void;
   onSelectTheme: (presetId: string) => void;
+  onChangeThemeMode: (mode: ThemeColorMode) => void;
+  onChangeThemeAccent: (hex: string) => void;
+  onChangeThemeRadius: (radiusPx: number) => void;
+  onChangeThemeFont: (fontPreset: ThemeFontPresetId) => void;
+  onPersistThemeCss: () => void;
+  onResetTheme: () => void;
   onPortInputChange: (value: string) => void;
   onConnectPort: (event: React.FormEvent<HTMLFormElement>) => void;
 }
@@ -48,19 +66,25 @@ export const PreviewToolbar: React.FC<PreviewToolbarProps> = ({
   compactToolbar,
   ultraCompactToolbar,
   previewPickMode,
+  previewDrawMode,
   previewViewport,
+  previewCustomWidth,
   previewPath,
   routeDraft,
   routeOptions,
   actors,
   activeActorLabel,
   selectedActorId,
-  selectedThemeId,
+  themeDraft,
+  themeSaving,
+  themeSaveStatus,
+  canPersistThemeCss,
   matchedPort,
   previewPortInput,
   previewTargetRegistering,
   iframeSrc,
   onTogglePickMode,
+  onToggleDrawMode,
   onSelectViewport,
   onRefresh,
   onRouteDraftChange,
@@ -68,6 +92,12 @@ export const PreviewToolbar: React.FC<PreviewToolbarProps> = ({
   onSubmitRoute,
   onSelectActor,
   onSelectTheme,
+  onChangeThemeMode,
+  onChangeThemeAccent,
+  onChangeThemeRadius,
+  onChangeThemeFont,
+  onPersistThemeCss,
+  onResetTheme,
   onPortInputChange,
   onConnectPort,
 }) => {
@@ -128,11 +158,33 @@ export const PreviewToolbar: React.FC<PreviewToolbarProps> = ({
             <span className={cn(compactToolbar && 'sr-only')}>点选</span>
           </Button>
 
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            data-preview-draw-toggle="true"
+            aria-pressed={previewDrawMode}
+            title="画布圈选标注并截图"
+            onClick={onToggleDrawMode}
+            className={cn(
+              'h-7 shrink-0 gap-1 whitespace-nowrap rounded-md px-2 text-xs font-medium transition-colors',
+              previewDrawMode
+                ? 'oc-raised bg-interactive-selection text-foreground hover:bg-interactive-selection'
+                : 'text-muted-foreground hover:bg-interactive-hover hover:text-foreground',
+            )}
+          >
+            <Icon
+              name="pencil"
+              className={cn('size-3.5 shrink-0', previewDrawMode ? 'text-foreground' : 'text-muted-foreground')}
+            />
+            <span className={cn(compactToolbar && 'sr-only')}>标注</span>
+          </Button>
+
           <div className="oc-recessed inline-flex shrink-0 items-center gap-0.5 rounded-md p-0.5">
             <button
               type="button"
               aria-label="桌面视口"
-              title="桌面视口"
+              title="桌面视口（全宽）"
               aria-pressed={previewViewport === 'desktop'}
               data-preview-viewport="desktop"
               onClick={() => onSelectViewport('desktop')}
@@ -147,8 +199,24 @@ export const PreviewToolbar: React.FC<PreviewToolbarProps> = ({
             </button>
             <button
               type="button"
+              aria-label="平板视口"
+              title="平板视口（768px）"
+              aria-pressed={previewViewport === 'tablet'}
+              data-preview-viewport="tablet"
+              onClick={() => onSelectViewport('tablet')}
+              className={cn(
+                'inline-flex h-6 items-center justify-center rounded px-1.5 text-xs transition-colors',
+                previewViewport === 'tablet'
+                  ? 'oc-raised text-foreground'
+                  : 'text-muted-foreground hover:text-foreground',
+              )}
+            >
+              <Icon name="window" className="size-3.5" />
+            </button>
+            <button
+              type="button"
               aria-label="手机视口"
-              title="手机视口"
+              title="手机视口（390px）"
               aria-pressed={previewViewport === 'mobile'}
               data-preview-viewport="mobile"
               onClick={() => onSelectViewport('mobile')}
@@ -161,6 +229,17 @@ export const PreviewToolbar: React.FC<PreviewToolbarProps> = ({
             >
               <Icon name="smartphone" className="size-3.5" />
             </button>
+            {previewViewport === 'custom' && previewCustomWidth ? (
+              <button
+                type="button"
+                data-preview-viewport-width-badge="true"
+                title="自定义视口宽度，点击恢复全宽"
+                onClick={() => onSelectViewport('desktop')}
+                className="oc-raised inline-flex h-6 items-center justify-center rounded px-1.5 font-mono text-[0.625rem] text-foreground"
+              >
+                {previewCustomWidth}px
+              </button>
+            ) : null}
           </div>
 
           <Button
@@ -187,6 +266,53 @@ export const PreviewToolbar: React.FC<PreviewToolbarProps> = ({
             className="min-w-[4.5rem] max-w-[20rem]"
           />
         </>
+      ) : null}
+
+      {!ultraCompactToolbar ? (
+        <div ref={themeMenuRef} className="relative shrink-0">
+          <Button
+            type="button"
+            size={compactToolbar ? 'icon' : 'sm'}
+            variant={compactToolbar ? 'ghost' : 'outline'}
+            title="主题与 Design Tokens"
+            aria-label="主题与 Design Tokens"
+            data-preview-theme-trigger="true"
+            aria-expanded={themeMenuOpen}
+            onClick={() => {
+              setRoleMenuOpen(false);
+              setPortPopoverOpen(false);
+              setMoreMenuOpen(false);
+              setThemeMenuOpen((prev) => !prev);
+            }}
+            className={cn(
+              'h-7 shrink-0 whitespace-nowrap text-xs',
+              compactToolbar ? 'w-7 px-0 text-muted-foreground hover:text-foreground' : 'gap-1 px-2',
+            )}
+          >
+            <Icon name="palette" className="size-3.5 shrink-0" />
+            {!compactToolbar ? (
+              <>
+                <span>主题</span>
+                <Icon name="arrow-down-s" className="size-3 shrink-0 text-muted-foreground" />
+              </>
+            ) : null}
+          </Button>
+          {themeMenuOpen ? (
+            <PreviewThemePopover
+              draft={themeDraft}
+              saving={themeSaving}
+              saveStatus={themeSaveStatus}
+              canPersistCss={canPersistThemeCss}
+              onSelectPreset={onSelectTheme}
+              onChangeMode={onChangeThemeMode}
+              onChangeAccent={onChangeThemeAccent}
+              onChangeRadius={onChangeThemeRadius}
+              onChangeFont={onChangeThemeFont}
+              onPersistToCss={onPersistThemeCss}
+              onReset={onResetTheme}
+            />
+          ) : null}
+        </div>
       ) : null}
 
       {compactToolbar || ultraCompactToolbar ? (
@@ -236,6 +362,24 @@ export const PreviewToolbar: React.FC<PreviewToolbarProps> = ({
                       <Icon name="focus-3" className="size-3.5" />
                       <span>点选</span>
                     </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      data-preview-draw-toggle="true"
+                      aria-pressed={previewDrawMode}
+                      onClick={() => {
+                        onToggleDrawMode();
+                        setMoreMenuOpen(false);
+                      }}
+                      className={cn(
+                        'h-7 gap-1 px-2 text-xs',
+                        previewDrawMode && 'bg-interactive-selection text-foreground',
+                      )}
+                    >
+                      <Icon name="pencil" className="size-3.5" />
+                      <span>标注</span>
+                    </Button>
                     <div className="oc-recessed inline-flex items-center gap-0.5 rounded-md p-0.5">
                       <button
                         type="button"
@@ -248,6 +392,18 @@ export const PreviewToolbar: React.FC<PreviewToolbarProps> = ({
                         )}
                       >
                         <Icon name="computer" className="size-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="平板视口"
+                        aria-pressed={previewViewport === 'tablet'}
+                        onClick={() => onSelectViewport('tablet')}
+                        className={cn(
+                          'inline-flex h-6 items-center justify-center rounded px-1.5 text-xs',
+                          previewViewport === 'tablet' ? 'oc-raised text-foreground' : 'text-muted-foreground',
+                        )}
+                      >
+                        <Icon name="window" className="size-3.5" />
                       </button>
                       <button
                         type="button"
@@ -342,7 +498,7 @@ export const PreviewToolbar: React.FC<PreviewToolbarProps> = ({
                       }}
                       className={cn(
                         'flex w-full items-center gap-2 rounded px-2 py-1 text-start text-xs transition-colors hover:bg-interactive-hover',
-                        selectedThemeId === preset.id && 'bg-interactive-selection font-medium',
+                        themeDraft.presetId === preset.id && 'bg-interactive-selection font-medium',
                       )}
                     >
                       <span
@@ -446,60 +602,6 @@ export const PreviewToolbar: React.FC<PreviewToolbarProps> = ({
                   >
                     <span className="truncate">{actor.label}</span>
                     <span className="shrink-0 text-[0.625rem] text-muted-foreground">{actor.role}</span>
-                  </button>
-                ))}
-              </div>
-            ) : null}
-          </div>
-
-          <div ref={themeMenuRef} className="relative shrink-0">
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              data-preview-theme-trigger="true"
-              aria-expanded={themeMenuOpen}
-              onClick={() => {
-                setRoleMenuOpen(false);
-                setPortPopoverOpen(false);
-                setMoreMenuOpen(false);
-                setThemeMenuOpen((prev) => !prev);
-              }}
-              className="h-7 shrink-0 gap-1 whitespace-nowrap px-2 text-xs"
-            >
-              <Icon name="palette" className="size-3.5 shrink-0" />
-              <span>主题</span>
-              <Icon name="arrow-down-s" className="size-3 shrink-0 text-muted-foreground" />
-            </Button>
-            {themeMenuOpen ? (
-              <div
-                role="menu"
-                data-preview-theme-menu="true"
-                className="oc-glass-popover oc-glass-floating absolute inset-e-0 top-full z-40 mt-1 max-h-80 w-64 overflow-y-auto rounded-lg p-1"
-              >
-                {DESIGN_THEME_PRESETS.map((preset) => (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    role="menuitem"
-                    data-preview-theme-option={preset.id}
-                    onClick={() => {
-                      setThemeMenuOpen(false);
-                      onSelectTheme(preset.id);
-                    }}
-                    className={cn(
-                      'flex w-full items-center gap-2 rounded px-2 py-1.5 text-start text-xs transition-colors hover:bg-interactive-hover',
-                      selectedThemeId === preset.id && 'bg-interactive-selection font-medium',
-                    )}
-                  >
-                    <span
-                      className="size-3.5 shrink-0 rounded-full border border-border/70"
-                      style={{ backgroundColor: preset.tokens['--accent'] ?? 'var(--primary)' }}
-                    />
-                    <span className="min-w-0 flex-1 truncate">{preset.name}</span>
-                    <span className="shrink-0 text-[0.625rem] text-muted-foreground">
-                      {preset.category.split(' ')[0]}
-                    </span>
                   </button>
                 ))}
               </div>
