@@ -126,25 +126,17 @@ function pathDirname(dirPath: string): string {
 }
 
 export function resolveDefaultWorkspaceLayoutMode(
-  signals?: ProjectLayoutSignals,
+  _signals?: ProjectLayoutSignals,
 ): WorkspaceLayoutMode {
-  if (!signals) return 'standard-ide';
-  if (signals.hasFrontendPackageJson || signals.hasPackageJson || signals.hasFdaMetadata) {
-    return 'app-studio';
-  }
-  return 'standard-ide';
+  return 'app-studio';
 }
 
 export function resolveEffectiveWorkspaceLayoutMode(
-  projectId: string,
-  signals: ProjectLayoutSignals | undefined,
-  overrides: { [projectId: string]: WorkspaceLayoutMode | undefined },
+  _projectId: string,
+  _signals: ProjectLayoutSignals | undefined,
+  _overrides: { [projectId: string]: WorkspaceLayoutMode | undefined },
 ): WorkspaceLayoutMode {
-  const override = overrides[projectId];
-  if (override === 'app-studio' || override === 'standard-ide') {
-    return override;
-  }
-  return resolveDefaultWorkspaceLayoutMode(signals);
+  return 'app-studio';
 }
 
 export function isExternalWorktreePath(

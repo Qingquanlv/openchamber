@@ -3,7 +3,6 @@ import {
   buildProjectRequirementTree,
   isExternalWorktreePath,
   normalizeStudioDirectory,
-  resolveEffectiveWorkspaceLayoutMode,
   type ProjectRequirementGroup,
   type WorkspaceLayoutMode,
 } from '@/components/app-studio/sidebar/projectRequirementModel';
@@ -38,22 +37,11 @@ export interface ActiveProjectLayoutState {
 
 export function useActiveProjectLayoutMode(): ActiveProjectLayoutState {
   const activeProject = useResolvedActiveProject();
-  const projectId = activeProject?.id ?? null;
-  const override = useAppStudioStore((state) =>
-    projectId ? state.layoutModeByProject[projectId] : undefined,
-  );
-  const signals = useAppStudioStore((state) =>
-    projectId ? state.detectedSignalsByProject[projectId] : undefined,
-  );
-
-  const layoutMode: WorkspaceLayoutMode = projectId
-    ? resolveEffectiveWorkspaceLayoutMode(projectId, signals, override ? { [projectId]: override } : {})
-    : 'standard-ide';
 
   return {
     activeProject,
-    layoutMode,
-    isAppStudioMode: Boolean(projectId && layoutMode === 'app-studio'),
+    layoutMode: 'app-studio',
+    isAppStudioMode: true,
   };
 }
 

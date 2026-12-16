@@ -8,55 +8,10 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { useActiveProjectLayoutMode, useAppStudioSync, useProjectRequirementGroups } from '@/hooks/useAppStudioSync';
+import { useActiveProjectLayoutMode, useProjectRequirementGroups } from '@/hooks/useAppStudioSync';
 import { cn } from '@/lib/utils';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
 import { useUIStore } from '@/stores/useUIStore';
-
-export const AppStudioModeToggle: React.FC<{ className?: string }> = ({ className }) => {
-  useAppStudioSync();
-  const { activeProject, layoutMode, isAppStudioMode } = useActiveProjectLayoutMode();
-  const toggleProjectLayoutMode = useAppStudioStore((state) => state.toggleProjectLayoutMode);
-
-  if (!activeProject) {
-    return null;
-  }
-
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <button
-          type="button"
-          data-app-studio-mode-toggle="true"
-          data-workspace-layout-mode={layoutMode}
-          aria-pressed={isAppStudioMode}
-          aria-label={
-            isAppStudioMode
-              ? '当前为 App Studio 模式，点击切换为标准研发'
-              : '当前为标准研发模式，点击切换为 App Studio'
-          }
-          onClick={() => toggleProjectLayoutMode(activeProject.id)}
-          className={cn(
-            'app-region-no-drag inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md border border-border/70 bg-muted/40 px-2 text-[0.6875rem] whitespace-nowrap transition-colors hover:bg-interactive-hover',
-            className,
-          )}
-        >
-          <span className={cn(isAppStudioMode ? 'font-medium text-foreground' : 'text-muted-foreground')}>
-            App Studio
-          </span>
-          <Icon name="arrow-left-right" className="size-3 shrink-0 text-muted-foreground" />
-          <span className={cn(!isAppStudioMode ? 'font-medium text-foreground' : 'text-muted-foreground')}>
-            标准研发
-          </span>
-        </button>
-      </TooltipTrigger>
-      <TooltipContent side="bottom">
-        {isAppStudioMode ? '切换为标准研发模式' : '切换为 App Studio 模式'}
-      </TooltipContent>
-    </Tooltip>
-  );
-};
 
 export const AppStudioRequirementSwitcher: React.FC<{ className?: string }> = ({ className }) => {
   const { activeProject, isAppStudioMode } = useActiveProjectLayoutMode();

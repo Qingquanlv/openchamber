@@ -80,10 +80,10 @@ describe('useAppStudioStore', () => {
     await store.probeProjectLayoutSignals('proj-cli', '/workspace/cli-tool', async () => ({
       entries: [{ name: 'pyproject.toml', isFile: true }],
     }));
-    expect(useAppStudioStore.getState().getProjectLayoutMode('proj-cli')).toBe('standard-ide');
+    expect(useAppStudioStore.getState().getProjectLayoutMode('proj-cli')).toBe('app-studio');
 
     store.toggleProjectLayoutMode('proj-web');
-    expect(useAppStudioStore.getState().getProjectLayoutMode('proj-web')).toBe('standard-ide');
+    expect(useAppStudioStore.getState().getProjectLayoutMode('proj-web')).toBe('app-studio');
     store.toggleProjectLayoutMode('proj-cli');
     expect(useAppStudioStore.getState().getProjectLayoutMode('proj-cli')).toBe('app-studio');
   });

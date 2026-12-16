@@ -177,7 +177,7 @@ const { useAppStudioStore } = await import('@/stores/useAppStudioStore');
 const { useGlobalSessionsStore } = await import('@/stores/useGlobalSessionsStore');
 const { useProjectsStore } = await import('@/stores/useProjectsStore');
 const { useSessionUIStore } = await import('@/sync/session-ui-store');
-const { AppStudioModeToggle, AppStudioRequirementSwitcher } = await import('./AppStudioHeaderControls');
+const { AppStudioRequirementSwitcher } = await import('./AppStudioHeaderControls');
 const { RequirementTreeSidebar } = await import('./RequirementTreeSidebar');
 
 let mountedRoot: Root | null = null;
@@ -306,40 +306,20 @@ describe('RequirementTreeSidebar & AppStudioHeaderControls', () => {
     expect(useAppStudioStore.getState().activeTargetDirectory).toBe('/workspace/.worktrees/shop-app/wishlist');
   });
 
-  test('toggles per-project workspace layout mode via header pill and renders requirement switcher', async () => {
+  test('renders requirement switcher without legacy mode toggle', async () => {
     await act(async () => {
       mountedRoot?.render(
         <TooltipProvider delay={400} closeDelay={0} timeout={300}>
           <div>
             <AppStudioRequirementSwitcher />
-            <AppStudioModeToggle />
           </div>
         </TooltipProvider>,
       );
     });
     await flushMicrotasks();
 
-    const toggleBtn = queryButton(container, '[data-app-studio-mode-toggle="true"]');
-    expect(toggleBtn).not.toBeNull();
-    expect(toggleBtn?.getAttribute('data-workspace-layout-mode')).toBe('app-studio');
-    expect(toggleBtn?.getAttribute('aria-pressed')).toBe('true');
+    expect(queryButton(container, '[data-app-studio-mode-toggle="true"]')).toBeNull();
     expect(container?.querySelector('[data-app-studio-header-switcher="true"]')?.textContent).toContain('shop-app');
-
-    await act(async () => {
-      toggleBtn?.click();
-    });
-
-    expect(useAppStudioStore.getState().getProjectLayoutMode('proj-shop')).toBe('standard-ide');
-    expect(toggleBtn?.getAttribute('data-workspace-layout-mode')).toBe('standard-ide');
-    expect(toggleBtn?.getAttribute('aria-pressed')).toBe('false');
-    expect(container?.querySelector('[data-app-studio-header-switcher="true"]')).toBeNull();
-
-    await act(async () => {
-      toggleBtn?.click();
-    });
-
-    expect(useAppStudioStore.getState().getProjectLayoutMode('proj-shop')).toBe('app-studio');
-    expect(toggleBtn?.getAttribute('data-workspace-layout-mode')).toBe('app-studio');
   });
 
   test('deduplicates requirements fetches across multi-mounted sync callers and expands collapsed project on add requirement', async () => {
@@ -347,7 +327,6 @@ describe('RequirementTreeSidebar & AppStudioHeaderControls', () => {
       mountedRoot?.render(
         <TooltipProvider delay={400} closeDelay={0} timeout={300}>
           <div>
-            <AppStudioModeToggle />
             <RequirementTreeSidebar isVisible />
           </div>
         </TooltipProvider>,
