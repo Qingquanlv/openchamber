@@ -16,6 +16,51 @@ export const PREVIEW_BRIDGE_SCRIPT = String.raw`(function () {
   var rafId = 0;
   var pendingTarget = null;
   var lastRoute = null;
+  var lastDiscoveredRoutesKey = '';
+  var routeScanTimer = 0;
+
+  function collectDiscoveredRoutes() {
+    var prefix = previewPrefix();
+    var seen = Object.create(null);
+    var routes = [];
+    var anchors = document.querySelectorAll ? document.querySelectorAll('a[href]') : [];
+    for (var i = 0; i < anchors.length && routes.length < 40; i++) {
+      var anchor = anchors[i];
+      if (inOverlay(anchor)) continue;
+      var rawHref = anchor.getAttribute('href');
+      if (!rawHref || rawHref.charAt(0) === '#' || /^(?:mailto:|tel:|javascript:)/i.test(rawHref)) continue;
+      try {
+        var parsed = new URL(rawHref, window.location.href);
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') continue;
+        if (parsed.origin !== window.location.origin) continue;
+        var pathname = parsed.pathname || '/';
+        if (prefix && pathname.indexOf(prefix) === 0) {
+          pathname = pathname.slice(prefix.length) || '/';
+        }
+        if (pathname.indexOf('/api/') === 0 || pathname.indexOf('/__') === 0) continue;
+        if (seen[pathname]) continue;
+        seen[pathname] = true;
+        var label = (anchor.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 32);
+        routes.push({ path: pathname, label: label });
+      } catch (e) {
+        void e;
+      }
+    }
+    var key = JSON.stringify(routes);
+    if (key === lastDiscoveredRoutesKey) return;
+    lastDiscoveredRoutesKey = key;
+    if (routes.length > 0) {
+      emit('routes-discovered', { routes: routes });
+    }
+  }
+
+  function scheduleRouteDiscovery() {
+    if (routeScanTimer) return;
+    routeScanTimer = window.setTimeout(function () {
+      routeScanTimer = 0;
+      collectDiscoveredRoutes();
+    }, 250);
+  }
 
   function emit(type, payload) {
     try {
@@ -49,9 +94,11 @@ export const PREVIEW_BRIDGE_SCRIPT = String.raw`(function () {
 
   function emitRouteIfChanged() {
     var next = currentPreviewPath();
-    if (lastRoute === next.path) return;
-    lastRoute = next.path;
-    emit('route-changed', next);
+    if (lastRoute !== next.path) {
+      lastRoute = next.path;
+      emit('route-changed', next);
+    }
+    collectDiscoveredRoutes();
   }
 
   function wrapHistory(method) {
@@ -467,6 +514,7 @@ export const PREVIEW_BRIDGE_SCRIPT = String.raw`(function () {
   if (typeof MutationObserver === 'function') {
     var seenOverlay = false;
     var overlayObserver = new MutationObserver(function () {
+      scheduleRouteDiscovery();
       var overlay = document.querySelector('vite-error-overlay');
       if (!overlay) {
         seenOverlay = false;
