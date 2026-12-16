@@ -18,6 +18,7 @@ export interface NextStepSuggestionContext {
   previewDirty?: boolean;
   deepAcceptancePassed?: boolean;
   isArchived?: boolean;
+  activeStageTab?: 'spec' | 'preview' | 'insights' | 'data-backend' | 'code';
 }
 
 function includesAny(haystack: string, needles: readonly string[]): boolean {
@@ -141,6 +142,19 @@ export function buildProjectNextStepSuggestions(
       id: 'api-error-handling',
       label: '统一报错提示',
       prompt: '请检查前端对接口 4xx/5xx 报错的处理，确保表单校验与失败重试提示清晰可读。',
+    });
+  }
+
+  if (context.activeStageTab === 'spec' && !context.isArchived) {
+    pushUnique({
+      id: 'spec-derive-edge-cases',
+      label: '补充异常分支用例',
+      prompt: '请检查当前需求文档的流程图，为关键接口和表单操作补充异常与边界分支场景。',
+    });
+    pushUnique({
+      id: 'spec-generate-frontend',
+      label: '生成前端页面原型',
+      prompt: '需求文档已确认，请基于当前需求文档生成前端 HTML 原型页面。',
     });
   }
 

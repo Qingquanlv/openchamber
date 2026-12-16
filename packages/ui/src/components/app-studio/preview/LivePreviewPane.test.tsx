@@ -856,11 +856,11 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     const tabs = Array.from(container?.querySelectorAll('[role="tab"]') ?? []);
     expect(tabs.length).toBe(5);
     expect(tabs.map((tab) => tab.textContent?.trim())).toEqual([
-      'Preview',
+      '需求文档',
+      '页面预览',
+      '生成与评估',
+      '其他配置',
       '代码',
-      '数据与后台',
-      '接口与验证',
-      '运行洞察',
     ]);
     for (const tab of tabs) {
       expect(tab.className).toContain('whitespace-nowrap');
@@ -874,11 +874,12 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     expect(container?.querySelector('[data-code-workspace-pane="true"]')).not.toBeNull();
     expect(topbar?.querySelector('[data-preview-toolbar="true"]')).toBeNull();
 
-    const testsTab = queryButton(container, '[data-stage-tab="tests"]');
+    const specTab = queryButton(container, '[data-stage-tab="spec"]');
     await act(async () => {
-      testsTab?.click();
+      specTab?.click();
     });
-    expect(container?.querySelector('[data-tests-hub-pane="true"]')).not.toBeNull();
+    expect(container?.querySelector('[data-feature-diagram-hub="true"]')).not.toBeNull();
+
     const insightsTab = queryButton(container, '[data-stage-tab="insights"]');
     await act(async () => {
       insightsTab?.click();
@@ -898,7 +899,7 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     expect(stateRecord.deepAcceptanceRequests).toBe(1);
 
     const updatedCta = queryButton(container, '[data-stage-primary-cta="true"]');
-    expect(updatedCta?.textContent).toContain('完成验收并执行 Retro');
+    expect(updatedCta?.textContent).toContain('Publish');
 
     await act(async () => {
       updatedCta?.click();

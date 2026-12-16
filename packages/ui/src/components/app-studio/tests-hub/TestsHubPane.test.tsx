@@ -614,10 +614,14 @@ describe('TestsHubPane (Tab 3 接口与验证)', () => {
     mount(<AppStudioStage />);
     await flushMicrotasks();
 
-    const testsStageTab = container?.querySelector('[data-stage-tab="tests"]');
-    expect(testsStageTab).not.toBeNull();
+    const insightsStageTab = container?.querySelector('[data-stage-tab="insights"]');
+    expect(insightsStageTab).not.toBeNull();
     await act(async () => {
-      testsStageTab?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      insightsStageTab?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await waitForCondition(() => Boolean(container?.querySelector('[data-run-insights-nav-item="tests"]')));
+    await act(async () => {
+      container?.querySelector('[data-run-insights-nav-item="tests"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
 
     await waitForCondition(() => Boolean(container?.querySelector('[data-test-row="api:apply_coupon_happy:0"]')));
