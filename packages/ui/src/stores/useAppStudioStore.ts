@@ -1,3 +1,4 @@
+import { captureRuntimeInstance, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { create } from 'zustand';
 import { devtools, persist } from 'zustand/middleware';
 import { z } from 'zod';
@@ -202,6 +203,12 @@ function syncHostNavigation(
       target: 'project',
       title: draftOptions?.title,
       initialPrompt: draftOptions?.initialPrompt,
+      beforeFirstPrompt: worktreeMeta ? async (createdId, directory) => {
+        if (!directory || normalizeStudioDirectory(directory) !== normalizeStudioDirectory(targetDir)) {
+          throw new Error('主会话目录与需求工作树不一致');
+        }
+        await appStudioApi.bindMainSession(projectDir, targetDir, worktreeMeta.sliceId, createdId);
+      } : undefined,
     });
   }
 }
@@ -381,9 +388,11 @@ export const useAppStudioStore = create<AppStudioState>()(
             requirementsErrorByProject: { ...state.requirementsErrorByProject, [dir]: null },
           }));
 
+          const current = captureRuntimeInstance();
           const task = (async (): Promise<ProjectRequirementTreeV1 | null> => {
             try {
               const tree = await appStudioApi.getProjectRequirements(dir);
+              if (!current()) return null;
               const normTreeDir = normalizeStudioDirectory(tree.project_dir) || dir;
               const now = Date.now();
               lastLoadedRequirementsAt.set(dir, now);
@@ -416,6 +425,7 @@ export const useAppStudioStore = create<AppStudioState>()(
               }
               return tree;
             } catch (error) {
+              if (!current()) return null;
               const msg = error instanceof Error ? error.message : String(error);
               set((state) => ({
                 requirementsLoadingByProject: { ...state.requirementsLoadingByProject, [dir]: false },
@@ -425,7 +435,14 @@ export const useAppStudioStore = create<AppStudioState>()(
             }
           })();
 
+          const unsubscribe = subscribeRuntimeEndpointChanged(() => {
+            if (!current() && inFlightRequirements.get(dir) === tracked) {
+              inFlightRequirements.delete(dir);
+              set((state) => ({ requirementsLoadingByProject: { ...state.requirementsLoadingByProject, [dir]: false } }));
+            }
+          });
           const tracked = task.finally(() => {
+            unsubscribe();
             if (inFlightRequirements.get(dir) === tracked) {
               inFlightRequirements.delete(dir);
             }

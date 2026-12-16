@@ -1,3 +1,4 @@
+import { useProjectsStore } from '@/stores/useProjectsStore';
 import { z } from 'zod';
 import type { appStudioApi, AppStudioSseEvent } from '@/lib/app-studio/apiClient';
 import { normalizeStudioDirectory } from '@/components/app-studio/sidebar/projectRequirementModel';
@@ -40,11 +41,12 @@ export interface PreviewRuntimeErrorState {
 
 interface BuildStageEntry {
   stage: string;
-  status: 'pending' | 'running' | 'passed' | 'waiting' | 'failed';
+  status: 'pending' | 'running' | 'passed' | 'waiting' | 'failed' | 'skipped';
   detail?: string;
 }
 
 export interface SliceBuildProgressState {
+  pendingRepair?: { round: number; targetDir: string; runtimeKey: string };
   status: 'idle' | 'building' | 'preview_ready' | 'awaiting_agent_stage' | 'failed';
   stages: BuildStageEntry[];
   summary: string;
@@ -216,16 +218,15 @@ export function resolvePreviewWorkspaceKey(
   sliceId: string | null,
   targetDirectory: string | null,
 ): string {
-  const raw = sliceId?.trim() || normalizeStudioDirectory(targetDirectory) || 'default';
-  const sanitized = raw
-    .replace(/^.*\//, '')
-    .replace(/[^A-Za-z0-9._-]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 120);
-  if (/^[A-Za-z0-9._-]{1,128}$/.test(sanitized)) {
-    return sanitized;
+  const directory = normalizeStudioDirectory(targetDirectory);
+  const label = (sliceId || directory?.split('/').at(-1) || 'default')
+    .replace(/[^A-Za-z0-9._-]+/g, '-').slice(0, 95);
+  if (!directory) return label;
+  let hash = 0xcbf29ce484222325n;
+  for (const byte of new TextEncoder().encode(JSON.stringify([directory, sliceId]))) {
+    hash = BigInt.asUintN(64, (hash ^ BigInt(byte)) * 0x100000001b3n);
   }
-  return 'default';
+  return `${label}-${hash.toString(16)}`;
 }
 
 export function buildPreviewIframeSrc(workspaceKey: string, previewPath: string): string {
@@ -297,6 +298,13 @@ export function reduceBuildStreamEvent(
   };
   let { stages, status, summary, blockingStep, errors } = base;
 
+  const checks = z.record(z.string(), z.string()).safeParse(event.data.quality_baseline_progress ?? event.data.preview_checks).data;
+  if (checks) {
+    for (const [stage, result] of Object.entries(checks)) {
+      const status = z.enum(['passed', 'failed', 'running', 'pending', 'skipped']).safeParse(result).data;
+      stages = upsertStage(stages, stage, status ?? 'waiting', result);
+    }
+  }
   if (event.event === 'stage_started') {
     const stage = readSseString(event.data, 'stage');
     if (stage) stages = upsertStage(stages, stage, 'running');
@@ -330,7 +338,7 @@ export function reduceBuildStreamEvent(
     } else if (finishErrors.length > 0) {
       summary = finishErrors.join('；');
     }
-    if (previewReady || finishStatus === 'preview_ready') {
+    if ((previewReady || (!hasSseKey(event.data, 'preview_ready') && finishStatus === 'preview_ready')) && (!hasPassed || passed)) {
       status = 'preview_ready';
       stages = upsertStage(stages, 'fast_api', 'passed');
     } else if (finishStatus === 'awaiting_agent_stage') {
@@ -362,7 +370,7 @@ export function reduceDeepAcceptanceEvent(
     if (stage) stages = upsertStage(stages, stage, 'running');
   } else if (event.event === 'stage_finished') {
     const stage = readSseString(event.data, 'stage');
-    const outcome = resolveStageFinishedOutcome(event.data);
+    const outcome = event.data.status==='skipped' ? 'skipped' : resolveStageFinishedOutcome(event.data);
     const stageErrors = readSseErrors(event.data);
     if (stage) {
       stages = upsertStage(stages, stage, outcome, stageErrors[0] || undefined);
@@ -381,6 +389,7 @@ export function reduceDeepAcceptanceEvent(
     } else if (!passed && finishErrors.length > 0) {
       summary = finishErrors.join('；');
     }
+    if (event.data.awaiting_exploration === true) return {status:'running', stages,summary:'',errors:[]};
     status = passed ? 'passed' : 'failed';
     stages = stages.map((entry) =>
       entry.status === 'running' ? { ...entry, status: passed ? 'passed' : 'failed' } : entry,
@@ -388,4 +397,35 @@ export function reduceDeepAcceptanceEvent(
   }
 
   return { status, stages, summary, errors };
+}
+
+export function initialBuildProgress(): SliceBuildProgressState {
+  return {
+    status: 'building',
+    stages: [
+      { stage: 'ignite', status: 'pending' },
+      { stage: 'clarify', status: 'pending' },
+      { stage: 'implement', status: 'pending' },
+      { stage: 'fast_api', status: 'pending' },
+    ],
+    summary: '正在构建 Worktree 与契约骨架...',
+    blockingStep: null,
+    errors: [],
+  };
+}
+
+export function verifiedPreviewTarget(workspaceKey: string, address: string) {
+  const url = new URL(address);
+  const protocol = z.enum(['http', 'https']).parse(url.protocol.slice(0, -1));
+  return { workspaceKey, host: url.hostname, protocol, port: Number(url.port || (protocol === 'https' ? 443 : 80)) };
+}
+
+export function markActivePreviewReady(sliceId: string, targetDir: string, projectDir: string | null) {
+  const studio = useAppStudioStore.getState();
+  const project = useProjectsStore.getState().projects.find((item) => item.id === studio.activeProjectId);
+  if (studio.activeSliceId === sliceId &&
+      normalizeStudioDirectory(studio.activeTargetDirectory) === normalizeStudioDirectory(targetDir) &&
+      normalizeStudioDirectory(project?.path ?? null) === normalizeStudioDirectory(projectDir)) {
+    useAppStudioStore.setState({ activeRequirementStatus: 'preview_ready' });
+  }
 }

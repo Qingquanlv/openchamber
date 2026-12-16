@@ -1,3 +1,4 @@
+import { resolvePreviewWorkspaceKey } from '@/stores/appStudioStageHelpers';
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
@@ -11,7 +12,10 @@ const STAGE_LABEL_MAP = new Map<string, string>([
   ['ignite', '点火 Worktree'],
   ['clarify', '锁定契约骨架'],
   ['implement', '代码实现'],
-  ['fast_api', '秒级接口验证'],
+  ['implementation_check', '实施检查'],
+  ['service_health', '服务更新与健康检查'],
+  ['smoke', '冒烟测试'],
+  ['fast_api', '冒烟测试'],
 ]);
 
 export const AppStudioChatCards: React.FC = () => {
@@ -22,7 +26,7 @@ export const AppStudioChatCards: React.FC = () => {
   const activeRequirementStatus = useAppStudioStore((state) => state.activeRequirementStatus);
   const activeChatScopeKind = useAppStudioStore((state) => state.activeChatScopeKind);
 
-  const buildStreamBySlice = useAppStudioStageStore((state) => state.buildStreamBySlice);
+  const buildStreamByWorkspace = useAppStudioStageStore((state) => state.buildStreamByWorkspace);
   const contractDriftBySlice = useAppStudioStageStore((state) => state.contractDriftBySlice);
   const confirmAndStartBuild = useAppStudioStageStore((state) => state.confirmAndStartBuild);
   const settingsByDir = useAppStudioStageStore((state) => state.settingsByDir);
@@ -42,12 +46,10 @@ export const AppStudioChatCards: React.FC = () => {
 
   const [envDrafts, setEnvDrafts] = React.useState<{ [key: string]: string }>({});
 
-  if (!isAppStudioMode) {
-    return null;
-  }
 
   const projectDir = activeProject?.path ?? null;
-  const activeBuild = activeSliceId ? buildStreamBySlice[activeSliceId] : undefined;
+  const activeBuild = activeSliceId ? buildStreamByWorkspace[resolvePreviewWorkspaceKey(activeSliceId, activeTargetDir)] : undefined;
+  if (!isAppStudioMode) return null;
   const driftReasons = activeSliceId ? contractDriftBySlice[activeSliceId] ?? [] : [];
   const activeSettings = activeTargetDir ? settingsByDir[activeTargetDir] : undefined;
   const missingEnvKeys = activeSettings?.missing_env_keys ?? [];
@@ -214,7 +216,7 @@ export const AppStudioChatCards: React.FC = () => {
                             : 'bg-muted-foreground/50',
                     )}
                   />
-                  <span>{STAGE_LABEL_MAP.get(entry.stage) ?? entry.stage}</span>
+                  <span>{STAGE_LABEL_MAP.get(entry.stage) ?? entry.stage} · {entry.detail ?? entry.status}</span>
                 </span>
               ))}
             </div>

@@ -1,9 +1,11 @@
+import { createProjectIdFromPath } from '@/lib/projectId';
 import { afterAll, afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import React, { act } from 'react';
 import type { Root } from 'react-dom/client';
 import { Window } from 'happy-dom';
 import { z } from 'zod';
 
+const projectId = createProjectIdFromPath('/workspace/shop-app');
 const dom = new Window({ url: 'https://local.test/' });
 const globals = {
   window: dom,
@@ -100,8 +102,8 @@ const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input, ini
           requirement: '修复 500',
           track: 'bugfix',
           scope: 'backend',
-          status: 'needs_attention',
-          lifecycle: 'paused',
+          status: 'finalized',
+          lifecycle: 'finalized',
           worktree_dir: '/workspace/.worktrees/shop-app/checkout-fix',
           branch: 'slice/checkout-fix',
           main_session_id: 'ses-checkout-main',
@@ -155,8 +157,8 @@ const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input, ini
 
   if (url.pathname === '/api/config/settings') {
     return Response.json({
-      projects: [{ id: 'proj-shop', path: '/workspace/shop-app', label: 'shop-app' }],
-      activeProjectId: 'proj-shop',
+      projects: [{ id: projectId, path: '/workspace/shop-app', label: 'shop-app' }],
+      activeProjectId: projectId,
     });
   }
 
@@ -178,6 +180,7 @@ const { useGlobalSessionsStore } = await import('@/stores/useGlobalSessionsStore
 const { useProjectsStore } = await import('@/stores/useProjectsStore');
 const { useSessionUIStore } = await import('@/sync/session-ui-store');
 const { AppStudioRequirementSwitcher } = await import('./AppStudioHeaderControls');
+const { I18nProvider } = await import('@/lib/i18n');
 const { RequirementTreeSidebar } = await import('./RequirementTreeSidebar');
 
 let mountedRoot: Root | null = null;
@@ -218,8 +221,8 @@ describe('RequirementTreeSidebar & AppStudioHeaderControls', () => {
     dom.localStorage.clear();
     useAppStudioStore.getState().resetStudioStateForTests();
     useProjectsStore.setState({
-      projects: [{ id: 'proj-shop', path: '/workspace/shop-app', label: 'shop-app' }],
-      activeProjectId: 'proj-shop',
+      projects: [{ id: projectId, path: '/workspace/shop-app', label: 'shop-app' }],
+      activeProjectId: projectId,
     });
     useGlobalSessionsStore.setState({
       activeSessions: [],
@@ -245,7 +248,7 @@ describe('RequirementTreeSidebar & AppStudioHeaderControls', () => {
 
   test('renders requirement tree, selects requirements, toggles archive, and submits new requirement intake', async () => {
     await act(async () => {
-      mountedRoot?.render(<RequirementTreeSidebar isVisible />);
+      mountedRoot?.render(<I18nProvider><RequirementTreeSidebar isVisible /></I18nProvider>);
     });
     await flushMicrotasks();
 
@@ -255,10 +258,11 @@ describe('RequirementTreeSidebar & AppStudioHeaderControls', () => {
     expect(text).toContain('+ 新需求');
     expect(text).toContain('购物车优惠券');
     expect(text).toContain('修复结算超时');
+    expect(text).toContain('Awaiting merge');
     expect(text).toContain('已完成归档 (1)');
     expect(text).not.toContain('用户登录认证');
 
-    const archiveToggle = queryButton(container, '[data-archived-toggle="proj-shop"]');
+    const archiveToggle = queryButton(container, `[data-archived-toggle="${projectId}"]`);
     expect(archiveToggle).not.toBeNull();
     await act(async () => {
       archiveToggle?.click();
@@ -274,7 +278,7 @@ describe('RequirementTreeSidebar & AppStudioHeaderControls', () => {
     expect(useAppStudioStore.getState().activeTargetDirectory).toBe('/workspace/.worktrees/shop-app/cart-coupon');
     expect(useSessionUIStore.getState().currentSessionId).toBe('ses-cart-main');
 
-    const newReqBtn = queryButton(container, '[data-new-requirement-trigger="proj-shop"]');
+    const newReqBtn = queryButton(container, `[data-new-requirement-trigger="${projectId}"]`);
     expect(newReqBtn).not.toBeNull();
     await act(async () => {
       newReqBtn?.click();
@@ -327,7 +331,7 @@ describe('RequirementTreeSidebar & AppStudioHeaderControls', () => {
       mountedRoot?.render(
         <TooltipProvider delay={400} closeDelay={0} timeout={300}>
           <div>
-            <RequirementTreeSidebar isVisible />
+            <I18nProvider><RequirementTreeSidebar isVisible /></I18nProvider>
           </div>
         </TooltipProvider>,
       );
@@ -338,8 +342,8 @@ describe('RequirementTreeSidebar & AppStudioHeaderControls', () => {
 
     await act(async () => {
       useProjectsStore.setState({
-        projects: [{ id: 'proj-shop', path: '/workspace/shop-app', label: 'shop-app', lastOpenedAt: 123456 }],
-        activeProjectId: 'proj-shop',
+        projects: [{ id: projectId, path: '/workspace/shop-app', label: 'shop-app', lastOpenedAt: 123456 }],
+        activeProjectId: projectId,
       });
     });
     await flushMicrotasks();
@@ -355,20 +359,20 @@ describe('RequirementTreeSidebar & AppStudioHeaderControls', () => {
 
     expect(requirementsRequestCount).toBe(2);
 
-    const collapseToggle = queryButton(container, '[data-project-collapse-toggle="proj-shop"]');
+    const collapseToggle = queryButton(container, `[data-project-collapse-toggle="${projectId}"]`);
     expect(collapseToggle).not.toBeNull();
     await act(async () => {
       collapseToggle?.click();
     });
-    expect(queryButton(container, '[data-new-requirement-trigger="proj-shop"]')).toBeNull();
+    expect(queryButton(container, `[data-new-requirement-trigger="${projectId}"]`)).toBeNull();
 
-    const headerAddBtn = queryButton(container, '[data-project-add-requirement="proj-shop"]');
+    const headerAddBtn = queryButton(container, `[data-project-add-requirement="${projectId}"]`);
     expect(headerAddBtn).not.toBeNull();
     await act(async () => {
       headerAddBtn?.click();
     });
 
-    expect(useAppStudioStore.getState().collapsedProjectIds['proj-shop']).toBeFalsy();
+    expect(useAppStudioStore.getState().collapsedProjectIds[projectId]).toBeFalsy();
     expect(queryInput(container, 'input[placeholder*="一句话描述新需求"]')).not.toBeNull();
   });
 });

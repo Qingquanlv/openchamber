@@ -4,6 +4,8 @@ import type { Root } from 'react-dom/client';
 import { Window } from 'happy-dom';
 import { z } from 'zod';
 
+const cartPreviewKey = () => resolvePreviewWorkspaceKey('cart-coupon', '/workspace/.worktrees/shop-app/cart-coupon');
+
 const dom = new Window({ url: 'https://local.test/' });
 const globals = {
   window: dom,
@@ -973,7 +975,7 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
     return Response.json({
       targets: mockState.emptyPreviewTargets
         ? []
-        : [{ workspaceKey: 'cart-coupon', port: 5173, host: '127.0.0.1', protocol: 'http' }],
+        : [{ workspaceKey: cartPreviewKey(), port: 5173, host: '127.0.0.1', protocol: 'http' }],
     });
   }
 
@@ -1003,6 +1005,7 @@ const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input, ini
   }
 });
 
+const { resolvePreviewWorkspaceKey } = await import('@/stores/appStudioStageHelpers');
 const { createRoot } = await import('react-dom/client');
 const { I18nProvider } = await import('@/lib/i18n');
 const { TooltipProvider } = await import('@/components/ui/tooltip');
@@ -1251,7 +1254,7 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
 
     await waitForCondition(() => Boolean(container?.querySelector('[data-openapi-try-response="true"]')));
     expect(mockState.tryItCalls.length).toBe(1);
-    expect(mockState.tryItCalls[0].path).toBe('/__app_preview/cart-coupon/api/v1/coupons/apply');
+    expect(mockState.tryItCalls[0].path).toBe(`/__app_preview/${cartPreviewKey()}/api/v1/coupons/apply`);
     expect(container?.querySelector('[data-openapi-try-response="true"]')?.textContent).toContain('200');
     expect(container?.querySelector('[data-openapi-try-response="true"]')?.textContent).toContain('discount_cents');
   });

@@ -8,6 +8,7 @@ import { useAppStudioStore } from '@/stores/useAppStudioStore';
 import { formatTimestampCompact } from './insightsModel';
 
 interface QualityReportViewProps {
+  children?: React.ReactNode;
   targetDirectory?: string;
   report: QualityReport | null;
   summary?: QualityReportSummary | null;
@@ -90,11 +91,13 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
   targetDirectory = '',
   report,
   summary = null,
+  children,
 }) => {
   const [showReleaseHelp, setShowReleaseHelp] = React.useState(false);
   const openCodeDrawer = useAppStudioStageStore((state) => state.openCodeDrawer);
   const setActiveStageTab = useAppStudioStore((state) => state.setActiveStageTab);
 
+  if (!report && children) return <div className="overflow-y-auto">{children}</div>;
   if (!report) {
     return (
       <div
@@ -571,6 +574,7 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
       ) : null}
 
       {/* Block 5: Issue Ledger */}
+      {children ?? (
       <section className="space-y-2.5 rounded-lg border border-border/70 bg-card p-3.5">
         <div className="flex items-center justify-between border-b border-border/60 pb-2">
           <h3 className="text-xs font-semibold text-foreground">问题账本 (Issues)</h3>
@@ -660,6 +664,7 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
           </div>
         )}
       </section>
+      )}
     </div>
   );
 };

@@ -70,6 +70,16 @@ describe('appStudioApi', () => {
     expect(tree.active[0].slice_id).toBe('cart-coupon');
   });
 
+  test('binds only the created main session to its project worktree', async () => {
+    handler = (url, init) => {
+      expect(url.pathname).toBe('/api/fda/studio/slices/cart/main-session');
+      expect(init?.method).toBe('POST');
+      expect(JSON.parse(String(init?.body))).toEqual({ project_dir: '/repo', worktree_dir: '/wt', main_session_id: 'ses-main' });
+      return Response.json({ slice_id: 'cart', worktree_dir: '/wt', main_session_id: 'ses-main' });
+    };
+    expect((await appStudioApi.bindMainSession('/repo', '/wt', 'cart', 'ses-main')).main_session_id).toBe('ses-main');
+  });
+
   test('posts slice intake, global-chat guard, and preview target registration', async () => {
     const requests: Array<{ path: string; method: string; body: string | null }> = [];
     handler = (url, init) => {
@@ -172,4 +182,23 @@ describe('appStudioApi', () => {
     expect(captured?.status).toBe(409);
     expect(captured?.code).toBe('deep_acceptance_required');
   });
+});
+
+test('binds approval and decisions to the supplied digest', async () => {
+  const sha = 'a'.repeat(64);
+  const calls: unknown[] = [];
+  handler = (url, init) => {
+    calls.push([url.pathname, JSON.parse(String(init?.body))]);
+    return Response.json({ ok: true, slice_id: 's', report_sha256: sha, dispatch_id: null, fix_now: [] });
+  };
+  const decisions = [{ issue_id: 'one', decision: 'known_issue' as const }];
+  await appStudioApi.decideIssues('s', '/work', sha, decisions);
+  await appStudioApi.approveReport('s', '/work', sha, 'reviewed');
+  expect(calls).toEqual([
+    ['/api/fda/studio/slices/s/issue-decisions', { target_dir: '/work', report_sha256: sha, decisions }],
+    [
+      '/api/fda/studio/slices/s/report-approve',
+      { target_dir: '/work', report_sha256: sha, reason: 'reviewed' },
+    ],
+  ]);
 });

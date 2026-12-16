@@ -1,3 +1,5 @@
+import { useI18n } from '@/lib/i18n';
+import type { QualitySummary } from '@/lib/app-studio/apiSchemas';
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import type { EvalSummary } from '@/hooks/useAppStudioRunInsights';
@@ -21,6 +23,7 @@ import {
 interface EvalMetricsViewProps {
   targetDirectory: string;
   sliceId: string | null;
+  quality?:QualitySummary;
   evalSummary: EvalSummary | null;
   attemptSessionIds: readonly string[];
 }
@@ -28,6 +31,7 @@ interface EvalMetricsViewProps {
 export const EvalMetricsView: React.FC<EvalMetricsViewProps> = ({
   targetDirectory,
   sliceId,
+  quality,
   evalSummary,
   attemptSessionIds,
 }) => {
@@ -39,6 +43,7 @@ export const EvalMetricsView: React.FC<EvalMetricsViewProps> = ({
     attemptSessionIds,
   });
 
+  const {t}=useI18n();
   const metrics = React.useMemo(() => evalSummary?.metrics ?? [], [evalSummary]);
   const filteredMetrics = React.useMemo(() => {
     if (statusFilter === 'all') return metrics;
@@ -114,6 +119,45 @@ export const EvalMetricsView: React.FC<EvalMetricsViewProps> = ({
         </div>
       </section>
 
+      {quality && (
+        <section className="space-y-3 text-xs tabular-nums">
+          <dl>
+            {Object.entries(quality.quality_metrics).map(([key, value]) => (
+              <div key={key} className="flex justify-between">
+                <dt>{key}</dt>
+                <dd>{value ?? '—'}</dd>
+              </div>
+            ))}
+          </dl>
+          {!quality.history.length && <p>{t('studio.quality.recent')} · —</p>}
+          {quality.history.map((group) => (
+            <table key={JSON.stringify([group.role, group.model])} className="w-full text-start">
+              <thead>
+                <tr>
+                  <th className="text-start">
+                    {group.role || t('studio.quality.project')} {group.model}
+                  </th>
+                  <th>{t('studio.quality.all')}</th>
+                  <th>{t('studio.quality.recent')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {Object.keys(group.lifetime).map((metric) => (
+                  <tr key={metric} className="border-t border-border">
+                    <td className="py-1 [overflow-wrap:anywhere]">{metric}</td>
+                    {[group.lifetime[metric], group.recent[metric]].map((rate, index) => (
+                      <td key={index} className="text-center">
+                        {rate?.samples && rate.value !== null ? (rate.value * 100).toFixed(1) + '%' : '—'} (n=
+                        {rate?.samples ?? 0})
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ))}
+        </section>
+      )}
       {!evalSummary ? (
         <div
           data-eval-empty="true"
@@ -184,21 +228,13 @@ export const EvalMetricsView: React.FC<EvalMetricsViewProps> = ({
             {breakdown ? (
               <div className="flex flex-wrap items-center gap-1.5 border-t border-border/50 pt-2 text-[0.6875rem]">
                 <span className="font-medium text-muted-foreground">归因路由分布:</span>
-                <span className="rounded bg-muted px-1.5 py-0.5 font-mono">
-                  L0 环境: {breakdown.l0_env}
-                </span>
+                <span className="rounded bg-muted px-1.5 py-0.5 font-mono">L0 环境: {breakdown.l0_env}</span>
                 <span className="rounded bg-muted px-1.5 py-0.5 font-mono">
                   L1 适配器: {breakdown.l1_adapter}
                 </span>
-                <span className="rounded bg-muted px-1.5 py-0.5 font-mono">
-                  L2 Spec: {breakdown.l2_spec}
-                </span>
-                <span className="rounded bg-muted px-1.5 py-0.5 font-mono">
-                  L3 代码: {breakdown.l3_code}
-                </span>
-                <span className="rounded bg-muted px-1.5 py-0.5 font-mono">
-                  未归因: {breakdown.unknown}
-                </span>
+                <span className="rounded bg-muted px-1.5 py-0.5 font-mono">L2 Spec: {breakdown.l2_spec}</span>
+                <span className="rounded bg-muted px-1.5 py-0.5 font-mono">L3 代码: {breakdown.l3_code}</span>
+                <span className="rounded bg-muted px-1.5 py-0.5 font-mono">未归因: {breakdown.unknown}</span>
               </div>
             ) : null}
           </section>
@@ -300,9 +336,7 @@ export const EvalMetricsView: React.FC<EvalMetricsViewProps> = ({
                           >
                             <div className="min-w-0 flex-1 space-y-0.5">
                               <div className="flex flex-wrap items-center gap-2">
-                                <span className="text-xs font-medium text-foreground">
-                                  {displayName}
-                                </span>
+                                <span className="text-xs font-medium text-foreground">{displayName}</span>
                                 <span className="font-mono text-[0.625rem] text-muted-foreground">
                                   {metric.key}
                                 </span>
@@ -313,9 +347,7 @@ export const EvalMetricsView: React.FC<EvalMetricsViewProps> = ({
                                 ) : null}
                               </div>
                               {metric.reason ? (
-                                <p className="text-[0.6875rem] text-muted-foreground">
-                                  {metric.reason}
-                                </p>
+                                <p className="text-[0.6875rem] text-muted-foreground">{metric.reason}</p>
                               ) : null}
                             </div>
 
@@ -328,9 +360,7 @@ export const EvalMetricsView: React.FC<EvalMetricsViewProps> = ({
                               <span
                                 className={cn(
                                   'min-w-[3.5rem] text-end font-mono text-xs font-semibold tabular-nums',
-                                  metric.status === 'measured'
-                                    ? 'text-foreground'
-                                    : 'text-muted-foreground',
+                                  metric.status === 'measured' ? 'text-foreground' : 'text-muted-foreground',
                                 )}
                               >
                                 {formattedValue}

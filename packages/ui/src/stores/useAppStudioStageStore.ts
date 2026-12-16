@@ -1,3 +1,6 @@
+import { createStudioQualityActions, type Review } from './appStudioQualityAction';
+import { captureRuntimeInstance, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
+import { createStudioBuildAction } from './appStudioBuildAction';
 import { create } from 'zustand';
 import { appStudioApi, AppStudioApiError } from '@/lib/app-studio/apiClient';
 import { normalizeStudioDirectory } from '@/components/app-studio/sidebar/projectRequirementModel';
@@ -20,7 +23,6 @@ import {
   normalizeRevertPaths,
   parseLineNumberFromFileLine,
   reduceBuildStreamEvent,
-  reduceDeepAcceptanceEvent,
   resolvePreviewWorkspaceKey,
   type AttachPickedElementInput,
   type BlockedGlobalEditState,
@@ -49,7 +51,7 @@ export {
 const inFlightSettingsLoads = new Map<string, Promise<StudioSettingsData | null>>();
 const restorableChipsByDraftId = new Map<string, PickedPreviewElementChip>();
 
-interface AppStudioStageState {
+export interface AppStudioStageState {
   codeDrawerOpen: boolean;
   codeDrawerMode: CodeDrawerMode;
   codeDrawerFilePath: string | null;
@@ -57,11 +59,11 @@ interface AppStudioStageState {
   chatPanelRatio: number;
   previewViewport: PreviewViewportMode;
   previewPickMode: boolean;
-  previewReloadNonce: number;
+  previewReloadByWorkspace: Record<string, number>;
   previewTargets: PreviewTargetEntry[];
   previewTargetsLoaded: boolean;
   previewPortInput: string;
-  previewTargetRegistering: boolean;
+  previewTargetRegistration: (() => boolean) | null;
   previewTargetError: string | null;
   previewPickedChips: PickedPreviewElementChip[];
   previewRuntimeError: PreviewRuntimeErrorState | null;
@@ -71,7 +73,10 @@ interface AppStudioStageState {
   settingsSaving: boolean;
   previewAuthByDir: { [dir: string]: PreviewAuthData };
   selectedActorIdByDir: { [dir: string]: string | null };
-  buildStreamBySlice: { [sliceId: string]: SliceBuildProgressState };
+  buildStreamByWorkspace: { [sliceId: string]: SliceBuildProgressState };
+  submitQualityReview: (input:Review)=>Promise<void>;
+  qualityOpen: {workspace:string; revision:number} | null;
+  openQuality: (workspace:string)=>void;
   deepAcceptanceBySlice: { [sliceId: string]: DeepAcceptanceProgressState };
   finalizePendingBySlice: { [sliceId: string]: boolean };
   finalizeErrorBySlice: { [sliceId: string]: string | null };
@@ -89,7 +94,7 @@ interface AppStudioStageState {
   setChatPanelRatio: (ratio: number) => void;
   setPreviewViewport: (viewport: PreviewViewportMode) => void;
   setPreviewPickMode: (enabled: boolean) => void;
-  bumpPreviewReload: () => void;
+  bumpPreviewReload: (workspaceKey: string) => void;
   setPreviewPortInput: (value: string) => void;
   loadPreviewTargets: () => Promise<void>;
   registerPreviewTarget: (input: {
@@ -116,6 +121,7 @@ interface AppStudioStageState {
     sliceId: string,
     targetDir: string,
     projectDir?: string | null,
+    onPreview?: (registered: boolean) => void,
   ) => Promise<void>;
   runDeepAcceptance: (
     sliceId: string,
@@ -141,11 +147,11 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
   chatPanelRatio: DEFAULT_CHAT_PANEL_RATIO,
   previewViewport: 'desktop',
   previewPickMode: false,
-  previewReloadNonce: 0,
+  previewReloadByWorkspace: {},
   previewTargets: [],
   previewTargetsLoaded: false,
   previewPortInput: '5173',
-  previewTargetRegistering: false,
+  previewTargetRegistration: null,
   previewTargetError: null,
   previewPickedChips: [],
   previewRuntimeError: null,
@@ -155,7 +161,8 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
   settingsSaving: false,
   previewAuthByDir: {},
   selectedActorIdByDir: {},
-  buildStreamBySlice: {},
+  buildStreamByWorkspace: {},
+  qualityOpen: null,
   deepAcceptanceBySlice: {},
   finalizePendingBySlice: {},
   finalizeErrorBySlice: {},
@@ -173,7 +180,7 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
       codeDrawerTargetDirectory:
         options?.targetDirectory !== undefined
           ? options.targetDirectory
-          : activeTargetDirectory ?? state.codeDrawerTargetDirectory,
+          : (activeTargetDirectory ?? state.codeDrawerTargetDirectory),
     }));
   },
 
@@ -195,8 +202,13 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
     set({ previewPickMode: enabled });
   },
 
-  bumpPreviewReload: () => {
-    set((state) => ({ previewReloadNonce: state.previewReloadNonce + 1 }));
+  bumpPreviewReload: (workspaceKey) => {
+    set((state) => ({
+      previewReloadByWorkspace: {
+        ...state.previewReloadByWorkspace,
+        [workspaceKey]: (state.previewReloadByWorkspace[workspaceKey] ?? 0) + 1,
+      },
+    }));
   },
 
   setPreviewPortInput: (value) => {
@@ -213,30 +225,45 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
   },
 
   registerPreviewTarget: async ({ workspaceKey, port, host, protocol }) => {
-    set({ previewTargetRegistering: true, previewTargetError: null });
+    const current = captureRuntimeInstance();
+    const release = () => {
+      if (get().previewTargetRegistration === current) set({ previewTargetRegistration: null });
+    };
+    const unsubscribe = subscribeRuntimeEndpointChanged(() => {
+      if (!current()) release();
+    });
+    set({ previewTargetRegistration: current, previewTargetError: null });
     try {
       const res = await appStudioApi.registerPreviewTarget({ workspaceKey, port, host, protocol });
+      if (!current()) return false;
       set((state) => ({
-        previewTargetRegistering: false,
         previewTargetsLoaded: true,
         previewTargets: [
           ...state.previewTargets.filter((item) => item.workspaceKey !== res.target.workspaceKey),
           res.target,
         ],
-        previewReloadNonce: state.previewReloadNonce + 1,
+        previewReloadByWorkspace: {
+          ...state.previewReloadByWorkspace,
+          [workspaceKey]: (state.previewReloadByWorkspace[workspaceKey] ?? 0) + 1,
+        },
       }));
       return true;
     } catch (error) {
+      if (!current() || get().previewTargetRegistration !== current) return false;
       const message = error instanceof Error ? error.message : String(error);
-      set({ previewTargetRegistering: false, previewTargetError: message });
+      set({ previewTargetError: message });
       return false;
+    } finally {
+      unsubscribe();
+      release();
     }
   },
 
   attachPickedElement: (input) => {
     const trimmedText = input.text.replace(/\s+/g, ' ').trim();
     const snippet =
-      trimmedText || (input.classes.trim() ? `<${input.tag} class="${input.classes.trim()}">` : `<${input.tag}>`);
+      trimmedText ||
+      (input.classes.trim() ? `<${input.tag} class="${input.classes.trim()}">` : `<${input.tag}>`);
     const fileLabel = input.fileLine || input.selector || `<${input.tag}>`;
     const lineNum = parseLineNumberFromFileLine(input.fileLine);
     const codeLines = [
@@ -450,126 +477,36 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
     }
   },
 
-  confirmAndStartBuild: async (sliceId, targetDir, projectDir) => {
-    if (!sliceId || !targetDir) return;
-    set((state) => ({
-      contractDriftBySlice: { ...state.contractDriftBySlice, [sliceId]: [] },
-      buildStreamBySlice: {
-        ...state.buildStreamBySlice,
-        [sliceId]: {
-          status: 'building',
-          stages: [
-            { stage: 'ignite', status: 'pending' },
-            { stage: 'clarify', status: 'pending' },
-            { stage: 'implement', status: 'pending' },
-            { stage: 'fast_api', status: 'pending' },
-          ],
-          summary: '正在构建 Worktree 与契约骨架...',
-          blockingStep: null,
-          errors: [],
-        },
-      },
-    }));
+  confirmAndStartBuild: createStudioBuildAction(set, get),
 
-    try {
-      await appStudioApi.buildSliceStream(sliceId, { targetDir, confirmS0: true }, (event) => {
-        set((state) => ({
-          buildStreamBySlice: {
-            ...state.buildStreamBySlice,
-            [sliceId]: reduceBuildStreamEvent(state.buildStreamBySlice[sliceId], event),
-          },
-        }));
-      });
-
-      const resolvedProjectDir = projectDir ?? findProjectDirForTarget(targetDir);
-      if (resolvedProjectDir) {
-        await useAppStudioStore.getState().loadProjectRequirements(resolvedProjectDir, { force: true });
-      }
-      const latest = get().buildStreamBySlice[sliceId];
-      if (latest?.status === 'preview_ready') {
-        useAppStudioStore.setState({ activeRequirementStatus: 'preview_ready' });
-        get().bumpPreviewReload();
-      }
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
-      set((state) => ({
-        buildStreamBySlice: {
-          ...state.buildStreamBySlice,
-          [sliceId]: {
-            status: 'failed',
-            stages: state.buildStreamBySlice[sliceId]?.stages ?? [],
-            summary: msg,
-            blockingStep: null,
-            errors: [msg],
-          },
-        },
-      }));
-    }
-  },
-
-  runDeepAcceptance: async (sliceId, targetDir, projectDir) => {
-    if (!sliceId || !targetDir) return;
-    set((state) => ({
-      finalizeErrorBySlice: { ...state.finalizeErrorBySlice, [sliceId]: null },
-      deepAcceptanceBySlice: {
-        ...state.deepAcceptanceBySlice,
-        [sliceId]: {
-          status: 'running',
-          stages: [],
-          summary: '正在执行全栈 E2E 与模糊深度验收...',
-          errors: [],
-        },
-      },
-    }));
-
-    try {
-      await appStudioApi.deepAcceptanceStream(sliceId, { targetDir }, (event) => {
-        set((state) => ({
-          deepAcceptanceBySlice: {
-            ...state.deepAcceptanceBySlice,
-            [sliceId]: reduceDeepAcceptanceEvent(state.deepAcceptanceBySlice[sliceId], event),
-          },
-        }));
-      });
-
-      const resolvedProjectDir = projectDir ?? findProjectDirForTarget(targetDir);
-      if (resolvedProjectDir) {
-        await useAppStudioStore.getState().loadProjectRequirements(resolvedProjectDir, { force: true });
-      }
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
-      set((state) => ({
-        deepAcceptanceBySlice: {
-          ...state.deepAcceptanceBySlice,
-          [sliceId]: {
-            status: 'failed',
-            stages: state.deepAcceptanceBySlice[sliceId]?.stages ?? [],
-            summary: msg,
-            errors: [msg],
-          },
-        },
-      }));
-    }
-  },
+  ...createStudioQualityActions(set,get),
 
   runFinalizeSlice: async (sliceId, targetDir, projectDir) => {
     if (!sliceId || !targetDir) return false;
+    const current = captureRuntimeInstance();
+    const workspace = resolvePreviewWorkspaceKey(sliceId, targetDir);
     set((state) => ({
-      finalizePendingBySlice: { ...state.finalizePendingBySlice, [sliceId]: true },
-      finalizeErrorBySlice: { ...state.finalizeErrorBySlice, [sliceId]: null },
+      finalizePendingBySlice: { ...state.finalizePendingBySlice, [workspace]: true },
+      finalizeErrorBySlice: { ...state.finalizeErrorBySlice, [workspace]: null },
     }));
     try {
       await appStudioApi.finalizeSlice(sliceId, { targetDir, syncKnowledge: true, promoteGoldTraces: true });
+      if (!current()) return false;
       const resolvedProjectDir = projectDir ?? findProjectDirForTarget(targetDir);
       if (resolvedProjectDir) {
         await useAppStudioStore.getState().loadProjectRequirements(resolvedProjectDir, { force: true });
       }
-      useAppStudioStore.setState({ activeRequirementStatus: 'finalized' });
+      if (!current()) return false;
+      const studio = useAppStudioStore.getState();
+      if (resolvePreviewWorkspaceKey(studio.activeSliceId, studio.activeTargetDirectory) === workspace) {
+        useAppStudioStore.setState({ activeRequirementStatus: 'finalized' });
+      }
       set((state) => ({
-        finalizePendingBySlice: { ...state.finalizePendingBySlice, [sliceId]: false },
+        finalizePendingBySlice: { ...state.finalizePendingBySlice, [workspace]: false },
       }));
       return true;
     } catch (error) {
+      if (!current()) return false;
       const msg =
         error instanceof AppStudioApiError
           ? error.message
@@ -577,8 +514,8 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
             ? error.message
             : String(error);
       set((state) => ({
-        finalizePendingBySlice: { ...state.finalizePendingBySlice, [sliceId]: false },
-        finalizeErrorBySlice: { ...state.finalizeErrorBySlice, [sliceId]: msg },
+        finalizePendingBySlice: { ...state.finalizePendingBySlice, [workspace]: false },
+        finalizeErrorBySlice: { ...state.finalizeErrorBySlice, [workspace]: msg },
       }));
       return false;
     }
@@ -614,8 +551,8 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
     const commitSha = input.commitSha?.trim() || undefined;
     const hasActiveSession = Boolean(
       input.sessionId &&
-        (input.turnId || input.messageId) &&
-        useGlobalSessionsStore.getState().entityById.has(input.sessionId),
+      (input.turnId || input.messageId) &&
+      useGlobalSessionsStore.getState().entityById.has(input.sessionId),
     );
     const shouldCallRevertCheckpoint =
       Boolean(input.sliceId && targetDir) && (Boolean(commitSha) || !hasActiveSession);
@@ -660,7 +597,7 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
       }
 
       if (ok) {
-        get().bumpPreviewReload();
+        get().bumpPreviewReload(resolvePreviewWorkspaceKey(input.sliceId ?? null, targetDir));
       }
       return ok;
     } catch (error) {
@@ -692,11 +629,11 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
       chatPanelRatio: DEFAULT_CHAT_PANEL_RATIO,
       previewViewport: 'desktop',
       previewPickMode: false,
-      previewReloadNonce: 0,
+      previewReloadByWorkspace: {},
       previewTargets: [],
       previewTargetsLoaded: false,
       previewPortInput: '5173',
-      previewTargetRegistering: false,
+      previewTargetRegistration: null,
       previewTargetError: null,
       previewPickedChips: [],
       previewRuntimeError: null,
@@ -706,7 +643,8 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
       settingsSaving: false,
       previewAuthByDir: {},
       selectedActorIdByDir: {},
-      buildStreamBySlice: {},
+      buildStreamByWorkspace: {},
+      qualityOpen: null,
       deepAcceptanceBySlice: {},
       finalizePendingBySlice: {},
       finalizeErrorBySlice: {},
@@ -767,4 +705,13 @@ useInlineCommentDraftStore.subscribe((state, prevState) => {
   if (state.drafts !== prevState.drafts) {
     syncPickedChipsWithDraftStore();
   }
+});
+
+subscribeRuntimeEndpointChanged(() => {
+  useAppStudioStageStore.setState({
+    deepAcceptanceBySlice: {},
+    qualityOpen: null,
+    finalizePendingBySlice: {},
+    finalizeErrorBySlice: {},
+  });
 });
