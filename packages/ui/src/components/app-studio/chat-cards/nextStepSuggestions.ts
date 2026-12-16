@@ -18,7 +18,7 @@ export interface NextStepSuggestionContext {
   previewDirty?: boolean;
   deepAcceptancePassed?: boolean;
   isArchived?: boolean;
-  activeStageTab?: 'spec' | 'preview' | 'insights' | 'data-backend' | 'code';
+  activeStageTab?: 'spec' | 'preview' | 'insights' | 'data-backend' | 'tests' | 'code';
 }
 
 function includesAny(haystack: string, needles: readonly string[]): boolean {

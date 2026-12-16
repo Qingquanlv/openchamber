@@ -16,12 +16,14 @@ import { FeatureDiagramHubView } from './data-backend/FeatureDiagramHubView';
 import { RunInsightsPane } from './insights/RunInsightsPane';
 import { LivePreviewPane } from './preview/LivePreviewPane';
 import { normalizeStudioDirectory, type ActiveStageTab, type RequirementRowNode } from './sidebar/projectRequirementModel';
+import { TestsHubPane } from './tests-hub/TestsHubPane';
 
 const STAGE_TABS: ReadonlyArray<{ id: ActiveStageTab; label: string; icon: IconName }> = [
   { id: 'spec', label: '需求文档', icon: 'flow-chart' },
   { id: 'preview', label: '页面预览', icon: 'global' },
   { id: 'insights', label: '生成与评估', icon: 'bar-chart-box' },
   { id: 'data-backend', label: '其他配置', icon: 'database-2' },
+  { id: 'tests', label: '接口与验证', icon: 'flask' },
   { id: 'code', label: '代码', icon: 'code' },
 ];
 
@@ -412,6 +414,8 @@ export const AppStudioStage: React.FC = () => {
           <RunInsightsPane />
         ) : activeStageTab === 'data-backend' ? (
           <DataBackendPane />
+        ) : activeStageTab === 'tests' ? (
+          <TestsHubPane />
         ) : (
           <CodeWorkspacePane />
         )}

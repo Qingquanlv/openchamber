@@ -1524,14 +1524,12 @@ describe('RunInsightsPane (Tab 4 运行洞察)', () => {
     expect(navButtons.map((el) => el.getAttribute('data-run-insights-nav-item'))).toEqual([
       'workflow',
       'report',
-      'tests',
       'eval',
       'retro',
     ]);
     expect(navButtons.map((el) => el.textContent?.trim())).toEqual([
       'Workflow 生成过程',
       'Quality report',
-      '接口与验证',
       'Eval 评测指标',
       'Retro 复盘指标',
     ]);
