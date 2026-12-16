@@ -9,19 +9,20 @@ import { useElementWidth } from '@/hooks/useAppStudioWorkspaceHooks';
 import { cn } from '@/lib/utils';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
 import { useAppStudioStageStore } from '@/stores/useAppStudioStageStore';
+import { useInputStore } from '@/sync/input-store';
 import { CodeWorkspacePane } from './code/CodeWorkspacePane';
 import { DataBackendPane } from './data-backend/DataBackendPane';
+import { FeatureDiagramHubView } from './data-backend/FeatureDiagramHubView';
 import { RunInsightsPane } from './insights/RunInsightsPane';
 import { LivePreviewPane } from './preview/LivePreviewPane';
 import { normalizeStudioDirectory, type ActiveStageTab, type RequirementRowNode } from './sidebar/projectRequirementModel';
-import { TestsHubPane } from './tests-hub/TestsHubPane';
 
 const STAGE_TABS: ReadonlyArray<{ id: ActiveStageTab; label: string; icon: IconName }> = [
-  { id: 'preview', label: 'Preview', icon: 'global' },
+  { id: 'spec', label: '需求文档', icon: 'flow-chart' },
+  { id: 'preview', label: '页面预览', icon: 'global' },
+  { id: 'insights', label: '生成与评估', icon: 'bar-chart-box' },
+  { id: 'data-backend', label: '其他配置', icon: 'database-2' },
   { id: 'code', label: '代码', icon: 'code' },
-  { id: 'data-backend', label: '数据与后台', icon: 'database-2' },
-  { id: 'tests', label: '接口与验证', icon: 'flask' },
-  { id: 'insights', label: '运行洞察', icon: 'bar-chart-box' },
 ];
 
 function findActiveRequirement(
@@ -71,6 +72,7 @@ export const AppStudioStage: React.FC = () => {
   const { activeProject } = useActiveProjectLayoutMode();
   const activeStageTab = useAppStudioStore((state) => state.activeStageTab);
   const setActiveStageTab = useAppStudioStore((state) => state.setActiveStageTab);
+  const setActiveInsightsSection = useAppStudioStore((state) => state.setActiveInsightsSection);
   const activeSliceId = useAppStudioStore((state) => state.activeSliceId);
   const activeTargetDir = useAppStudioStore((state) => state.activeTargetDirectory);
   const activeRequirementStatus = useAppStudioStore((state) => state.activeRequirementStatus);
@@ -108,12 +110,30 @@ export const AppStudioStage: React.FC = () => {
     !canFinalize &&
     previewVerified;
 
+  const isBuildingOrVerifying =
+    isDeepAcceptanceRunning || buildStatus === 'building' || buildStatus === 'verifying';
+  const canGenerateFrontendFromSpec =
+    Boolean(activeReq) &&
+    !isRequirementFinalized &&
+    !isBuildingOrVerifying &&
+    !canFinalize &&
+    !canRunDeepAcceptance &&
+    activeStageTab === 'spec';
+  const canGenerateCodeFromPreview =
+    Boolean(activeReq) &&
+    !isRequirementFinalized &&
+    !isBuildingOrVerifying &&
+    !canFinalize &&
+    !canRunDeepAcceptance &&
+    activeStageTab === 'preview';
+
   const projectDir = activeReq?.projectDirectory ?? activeProject?.path ?? null;
+  const specDirectory = normalizeStudioDirectory(activeTargetDir ?? projectDir);
   const isPreviewTab = activeStageTab === 'preview';
-  const compactTabs = isPreviewTab || (headerWidth > 0 && headerWidth < 760);
+  const compactTabs = headerWidth > 0 && headerWidth < 760;
   const compactPreviewControls = headerWidth > 0 && headerWidth < 960;
   const ultraCompactPreviewControls = headerWidth > 0 && headerWidth < 560;
-  const compactDrawerLabel = isPreviewTab || (headerWidth > 0 && headerWidth < 720);
+  const compactDrawerLabel = headerWidth > 0 && headerWidth < 720;
 
   return (
     <section
@@ -130,7 +150,7 @@ export const AppStudioStage: React.FC = () => {
         <div
           role="tablist"
           aria-label="App Studio 视图切换"
-          className="oc-recessed inline-flex shrink-0 flex-nowrap items-center gap-0.5 rounded-lg p-0.5"
+          className="inline-flex shrink-0 flex-nowrap items-center gap-0.5 rounded-lg bg-muted/50 p-0.5"
         >
           {STAGE_TABS.map((tab) => {
             const active = activeStageTab === tab.id;
@@ -148,7 +168,7 @@ export const AppStudioStage: React.FC = () => {
                   'inline-flex h-7 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md text-xs font-medium transition-colors',
                   showLabel ? 'px-2.5' : 'w-7 px-0',
                   active
-                    ? 'oc-raised text-foreground'
+                    ? 'bg-background text-foreground shadow-2xs'
                     : 'text-muted-foreground hover:text-foreground',
                 )}
               >
@@ -219,21 +239,50 @@ export const AppStudioStage: React.FC = () => {
                 {t('studio.quality.approve')}
               </Button>
             ) : canFinalize ? (
+              <div className="flex shrink-0 items-center gap-1">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  data-stage-quality-shortcut="true"
+                  onClick={() => openQuality(resolvePreviewWorkspaceKey(activeSliceId, activeTargetDir))}
+                  className="h-7 shrink-0 gap-1 whitespace-nowrap px-2 text-xs"
+                >
+                  <span className="size-1.5 shrink-0 rounded-full bg-[var(--status-success)]" />
+                  <span>评估报告</span>
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  data-stage-primary-cta="true"
+                  data-stage-cta-kind="finalize"
+                  disabled={finalizePending}
+                  onClick={() => void runFinalizeSlice(activeSliceId, activeTargetDir, projectDir)}
+                  className="h-7 shrink-0 gap-1.5 whitespace-nowrap px-2.5 text-xs"
+                >
+                  {finalizePending ? (
+                    <Icon name="loader-4" className="size-3.5 shrink-0 animate-spin" />
+                  ) : (
+                    <Icon name="check" className="size-3.5 shrink-0" />
+                  )}
+                  <span>Publish</span>
+                </Button>
+              </div>
+            ) : isBuildingOrVerifying ? (
               <Button
                 type="button"
                 size="sm"
+                variant="outline"
                 data-stage-primary-cta="true"
-                data-stage-cta-kind="finalize"
-                disabled={finalizePending}
-                onClick={() => void runFinalizeSlice(activeSliceId, activeTargetDir, projectDir)}
+                data-stage-cta-kind="running"
+                onClick={() => {
+                  setActiveInsightsSection('workflow');
+                  setActiveStageTab('insights');
+                }}
                 className="h-7 shrink-0 gap-1.5 whitespace-nowrap px-2.5 text-xs"
               >
-                {finalizePending ? (
-                  <Icon name="loader-4" className="size-3.5 shrink-0 animate-spin" />
-                ) : (
-                  <Icon name="check" className="size-3.5 shrink-0" />
-                )}
-                <span>完成验收并执行 Retro</span>
+                <Icon name="loader-4" className="size-3.5 shrink-0 animate-spin" />
+                <span>生成自测中</span>
               </Button>
             ) : canRunDeepAcceptance ? (
               <Button
@@ -251,6 +300,44 @@ export const AppStudioStage: React.FC = () => {
                   <Icon name="shield-check" className="size-3.5 shrink-0" />
                 )}
                 <span>深度验收</span>
+              </Button>
+            ) : canGenerateFrontendFromSpec ? (
+              <Button
+                type="button"
+                size="sm"
+                data-stage-primary-cta="true"
+                data-stage-cta-kind="generate-frontend"
+                onClick={() => {
+                  useInputStore
+                    .getState()
+                    .setPendingInputText(
+                      '需求文档已确认，请基于当前需求文档生成前端 HTML 原型页面。',
+                      'replace',
+                    );
+                }}
+                className="h-7 shrink-0 gap-1.5 whitespace-nowrap px-2.5 text-xs"
+              >
+                <Icon name="global" className="size-3.5 shrink-0" />
+                <span>生成前端页面</span>
+              </Button>
+            ) : canGenerateCodeFromPreview ? (
+              <Button
+                type="button"
+                size="sm"
+                data-stage-primary-cta="true"
+                data-stage-cta-kind="generate-code"
+                onClick={() => {
+                  useInputStore
+                    .getState()
+                    .setPendingInputText(
+                      '前端页面原型已确认，请开始生成前后端代码并执行自测验证。',
+                      'replace',
+                    );
+                }}
+                className="h-7 shrink-0 gap-1.5 whitespace-nowrap px-2.5 text-xs"
+              >
+                <Icon name="code" className="size-3.5 shrink-0" />
+                <span>生成代码</span>
               </Button>
             ) : null
           ) : null}
@@ -305,21 +392,28 @@ export const AppStudioStage: React.FC = () => {
       ) : null}
 
       <div className="relative min-h-0 flex-1 overflow-hidden">
-        {activeStageTab === 'preview' ? (
+        {activeStageTab === 'spec' ? (
+          specDirectory ? (
+            <FeatureDiagramHubView targetDirectory={specDirectory} sliceId={activeSliceId} />
+          ) : (
+            <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-muted-foreground">
+              <Icon name="flow-chart" className="size-7 text-muted-foreground/50" />
+              <p className="text-xs">请先在左侧选择项目或需求工作区以加载需求文档视图。</p>
+            </div>
+          )
+        ) : activeStageTab === 'preview' ? (
           <LivePreviewPane
             enabled={!activeSliceId || previewVerified}
             toolbarContainer={previewToolbarSlot}
             compactToolbar={compactPreviewControls}
             ultraCompactToolbar={ultraCompactPreviewControls}
           />
-        ) : activeStageTab === 'code' ? (
-          <CodeWorkspacePane />
+        ) : activeStageTab === 'insights' ? (
+          <RunInsightsPane />
         ) : activeStageTab === 'data-backend' ? (
           <DataBackendPane />
-        ) : activeStageTab === 'tests' ? (
-          <TestsHubPane />
         ) : (
-          <RunInsightsPane />
+          <CodeWorkspacePane />
         )}
       </div>
     </section>

@@ -12,6 +12,7 @@ interface QualityReportViewProps {
   targetDirectory?: string;
   report: QualityReport | null;
   summary?: QualityReportSummary | null;
+  onOpenTests?: () => void;
 }
 
 const RECOMMENDATION_META = {
@@ -91,11 +92,12 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
   targetDirectory = '',
   report,
   summary = null,
+  onOpenTests,
   children,
 }) => {
   const [showReleaseHelp, setShowReleaseHelp] = React.useState(false);
   const openCodeDrawer = useAppStudioStageStore((state) => state.openCodeDrawer);
-  const setActiveStageTab = useAppStudioStore((state) => state.setActiveStageTab);
+  const openTestsHub = useAppStudioStore((state) => state.openTestsHub);
 
   if (!report && children) return <div className="overflow-y-auto">{children}</div>;
   if (!report) {
@@ -335,7 +337,7 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
                         <button
                           type="button"
                           data-quality-open-tests={fam.family}
-                          onClick={() => setActiveStageTab('tests')}
+                          onClick={() => (onOpenTests ? onOpenTests() : openTestsHub())}
                           className="text-[0.6875rem] text-muted-foreground hover:text-foreground hover:underline"
                         >
                           查看测试

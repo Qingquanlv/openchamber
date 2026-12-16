@@ -8,7 +8,7 @@ import type {
   WorkflowStepStatus,
 } from '@/hooks/useAppStudioRunInsights';
 
-export type InsightsSectionId = 'workflow' | 'report' | 'eval' | 'retro';
+export type InsightsSectionId = 'workflow' | 'report' | 'tests' | 'eval' | 'retro';
 
 export type EvalMetricStatusFilter = 'all' | EvalMetricStatus;
 
@@ -19,8 +19,9 @@ interface InsightsNavItem {
 }
 
 export const INSIGHTS_NAV_ITEMS: ReadonlyArray<InsightsNavItem> = [
-  { id: 'workflow', label: 'Workflow 执行流', icon: 'git-branch' },
+  { id: 'workflow', label: 'Workflow 生成过程', icon: 'git-branch' },
   { id: 'report', label: '质量报告', icon: 'file-code' },
+  { id: 'tests', label: '接口与验证', icon: 'flask' },
   { id: 'eval', label: 'Eval 评测指标', icon: 'bar-chart-2' },
   { id: 'retro', label: 'Retro 复盘指标', icon: 'sparkling' },
 ];

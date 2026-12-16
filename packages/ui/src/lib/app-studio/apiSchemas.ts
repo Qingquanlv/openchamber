@@ -157,6 +157,8 @@ export const featureDiagramHubSchema = z.object({
       feature_id: z.string(),
       capability_id: z.string(),
       source_path: z.string(),
+      change: z.enum(['added', 'modified', 'existing']).default('existing'),
+      ui_route: z.string().nullable().optional(),
       verdict: testOutcomeSchema,
       passed: z.boolean().nullable(),
       vertical_svg: z.string(),

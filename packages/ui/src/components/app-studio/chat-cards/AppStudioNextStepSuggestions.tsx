@@ -45,6 +45,7 @@ const NextStepSuggestionsBar: React.FC<NextStepSuggestionsBarProps> = ({
 }) => {
   const { activeProject, isAppStudioMode } = useActiveProjectLayoutMode();
   const activeSliceId = useAppStudioStore((state) => state.activeSliceId);
+  const activeStageTab = useAppStudioStore((state) => state.activeStageTab);
   const activeTargetDir = useAppStudioStore((state) => state.activeTargetDirectory);
   const activeRequirementTitle = useAppStudioStore((state) => state.activeRequirementTitle);
   const activeRequirementStatus = useAppStudioStore((state) => state.activeRequirementStatus);
@@ -78,12 +79,14 @@ const NextStepSuggestionsBar: React.FC<NextStepSuggestionsBarProps> = ({
         previewDirty: activeSlice?.preview_dirty,
         deepAcceptancePassed: activeSlice?.deep_acceptance_passed,
         isArchived: Boolean(activeSlice?.archived || activeRequirementStatus === 'finalized'),
+        activeStageTab,
       }),
     [
       activeProject?.label,
       activeProject?.path,
       activeRequirementStatus,
       activeRequirementTitle,
+      activeStageTab,
       activeSettings?.missing_env_keys,
       activeSlice?.archived,
       activeSlice?.deep_acceptance_passed,

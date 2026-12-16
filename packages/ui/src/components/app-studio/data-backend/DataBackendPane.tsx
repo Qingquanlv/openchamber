@@ -7,7 +7,6 @@ import { normalizeStudioDirectory } from '../sidebar/projectRequirementModel';
 import { AppSettingsView } from './AppSettingsView';
 import { DataBaselinesView } from './DataBaselinesView';
 import { DatabaseGridAndErdView } from './DatabaseGridAndErdView';
-import { FeatureDiagramHubView } from './FeatureDiagramHubView';
 import { KnowledgeBaseView } from './KnowledgeBaseView';
 import { MockSandboxView } from './MockSandboxView';
 import { OpenApiDocView } from './OpenApiDocView';
@@ -16,7 +15,6 @@ type DataBackendSectionId =
   | 'openapi'
   | 'database'
   | 'baselines'
-  | 'diagrams'
   | 'kb'
   | 'mock'
   | 'settings';
@@ -33,7 +31,6 @@ const DATA_BACKEND_NAV_ITEMS: ReadonlyArray<{
   { id: 'openapi', label: 'OpenAPI 接口文档', icon: 'file-code' },
   { id: 'database', label: '数据库表 (Data)', icon: 'database-2' },
   { id: 'baselines', label: '数据基线 (Baselines)', icon: 'archive-stack' },
-  { id: 'diagrams', label: '组件图与流程图', icon: 'flow-chart' },
   { id: 'kb', label: '知识库 (KB)', icon: 'book-open' },
   { id: 'mock', label: 'Mock 沙盒', icon: 'shield-check' },
   { id: 'settings', label: '应用设置 (App Settings)', icon: 'settings-3' },
@@ -55,7 +52,7 @@ export const DataBackendPane: React.FC<DataBackendPaneProps> = ({
       className="flex h-full min-h-0 w-full overflow-hidden bg-background"
     >
       <nav
-        aria-label="数据与后台子视图导航"
+        aria-label="其他配置子视图导航"
         data-data-backend-nav="true"
         role="tablist"
         aria-orientation="vertical"
@@ -92,7 +89,7 @@ export const DataBackendPane: React.FC<DataBackendPaneProps> = ({
         {!normalizedTargetDirectory ? (
           <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-muted-foreground">
             <Icon name="database-2" className="size-7 text-muted-foreground/50" />
-            <p className="text-xs">请先在左侧选择项目或需求工作区以加载数据与后台视图。</p>
+            <p className="text-xs">请先在左侧选择项目或需求工作区以加载其他配置视图。</p>
           </div>
         ) : activeSection === 'openapi' ? (
           <OpenApiDocView targetDirectory={normalizedTargetDirectory} sliceId={activeSliceId} />
@@ -100,8 +97,6 @@ export const DataBackendPane: React.FC<DataBackendPaneProps> = ({
           <DatabaseGridAndErdView targetDirectory={normalizedTargetDirectory} sliceId={activeSliceId} />
         ) : activeSection === 'baselines' ? (
           <DataBaselinesView targetDirectory={normalizedTargetDirectory} sliceId={activeSliceId} />
-        ) : activeSection === 'diagrams' ? (
-          <FeatureDiagramHubView targetDirectory={normalizedTargetDirectory} sliceId={activeSliceId} />
         ) : activeSection === 'kb' ? (
           <KnowledgeBaseView targetDirectory={normalizedTargetDirectory} sliceId={activeSliceId} />
         ) : activeSection === 'mock' ? (

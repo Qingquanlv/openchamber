@@ -16,13 +16,16 @@ import {
 import { QualityReportView } from './QualityReportView';
 import { RetroLedgerView } from './RetroLedgerView';
 import { WorkflowTimelineView } from './WorkflowTimelineView';
+import { TestsHubPane } from '../tests-hub/TestsHubPane';
 
 interface RunInsightsPaneProps {
   initialSection?: InsightsSectionId;
 }
 
-export const RunInsightsPane: React.FC<RunInsightsPaneProps> = ({ initialSection = 'workflow' }) => {
+export const RunInsightsPane: React.FC<RunInsightsPaneProps> = ({ initialSection }) => {
   const { t } = useI18n();
+  const storeSection = useAppStudioStore((state) => state.activeInsightsSection);
+  const setStoreSection = useAppStudioStore((state) => state.setActiveInsightsSection);
   const [selection, setSelection] = React.useState<{
     workspace: string;
     revision: number;
@@ -39,12 +42,20 @@ export const RunInsightsPane: React.FC<RunInsightsPaneProps> = ({ initialSection
   const revision = useAppStudioStageStore((state) =>
     state.qualityOpen?.workspace === workspace ? state.qualityOpen.revision : 0,
   );
-  const activeSection =
+  const activeSection: InsightsSectionId =
     selection?.workspace === workspace && selection.revision === revision
       ? selection.section
       : revision
         ? 'report'
-        : initialSection;
+        : initialSection ?? storeSection ?? 'workflow';
+
+  const handleSelectSection = React.useCallback(
+    (section: InsightsSectionId) => {
+      setSelection({ workspace, revision, section });
+      setStoreSection(section);
+    },
+    [revision, setStoreSection, workspace],
+  );
   const { status, data, error, pendingById, decisionErrorById, refresh, decideRetro } =
     useAppStudioRunInsights({
       revision,
@@ -70,7 +81,7 @@ export const RunInsightsPane: React.FC<RunInsightsPaneProps> = ({ initialSection
   return (
     <div data-run-insights-pane="true" className="flex h-full min-h-0 w-full overflow-hidden bg-background">
       <nav
-        aria-label="运行洞察子视图导航"
+        aria-label="生成与评估子视图导航"
         data-run-insights-nav="true"
         role="tablist"
         aria-orientation="vertical"
@@ -85,7 +96,7 @@ export const RunInsightsPane: React.FC<RunInsightsPaneProps> = ({ initialSection
               role="tab"
               aria-selected={active}
               data-run-insights-nav-item={item.id}
-              onClick={() => setSelection({ workspace, revision, section: item.id })}
+              onClick={() => handleSelectSection(item.id)}
               className={cn(
                 'flex items-center gap-2 rounded-md px-2.5 py-1.5 text-start text-xs transition-colors',
                 active
@@ -109,8 +120,10 @@ export const RunInsightsPane: React.FC<RunInsightsPaneProps> = ({ initialSection
         {!normalizedTargetDirectory ? (
           <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-muted-foreground">
             <Icon name="bar-chart-box" className="size-7 text-muted-foreground/50" />
-            <p className="text-xs">请先在左侧选择项目或需求工作区以加载运行洞察视图。</p>
+            <p className="text-xs">请先在左侧选择项目或需求工作区以加载生成与评估视图。</p>
           </div>
+        ) : activeSection === 'tests' ? (
+          <TestsHubPane />
         ) : (
           <>
             <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-background px-3 py-1.5">
@@ -180,6 +193,7 @@ export const RunInsightsPane: React.FC<RunInsightsPaneProps> = ({ initialSection
                 targetDirectory={normalizedTargetDirectory}
                 report={data.qualityReport}
                 summary={data.qualityReportSummary}
+                onOpenTests={() => handleSelectSection('tests')}
               >
               {data.quality ? (
                 <QualityRoundReview

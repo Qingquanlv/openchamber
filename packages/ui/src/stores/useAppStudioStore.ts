@@ -24,6 +24,25 @@ import { useUIStore } from '@/stores/useUIStore';
 import { createDeferredSafeJSONStorage } from '@/stores/utils/safeStorage';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 
+const VALID_STAGE_TABS = new Set<string>(['spec', 'preview', 'insights', 'data-backend', 'code']);
+
+function parseStageTab(value: unknown, fallback: ActiveStageTab): ActiveStageTab {
+  if (value === 'tests') return 'insights';
+  if (typeof value === 'string' && VALID_STAGE_TABS.has(value)) {
+    switch (value) {
+      case 'spec':
+      case 'preview':
+      case 'insights':
+      case 'data-backend':
+      case 'code':
+        return value;
+      default:
+        return fallback;
+    }
+  }
+  return fallback;
+}
+
 interface DirectoryProbeEntry {
   name: string;
   isDirectory?: boolean;
@@ -40,6 +59,7 @@ interface AppStudioState {
   layoutModeByProject: { [projectId: string]: WorkspaceLayoutMode };
   detectedSignalsByProject: { [projectId: string]: ProjectLayoutSignals };
   activeStageTab: ActiveStageTab;
+  activeInsightsSection: 'workflow' | 'report' | 'tests' | 'eval' | 'retro';
   activeProjectId: string | null;
   activeTargetDirectory: string | null;
   activeSliceId: string | null;
@@ -63,6 +83,8 @@ interface AppStudioState {
   toggleProjectLayoutMode: (projectId: string) => void;
   setProjectLayoutSignals: (projectId: string, signals: ProjectLayoutSignals) => void;
   setActiveStageTab: (tab: ActiveStageTab) => void;
+  setActiveInsightsSection: (section: 'workflow' | 'report' | 'tests' | 'eval' | 'retro') => void;
+  openTestsHub: () => void;
   setPreviewPath: (path: string) => void;
   probeProjectLayoutSignals: (
     projectId: string,
@@ -220,6 +242,7 @@ export const useAppStudioStore = create<AppStudioState>()(
         layoutModeByProject: {},
         detectedSignalsByProject: {},
         activeStageTab: 'preview',
+        activeInsightsSection: 'workflow',
         activeProjectId: null,
         activeTargetDirectory: null,
         activeSliceId: null,
@@ -295,7 +318,20 @@ export const useAppStudioStore = create<AppStudioState>()(
         },
 
         setActiveStageTab: (tab) => {
-          set({ activeStageTab: tab });
+          const normalized = parseStageTab(tab, 'preview');
+          if (String(tab) === 'tests') {
+            set({ activeStageTab: 'insights', activeInsightsSection: 'tests' });
+            return;
+          }
+          set({ activeStageTab: normalized });
+        },
+
+        setActiveInsightsSection: (section) => {
+          set({ activeInsightsSection: section });
+        },
+
+        openTestsHub: () => {
+          set({ activeStageTab: 'insights', activeInsightsSection: 'tests' });
         },
 
         setPreviewPath: (path) => {
@@ -716,6 +752,7 @@ export const useAppStudioStore = create<AppStudioState>()(
             layoutModeByProject: {},
             detectedSignalsByProject: {},
             activeStageTab: 'preview',
+            activeInsightsSection: 'workflow',
             activeProjectId: null,
             activeTargetDirectory: null,
             activeSliceId: null,
@@ -739,6 +776,20 @@ export const useAppStudioStore = create<AppStudioState>()(
       {
         name: 'oc.appStudio.store.v1',
         storage: createDeferredSafeJSONStorage(),
+        merge: (persistedState, currentState) => {
+          if (!persistedState || typeof persistedState !== 'object') {
+            return currentState;
+          }
+          const rawTab = 'activeStageTab' in persistedState ? persistedState.activeStageTab : undefined;
+          const migratedTab = parseStageTab(rawTab, currentState.activeStageTab);
+          return {
+            ...currentState,
+            ...persistedState,
+            activeStageTab: migratedTab,
+            activeInsightsSection:
+              rawTab === 'tests' ? 'tests' : currentState.activeInsightsSection,
+          };
+        },
         partialize: (state) => ({
           layoutModeByProject: state.layoutModeByProject,
           activeStageTab: state.activeStageTab,

@@ -1190,7 +1190,6 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
       'openapi',
       'database',
       'baselines',
-      'diagrams',
       'kb',
       'mock',
       'settings',
@@ -1199,7 +1198,6 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
       'OpenAPI 接口文档',
       '数据库表 (Data)',
       '数据基线 (Baselines)',
-      '组件图与流程图',
       '知识库 (KB)',
       'Mock 沙盒',
       '应用设置 (App Settings)',
@@ -1362,26 +1360,17 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
     expect(container?.querySelector('[data-erd-edge="orders.coupon_id->coupons.id"]')).not.toBeNull();
   });
 
-  test('Row 3 FeatureDiagramHubView hides Case tree and L1/L2 views in 组件图 mode, and reveals 1-level flat Case tree in 流程图 mode with source drawer', async () => {
-    mount(<DataBackendPane initialSection="diagrams" />);
+  test('Row 3 FeatureDiagramHubView defaults to 流程图 with origin filter & node-to-chat, removes DSL button, and hides Case tree in 组件图 mode', async () => {
+    useAppStudioStore.setState({ activeStageTab: 'spec' });
+    mount(<AppStudioStage />);
     await flushMicrotasks();
 
-    await waitForCondition(() => Boolean(container?.querySelector('[data-component-c4-diagram="true"]')));
+    await waitForCondition(() => Boolean(container?.querySelector('[data-case-tree="true"]')));
 
     expect(container?.querySelector('[data-feature-node="orders"]')).not.toBeNull();
     expect(container?.querySelector('[data-feature-node="coupons"]')).not.toBeNull();
-    expect(container?.querySelector('[data-case-tree="true"]')).toBeNull();
-    expect(container?.textContent).not.toContain('满减券核销成功路径');
-    expect(container?.querySelector('[data-c4-level="context"]')).toBeNull();
-    expect(container?.querySelector('[data-c4-level="container"]')).toBeNull();
+    expect(container?.querySelector('[data-case-origin-filter-bar="true"]')).not.toBeNull();
 
-    const flowchartToggle = container?.querySelector('[data-diagram-mode="flowchart"]');
-    expect(flowchartToggle instanceof HTMLButtonElement).toBe(true);
-    await act(async () => {
-      flowchartToggle?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    });
-
-    await waitForCondition(() => Boolean(container?.querySelector('[data-case-tree="true"]')));
     const caseTree = container?.querySelector('[data-case-tree="true"]');
     const caseItems = Array.from(caseTree?.querySelectorAll('[data-case-item]') ?? []);
     expect(caseItems.map((el) => el.getAttribute('data-case-item'))).toEqual([
@@ -1392,14 +1381,44 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
 
     expect(container?.querySelector('[data-case-vertical-svg="true"]')?.innerHTML).toContain('case-1');
 
+    // Switch to 组件图 mode and verify DSL toggle is removed and Case tree is hidden
+    const componentToggle = container?.querySelector('[data-diagram-mode="component"]');
+    expect(componentToggle instanceof HTMLButtonElement).toBe(true);
     await act(async () => {
-      caseItems[1]?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      componentToggle?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await waitForCondition(() => Boolean(container?.querySelector('[data-component-c4-diagram="true"]')));
+    expect(container?.querySelector('[data-case-tree="true"]')).toBeNull();
+    expect(container?.querySelector('[data-c4-level="context"]')).toBeNull();
+    expect(container?.querySelector('[data-c4-level="container"]')).toBeNull();
+    const dslBtn = Array.from(container?.querySelectorAll('button') ?? []).find(
+      (btn) => btn.textContent?.trim() === 'DSL' || btn.textContent?.trim() === '隐藏 DSL',
+    );
+    expect(dslBtn).toBeUndefined();
+
+    // Switch back to 流程图 mode and verify Case selection, step click-to-chat, and source drawer
+    const flowchartToggle = container?.querySelector('[data-diagram-mode="flowchart"]');
+    await act(async () => {
+      flowchartToggle?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await waitForCondition(() => Boolean(container?.querySelector('[data-case-tree="true"]')));
+
+    const secondCaseBtn = container?.querySelector('[data-case-item="reject_expired_coupon"]');
+    await act(async () => {
+      secondCaseBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
     await waitForCondition(
       () =>
         (container?.querySelector('[data-case-vertical-svg="true"]')?.innerHTML ?? '').includes('case-2'),
     );
     expect(container?.querySelector('[data-case-divergence="true"]')?.textContent).toContain('预期 422 校验错误');
+
+    // Click a step to pin into Left Chat composer
+    const firstStep = container?.querySelector('[data-case-step]');
+    await act(async () => {
+      firstStep?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(container?.querySelector('[data-spec-pinned-hint="true"]')?.textContent).toContain('已引用到左侧对话');
 
     const openSourceBtn = container?.querySelector('[data-case-open-source="true"]');
     expect(openSourceBtn instanceof HTMLButtonElement).toBe(true);
@@ -1734,9 +1753,11 @@ views {
     expect(mockState.tryItCalls.length).toBe(0);
     expect(mockState.rawTryItOrRootApiCalls.length).toBe(0);
 
-    const diagramsNav = container?.querySelector('[data-data-backend-nav-item="diagrams"]');
+    useAppStudioStore.setState({ activeStageTab: 'spec' });
+    mount(<AppStudioStage />);
+    await waitForCondition(() => Boolean(container?.querySelector('[data-diagram-mode="component"]')));
     await act(async () => {
-      diagramsNav?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      container?.querySelector('[data-diagram-mode="component"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
     await waitForCondition(() => Boolean(container?.querySelector('[data-c4-component-node="stripe_pay"]')));
 
@@ -1825,12 +1846,15 @@ views {
     expect(container?.querySelector('[data-db-cell-input="1:status"]')).toBeNull();
     expect(container?.querySelector('[role="status"]')).toBeNull();
 
+    useAppStudioStore.setState({
+      activeTargetDirectory: '/workspace/.worktrees/shop-app/cart-coupon',
+      activeSliceId: 'cart-coupon',
+      activeStageTab: 'spec',
+    });
+    mount(<AppStudioStage />);
+    await waitForCondition(() => Boolean(container?.querySelector('[data-diagram-mode="component"]')));
     await act(async () => {
-      useAppStudioStore.setState({
-        activeTargetDirectory: '/workspace/.worktrees/shop-app/cart-coupon',
-        activeSliceId: 'cart-coupon',
-      });
-      container?.querySelector('[data-data-backend-nav-item="diagrams"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      container?.querySelector('[data-diagram-mode="component"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
     await waitForCondition(() => Boolean(container?.querySelector('[data-c4-component-node="app.api.orders"]')));
 
@@ -1848,6 +1872,10 @@ views {
     });
     await waitForCondition(() => Boolean(container?.querySelector('[data-c4-component-node="app.api.coupons"]')));
 
+    await act(async () => {
+      container?.querySelector('[data-stage-tab="data-backend"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await waitForCondition(() => Boolean(container?.querySelector('[data-data-backend-nav-item="openapi"]')));
     await act(async () => {
       container?.querySelector('[data-data-backend-nav-item="openapi"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
