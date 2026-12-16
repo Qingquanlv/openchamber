@@ -1,15 +1,18 @@
 import React from 'react';
+import { createPortal } from 'react-dom';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
+import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
 import {
   postMessageToPreviewFrame,
   useAppStudioRuntimeBootstrap,
-  useDismissOnOutsideOrEscape,
   usePreviewIframeNavigation,
   usePreviewPostMessageBridge,
   useUrlPreviewPathSync,
   writePreviewPathQueryParam,
 } from '@/hooks/useAppStudioPreviewBridge';
+import { useActiveProjectLayoutMode } from '@/hooks/useAppStudioSync';
+import { usePreviewDiscoveredRoutes } from '@/hooks/useAppStudioWorkspaceHooks';
 import { cn } from '@/lib/utils';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
 import {
@@ -18,25 +21,38 @@ import {
   useAppStudioStageStore,
 } from '@/stores/useAppStudioStageStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
-import { DESIGN_THEME_PRESETS, resolveThemeCssText } from './designThemePresets';
+import { resolveThemeCssText } from './designThemePresets';
+import { normalizeRoutePath } from './previewRoutes';
+import { PreviewToolbar } from './PreviewToolbar';
 
 interface LivePreviewPaneProps {
   enabled?: boolean;
   defaultPort?: number;
+  toolbarContainer?: HTMLElement | null;
+  compactToolbar?: boolean;
+  ultraCompactToolbar?: boolean;
 }
 
-export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({ enabled = true }) => {
+export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
+  enabled = true,
+  toolbarContainer = null,
+  compactToolbar = false,
+  ultraCompactToolbar = false,
+}) => {
+  const { activeProject } = useActiveProjectLayoutMode();
   const activeSliceId = useAppStudioStore((state) => state.activeSliceId);
   const activeTargetDir = useAppStudioStore((state) => state.activeTargetDirectory);
   const previewPath = useAppStudioStore((state) => state.previewPath);
   const setPreviewPath = useAppStudioStore((state) => state.setPreviewPath);
   const currentSessionId = useSessionUIStore((state) => state.currentSessionId);
+  const runtimeApis = React.useContext(RuntimeAPIContext);
 
   const previewViewport = useAppStudioStageStore((state) => state.previewViewport);
   const setPreviewViewport = useAppStudioStageStore((state) => state.setPreviewViewport);
   const previewPickMode = useAppStudioStageStore((state) => state.previewPickMode);
   const setPreviewPickMode = useAppStudioStageStore((state) => state.setPreviewPickMode);
-  const workspaceKey = resolvePreviewWorkspaceKey(activeSliceId, activeTargetDir);
+  const effectiveTargetDir = activeTargetDir || activeProject?.path || null;
+  const workspaceKey = resolvePreviewWorkspaceKey(activeSliceId, effectiveTargetDir);
   const previewReloadNonce = useAppStudioStageStore((state) => state.previewReloadByWorkspace[workspaceKey] ?? 0);
   const bumpPreviewReload = useAppStudioStageStore((state) => state.bumpPreviewReload);
   const previewTargets = useAppStudioStageStore((state) => state.previewTargets);
@@ -55,15 +71,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({ enabled = true
   const selectedActorIdByDir = useAppStudioStageStore((state) => state.selectedActorIdByDir);
   const selectPreviewActor = useAppStudioStageStore((state) => state.selectPreviewActor);
 
-  const [roleMenuOpen, setRoleMenuOpen] = React.useState(false);
-  const [themeMenuOpen, setThemeMenuOpen] = React.useState(false);
-  const [portPopoverOpen, setPortPopoverOpen] = React.useState(false);
-
   const iframeRef = React.useRef<HTMLIFrameElement | null>(null);
-  const roleMenuRef = React.useRef<HTMLDivElement | null>(null);
-  const themeMenuRef = React.useRef<HTMLDivElement | null>(null);
-  const portMenuRef = React.useRef<HTMLDivElement | null>(null);
-
   const matchedTarget = previewTargets.find((item) => item.workspaceKey === workspaceKey) ?? null;
 
   useUrlPreviewPathSync(enabled);
@@ -82,6 +90,15 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({ enabled = true
     iframeRef,
   });
   const iframeSrc = enabled ? frameSrc : 'about:blank';
+
+  const { routeOptions, handleRoutesDiscovered } = usePreviewDiscoveredRoutes({
+    enabled,
+    workspaceKey,
+    previewReloadNonce,
+    targetDirectory: effectiveTargetDir,
+    previewPath,
+    filesApi: runtimeApis?.files,
+  });
 
   const activeSettings = activeTargetDir ? settingsByDir[activeTargetDir] : undefined;
   const activeAuth = activeTargetDir ? previewAuthByDir[activeTargetDir] : undefined;
@@ -105,11 +122,8 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({ enabled = true
     sessionId: currentSessionId,
     previewPath,
     onRouteSync: markRouteChangedFromIframe,
+    onRoutesDiscovered: handleRoutesDiscovered,
   });
-
-  useDismissOnOutsideOrEscape(roleMenuOpen, roleMenuRef, () => setRoleMenuOpen(false));
-  useDismissOnOutsideOrEscape(themeMenuOpen, themeMenuRef, () => setThemeMenuOpen(false));
-  useDismissOnOutsideOrEscape(portPopoverOpen, portMenuRef, () => setPortPopoverOpen(false));
 
   const handleTogglePickMode = () => {
     const next = !previewPickMode;
@@ -131,17 +145,19 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({ enabled = true
     }
   };
 
-  const handleRouteSubmit = (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const trimmed = routeDraft.trim() || '/';
-    const normalized = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+  const navigateToRoute = (rawPath: string) => {
+    const normalized = normalizeRoutePath(rawPath);
     commitManualRouteNavigation(normalized);
     setPreviewPath(normalized);
     writePreviewPathQueryParam(normalized);
   };
 
+  const handleRouteSubmit = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    navigateToRoute(routeDraft);
+  };
+
   const handleSelectActor = async (actorId: string) => {
-    setRoleMenuOpen(false);
     if (!activeTargetDir) return;
     const auth = await selectPreviewActor(activeTargetDir, actorId);
     if (!auth) return;
@@ -160,7 +176,6 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({ enabled = true
   };
 
   const handleSelectTheme = async (presetId: string) => {
-    setThemeMenuOpen(false);
     const immediateCss = resolveThemeCssText(presetId);
     if (immediateCss) {
       postMessageToPreviewFrame(iframeRef.current, {
@@ -184,247 +199,48 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({ enabled = true
     event.preventDefault();
     const parsedPort = Number(previewPortInput.trim());
     if (!Number.isInteger(parsedPort) || parsedPort < 1 || parsedPort > 65535) return;
-    const ok = await registerPreviewTarget({ workspaceKey, port: parsedPort });
-    if (ok) {
-      setPortPopoverOpen(false);
-    }
+    await registerPreviewTarget({ workspaceKey, port: parsedPort });
   };
+
+  const toolbarNode = (
+    <PreviewToolbar
+      standalone={!toolbarContainer}
+      compactToolbar={compactToolbar}
+      ultraCompactToolbar={ultraCompactToolbar}
+      previewPickMode={previewPickMode}
+      previewViewport={previewViewport}
+      previewPath={previewPath}
+      routeDraft={routeDraft}
+      routeOptions={routeOptions}
+      actors={actors}
+      activeActorLabel={activeActorLabel}
+      selectedActorId={selectedActorId}
+      selectedThemeId={selectedThemeId}
+      matchedPort={matchedTarget?.port ?? null}
+      previewPortInput={previewPortInput}
+      previewTargetRegistering={previewTargetRegistering}
+      iframeSrc={iframeSrc}
+      onTogglePickMode={handleTogglePickMode}
+      onSelectViewport={setPreviewViewport}
+      onRefresh={handleRefresh}
+      onRouteDraftChange={setRouteDraft}
+      onSelectRoute={navigateToRoute}
+      onSubmitRoute={handleRouteSubmit}
+      onSelectActor={(id) => void handleSelectActor(id)}
+      onSelectTheme={(id) => void handleSelectTheme(id)}
+      onPortInputChange={setPreviewPortInput}
+      onConnectPort={(event) => void handleConnectPort(event)}
+    />
+  );
 
   return (
     <div data-live-preview-pane="true" className="relative flex h-full min-h-0 flex-col bg-background">
-      <div
-        data-preview-toolbar="true"
-        className="relative z-20 flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border/60 bg-background px-2.5 py-1.5"
-      >
-        <Button
-          type="button"
-          size="sm"
-          variant="ghost"
-          data-preview-pick-toggle="true"
-          aria-pressed={previewPickMode}
-          onClick={handleTogglePickMode}
-          className={cn(
-            'h-7 shrink-0 gap-1.5 whitespace-nowrap rounded-md border px-2 text-xs font-medium transition-colors',
-            previewPickMode
-              ? 'border-border/70 bg-interactive-selection text-foreground shadow-2xs hover:bg-interactive-selection'
-              : 'border-border/60 bg-transparent text-muted-foreground hover:bg-interactive-hover hover:text-foreground',
-          )}
-        >
-          <Icon
-            name="focus-3"
-            className={cn('size-3.5 shrink-0', previewPickMode ? 'text-foreground' : 'text-muted-foreground')}
-          />
-          <span>点选</span>
-        </Button>
-
-        <div className="inline-flex shrink-0 items-center gap-0.5 rounded-md bg-muted/50 p-0.5">
-          <button
-            type="button"
-            aria-label="桌面视口"
-            aria-pressed={previewViewport === 'desktop'}
-            data-preview-viewport="desktop"
-            onClick={() => setPreviewViewport('desktop')}
-            className={cn(
-              'inline-flex h-6 items-center justify-center rounded px-1.5 text-xs transition-colors',
-              previewViewport === 'desktop'
-                ? 'bg-background text-foreground shadow-2xs'
-                : 'text-muted-foreground hover:text-foreground',
-            )}
-          >
-            <Icon name="computer" className="size-3.5" />
-          </button>
-          <button
-            type="button"
-            aria-label="手机视口"
-            aria-pressed={previewViewport === 'mobile'}
-            data-preview-viewport="mobile"
-            onClick={() => setPreviewViewport('mobile')}
-            className={cn(
-              'inline-flex h-6 items-center justify-center rounded px-1.5 text-xs transition-colors',
-              previewViewport === 'mobile'
-                ? 'bg-background text-foreground shadow-2xs'
-                : 'text-muted-foreground hover:text-foreground',
-            )}
-          >
-            <Icon name="smartphone" className="size-3.5" />
-          </button>
-        </div>
-
-        <Button
-          type="button"
-          size="icon"
-          variant="ghost"
-          aria-label="刷新预览"
-          data-preview-refresh="true"
-          onClick={handleRefresh}
-          className="h-7 w-7 shrink-0"
-        >
-          <Icon name="refresh" className="size-3.5" />
-        </Button>
-
-        <form onSubmit={handleRouteSubmit} className="flex min-w-[8rem] flex-1 items-center">
-          <input
-            type="text"
-            value={routeDraft}
-            onChange={(event) => setRouteDraft(event.target.value)}
-            data-preview-route-input="true"
-            aria-label="预览路由地址"
-            placeholder="/"
-            className="h-7 w-full min-w-0 rounded-md border border-border/80 bg-background px-2 font-mono text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          />
-        </form>
-
-        <div ref={roleMenuRef} className="relative shrink-0">
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            data-preview-role-trigger="true"
-            aria-expanded={roleMenuOpen}
-            onClick={() => {
-              setThemeMenuOpen(false);
-              setPortPopoverOpen(false);
-              setRoleMenuOpen((prev) => !prev);
-            }}
-            className="h-7 shrink-0 gap-1 whitespace-nowrap px-2 text-xs"
-          >
-            <Icon name="user" className="size-3.5 shrink-0" />
-            <span className="max-w-[7rem] truncate">{activeActorLabel}</span>
-            <Icon name="arrow-down-s" className="size-3 shrink-0 text-muted-foreground" />
-          </Button>
-          {roleMenuOpen ? (
-            <div
-              role="menu"
-              data-preview-role-menu="true"
-              className="absolute inset-e-0 top-full z-30 mt-1 w-52 rounded-md border border-border bg-popover p-1 shadow-lg"
-            >
-              {actors.map((actor) => (
-                <button
-                  key={actor.actor_id}
-                  type="button"
-                  role="menuitem"
-                  data-preview-role-option={actor.actor_id}
-                  onClick={() => void handleSelectActor(actor.actor_id)}
-                  className={cn(
-                    'flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-start text-xs transition-colors hover:bg-muted',
-                    selectedActorId === actor.actor_id && 'bg-interactive-selection font-medium',
-                  )}
-                >
-                  <span className="truncate">{actor.label}</span>
-                  <span className="shrink-0 text-[0.625rem] text-muted-foreground">{actor.role}</span>
-                </button>
-              ))}
-            </div>
-          ) : null}
-        </div>
-
-        <div ref={themeMenuRef} className="relative shrink-0">
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            data-preview-theme-trigger="true"
-            aria-expanded={themeMenuOpen}
-            onClick={() => {
-              setRoleMenuOpen(false);
-              setPortPopoverOpen(false);
-              setThemeMenuOpen((prev) => !prev);
-            }}
-            className="h-7 shrink-0 gap-1 whitespace-nowrap px-2 text-xs"
-          >
-            <Icon name="palette" className="size-3.5 shrink-0" />
-            <span>主题</span>
-            <Icon name="arrow-down-s" className="size-3 shrink-0 text-muted-foreground" />
-          </Button>
-          {themeMenuOpen ? (
-            <div
-              role="menu"
-              data-preview-theme-menu="true"
-              className="absolute inset-e-0 top-full z-30 mt-1 max-h-80 w-64 overflow-y-auto rounded-md border border-border bg-popover p-1 shadow-lg"
-            >
-              {DESIGN_THEME_PRESETS.map((preset) => (
-                <button
-                  key={preset.id}
-                  type="button"
-                  role="menuitem"
-                  data-preview-theme-option={preset.id}
-                  onClick={() => void handleSelectTheme(preset.id)}
-                  className={cn(
-                    'flex w-full items-center gap-2 rounded px-2 py-1.5 text-start text-xs transition-colors hover:bg-muted',
-                    selectedThemeId === preset.id && 'bg-interactive-selection font-medium',
-                  )}
-                >
-                  <span
-                    className="size-3.5 shrink-0 rounded-full border border-border/70"
-                    style={{ backgroundColor: preset.tokens['--accent'] ?? '#3b82f6' }}
-                  />
-                  <span className="min-w-0 flex-1 truncate">{preset.name}</span>
-                  <span className="shrink-0 text-[0.625rem] text-muted-foreground">
-                    {preset.category.split(' ')[0]}
-                  </span>
-                </button>
-              ))}
-            </div>
-          ) : null}
-        </div>
-
-        <div ref={portMenuRef} className="relative shrink-0">
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            data-preview-port-trigger="true"
-            onClick={() => {
-              setRoleMenuOpen(false);
-              setThemeMenuOpen(false);
-              setPortPopoverOpen((prev) => !prev);
-            }}
-            className="h-7 shrink-0 whitespace-nowrap px-2 font-mono text-[0.6875rem] text-muted-foreground"
-          >
-            {matchedTarget ? `:${matchedTarget.port}` : '端口'}
-          </Button>
-          {portPopoverOpen ? (
-            <form
-              onSubmit={(event) => void handleConnectPort(event)}
-              className="absolute inset-e-0 top-full z-30 mt-1 flex w-48 items-center gap-1.5 rounded-md border border-border bg-popover p-2 shadow-lg"
-            >
-              <input
-                type="text"
-                inputMode="numeric"
-                value={previewPortInput}
-                onChange={(event) => setPreviewPortInput(event.target.value)}
-                aria-label="前端开发服务端口"
-                className="h-7 min-w-0 flex-1 rounded border border-border bg-background px-2 font-mono text-xs"
-              />
-              <Button
-                type="submit"
-                size="sm"
-                disabled={previewTargetRegistering}
-                className="h-7 shrink-0 whitespace-nowrap px-2 text-xs"
-              >
-                连接
-              </Button>
-            </form>
-          ) : null}
-        </div>
-
-        <Button
-          type="button"
-          size="icon"
-          variant="ghost"
-          aria-label="在新标签页打开预览"
-          data-preview-open-external="true"
-          onClick={() => window.open(iframeSrc, '_blank', 'noopener,noreferrer')}
-          className="h-7 w-7 shrink-0"
-        >
-          <Icon name="external-link" className="size-3.5" />
-        </Button>
-      </div>
+      {toolbarContainer ? createPortal(toolbarNode, toolbarContainer) : toolbarNode}
 
       {previewPickedChips.length > 0 ? (
         <div
           data-preview-picked-strip="true"
-          className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border/60 bg-muted/10 px-2.5 py-1"
+          className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-edge-muted bg-muted/10 px-2.5 py-1"
         >
           {previewPickedChips.map((chip) => (
             <span
@@ -485,7 +301,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({ enabled = true
           <div
             role="alert"
             data-preview-error-banner="true"
-            className="absolute inset-x-3 bottom-3 z-30 flex items-start justify-between gap-3 rounded-lg border border-destructive/40 bg-background/95 p-3 shadow-xl backdrop-blur"
+            className="oc-glass-popover oc-glass-floating absolute inset-x-3 bottom-3 z-30 flex items-start justify-between gap-3 rounded-lg p-3"
           >
             <div className="flex min-w-0 flex-1 items-start gap-2.5">
               <Icon name="error-warning" className="mt-0.5 size-4 shrink-0 text-destructive" />
@@ -493,7 +309,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({ enabled = true
                 <div className="flex items-center gap-2 text-xs font-semibold text-destructive">
                   <span className="shrink-0 uppercase">{previewRuntimeError.kind}</span>
                   {previewRuntimeError.url ? (
-                    <span className="truncate font-mono text-[0.6875rem] text-muted-foreground">
+                    <span dir="ltr" className="truncate font-mono text-[0.6875rem] text-muted-foreground">
                       {previewRuntimeError.url}
                     </span>
                   ) : null}
@@ -502,7 +318,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({ enabled = true
                   {previewRuntimeError.message}
                 </p>
                 {previewRuntimeError.aiFixDispatched ? (
-                  <p className="mt-1 text-[0.6875rem] text-emerald-600">
+                  <p className="mt-1 text-[0.6875rem] text-[var(--status-success)]">
                     已将报错上下文写入对话输入框，可直接发送或补充说明。
                   </p>
                 ) : null}

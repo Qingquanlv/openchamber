@@ -5,17 +5,20 @@ import { Icon } from '@/components/icon/Icon';
 import type { IconName } from '@/components/icon/icons';
 import { Button } from '@/components/ui/button';
 import { useActiveProjectLayoutMode } from '@/hooks/useAppStudioSync';
+import { useElementWidth } from '@/hooks/useAppStudioWorkspaceHooks';
 import { cn } from '@/lib/utils';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
 import { useAppStudioStageStore } from '@/stores/useAppStudioStageStore';
-import { normalizeStudioDirectory, type ActiveStageTab, type RequirementRowNode } from './sidebar/projectRequirementModel';
+import { CodeWorkspacePane } from './code/CodeWorkspacePane';
 import { DataBackendPane } from './data-backend/DataBackendPane';
 import { RunInsightsPane } from './insights/RunInsightsPane';
 import { LivePreviewPane } from './preview/LivePreviewPane';
+import { normalizeStudioDirectory, type ActiveStageTab, type RequirementRowNode } from './sidebar/projectRequirementModel';
 import { TestsHubPane } from './tests-hub/TestsHubPane';
 
 const STAGE_TABS: ReadonlyArray<{ id: ActiveStageTab; label: string; icon: IconName }> = [
   { id: 'preview', label: 'Preview', icon: 'global' },
+  { id: 'code', label: '代码', icon: 'code' },
   { id: 'data-backend', label: '数据与后台', icon: 'database-2' },
   { id: 'tests', label: '接口与验证', icon: 'flask' },
   { id: 'insights', label: '运行洞察', icon: 'bar-chart-box' },
@@ -82,6 +85,8 @@ export const AppStudioStage: React.FC = () => {
   const finalizeErrorBySlice = useAppStudioStageStore((state) => state.finalizeErrorBySlice);
 
   const buildStatus = useAppStudioStageStore((state) => activeSliceId ? state.buildStreamByWorkspace[resolvePreviewWorkspaceKey(activeSliceId, activeTargetDir)]?.status : undefined);
+  const [headerRef, headerWidth] = useElementWidth<HTMLElement>();
+  const [previewToolbarSlot, setPreviewToolbarSlot] = React.useState<HTMLDivElement | null>(null);
   const activeReq = findActiveRequirement(activeSliceId, activeTargetDir, requirementsByProject);
   const deepAcceptance = activeSliceId ? deepAcceptanceBySlice[resolvePreviewWorkspaceKey(activeSliceId,activeTargetDir)] : undefined;
   const finalizePending = activeSliceId ? Boolean(finalizePendingBySlice[resolvePreviewWorkspaceKey(activeSliceId,activeTargetDir)]) : false;
@@ -104,6 +109,11 @@ export const AppStudioStage: React.FC = () => {
     previewVerified;
 
   const projectDir = activeReq?.projectDirectory ?? activeProject?.path ?? null;
+  const isPreviewTab = activeStageTab === 'preview';
+  const compactTabs = isPreviewTab || (headerWidth > 0 && headerWidth < 760);
+  const compactPreviewControls = headerWidth > 0 && headerWidth < 880;
+  const ultraCompactPreviewControls = headerWidth > 0 && headerWidth < 520;
+  const compactDrawerLabel = isPreviewTab || (headerWidth > 0 && headerWidth < 720);
 
   return (
     <section
@@ -112,28 +122,33 @@ export const AppStudioStage: React.FC = () => {
       className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background"
     >
       <header
+        ref={headerRef}
         data-stage-topbar="true"
-        className="flex shrink-0 items-center justify-between gap-2 overflow-x-auto border-b border-border/60 bg-background px-3 py-1.5"
+        data-stage-compact={compactTabs ? 'true' : undefined}
+        className="relative z-20 flex h-10 shrink-0 flex-nowrap items-center justify-between gap-2 border-b border-edge-muted bg-background px-2.5"
       >
         <div
           role="tablist"
           aria-label="App Studio 视图切换"
-          className="inline-flex shrink-0 flex-nowrap items-center gap-0.5 rounded-lg bg-muted/50 p-0.5"
+          className="oc-recessed inline-flex shrink-0 flex-nowrap items-center gap-0.5 rounded-lg p-0.5"
         >
           {STAGE_TABS.map((tab) => {
             const active = activeStageTab === tab.id;
+            const showLabel = active || !compactTabs;
             return (
               <button
                 key={tab.id}
                 type="button"
                 role="tab"
                 aria-selected={active}
+                title={tab.label}
                 data-stage-tab={tab.id}
                 onClick={() => setActiveStageTab(tab.id)}
                 className={cn(
-                  'inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-xs font-medium transition-colors',
+                  'inline-flex h-7 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md text-xs font-medium transition-colors',
+                  showLabel ? 'px-2.5' : 'w-7 px-0',
                   active
-                    ? 'bg-background text-foreground shadow-2xs'
+                    ? 'oc-raised text-foreground'
                     : 'text-muted-foreground hover:text-foreground',
                 )}
               >
@@ -141,38 +156,53 @@ export const AppStudioStage: React.FC = () => {
                   name={tab.icon}
                   className={cn('size-3.5 shrink-0', active ? 'text-foreground' : 'text-muted-foreground')}
                 />
-                <span>{tab.label}</span>
+                <span className={cn(!showLabel && 'sr-only')}>{tab.label}</span>
               </button>
             );
           })}
         </div>
 
+        {isPreviewTab ? (
+          <div
+            ref={setPreviewToolbarSlot}
+            data-stage-preview-toolbar-slot="true"
+            className="flex min-w-0 flex-1 items-center"
+          />
+        ) : null}
+
         <div className="flex shrink-0 flex-nowrap items-center gap-1.5">
           {activeReq?.previewDirty && !isRequirementFinalized ? (
             <span
               data-stage-dirty-badge="true"
+              title="已修改 · 需深度重验"
               className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md bg-muted/60 px-2 py-0.5 text-[0.6875rem] font-medium text-foreground"
             >
-              <span className="size-1.5 shrink-0 rounded-full bg-amber-500" />
-              <span>已修改 · 需重新验证预览</span>
+              <span className="size-1.5 shrink-0 rounded-full bg-[var(--status-warning)]" />
+              <span className={cn(headerWidth > 0 && headerWidth < 680 && 'sr-only')}>
+                已修改 · 需重新验证预览
+              </span>
             </span>
           ) : null}
 
           <Button
             type="button"
-            size="sm"
+            size={compactDrawerLabel ? 'icon' : 'sm'}
             variant="ghost"
+            title="查看改动抽屉"
             data-stage-code-drawer-trigger="true"
             onClick={() =>
               openCodeDrawer({
                 mode: 'walkthrough',
-                targetDirectory: activeTargetDir,
+                targetDirectory: activeTargetDir ?? projectDir,
               })
             }
-            className="h-7 shrink-0 gap-1.5 whitespace-nowrap px-2.5 text-xs text-muted-foreground hover:text-foreground"
+            className={cn(
+              'h-7 shrink-0 whitespace-nowrap text-xs text-muted-foreground hover:text-foreground',
+              compactDrawerLabel ? 'w-7 px-0' : 'gap-1.5 px-2',
+            )}
           >
-            <Icon name="code" className="size-3.5 shrink-0" />
-            <span>查看改动</span>
+            <Icon name="git-branch" className="size-3.5 shrink-0" />
+            <span className={cn(compactDrawerLabel && 'sr-only')}>查看改动</span>
           </Button>
 
           {activeChatScopeKind === 'requirement' && activeSliceId && activeTargetDir ? (
@@ -181,8 +211,8 @@ export const AppStudioStage: React.FC = () => {
                 data-stage-finalized-badge="true"
                 className="inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md bg-muted/60 px-2.5 text-xs font-medium text-foreground"
               >
-                <span className="size-1.5 shrink-0 rounded-full bg-emerald-500" />
-                <span>{activeReq?.archived?'已归档':t('studio.quality.merge')}</span>
+                <span className="size-1.5 shrink-0 rounded-full bg-[var(--status-success)]" />
+                <span>{activeReq?.archived ? '已归档' : t('studio.quality.merge')}</span>
               </span>
             ) : activeReq?.deliveryGate==='approval' ? (
               <Button size="sm" onClick={()=>openQuality(resolvePreviewWorkspaceKey(activeSliceId,activeTargetDir))}>
@@ -234,7 +264,7 @@ export const AppStudioStage: React.FC = () => {
       {deepAcceptance && deepAcceptance.status !== 'idle' ? (
         <div
           data-stage-deep-acceptance-bar="true"
-          className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-muted/20 px-3 py-1.5 text-xs"
+          className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-edge-muted bg-muted/20 px-3 py-1.5 text-xs"
         >
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-medium text-foreground">{deepAcceptance.summary || t('studio.quality.running')}</span>
@@ -254,9 +284,9 @@ export const AppStudioStage: React.FC = () => {
                   className={cn(
                     'size-1.5 shrink-0 rounded-full',
                     stage.status === 'passed'
-                      ? 'bg-emerald-500'
+                      ? 'bg-[var(--status-success)]'
                       : stage.status === 'failed'
-                        ? 'bg-rose-500'
+                        ? 'bg-[var(--status-error)]'
                         : 'bg-muted-foreground/50',
                   )}
                 />
@@ -276,7 +306,14 @@ export const AppStudioStage: React.FC = () => {
 
       <div className="relative min-h-0 flex-1 overflow-hidden">
         {activeStageTab === 'preview' ? (
-          <LivePreviewPane enabled={!activeSliceId || previewVerified} />
+          <LivePreviewPane
+            enabled={!activeSliceId || previewVerified}
+            toolbarContainer={previewToolbarSlot}
+            compactToolbar={compactPreviewControls}
+            ultraCompactToolbar={ultraCompactPreviewControls}
+          />
+        ) : activeStageTab === 'code' ? (
+          <CodeWorkspacePane />
         ) : activeStageTab === 'data-backend' ? (
           <DataBackendPane />
         ) : activeStageTab === 'tests' ? (

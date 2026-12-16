@@ -446,8 +446,11 @@ const { DESIGN_THEME_PRESETS } = await import('./designThemePresets');
 const { AppStudioMainSplit } = await import('../AppStudioMainSplit');
 const { CodeWalkthroughDrawer } = await import('../CodeWalkthroughDrawer');
 const { AppStudioChatCards } = await import('../chat-cards/AppStudioChatCards');
+const { AppStudioNextStepSuggestions } = await import('../chat-cards/AppStudioNextStepSuggestions');
+const { buildProjectNextStepSuggestions } = await import('../chat-cards/nextStepSuggestions');
 const { AppStudioTurnActionBar } = await import('../chat-cards/AppStudioTurnActionBar');
 const { checkGlobalChatEditBeforeSend } = await import('../chat-cards/globalChatGuardCheck');
+const { extractRoutesFromFilePaths, extractRoutesFromRouterSource } = await import('./previewRoutes');
 
 let mountedRoot: Root | null = null;
 let container: HTMLDivElement | null = null;
@@ -820,7 +823,7 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     }
   });
 
-  test('AppStudioStage renders single-line non-wrapping 4-pill topbar, dynamic CTA transitions, and opens CodeWalkthroughDrawer', async () => {
+  test('AppStudioStage renders single-line non-wrapping 5-pill topbar with merged preview toolbar, permanent code tab, dynamic CTA transitions, and opens CodeWalkthroughDrawer', async () => {
     mount(
       <AppStudioMainSplit>
         <div data-mock-chat="true">Chat Pane</div>
@@ -833,10 +836,14 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     const chatPane = container?.querySelector('[data-app-studio-chat-pane="true"]');
     expect(chatPane?.className).toContain('min-w-[320px]');
 
+    const topbar = container?.querySelector('[data-stage-topbar="true"]');
+    expect(topbar?.querySelector('[data-preview-toolbar="true"]')).not.toBeNull();
+
     const tabs = Array.from(container?.querySelectorAll('[role="tab"]') ?? []);
-    expect(tabs.length).toBe(4);
+    expect(tabs.length).toBe(5);
     expect(tabs.map((tab) => tab.textContent?.trim())).toEqual([
       'Preview',
+      '代码',
       '数据与后台',
       '接口与验证',
       '运行洞察',
@@ -845,6 +852,13 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
       expect(tab.className).toContain('whitespace-nowrap');
       expect(tab.className).toContain('shrink-0');
     }
+
+    const codeTab = queryButton(container, '[data-stage-tab="code"]');
+    await act(async () => {
+      codeTab?.click();
+    });
+    expect(container?.querySelector('[data-code-workspace-pane="true"]')).not.toBeNull();
+    expect(topbar?.querySelector('[data-preview-toolbar="true"]')).toBeNull();
 
     const testsTab = queryButton(container, '[data-stage-tab="tests"]');
     await act(async () => {
@@ -1736,5 +1750,170 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     );
     expect(container?.querySelector('[data-app-studio-stage-hidden="true"]')).toBeNull();
     expect(queryIframe(container, 'iframe[data-app-preview-iframe="true"]')).toBe(initialIframe);
+  });
+
+  test('permanent Code tab browses directory tree, opens files, and Preview route dropdown enumerates project + live routes', async () => {
+    const worktreeRoot = '/workspace/.worktrees/shop-app/cart-coupon';
+    const mockFiles: RuntimeAPIs['files'] = {
+      listDirectory: async (dirPath) => {
+        if (dirPath === worktreeRoot) {
+          return {
+            directory: worktreeRoot,
+            entries: [
+              { name: 'src', path: `${worktreeRoot}/src`, isDirectory: true },
+              { name: 'package.json', path: `${worktreeRoot}/package.json`, isDirectory: false },
+            ],
+          };
+        }
+        return {
+          directory: `${worktreeRoot}/src`,
+          entries: [
+            { name: 'App.tsx', path: `${worktreeRoot}/src/App.tsx`, isDirectory: false },
+          ],
+        };
+      },
+      search: async () => [
+        { path: `${worktreeRoot}/src/pages/Products.tsx` },
+        { path: `${worktreeRoot}/src/pages/Cart.tsx` },
+        { path: `${worktreeRoot}/src/App.tsx` },
+        { path: `${worktreeRoot}/src/components/Button.tsx` },
+      ],
+      createDirectory: async (path) => ({ success: true, path }),
+      readFile: async (path) => ({
+        path,
+        content: path.endsWith('App.tsx')
+          ? `<Route path="/checkout" element={<Checkout />} />`
+          : `{"name":"shop-app"}`,
+      }),
+    };
+    const unavailable = (): never => {
+      throw new Error('Unexpected runtime call');
+    };
+    const mockRuntime: RuntimeAPIs = {
+      runtime: { platform: 'web', isDesktop: false, isVSCode: false },
+      get terminal() {
+        return unavailable();
+      },
+      get git() {
+        return unavailable();
+      },
+      files: mockFiles,
+      get settings() {
+        return unavailable();
+      },
+      get permissions() {
+        return unavailable();
+      },
+      get notifications() {
+        return unavailable();
+      },
+      get sourceControl() {
+        return unavailable();
+      },
+    };
+
+    expect(
+      extractRoutesFromFilePaths([
+        'src/pages/Products.tsx',
+        'src/pages/Cart.tsx',
+        'src/routes/_layout/items.tsx',
+      ]).map((r) => r.path),
+    ).toEqual(['/products', '/cart', '/items']);
+    expect(extractRoutesFromRouterSource(`createFileRoute('/checkout')`).map((r) => r.path)).toEqual([
+      '/checkout',
+    ]);
+
+    mount(
+      <RuntimeAPIContext.Provider value={mockRuntime}>
+        <AppStudioMainSplit>
+          <div data-mock-chat="true">Chat</div>
+        </AppStudioMainSplit>
+      </RuntimeAPIContext.Provider>,
+    );
+    await flushMicrotasks();
+
+    const iframe = queryIframe(container, 'iframe[data-app-preview-iframe="true"]');
+    expect(iframe).not.toBeNull();
+    if (!iframe) return;
+    const { frameWindow, posted } = attachIframeMockWindow(iframe);
+
+    await act(async () => {
+      dispatchBridgeMessage(window.location.origin, frameWindow, {
+        source: 'oc-app-preview',
+        type: 'routes-discovered',
+        payload: {
+          routes: [{ path: '/admin', label: '管理后台' }],
+        },
+      });
+    });
+
+    const routeTrigger = queryButton(container, '[data-preview-route-dropdown-trigger="true"]');
+    expect(routeTrigger).not.toBeNull();
+    await act(async () => {
+      routeTrigger?.click();
+    });
+    const routeMenu = container?.querySelector('[data-preview-route-menu="true"]');
+    expect(routeMenu).not.toBeNull();
+    expect(routeMenu?.querySelector('[data-preview-route-option="/products"]')).not.toBeNull();
+    expect(routeMenu?.querySelector('[data-preview-route-option="/checkout"]')).not.toBeNull();
+    expect(routeMenu?.querySelector('[data-preview-route-option="/admin"]')).not.toBeNull();
+
+    const cartOption = queryButton(routeMenu, '[data-preview-route-option="/cart"]');
+    await act(async () => {
+      cartOption?.click();
+    });
+    expect(useAppStudioStore.getState().previewPath).toBe('/cart');
+    expect(posted.some((m) => m.type === 'navigate' && m.payload?.path === '/cart')).toBe(true);
+
+    const codeTab = queryButton(container, '[data-stage-tab="code"]');
+    await act(async () => {
+      codeTab?.click();
+    });
+    await flushMicrotasks();
+
+    expect(container?.querySelector('[data-code-file-tree="true"]')).not.toBeNull();
+    expect(container?.textContent).toContain('shop-app');
+
+    const appFileBtn = queryButton(container, '[data-code-tree-item="src/App.tsx"]');
+    expect(appFileBtn).not.toBeNull();
+    await act(async () => {
+      appFileBtn?.click();
+    });
+    await flushMicrotasks();
+    expect(container?.textContent).toContain('/checkout');
+  });
+
+  test('AppStudioNextStepSuggestions builds project-aware chips and fills composer input on click', async () => {
+    const ecommerceSuggestions = buildProjectNextStepSuggestions({
+      projectName: 'volt-shop',
+      sessionTitle: '电商网站建设',
+      latestAssistantText: '未接入支付，可以先浏览商品并加入购物车。',
+    });
+    expect(ecommerceSuggestions.length).toBe(3);
+    expect(ecommerceSuggestions[0]?.id).toBe('add-checkout-flow');
+
+    const errorSuggestions = buildProjectNextStepSuggestions({
+      projectName: 'shop-app',
+      hasRuntimeError: true,
+      runtimeError: {
+        kind: 'error',
+        message: 'TypeError: cannot read cart',
+        previewPath: '/cart',
+        occurredAt: 1,
+      },
+    });
+    expect(errorSuggestions[0]?.id).toBe('fix-runtime-error');
+
+    mount(<AppStudioNextStepSuggestions sessionId={null} />);
+    await flushMicrotasks();
+
+    const strip = container?.querySelector('[data-app-studio-next-steps="true"]');
+    expect(strip).not.toBeNull();
+    const firstChip = queryButton(strip, '[data-next-step-chip]');
+    expect(firstChip).not.toBeNull();
+    await act(async () => {
+      firstChip?.click();
+    });
+    expect(useInputStore.getState().pendingInputText).toBeTruthy();
   });
 });

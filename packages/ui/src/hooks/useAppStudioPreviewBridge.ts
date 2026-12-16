@@ -34,6 +34,17 @@ const routeChangedPayloadSchema = z.object({
   path: z.string(),
 });
 
+const routesDiscoveredPayloadSchema = z.object({
+  routes: z
+    .array(
+      z.object({
+        path: z.string(),
+        label: z.string().optional(),
+      }),
+    )
+    .default([]),
+});
+
 const runtimeErrorPayloadSchema = z.object({
   kind: z.string().default('error'),
   message: z.string().default('Runtime error'),
@@ -47,7 +58,7 @@ const runtimeErrorPayloadSchema = z.object({
 
 const previewBridgeEnvelopeSchema = z.object({
   source: z.literal('oc-app-preview'),
-  type: z.enum(['element-picked', 'route-changed', 'runtime-error']),
+  type: z.enum(['element-picked', 'route-changed', 'routes-discovered', 'runtime-error']),
   payload: z.unknown(),
 });
 
@@ -238,8 +249,9 @@ export function usePreviewPostMessageBridge(options: {
   sessionId: string | null;
   previewPath: string;
   onRouteSync?: (path: string) => void;
+  onRoutesDiscovered?: (routes: ReadonlyArray<{ path: string; label?: string }>) => void;
 }): void {
-  const { enabled, iframeRef, targetDirectory, sessionId, previewPath, onRouteSync } = options;
+  const { enabled, iframeRef, targetDirectory, sessionId, previewPath, onRouteSync, onRoutesDiscovered } = options;
   const previewPathRef = React.useRef(previewPath);
   previewPathRef.current = previewPath;
   const targetDirRef = React.useRef(targetDirectory);
@@ -248,6 +260,8 @@ export function usePreviewPostMessageBridge(options: {
   sessionIdRef.current = sessionId;
   const onRouteSyncRef = React.useRef(onRouteSync);
   onRouteSyncRef.current = onRouteSync;
+  const onRoutesDiscoveredRef = React.useRef(onRoutesDiscovered);
+  onRoutesDiscoveredRef.current = onRoutesDiscovered;
 
   React.useEffect(() => {
     if (!enabled) return;
@@ -294,6 +308,13 @@ export function usePreviewPostMessageBridge(options: {
         onRouteSyncRef.current?.(nextPath);
         useAppStudioStore.getState().setPreviewPath(nextPath);
         writePreviewPathQueryParam(nextPath);
+        return;
+      }
+
+      if (type === 'routes-discovered') {
+        const parsed = routesDiscoveredPayloadSchema.safeParse(payload);
+        if (!parsed.success) return;
+        onRoutesDiscoveredRef.current?.(parsed.data.routes);
         return;
       }
 

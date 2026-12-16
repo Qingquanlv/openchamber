@@ -51,6 +51,7 @@ type ChatContainerProps = {
     pinnedSession?: { sessionId: string; directory: string | null };
     registerParentSessionBack?: (handler: (() => void) | null) => void;
     appStudioCards?: React.ReactNode;
+    composerSuggestions?: React.ReactNode;
 };
 
 const selectSessionLastIdleAt = (session: Session | undefined): number | null => session?.time.idle ?? null;
@@ -62,6 +63,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
     pinnedSession,
     registerParentSessionBack,
     appStudioCards,
+    composerSuggestions,
 }) => {
     const { t } = useI18n();
     const {
@@ -450,6 +452,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
                         active={active}
                         scrollToBottomOnSend={scrollToBottomOnSend}
                         topExtra={draftLayoutVisible ? appStudioCards : null}
+                        composerSuggestions={composerSuggestions}
                     />
                     </FormDockModeContext.Provider>
 

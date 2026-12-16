@@ -458,27 +458,158 @@
       }
 
       #initial-loading {
+        --splash-surface: color-mix(in srgb, var(--splash-stroke) 6%, var(--splash-background));
+        --splash-bar: color-mix(in srgb, var(--splash-stroke) 10%, var(--splash-background));
+        --splash-border: color-mix(in srgb, var(--splash-stroke) 12%, var(--splash-background));
         background-color: var(--splash-background);
         color: var(--splash-stroke);
         display: flex;
-        align-items: center;
-        justify-content: center;
+        flex-direction: column;
         height: 100vh;
+        height: 100dvh;
         font-family: system-ui, -apple-system, sans-serif;
-        position: absolute;
+        position: fixed;
+        inset: 0;
         width: 100%;
         z-index: 9999;
+        transition: opacity 160ms ease-out;
       }
       #initial-loading.fade-out {
         opacity: 0;
         pointer-events: none;
       }
+      .oc-boot-header {
+        height: 44px;
+        flex: 0 0 auto;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 14px;
+        border-bottom: 1px solid var(--splash-border);
+      }
+      .oc-boot-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .oc-boot-pill {
+        height: 22px;
+        border-radius: 6px;
+        background: var(--splash-bar);
+      }
+      .oc-boot-body {
+        flex: 1 1 auto;
+        min-height: 0;
+        display: flex;
+      }
+      .oc-boot-chat {
+        width: 34%;
+        min-width: 300px;
+        max-width: 460px;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        padding: 18px 16px;
+        border-right: 1px solid var(--splash-border);
+      }
+      .oc-boot-messages {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+      .oc-boot-line {
+        height: 12px;
+        border-radius: 6px;
+        background: var(--splash-bar);
+      }
+      .oc-boot-composer {
+        height: 82px;
+        border-radius: 12px;
+        background: var(--splash-surface);
+        border: 1px solid var(--splash-border);
+      }
+      .oc-boot-stage {
+        flex: 1 1 auto;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+      }
+      .oc-boot-stage-bar {
+        height: 40px;
+        flex: 0 0 auto;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 0 12px;
+        border-bottom: 1px solid var(--splash-border);
+      }
+      .oc-boot-stage-canvas {
+        flex: 1 1 auto;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: var(--splash-surface);
+        padding: 24px;
+      }
+      .oc-boot-status {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 12px;
+        opacity: 0.6;
+        letter-spacing: 0.01em;
+      }
+      @media (max-width: 767px) {
+        .oc-boot-chat {
+          width: 100%;
+          min-width: 0;
+          max-width: none;
+          border-right: 0;
+        }
+        .oc-boot-stage {
+          display: none;
+        }
+      }
     </style>
   </head>
   <body class="h-full bg-background text-foreground">
     <div id="root" class="h-full">
-      <!-- Loading fallback while React initializes -->
-      <div id="initial-loading"></div>
+      <!-- Loading skeleton while React initializes -->
+      <div id="initial-loading" role="status" aria-label="Loading OpenChamber">
+        <div class="oc-boot-header" aria-hidden="true">
+          <div class="oc-boot-row">
+            <div class="oc-boot-pill" style="width: 24px"></div>
+            <div class="oc-boot-pill" style="width: 24px"></div>
+            <div class="oc-boot-pill" style="width: 168px"></div>
+          </div>
+          <div class="oc-boot-row">
+            <div class="oc-boot-pill" style="width: 64px"></div>
+            <div class="oc-boot-pill" style="width: 24px"></div>
+          </div>
+        </div>
+        <div class="oc-boot-body" aria-hidden="true">
+          <div class="oc-boot-chat">
+            <div class="oc-boot-messages">
+              <div class="oc-boot-line" style="width: 72%"></div>
+              <div class="oc-boot-line" style="width: 92%"></div>
+              <div class="oc-boot-line" style="width: 58%"></div>
+              <div class="oc-boot-pill" style="height: 120px; width: 100%; border-radius: 10px; margin-top: 8px"></div>
+              <div class="oc-boot-line" style="width: 84%; margin-top: 8px"></div>
+              <div class="oc-boot-line" style="width: 66%"></div>
+            </div>
+            <div class="oc-boot-composer"></div>
+          </div>
+          <div class="oc-boot-stage">
+            <div class="oc-boot-stage-bar">
+              <div class="oc-boot-pill" style="width: 144px"></div>
+              <div class="oc-boot-pill" style="width: 220px"></div>
+            </div>
+            <div class="oc-boot-stage-canvas">
+              <div class="oc-boot-status">OpenChamber</div>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
 
     <script>

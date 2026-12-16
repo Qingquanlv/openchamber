@@ -9,6 +9,8 @@ import { useProjectFolderMissing } from '@/components/session/sidebar/projects/u
 import { isSessionDirectoryAdmitted } from '@/sync/session-admission-rule';
 import { useSelectedNestedSessionFolder } from '@/sync/session-admission';
 import { abortCurrentOperation } from '@/sync/session-actions';
+import { useGlobalBlockingRequestsStore } from '@/sync/global-blocking-requests';
+import { useBtwStore } from '@/stores/useBtwStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { registerFloatingPanelClearanceReader } from '@/components/chat/composer/state/composerInsetReaders';
 import ScrollToBottomButton from '../components/ScrollToBottomButton';
@@ -151,6 +153,7 @@ export const ComposerSlot: React.FC<{
     active: boolean;
     scrollToBottomOnSend: () => void;
     topExtra?: React.ReactNode;
+    composerSuggestions?: React.ReactNode;
 }> = ({
     attachComposerSlot,
     floatingComposer,
@@ -175,18 +178,33 @@ export const ComposerSlot: React.FC<{
     active,
     scrollToBottomOnSend,
     topExtra,
+    composerSuggestions,
 }) => {
     const recordingSlot = React.useId();
     const { pinned } = useChatColumnActions();
     const showConnectionNotice = useChatActionUnavailable() && active && !pinned;
     const keepComposerMounted = useSlotHasComposerRecording(recordingSlot);
+    const hasPendingForm = useGlobalBlockingRequestsStore((state) =>
+        Boolean(currentSessionId && (state.bySession.get(currentSessionId)?.forms.length ?? 0) > 0),
+    );
+    const hasBtwPanel = useBtwStore((state) =>
+        Boolean(currentSessionId && currentSessionId in state.byParent),
+    );
+    const showComposerSuggestions =
+        Boolean(composerSuggestions) &&
+        !promptReadOnly &&
+        !isDesktopExpandedInput &&
+        !sessionIsWorking &&
+        permissionCount === 0 &&
+        !hasPendingForm &&
+        !hasBtwPanel;
     return (
         <div
             ref={attachComposerSlot}
             data-composer-slot={floatingComposer ? 'floating' : 'flow'}
             className={cn(
                 'z-10 flex min-h-0',
-                (showConnectionNotice || Boolean(topExtra)) && 'flex-col',
+                (showConnectionNotice || Boolean(topExtra) || showComposerSuggestions) && 'flex-col',
                 floatingComposer
                     ? 'absolute inset-x-0 bottom-0'
                     : 'relative',
@@ -206,6 +224,9 @@ export const ComposerSlot: React.FC<{
             )}
             {topExtra ? <div className="chat-input-column mb-3 w-full">{topExtra}</div> : null}
             {active && !pinned ? <ConnectionNoticeHost /> : null}
+            {showComposerSuggestions ? (
+                <div className="chat-input-column mb-1.5 w-full">{composerSuggestions}</div>
+            ) : null}
             {promptReadOnly && messageSelectionActive && currentSessionId ? (
                 <div className="chat-input-column w-full pb-4">
                     <ComposerRecordingSlotContext.Provider value={recordingSlot}>

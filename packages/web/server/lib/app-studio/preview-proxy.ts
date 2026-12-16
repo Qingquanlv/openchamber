@@ -220,12 +220,6 @@ const renderUnregisteredPreviewHtml = (workspaceKey: string): string => {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       background: #f8f7f4; color: #1c1917; padding: 24px;
     }
-    @media (prefers-color-scheme: dark) {
-      body { background: #141413; color: #f5f5f4; }
-      .card { background: #1c1c1a; border-color: rgba(255,255,255,0.1); }
-      .muted { color: #a8a29e; }
-      .badge { background: rgba(255,255,255,0.08); color: #e7e5e4; }
-    }
     .card {
       max-width: 420px; width: 100%; background: #ffffff;
       border: 1px solid rgba(28,25,23,0.1); border-radius: 14px;
@@ -238,6 +232,12 @@ const renderUnregisteredPreviewHtml = (workspaceKey: string): string => {
     }
     h1 { margin: 0 0 8px; font-size: 16px; font-weight: 600; }
     .muted { margin: 0; font-size: 13px; line-height: 1.6; color: #57534e; }
+    @media (prefers-color-scheme: dark) {
+      body { background: #141413; color: #f5f5f4; }
+      .card { background: #1c1c1a; border-color: rgba(255,255,255,0.1); }
+      .muted { color: #a8a29e; }
+      .badge { background: rgba(255,255,255,0.08); color: #e7e5e4; }
+    }
   </style>
 </head>
 <body>
