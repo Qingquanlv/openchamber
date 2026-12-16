@@ -854,12 +854,13 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     expect(topbar?.querySelector('[data-preview-toolbar="true"]')).not.toBeNull();
 
     const tabs = Array.from(container?.querySelectorAll('[role="tab"]') ?? []);
-    expect(tabs.length).toBe(5);
+    expect(tabs.length).toBe(6);
     expect(tabs.map((tab) => tab.textContent?.trim())).toEqual([
       '需求文档',
       '页面预览',
       '生成与评估',
       '其他配置',
+      '接口与验证',
       '代码',
     ]);
     for (const tab of tabs) {
@@ -873,6 +874,12 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     });
     expect(container?.querySelector('[data-code-workspace-pane="true"]')).not.toBeNull();
     expect(topbar?.querySelector('[data-preview-toolbar="true"]')).toBeNull();
+
+    const testsTab = queryButton(container, '[data-stage-tab="tests"]');
+    await act(async () => {
+      testsTab?.click();
+    });
+    expect(container?.querySelector('[data-tests-hub-pane="true"]')).not.toBeNull();
 
     const specTab = queryButton(container, '[data-stage-tab="spec"]');
     await act(async () => {
