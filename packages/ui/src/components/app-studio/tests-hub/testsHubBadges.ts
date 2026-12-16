@@ -21,10 +21,10 @@ const TEST_FAMILY_BADGE_MAP = new Map<
   TestFamily,
   { label: string; className: string }
 >([
-  ['api', { label: '接口测试', className: 'border-sky-500/30 bg-sky-500/10 text-sky-700' }],
-  ['e2e', { label: 'E2E 测试', className: 'border-indigo-500/30 bg-indigo-500/10 text-indigo-700' }],
-  ['fuzz', { label: '模糊测试', className: 'border-amber-500/30 bg-amber-500/10 text-amber-700' }],
-  ['exploratory', { label: '探索性测试', className: 'border-violet-500/30 bg-violet-500/10 text-violet-700' }],
+  ['api', { label: '接口测试', className: 'bg-muted/60 text-muted-foreground' }],
+  ['e2e', { label: 'E2E 测试', className: 'bg-muted/60 text-muted-foreground' }],
+  ['fuzz', { label: '模糊测试', className: 'bg-muted/60 text-muted-foreground' }],
+  ['exploratory', { label: '探索性测试', className: 'bg-muted/60 text-muted-foreground' }],
 ]);
 
 const TEST_OUTCOME_BADGE_MAP = new Map<EffectiveTestOutcome, OutcomeBadgeStyle>([
@@ -32,7 +32,7 @@ const TEST_OUTCOME_BADGE_MAP = new Map<EffectiveTestOutcome, OutcomeBadgeStyle>(
     'passed',
     {
       label: '通过',
-      className: 'border-emerald-500/35 bg-emerald-500/15 text-emerald-700',
+      className: 'bg-muted/60 text-foreground',
       dotClassName: 'bg-emerald-500',
     },
   ],
@@ -40,24 +40,24 @@ const TEST_OUTCOME_BADGE_MAP = new Map<EffectiveTestOutcome, OutcomeBadgeStyle>(
     'failed',
     {
       label: '失败',
-      className: 'border-destructive/40 bg-destructive/15 text-destructive',
-      dotClassName: 'bg-destructive',
+      className: 'bg-muted/60 text-foreground',
+      dotClassName: 'bg-rose-500',
     },
   ],
   [
     'running',
     {
       label: '运行中',
-      className: 'border-sky-500/40 bg-sky-500/15 text-sky-700',
-      dotClassName: 'bg-sky-500',
+      className: 'bg-muted/60 text-foreground',
+      dotClassName: 'bg-amber-500',
     },
   ],
   [
     'unrecorded',
     {
       label: '未执行',
-      className: 'border-border bg-muted text-muted-foreground',
-      dotClassName: 'bg-muted-foreground/60',
+      className: 'bg-muted/60 text-muted-foreground',
+      dotClassName: 'bg-muted-foreground/50',
     },
   ],
 ]);
@@ -66,8 +66,8 @@ export function getOutcomeBadgeStyle(outcome: EffectiveTestOutcome): OutcomeBadg
   return (
     TEST_OUTCOME_BADGE_MAP.get(outcome) ?? {
       label: '未执行',
-      className: 'border-border bg-muted text-muted-foreground',
-      dotClassName: 'bg-muted-foreground/60',
+      className: 'bg-muted/60 text-muted-foreground',
+      dotClassName: 'bg-muted-foreground/50',
     }
   );
 }
@@ -76,7 +76,7 @@ export function getFamilyBadgeStyle(family: TestFamily): { label: string; classN
   return (
     TEST_FAMILY_BADGE_MAP.get(family) ?? {
       label: family,
-      className: 'border-border bg-muted text-muted-foreground',
+      className: 'bg-muted/60 text-muted-foreground',
     }
   );
 }

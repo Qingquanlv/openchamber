@@ -1,5 +1,5 @@
 import { useI18n } from '@/lib/i18n';
-import { QualityReportView } from './QualityReportView';
+import { QualityRoundReview } from './QualityRoundReview';
 import { useAppStudioStageStore, resolvePreviewWorkspaceKey } from '@/stores/useAppStudioStageStore';
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
@@ -9,7 +9,11 @@ import { cn } from '@/lib/utils';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
 import { normalizeStudioDirectory } from '../sidebar/projectRequirementModel';
 import { EvalMetricsView } from './EvalMetricsView';
-import { INSIGHTS_NAV_ITEMS, type InsightsSectionId } from './insightsModel';
+import {
+  INSIGHTS_NAV_ITEMS,
+  type InsightsSectionId,
+} from './insightsModel';
+import { QualityReportView } from './QualityReportView';
 import { RetroLedgerView } from './RetroLedgerView';
 import { WorkflowTimelineView } from './WorkflowTimelineView';
 
@@ -39,7 +43,7 @@ export const RunInsightsPane: React.FC<RunInsightsPaneProps> = ({ initialSection
     selection?.workspace === workspace && selection.revision === revision
       ? selection.section
       : revision
-        ? 'quality'
+        ? 'report'
         : initialSection;
   const { status, data, error, pendingById, decisionErrorById, refresh, decideRetro } =
     useAppStudioRunInsights({
@@ -70,7 +74,7 @@ export const RunInsightsPane: React.FC<RunInsightsPaneProps> = ({ initialSection
         data-run-insights-nav="true"
         role="tablist"
         aria-orientation="vertical"
-        className="flex w-52 shrink-0 flex-col gap-1 border-e border-border/80 bg-muted/20 p-2"
+        className="flex w-44 shrink-0 flex-col gap-0.5 border-e border-border/60 bg-background p-2"
       >
         {INSIGHTS_NAV_ITEMS.map((item) => {
           const active = activeSection === item.id;
@@ -83,18 +87,18 @@ export const RunInsightsPane: React.FC<RunInsightsPaneProps> = ({ initialSection
               data-run-insights-nav-item={item.id}
               onClick={() => setSelection({ workspace, revision, section: item.id })}
               className={cn(
-                'flex items-center gap-2 rounded-md border px-2.5 py-2 text-start text-xs font-medium transition-colors',
+                'flex items-center gap-2 rounded-md px-2.5 py-1.5 text-start text-xs transition-colors',
                 active
-                  ? 'border-primary/40 bg-primary/10 text-foreground shadow-2xs'
-                  : 'border-transparent text-muted-foreground hover:bg-muted/60 hover:text-foreground',
+                  ? 'bg-interactive-selection font-medium text-foreground'
+                  : 'text-muted-foreground hover:bg-interactive-hover hover:text-foreground',
               )}
             >
               <Icon
                 name={item.icon}
-                className={cn('size-4 shrink-0', active ? 'text-primary' : 'text-muted-foreground')}
+                className={cn('size-3.5 shrink-0', active ? 'text-foreground' : 'text-muted-foreground')}
               />
               <span className="truncate">
-                {item.id === 'quality' ? t('studio.quality.report') : item.label}
+                {item.id === 'report' ? t('studio.quality.report') : item.label}
               </span>
             </button>
           );
@@ -104,12 +108,12 @@ export const RunInsightsPane: React.FC<RunInsightsPaneProps> = ({ initialSection
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {!normalizedTargetDirectory ? (
           <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-muted-foreground">
-            <Icon name="bar-chart-box" className="size-8 text-primary/60" />
+            <Icon name="bar-chart-box" className="size-7 text-muted-foreground/50" />
             <p className="text-xs">请先在左侧选择项目或需求工作区以加载运行洞察视图。</p>
           </div>
         ) : (
           <>
-            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/70 bg-background px-3 py-1.5">
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-background px-3 py-1.5">
               <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
                 <span className="truncate font-mono text-[0.6875rem]">
                   {data?.sliceId ?? activeSliceId ?? '当前项目'}
@@ -170,9 +174,15 @@ export const RunInsightsPane: React.FC<RunInsightsPaneProps> = ({ initialSection
                 steps={data.workflowSteps}
                 attempts={data.attempts}
               />
-            ) : activeSection === 'quality' ? (
-              data.quality ? (
-                <QualityReportView
+            ) : activeSection === 'report' ? (
+              <QualityReportView
+                key={scopeKey}
+                targetDirectory={normalizedTargetDirectory}
+                report={data.qualityReport}
+                summary={data.qualityReportSummary}
+              >
+              {data.quality ? (
+                <QualityRoundReview
                   key={scopeKey + data.quality.summary.report_sha256}
                   report={data.quality.report}
                   summary={data.quality.summary}
@@ -185,9 +195,8 @@ export const RunInsightsPane: React.FC<RunInsightsPaneProps> = ({ initialSection
                   targetDir={normalizedTargetDirectory}
                   refresh={refresh}
                 />
-              ) : (
-                <p className="p-4 text-xs">{t('studio.quality.report')} · —</p>
-              )
+              ) : null}
+              </QualityReportView>
             ) : activeSection === 'eval' ? (
               <EvalMetricsView
                 key={scopeKey}
@@ -204,6 +213,9 @@ export const RunInsightsPane: React.FC<RunInsightsPaneProps> = ({ initialSection
                 ledger={data.retroLedger}
                 items={data.retroItems}
                 countsByLayer={data.retroCountsByLayer}
+                record={data.retroRecord}
+                patterns={data.retroPatterns}
+                hotspots={data.retroHotspots}
                 pendingById={pendingById}
                 decisionErrorById={decisionErrorById}
                 onDecide={decideRetro}

@@ -81,50 +81,52 @@ const TestsHubContent: React.FC<TestsHubContentProps> = ({
       data-tests-hub-pane="true"
       className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-background"
     >
-      <div
-        role="tablist"
-        aria-label="测试分类切换"
-        data-tests-category-tabs="true"
-        className="flex shrink-0 flex-nowrap items-center gap-1 overflow-x-auto border-b border-border/80 bg-muted/20 px-3 py-1.5"
-      >
-        {TEST_CATEGORY_TABS.map((tab) => {
-          const active = activeFamily === tab.id;
-          const count = countForCategory(tab.id);
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              data-tests-family-tab={tab.id}
-              onClick={() => setActiveFamily(tab.id)}
-              className={cn(
-                'inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-xs font-medium transition-colors',
-                active
-                  ? 'bg-primary text-primary-foreground shadow-2xs'
-                  : 'text-muted-foreground hover:bg-muted hover:text-foreground',
-              )}
-            >
-              <span>{tab.label}</span>
-              {' '}
-              <span
+      <div className="shrink-0 overflow-x-auto border-b border-border/60 bg-background px-3 py-1.5">
+        <div
+          role="tablist"
+          aria-label="测试分类切换"
+          data-tests-category-tabs="true"
+          className="inline-flex flex-nowrap items-center gap-0.5 rounded-lg bg-muted/50 p-0.5"
+        >
+          {TEST_CATEGORY_TABS.map((tab) => {
+            const active = activeFamily === tab.id;
+            const count = countForCategory(tab.id);
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                data-tests-family-tab={tab.id}
+                onClick={() => setActiveFamily(tab.id)}
                 className={cn(
-                  'rounded-full px-1.5 py-0.5 font-mono text-[0.625rem] tabular-nums',
+                  'inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 text-xs font-medium transition-colors',
                   active
-                    ? 'bg-primary-foreground/20 text-primary-foreground'
-                    : 'bg-muted text-muted-foreground',
+                    ? 'bg-background text-foreground shadow-2xs'
+                    : 'text-muted-foreground hover:text-foreground',
                 )}
               >
-                {count}
-              </span>
-            </button>
-          );
-        })}
+                <span>{tab.label}</span>
+                {' '}
+                <span
+                  className={cn(
+                    'rounded px-1 py-0.5 font-mono text-[0.625rem] tabular-nums',
+                    active
+                      ? 'bg-muted/70 text-foreground'
+                      : 'text-muted-foreground',
+                  )}
+                >
+                  {count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       <div
         data-tests-toolbar="true"
-        className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border/70 bg-background px-3 py-2"
+        className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border/60 bg-background px-3 py-2"
       >
         <div className="relative flex min-w-[12rem] flex-1 items-center">
           <Icon
@@ -169,9 +171,10 @@ const TestsHubContent: React.FC<TestsHubContentProps> = ({
             aria-label="停止测试运行"
             disabled={runState.isStopping}
             onClick={() => void stopActiveRun()}
-            className="h-7 shrink-0 gap-1 whitespace-nowrap px-2.5 text-xs"
+            className="h-7 shrink-0 gap-1.5 whitespace-nowrap px-2.5 text-xs"
           >
-            <span>■ 停止</span>
+            <Icon name="stop" className="size-3.5 shrink-0" />
+            <span>停止</span>
           </Button>
         ) : (
           <Button
@@ -182,9 +185,10 @@ const TestsHubContent: React.FC<TestsHubContentProps> = ({
             aria-label="运行当前分类测试"
             disabled={!canRunBatch}
             onClick={() => void startBatchRun(activeFamily)}
-            className="h-7 shrink-0 gap-1 whitespace-nowrap px-2.5 text-xs"
+            className="h-7 shrink-0 gap-1.5 whitespace-nowrap px-2.5 text-xs"
           >
-            <span>▷ 运行</span>
+            <Icon name="play" className="size-3.5 shrink-0 text-muted-foreground" />
+            <span>运行</span>
           </Button>
         )}
 
@@ -208,15 +212,15 @@ const TestsHubContent: React.FC<TestsHubContentProps> = ({
       {isRunActive ? (
         <div
           data-tests-run-banner="true"
-          className="flex shrink-0 items-center justify-between gap-2 border-b border-sky-500/30 bg-sky-500/10 px-3 py-1.5 text-xs text-sky-700"
+          className="flex shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-muted/30 px-3 py-1.5 text-xs text-foreground"
         >
           <div className="flex items-center gap-2">
-            <Icon name="loader-4" className="size-3.5 shrink-0 animate-spin" />
+            <Icon name="loader-4" className="size-3.5 shrink-0 animate-spin text-muted-foreground" />
             <span>
               {runState.isStopping ? '正在停止测试运行...' : '正在执行测试...'}
             </span>
           </div>
-          <span className="font-mono text-[0.6875rem] tabular-nums">
+          <span className="font-mono text-[0.6875rem] text-muted-foreground tabular-nums">
             {runState.passed + runState.failed} / {runState.total}
           </span>
         </div>
@@ -277,10 +281,10 @@ const TestsHubContent: React.FC<TestsHubContentProps> = ({
                     aria-pressed={selected}
                     onClick={() => setSelectedItemId(item.id)}
                     className={cn(
-                      'flex w-full items-center justify-between gap-3 rounded-md border px-3 py-2 text-start transition-colors',
+                      'flex w-full items-center justify-between gap-3 rounded-lg border px-3 py-2 text-start transition-colors',
                       selected
-                        ? 'border-primary/50 bg-primary/10'
-                        : 'border-border/70 bg-background hover:border-border hover:bg-muted/40',
+                        ? 'border-border bg-interactive-selection text-foreground'
+                        : 'border-border/60 bg-background hover:bg-interactive-hover/60',
                     )}
                   >
                     <div className="min-w-0 flex-1">
@@ -294,13 +298,13 @@ const TestsHubContent: React.FC<TestsHubContentProps> = ({
 
                     <div className="flex shrink-0 items-center gap-1.5">
                       {item.promoted ? (
-                        <span className="shrink-0 whitespace-nowrap rounded border border-violet-500/30 bg-violet-500/10 px-1.5 py-0.5 text-[0.625rem] font-medium text-violet-700">
+                        <span className="shrink-0 whitespace-nowrap rounded-md bg-muted/60 px-2 py-0.5 text-[0.625rem] font-medium text-muted-foreground">
                           已晋升
                         </span>
                       ) : null}
                       <span
                         className={cn(
-                          'shrink-0 whitespace-nowrap rounded border px-1.5 py-0.5 text-[0.625rem] font-medium',
+                          'shrink-0 whitespace-nowrap rounded-md px-2 py-0.5 text-[0.625rem] font-medium',
                           familyBadge.className,
                         )}
                       >
@@ -309,7 +313,7 @@ const TestsHubContent: React.FC<TestsHubContentProps> = ({
                       <span
                         data-test-outcome-badge={item.effectiveOutcome}
                         className={cn(
-                          'inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-[0.625rem] font-medium',
+                          'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-0.5 text-[0.625rem] font-medium',
                           outcomeBadge.className,
                         )}
                       >
@@ -357,7 +361,7 @@ export const TestsHubPane: React.FC = () => {
         data-tests-hub-pane="true"
         className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-muted-foreground"
       >
-        <Icon name="flask" className="size-8 text-primary/60" />
+        <Icon name="flask" className="size-7 text-muted-foreground/50" />
         <p className="text-xs">请先在左侧选择项目或需求工作区以加载接口与验证视图。</p>
       </div>
     );

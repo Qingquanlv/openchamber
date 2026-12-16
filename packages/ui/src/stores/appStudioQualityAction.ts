@@ -3,7 +3,7 @@ import type { AppStudioStageState } from './useAppStudioStageStore';
 import { waitForRepairCompletion } from '@/lib/app-studio/waitForRepairCompletion';
 import { delay } from '@/lib/timing/delay';
 import { appStudioApi } from '@/lib/app-studio/apiClient';
-import { explorationBriefSchema, type IssueDecision, type JsonValue } from '@/lib/app-studio/apiSchemas';
+import { explorationBriefSchema, qualitySummary, qualityReport, type IssueDecision, type JsonValue } from '@/lib/app-studio/apiSchemas';
 import { dispatchBoundStudioRepair } from '@/lib/app-studio/dispatchBoundStudioRepair';
 import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
 import {
@@ -72,8 +72,7 @@ async function dispatchExploration(
   const brief = parsed.data;
   if (
     brief.slice_id !== sliceId ||
-    brief.worktree_path !== targetDir ||
-    brief.stage !== (brief.role === 'explore' ? 'exploratory' : brief.role)
+    brief.worktree_path !== targetDir
   ) {
     throw new Error('FDA Step 9 assignment mismatch');
   }
@@ -98,11 +97,11 @@ async function dispatchExploration(
     text: [
       'Continue the already prepared FDA Step 9 attempt. Delegate its exact prompt to the named host specialist once, respecting its tool and write limits. Do not prepare this attempt again.',
       JSON.stringify(brief),
-      'Submit its exact response via fda_role_complete(slice_id, attempt_id, exploration_response=output), with actual_model when known. Follow exploration.next_role_brief the same way. Stop on failure, human input or pending decisions.',
+      'Have the specialist write its required files inside the prepared role boundary. Complete with fda_role_complete(slice_id, attempt_id). Stop on failure, human input or pending decisions.',
       'Once the cycle completes, resume fda_verify(slice_id, tier="deep_acceptance") to refresh delivery status. Never classify, approve or finalize.',
     ].join('\n'),
   });
-  return { attemptId: brief.attempt_id, previousRound: before.quality_report_summary?.round_number ?? 0 };
+  return { attemptId: brief.attempt_id, previousRound: qualitySummary.safeParse(before.quality_report_summary).data?.round_number ?? 0 };
 }
 
 export function createStudioQualityActions(
@@ -216,13 +215,14 @@ export function createStudioQualityActions(
             throw new Error('Step 9 failed. Check the bound main session.');
           if (get().deepAcceptanceBySlice[workspace]?.errors.length) reportReadError('');
           if (!attempt || raw.attempts.some((a) => a.state === 'running')) continue;
-          const summary = raw.quality_report_summary;
+          const summary = qualitySummary.safeParse(raw.quality_report_summary).data;
+          const report = qualityReport.safeParse(raw.quality_report).data;
           if (
             !summary?.report_sha256 ||
             summary.round_number <= handoff.previousRound ||
             summary.closure_state === 'repair_required' ||
-            raw.quality_report?.slice_id !== sliceId ||
-            raw.quality_report.round_number !== summary.round_number
+            report?.slice_id !== sliceId ||
+            report.round_number !== summary.round_number
           )
             continue;
           set((state) => ({
@@ -232,7 +232,7 @@ export function createStudioQualityActions(
                 event: 'deep_acceptance_finished',
                 data: {
                   passed: summary.mandatory_passed,
-                  summary: raw.quality_report?.verdict_summary ?? '',
+                  summary: report.verdict_summary,
                 },
               }),
             },

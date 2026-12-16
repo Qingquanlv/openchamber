@@ -68,7 +68,7 @@ export const CodeDrawerFileViewer: React.FC<CodeDrawerFileViewerProps> = ({
         className="flex h-full flex-col gap-2 p-4 text-xs text-muted-foreground"
       >
         <div className="flex items-center gap-2 font-medium text-foreground">
-          <Icon name="file-code" className="size-4 text-primary" />
+          <Icon name="file-code" className="size-3.5 shrink-0 text-muted-foreground" />
           <span>{fileState.relativePath || filePath || '只读源文件视图'}</span>
           <span className="rounded bg-muted px-1.5 py-0.5 text-[0.625rem] text-muted-foreground">
             只读
@@ -103,9 +103,9 @@ export const CodeDrawerFileViewer: React.FC<CodeDrawerFileViewerProps> = ({
       data-code-drawer-resolved-path={fileState.resolvedPath}
       className="flex h-full min-h-0 flex-col bg-background"
     >
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/70 bg-muted/20 px-3 py-1.5 text-[0.6875rem]">
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-background px-3 py-1.5 text-[0.6875rem]">
         <div className="flex min-w-0 items-center gap-2">
-          <Icon name="file-code" className="size-3.5 shrink-0 text-primary" />
+          <Icon name="file-code" className="size-3.5 shrink-0 text-muted-foreground" />
           <span
             title={fileState.resolvedPath}
             className="min-w-0 truncate font-mono font-medium text-foreground"

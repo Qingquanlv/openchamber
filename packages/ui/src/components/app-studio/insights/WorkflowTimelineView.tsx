@@ -34,7 +34,8 @@ export const WorkflowTimelineView: React.FC<WorkflowTimelineViewProps> = ({
 
   const lifecycleMeta = WORKFLOW_LIFECYCLE_META.get(lifecycle) ?? {
     label: lifecycle || '未知状态',
-    className: 'border-border bg-muted text-muted-foreground',
+    className: 'bg-muted/60 text-muted-foreground',
+    dotClassName: 'bg-muted-foreground/50',
   };
 
   const toggleOutputs = (stepNumber: number) => {
@@ -60,26 +61,27 @@ export const WorkflowTimelineView: React.FC<WorkflowTimelineViewProps> = ({
       {Object.entries(qualityProgress).map(([name, status]) => (
         <div key={name} className="text-xs">{name} · {status}</div>
       ))}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/80 bg-muted/20 px-3 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-3">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <Icon name="git-branch" className="size-4 shrink-0 text-primary" />
+          <Icon name="git-branch" className="size-3.5 shrink-0 text-muted-foreground" />
           <span className="text-xs font-semibold text-foreground">当前生命周期与门禁状态</span>
           <span
             data-workflow-lifecycle={lifecycle}
             className={cn(
-              'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[0.6875rem] font-medium',
+              'inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-0.5 text-[0.6875rem] font-medium',
               lifecycleMeta.className,
             )}
           >
+            <span className={cn('size-1.5 shrink-0 rounded-full', lifecycleMeta.dotClassName)} />
             <span>{lifecycleMeta.label}</span>
           </span>
           {sliceId ? (
-            <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.6875rem] text-muted-foreground">
+            <span className="max-w-full truncate rounded-md bg-muted/60 px-1.5 py-0.5 font-mono text-[0.6875rem] text-muted-foreground">
               {sliceId}
             </span>
           ) : null}
         </div>
-        <div className="flex items-center gap-3 text-[0.6875rem] text-muted-foreground">
+        <div className="flex shrink-0 flex-wrap items-center gap-3 text-[0.6875rem] text-muted-foreground tabular-nums">
           <span>阶段数: {steps.length}</span>
           <span>派发轮次: {attempts.length}</span>
         </div>
@@ -88,20 +90,20 @@ export const WorkflowTimelineView: React.FC<WorkflowTimelineViewProps> = ({
       {activeIssueStep && (activeIssueStep.route_decision || activeIssueStep.error_summary) ? (
         <div
           data-workflow-gate-notice="true"
-          className="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-800"
+          className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-xs text-foreground"
         >
-          <Icon name="error-warning" className="mt-0.5 size-4 shrink-0 text-amber-600" />
+          <Icon name="error-warning" className="mt-0.5 size-3.5 shrink-0 text-amber-500" />
           <div className="min-w-0 flex-1 space-y-1">
             <div className="flex flex-wrap items-center gap-2 font-medium">
               <span>阶段 {activeIssueStep.label_zh || activeIssueStep.stage}</span>
               {activeIssueStep.route_decision ? (
-                <span className="rounded border border-amber-500/40 bg-background/70 px-1.5 py-0.5 font-mono text-[0.6875rem]">
+                <span className="rounded-md bg-muted/60 px-1.5 py-0.5 font-mono text-[0.6875rem] text-muted-foreground">
                   {activeIssueStep.route_decision}
                 </span>
               ) : null}
             </div>
             {activeIssueStep.error_summary ? (
-              <p className="break-words text-xs text-amber-900/90">{activeIssueStep.error_summary}</p>
+              <p className="break-words text-xs text-muted-foreground">{activeIssueStep.error_summary}</p>
             ) : null}
           </div>
         </div>
@@ -122,8 +124,8 @@ export const WorkflowTimelineView: React.FC<WorkflowTimelineViewProps> = ({
             {steps.map((step) => {
               const statusMeta = WORKFLOW_STEP_STATUS_META.get(step.status) ?? {
                 label: step.status,
-                className: 'border-border bg-muted text-muted-foreground',
-                dotClassName: 'bg-muted-foreground/60',
+                className: 'bg-muted/60 text-muted-foreground',
+                dotClassName: 'bg-muted-foreground/50',
               };
               const durationSeconds = computeIsoDurationSeconds(step.started_at, step.ended_at);
               const outputsExpanded = expandedSteps.has(step.step_number);
@@ -139,11 +141,11 @@ export const WorkflowTimelineView: React.FC<WorkflowTimelineViewProps> = ({
                   key={`${step.step_number}-${step.stage}`}
                   data-workflow-step-stage={step.stage}
                   data-workflow-step-status={step.status}
-                  className="rounded-lg border border-border/80 bg-background p-3"
+                  className="rounded-lg border border-border/70 bg-background p-3"
                 >
                   <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="flex min-w-0 flex-1 items-start gap-2.5">
-                      <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-full border border-border bg-muted/50 font-mono text-[0.6875rem] font-semibold text-foreground">
+                    <div className="flex min-w-[14rem] flex-1 items-start gap-2.5">
+                      <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-muted/70 font-mono text-[0.6875rem] font-medium text-muted-foreground">
                         {step.step_number}
                       </span>
                       <div className="min-w-0 flex-1 space-y-1">
@@ -156,10 +158,10 @@ export const WorkflowTimelineView: React.FC<WorkflowTimelineViewProps> = ({
                               {step.label_en}
                             </span>
                           ) : null}
-                          <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.625rem] text-muted-foreground">
+                          <span className="rounded-md bg-muted/60 px-1.5 py-0.5 font-mono text-[0.625rem] text-muted-foreground">
                             {step.stage}
                           </span>
-                          <span className="rounded border border-border/70 px-1.5 py-0.5 text-[0.625rem] text-muted-foreground">
+                          <span className="rounded-md bg-muted/60 px-1.5 py-0.5 text-[0.625rem] text-muted-foreground">
                             {step.execution_kind}
                           </span>
                         </div>
@@ -171,19 +173,19 @@ export const WorkflowTimelineView: React.FC<WorkflowTimelineViewProps> = ({
 
                     <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                       {roundLabel ? (
-                        <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.6875rem] text-muted-foreground tabular-nums">
+                        <span className="rounded-md bg-muted/60 px-1.5 py-0.5 font-mono text-[0.6875rem] text-muted-foreground tabular-nums">
                           {roundLabel}
                         </span>
                       ) : null}
                       {durationSeconds !== null ? (
-                        <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 font-mono text-[0.6875rem] text-muted-foreground tabular-nums">
-                          <Icon name="time" className="size-3" />
+                        <span className="inline-flex items-center gap-1 rounded-md bg-muted/60 px-1.5 py-0.5 font-mono text-[0.6875rem] text-muted-foreground tabular-nums">
+                          <Icon name="time" className="size-3.5 text-muted-foreground" />
                           <span>{formatDurationSeconds(durationSeconds)}</span>
                         </span>
                       ) : null}
                       <span
                         className={cn(
-                          'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[0.6875rem] font-medium',
+                          'inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-[0.6875rem] font-medium',
                           statusMeta.className,
                         )}
                       >
@@ -196,8 +198,9 @@ export const WorkflowTimelineView: React.FC<WorkflowTimelineViewProps> = ({
                   {step.route_decision || step.error_summary ? (
                     <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-border/50 pt-2 text-[0.6875rem]">
                       {step.route_decision ? (
-                        <span className="rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 font-mono text-amber-700">
-                          路由: {step.route_decision}
+                        <span className="inline-flex items-center gap-1.5 rounded-md bg-muted/60 px-2 py-0.5 font-mono text-foreground">
+                          <span className="size-1.5 rounded-full bg-amber-500" />
+                          <span>路由: {step.route_decision}</span>
                         </span>
                       ) : null}
                       {step.error_summary ? (
@@ -213,7 +216,7 @@ export const WorkflowTimelineView: React.FC<WorkflowTimelineViewProps> = ({
                         data-workflow-outputs-toggle={String(step.step_number)}
                         aria-expanded={outputsExpanded}
                         onClick={() => toggleOutputs(step.step_number)}
-                        className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[0.6875rem] font-medium text-primary hover:bg-primary/10"
+                        className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[0.6875rem] font-medium text-muted-foreground transition-colors hover:bg-interactive-hover hover:text-foreground"
                       >
                         <Icon
                           name={outputsExpanded ? 'arrow-down-s' : 'arrow-right-s'}
@@ -236,11 +239,11 @@ export const WorkflowTimelineView: React.FC<WorkflowTimelineViewProps> = ({
                                   targetDirectory,
                                 })
                               }
-                              className="inline-flex items-center gap-1.5 rounded border border-border/80 bg-muted/30 px-2 py-1 text-start font-mono text-[0.6875rem] text-foreground transition-colors hover:border-primary/50 hover:bg-primary/10"
+                              className="inline-flex items-center gap-1.5 rounded-md border border-border/70 bg-muted/20 px-2 py-1 text-start font-mono text-[0.6875rem] text-foreground transition-colors hover:bg-interactive-hover"
                             >
-                              <Icon name="file-text" className="size-3 shrink-0 text-primary" />
+                              <Icon name="file-text" className="size-3.5 shrink-0 text-muted-foreground" />
                               <span className="truncate">{outputRef.logical_path}</span>
-                              <span className="rounded bg-muted px-1 text-[0.625rem] text-muted-foreground">
+                              <span className="rounded bg-muted/70 px-1 text-[0.625rem] text-muted-foreground">
                                 {outputRef.kind}
                               </span>
                             </button>
@@ -274,7 +277,8 @@ export const WorkflowTimelineView: React.FC<WorkflowTimelineViewProps> = ({
             {attempts.map((attempt) => {
               const stateMeta = ATTEMPT_STATE_META.get(attempt.state) ?? {
                 label: attempt.state,
-                className: 'border-border bg-muted text-muted-foreground',
+                className: 'bg-muted/60 text-muted-foreground',
+                dotClassName: 'bg-muted-foreground/50',
               };
               const durationSeconds = computeIsoDurationSeconds(
                 attempt.started_at,
@@ -285,15 +289,15 @@ export const WorkflowTimelineView: React.FC<WorkflowTimelineViewProps> = ({
                   key={`${attempt.order}-${attempt.session_id}`}
                   data-workflow-attempt={String(attempt.order)}
                   data-workflow-attempt-state={attempt.state}
-                  className="rounded-lg border border-border/80 bg-background px-3 py-2"
+                  className="rounded-lg border border-border/70 bg-background px-3 py-2"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex min-w-0 flex-wrap items-center gap-2">
-                      <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.6875rem] font-semibold text-foreground">
+                      <span className="rounded-md bg-muted/60 px-1.5 py-0.5 font-mono text-[0.6875rem] font-semibold text-foreground">
                         #{attempt.order}
                       </span>
                       <span className="text-xs font-medium text-foreground">{attempt.role}</span>
-                      <span className="rounded border border-border/70 px-1.5 py-0.5 font-mono text-[0.625rem] text-muted-foreground">
+                      <span className="rounded-md bg-muted/60 px-1.5 py-0.5 font-mono text-[0.625rem] text-muted-foreground">
                         {attempt.stage}
                       </span>
                       <span className="truncate font-mono text-[0.625rem] text-muted-foreground">
@@ -303,16 +307,17 @@ export const WorkflowTimelineView: React.FC<WorkflowTimelineViewProps> = ({
 
                     <div className="flex shrink-0 items-center gap-2">
                       <span className="inline-flex items-center gap-1 font-mono text-[0.6875rem] text-muted-foreground tabular-nums">
-                        <Icon name="timer" className="size-3" />
+                        <Icon name="timer" className="size-3.5 text-muted-foreground" />
                         <span>{formatDurationSeconds(durationSeconds)}</span>
                       </span>
                       <span
                         className={cn(
-                          'rounded-full border px-2 py-0.5 text-[0.6875rem] font-medium',
+                          'inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-[0.6875rem] font-medium',
                           stateMeta.className,
                         )}
                       >
-                        {stateMeta.label}
+                        <span className={cn('size-1.5 rounded-full', stateMeta.dotClassName)} />
+                        <span>{stateMeta.label}</span>
                       </span>
                     </div>
                   </div>

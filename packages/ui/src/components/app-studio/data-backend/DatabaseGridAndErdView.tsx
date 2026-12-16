@@ -4,7 +4,7 @@ import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
 import { useStudioErd, useStudioTablesAndRows } from '@/hooks/useAppStudioDataBackend';
 import { appStudioApi, AppStudioApiError } from '@/lib/app-studio/apiClient';
-import type { JsonValue } from '@/lib/app-studio/apiSchemas';
+import type { JsonValue, StudioBaselineEntryV1 } from '@/lib/app-studio/apiSchemas';
 import { cn } from '@/lib/utils';
 import { normalizeStudioDirectory } from '../sidebar/projectRequirementModel';
 import { DatabaseErdCanvas } from './DatabaseErdCanvas';
@@ -108,6 +108,33 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
   const [editingCell, setEditingCell] = React.useState<EditingCellState | null>(null);
   const [savingCell, setSavingCell] = React.useState(false);
   const [cellError, setCellError] = React.useState<string | null>(null);
+  const [availableBaselines, setAvailableBaselines] = React.useState<StudioBaselineEntryV1[]>([]);
+  const [selectedBaselineKey, setSelectedBaselineKey] = React.useState<string>('');
+
+  React.useEffect(() => {
+    const controller = new AbortController();
+    appStudioApi
+      .getBaselines(targetDirectory, sliceId ?? undefined, controller.signal)
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        setAvailableBaselines(res.baselines);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setAvailableBaselines([]);
+        }
+      });
+    return () => controller.abort();
+  }, [sliceId, targetDirectory]);
+
+  const effectiveBaseline = React.useMemo(() => {
+    if (availableBaselines.length === 0) return null;
+    return (
+      availableBaselines.find(
+        (b) => `${b.module}/${b.baseline_id}@${b.version}` === selectedBaselineKey,
+      ) ?? availableBaselines[0]
+    );
+  }, [availableBaselines, selectedBaselineKey]);
   const [resettingSeed, setResettingSeed] = React.useState(false);
   const [resetBanner, setResetBanner] = React.useState<{
     ok: boolean;
@@ -207,23 +234,36 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
     setResetBanner(null);
     setCellError(null);
     setEditingCell(null);
+    const targetBaseline = effectiveBaseline;
+    const label = targetBaseline
+      ? `${targetBaseline.module}/${targetBaseline.baseline_id}@v${targetBaseline.version}`
+      : 'seed0';
     try {
-      const res = await appStudioApi.resetBaseline(targetDirectory, { baselineId: 'seed0' });
+      const res = await appStudioApi.resetBaseline(
+        targetDirectory,
+        targetBaseline
+          ? {
+              module: targetBaseline.module,
+              baselineId: targetBaseline.baseline_id,
+              version: targetBaseline.version,
+            }
+          : { baselineId: 'seed0' },
+      );
       if (res.ok) {
         setOffset(0);
       }
       setResetBanner({
         ok: res.ok,
         message: res.ok
-          ? `已重置 seed0 基线（${res.mode} · 通过 ${res.checks_passed} 项校验）`
-          : res.errors.join('；') || '重置 seed0 基线失败',
+          ? `已重置 ${label} 基线（${res.mode} · 通过 ${res.checks_passed} 项校验）`
+          : res.errors.join('；') || `重置 ${label} 基线失败`,
       });
       reloadTables();
       reloadRows();
     } catch (err) {
       setResetBanner({
         ok: false,
-        message: err instanceof Error ? err.message : '重置 seed0 基线失败',
+        message: err instanceof Error ? err.message : `重置 ${label} 基线失败`,
       });
     } finally {
       setResettingSeed(false);
@@ -235,7 +275,7 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
 
   return (
     <div data-database-grid-erd-view="true" className="flex h-full min-h-0 flex-col bg-background">
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/80 bg-muted/15 px-3 py-2">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-background px-3 py-2">
         <div className="flex flex-wrap items-center gap-2">
           {viewMode === 'grid' ? (
             <label className="flex items-center gap-1.5 text-xs">
@@ -266,6 +306,29 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
             </span>
           )}
 
+          {availableBaselines.length > 1 ? (
+            <select
+              aria-label="选择要恢复的数据基线"
+              data-db-baseline-select="true"
+              value={
+                effectiveBaseline
+                  ? `${effectiveBaseline.module}/${effectiveBaseline.baseline_id}@${effectiveBaseline.version}`
+                  : ''
+              }
+              onChange={(event) => setSelectedBaselineKey(event.target.value)}
+              className="h-7 rounded-md border border-border/80 bg-background px-2 font-mono text-xs text-foreground"
+            >
+              {availableBaselines.map((b) => {
+                const key = `${b.module}/${b.baseline_id}@${b.version}`;
+                return (
+                  <option key={key} value={key}>
+                    {b.module}/{b.baseline_id} (v{b.version})
+                  </option>
+                );
+              })}
+            </select>
+          ) : null}
+
           <Button
             type="button"
             size="sm"
@@ -273,18 +336,20 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
             data-db-reset-seed0="true"
             disabled={resettingSeed}
             onClick={() => void handleResetSeed0()}
-            className="h-7 shrink-0 gap-1 whitespace-nowrap px-2.5 text-xs"
+            className="h-7 shrink-0 gap-1.5 whitespace-nowrap px-2.5 text-xs"
           >
             <Icon
               name={resettingSeed ? 'loader-4' : 'restart'}
-              className={cn('size-3.5 shrink-0', resettingSeed && 'animate-spin')}
+              className={cn('size-3.5 shrink-0 text-muted-foreground', resettingSeed && 'animate-spin')}
             />
-            <span>↺ 重置 seed0</span>
+            <span>
+              {effectiveBaseline ? `重置 ${effectiveBaseline.baseline_id}` : '重置 seed0'}
+            </span>
           </Button>
         </div>
 
         <div className="flex items-center gap-1.5">
-          <div className="inline-flex items-center rounded-md border border-border/80 bg-background p-0.5">
+          <div className="inline-flex items-center gap-0.5 rounded-md bg-muted/50 p-0.5">
             <button
               type="button"
               data-db-view-mode="grid"
@@ -293,7 +358,7 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
               className={cn(
                 'rounded px-2.5 py-1 text-[0.6875rem] font-medium transition-colors',
                 viewMode === 'grid'
-                  ? 'bg-primary text-primary-foreground'
+                  ? 'bg-background text-foreground shadow-2xs'
                   : 'text-muted-foreground hover:text-foreground',
               )}
             >
@@ -307,7 +372,7 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
               className={cn(
                 'rounded px-2.5 py-1 text-[0.6875rem] font-medium transition-colors',
                 viewMode === 'erd'
-                  ? 'bg-primary text-primary-foreground'
+                  ? 'bg-background text-foreground shadow-2xs'
                   : 'text-muted-foreground hover:text-foreground',
               )}
             >
@@ -341,11 +406,14 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
           className={cn(
             'mx-3 mt-2 flex items-center justify-between gap-2 rounded-md border px-3 py-1.5 text-xs',
             resetBanner.ok
-              ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700'
+              ? 'border-border/70 bg-muted/40 text-foreground'
               : 'border-destructive/40 bg-destructive/10 text-destructive',
           )}
         >
-          <span>{resetBanner.message}</span>
+          <span className="inline-flex items-center gap-1.5">
+            {resetBanner.ok ? <span className="size-1.5 shrink-0 rounded-full bg-emerald-500" /> : null}
+            <span>{resetBanner.message}</span>
+          </span>
           <button
             type="button"
             aria-label="关闭基线提示"
@@ -421,14 +489,14 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
                                 {col.name}
                               </span>
                               {col.primary_key ? (
-                                <span className="rounded bg-amber-500/15 px-1 py-0.5 text-[0.5625rem] font-semibold text-amber-700">
+                                <span className="rounded bg-muted/70 px-1 py-0.5 text-[0.5625rem] font-semibold text-foreground">
                                   PK
                                 </span>
                               ) : null}
                               {col.foreign_key ? (
                                 <span
                                   title={`FK -> ${col.foreign_key}`}
-                                  className="rounded bg-sky-500/15 px-1 py-0.5 text-[0.5625rem] font-semibold text-sky-700"
+                                  className="rounded bg-muted/70 px-1 py-0.5 text-[0.5625rem] font-semibold text-muted-foreground"
                                 >
                                   FK
                                 </span>
@@ -521,7 +589,7 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
                                               setEditingCell(null);
                                             }
                                           }}
-                                          className="h-6 min-w-0 flex-1 rounded border border-primary bg-background px-1.5 font-mono text-[0.6875rem] text-foreground focus-visible:outline-none"
+                                          className="h-6 min-w-0 flex-1 rounded border border-ring bg-background px-1.5 font-mono text-[0.6875rem] text-foreground focus-visible:outline-none"
                                         />
                                         {editingCell.nullable ? (
                                           <button
@@ -534,7 +602,7 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
                                             className={cn(
                                               'rounded border px-1 py-0.5 text-[0.5625rem]',
                                               editingCell.isNull
-                                                ? 'border-primary bg-primary/15 text-primary'
+                                                ? 'border-border bg-interactive-selection font-medium text-foreground'
                                                 : 'border-border text-muted-foreground',
                                             )}
                                           >
@@ -546,7 +614,7 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
                                           aria-label="保存单元格"
                                           disabled={savingCell}
                                           onClick={() => void handleCommitCellEdit()}
-                                          className="rounded bg-primary px-1.5 py-0.5 text-[0.625rem] text-primary-foreground"
+                                          className="rounded border border-border/70 bg-interactive-selection px-1.5 py-0.5 text-[0.625rem] font-medium text-foreground hover:bg-interactive-hover"
                                         >
                                           存
                                         </button>

@@ -102,7 +102,7 @@ export const DatabaseErdCanvas: React.FC<DatabaseErdCanvasProps> = ({
               viewBox={`0 0 ${erdLayout.width} ${erdLayout.height}`}
               width={erdLayout.width}
               height={erdLayout.height}
-              className="rounded-lg border border-border/60 bg-background shadow-xs"
+              className="rounded-lg border border-border/60 bg-background"
             >
               <defs>
                 <marker
@@ -113,7 +113,7 @@ export const DatabaseErdCanvas: React.FC<DatabaseErdCanvasProps> = ({
                   refY="4"
                   orient="auto"
                 >
-                  <path d="M0 0 L8 4 L0 8 Z" fill="#64748b" />
+                  <path d="M0 0 L8 4 L0 8 Z" fill="var(--muted-foreground)" />
                 </marker>
               </defs>
 
@@ -125,7 +125,7 @@ export const DatabaseErdCanvas: React.FC<DatabaseErdCanvasProps> = ({
                   data-target-field={edge.target}
                   points={edge.points.map((pt) => `${pt.x},${pt.y}`).join(' ')}
                   fill="none"
-                  stroke="#64748b"
+                  stroke="var(--muted-foreground)"
                   strokeWidth={1.5}
                   markerEnd="url(#erd-fk-arrow)"
                 >
@@ -151,7 +151,7 @@ export const DatabaseErdCanvas: React.FC<DatabaseErdCanvasProps> = ({
                       width={table.width}
                       height={table.height}
                       rx={8}
-                      fill="#ffffff"
+                      fill="var(--background)"
                       stroke={style.stroke}
                       strokeWidth={1.5}
                     />
@@ -161,7 +161,7 @@ export const DatabaseErdCanvas: React.FC<DatabaseErdCanvasProps> = ({
                       width={table.width - 2}
                       height={erdLayout.headerHeight - 1}
                       rx={7}
-                      fill="#f8fafc"
+                      fill="var(--muted)"
                     />
                     <text
                       x={12}
@@ -169,7 +169,7 @@ export const DatabaseErdCanvas: React.FC<DatabaseErdCanvasProps> = ({
                       dominantBaseline="middle"
                       fontSize={12}
                       fontWeight={700}
-                      fill="#0f172a"
+                      fill="var(--foreground)"
                       fontFamily="ui-monospace, SFMono-Regular, monospace"
                     >
                       {table.name}
@@ -205,7 +205,7 @@ export const DatabaseErdCanvas: React.FC<DatabaseErdCanvasProps> = ({
                             x2={table.width}
                             y1={top}
                             y2={top}
-                            stroke="#e2e8f0"
+                            stroke="var(--border)"
                             strokeWidth={1}
                           />
                           <text
@@ -214,7 +214,7 @@ export const DatabaseErdCanvas: React.FC<DatabaseErdCanvasProps> = ({
                             dominantBaseline="middle"
                             fontSize={11}
                             fontWeight={col.primary_key ? 700 : 500}
-                            fill="#1e293b"
+                            fill="var(--foreground)"
                             fontFamily="ui-monospace, SFMono-Regular, monospace"
                           >
                             {col.name}
@@ -225,7 +225,7 @@ export const DatabaseErdCanvas: React.FC<DatabaseErdCanvasProps> = ({
                             textAnchor="end"
                             dominantBaseline="middle"
                             fontSize={10}
-                            fill="#64748b"
+                            fill="var(--muted-foreground)"
                             fontFamily="ui-monospace, SFMono-Regular, monospace"
                           >
                             {descriptor}

@@ -50,16 +50,16 @@ export const CodeWalkthroughDrawer: React.FC = () => {
       data-code-drawer-mode={mode}
       className="absolute inset-e-0 inset-y-0 z-40 flex w-[min(780px,92vw)] max-w-full flex-col border-s border-border bg-background shadow-2xl"
     >
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/80 bg-muted/30 px-3 py-2">
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-background px-3 py-2">
         <div className="flex min-w-0 items-center gap-2">
-          <Icon name="code" className="size-4 shrink-0 text-primary" />
+          <Icon name="code" className="size-3.5 shrink-0 text-muted-foreground" />
           <span className="shrink-0 whitespace-nowrap text-xs font-semibold text-foreground">
             代码与改动抽屉
           </span>
           {filePath && mode === 'file' ? (
             <span
               title={filePath}
-              className="min-w-0 truncate rounded bg-muted px-1.5 py-0.5 font-mono text-[0.6875rem] text-muted-foreground"
+              className="min-w-0 truncate rounded-md bg-muted/60 px-1.5 py-0.5 font-mono text-[0.6875rem] text-muted-foreground"
             >
               {filePath}
             </span>
@@ -67,7 +67,7 @@ export const CodeWalkthroughDrawer: React.FC = () => {
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
-          <div className="inline-flex items-center rounded-md border border-border/80 bg-background p-0.5">
+          <div className="inline-flex items-center gap-0.5 rounded-md bg-muted/50 p-0.5">
             {MODE_LABELS.map((item) => (
               <button
                 key={item.id}
@@ -77,8 +77,8 @@ export const CodeWalkthroughDrawer: React.FC = () => {
                 className={cn(
                   'shrink-0 whitespace-nowrap rounded px-2 py-1 text-[0.6875rem] font-medium transition-colors',
                   mode === item.id
-                    ? 'bg-primary text-primary-foreground'
-                    : 'text-muted-foreground hover:bg-muted hover:text-foreground',
+                    ? 'bg-background text-foreground shadow-2xs'
+                    : 'text-muted-foreground hover:text-foreground',
                 )}
               >
                 {item.label}
@@ -116,7 +116,7 @@ export const CodeWalkthroughDrawer: React.FC = () => {
             className="flex h-full flex-col items-start justify-start gap-2 p-4 text-xs text-muted-foreground"
           >
             <div className="flex items-center gap-2 font-medium text-foreground">
-              <Icon name="file-code" className="size-4 text-primary" />
+              <Icon name="file-code" className="size-3.5 text-muted-foreground" />
               <span>{mode === 'diff' ? '工作区 Diff 视图' : '改动走查视图'}</span>
             </div>
             <div className="font-mono text-[0.6875rem] text-muted-foreground">

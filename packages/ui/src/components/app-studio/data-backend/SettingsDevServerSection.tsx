@@ -63,11 +63,11 @@ export const SettingsDevServerSection: React.FC<SettingsDevServerSectionProps> =
   return (
     <section
       data-settings-devserver-section="true"
-      className="rounded-xl border border-border/80 bg-card p-4 shadow-xs"
+      className="rounded-lg border border-border/70 bg-card p-4"
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-2.5">
         <div className="flex items-center gap-2">
-          <Icon name="terminal-box" className="size-4 text-primary" />
+          <Icon name="terminal-box" className="size-3.5 shrink-0 text-muted-foreground" />
           <h3 className="text-xs font-semibold text-foreground">
             开发服务启停与 Preview 代理端口
           </h3>
@@ -183,8 +183,9 @@ export const SettingsDevServerSection: React.FC<SettingsDevServerSectionProps> =
                 className="flex flex-wrap items-center justify-between gap-2 rounded border border-border/60 bg-muted/20 px-2.5 py-1.5 text-[0.6875rem]"
               >
                 <div className="flex min-w-0 items-center gap-2">
-                  <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono font-semibold text-emerald-700">
-                    :{srv.port}
+                  <span className="inline-flex items-center gap-1.5 rounded-md bg-muted/60 px-1.5 py-0.5 font-mono font-medium text-foreground">
+                    <span className="size-1.5 shrink-0 rounded-full bg-emerald-500" />
+                    <span>:{srv.port}</span>
                   </span>
                   <span className="truncate font-mono text-foreground">{srv.command}</span>
                 </div>

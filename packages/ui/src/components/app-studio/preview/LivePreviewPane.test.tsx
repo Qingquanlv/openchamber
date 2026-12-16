@@ -836,10 +836,10 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     const tabs = Array.from(container?.querySelectorAll('[role="tab"]') ?? []);
     expect(tabs.length).toBe(4);
     expect(tabs.map((tab) => tab.textContent?.trim())).toEqual([
-      '🌐 Preview',
-      '🗄️ 数据与后台',
-      '🧪 接口与验证',
-      '📊 运行洞察',
+      'Preview',
+      '数据与后台',
+      '接口与验证',
+      '运行洞察',
     ]);
     for (const tab of tabs) {
       expect(tab.className).toContain('whitespace-nowrap');
@@ -1616,7 +1616,9 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
       expect(request).toMatchObject({ id: 'ses-cart-main', directory: worktree_path });
       expect(request.text).toContain(brief.prompt);
       expect(request.text).toContain(brief.attempt_id);
-      expect(request.text).toContain('exploration_response');
+      expect(request.text).toContain('fda_role_complete(slice_id, attempt_id)');
+      expect(request.text).toContain('fda_verify(slice_id, tier="deep_acceptance")');
+      expect(request.text).not.toContain('exploration_response');
       expect(useAppStudioStageStore.getState().qualityOpen?.workspace).toBe(cartPreviewKey());
       expect(useAppStudioStore.getState().activeStageTab).toBe('insights');
     } finally {

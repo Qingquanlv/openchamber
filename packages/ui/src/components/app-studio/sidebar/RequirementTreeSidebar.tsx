@@ -94,12 +94,12 @@ function RequirementRowButton({
       )}
     >
       {item.archived ? (
-        <Icon name="check" className="size-3.5 shrink-0 text-emerald-500" />
+        <Icon name="check" className="size-3.5 shrink-0 text-muted-foreground" />
       ) : (
         <span
           title={merging?badge:meta.title}
           className={cn(
-            'size-2 shrink-0 rounded-full',
+            'size-1.5 shrink-0 rounded-full',
             meta.dotClass,
             item.previewDirty && 'ring-2 ring-amber-400/70',
           )}
@@ -110,10 +110,10 @@ function RequirementRowButton({
       </span>
       <span
         className={cn(
-          'shrink-0 rounded px-1 py-0.5 text-[0.625rem] leading-none',
+          'shrink-0 rounded-md px-1.5 py-0.5 text-[0.625rem] leading-none',
           isSelected
-            ? 'bg-background/20 text-interactive-selection-foreground'
-            : 'bg-muted/70 text-muted-foreground',
+            ? 'bg-background/25 text-interactive-selection-foreground'
+            : 'bg-muted/60 text-muted-foreground',
         )}
       >
         {item.previewDirty && !item.archived ? '待重验' : badge}
@@ -184,7 +184,7 @@ function ProjectRequirementSection({
             name={isCollapsed ? 'folder' : 'folder-open'}
             className={cn(
               'size-3.5 shrink-0',
-              isActiveProject ? 'text-primary' : 'text-muted-foreground',
+              isActiveProject ? 'text-foreground' : 'text-muted-foreground',
             )}
           />
           <span
@@ -261,7 +261,7 @@ function ProjectRequirementSection({
                   }
                 }}
                 placeholder="一句话描述新需求，回车创建…"
-                className="w-full rounded border border-border bg-background px-2 py-1 text-xs text-foreground outline-none focus:border-primary"
+                className="w-full rounded border border-border/70 bg-background px-2 py-1 text-xs text-foreground outline-none focus:border-ring"
               />
               {createRequirementError ? (
                 <p className="text-[0.6875rem] text-destructive">{createRequirementError}</p>
@@ -431,7 +431,7 @@ export const RequirementTreeSidebar: React.FC<RequirementTreeSidebarProps> = ({
       >
         <div className="shrink-0 px-2.5 py-1.5">
           <div className="flex items-center gap-1.5">
-            <div className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md border border-border/70 bg-background/60 px-2 py-1">
+            <div className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md border border-border/60 bg-background/60 px-2 py-1">
               <Icon name="search" className="size-3.5 shrink-0 text-muted-foreground" />
               <input
                 type="text"

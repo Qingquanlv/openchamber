@@ -66,11 +66,17 @@ export const EvalMetricsView: React.FC<EvalMetricsViewProps> = ({
   const breakdown = evalSummary?.overall.issue_breakdown;
 
   return (
-    <div data-eval-metrics-view="true" className="flex h-full min-h-0 flex-col gap-4 overflow-y-auto p-4">
-      <section data-eval-live-telemetry="true" className="rounded-lg border border-border/80 bg-muted/20 p-3">
+    <div
+      data-eval-metrics-view="true"
+      className="flex h-full min-h-0 flex-col gap-4 overflow-y-auto p-4"
+    >
+      <section
+        data-eval-live-telemetry="true"
+        className="rounded-lg border border-border/70 bg-muted/15 p-3"
+      >
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
-            <Icon name="pulse" className="size-4 text-primary" />
+            <Icon name="pulse" className="size-3.5 shrink-0 text-muted-foreground" />
             <span>OpenChamber 实时会话开销统计</span>
           </div>
           <span className="text-[0.6875rem] text-muted-foreground">
@@ -163,14 +169,16 @@ export const EvalMetricsView: React.FC<EvalMetricsViewProps> = ({
         </div>
       ) : (
         <>
-          <section className="space-y-3 rounded-lg border border-border/80 bg-background p-3">
+          <section className="space-y-3 rounded-lg border border-border/70 bg-background p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-xs font-semibold text-foreground">Tier-1 确定性评测总览</span>
-                <span className="rounded border border-border/80 bg-muted px-1.5 py-0.5 font-mono text-[0.6875rem] text-muted-foreground">
+                <span className="text-xs font-semibold text-foreground">
+                  Tier-1 确定性评测总览
+                </span>
+                <span className="rounded-md bg-muted/60 px-1.5 py-0.5 font-mono text-[0.6875rem] text-muted-foreground">
                   {evalSummary.eval_version}
                 </span>
-                <span className="rounded border border-border/80 px-1.5 py-0.5 text-[0.6875rem] text-muted-foreground">
+                <span className="rounded-md bg-muted/60 px-1.5 py-0.5 text-[0.6875rem] text-muted-foreground">
                   {evalSummary.track} · {evalSummary.verify_mode}
                 </span>
               </div>
@@ -180,25 +188,31 @@ export const EvalMetricsView: React.FC<EvalMetricsViewProps> = ({
             </div>
 
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-              <div className="rounded-md border border-emerald-500/30 bg-emerald-500/5 px-2.5 py-2">
-                <div className="text-[0.6875rem] text-emerald-700">已采集指标</div>
-                <div className="mt-0.5 font-mono text-sm font-semibold text-emerald-700 tabular-nums">
+              <div className="rounded-md border border-border/60 bg-muted/15 px-2.5 py-2">
+                <div className="flex items-center gap-1.5 text-[0.6875rem] text-muted-foreground">
+                  <span className="size-1.5 rounded-full bg-emerald-500" />
+                  <span>已采集指标</span>
+                </div>
+                <div className="mt-0.5 font-mono text-sm font-semibold text-foreground tabular-nums">
                   {evalSummary.overall.measured} / {metrics.length || 25}
                 </div>
               </div>
-              <div className="rounded-md border border-border/70 bg-muted/20 px-2.5 py-2">
+              <div className="rounded-md border border-border/60 bg-muted/15 px-2.5 py-2">
                 <div className="text-[0.6875rem] text-muted-foreground">不适用 (N/A)</div>
                 <div className="mt-0.5 font-mono text-sm font-semibold text-foreground tabular-nums">
                   {evalSummary.overall.not_applicable}
                 </div>
               </div>
-              <div className="rounded-md border border-amber-500/30 bg-amber-500/5 px-2.5 py-2">
-                <div className="text-[0.6875rem] text-amber-700">数据缺失</div>
-                <div className="mt-0.5 font-mono text-sm font-semibold text-amber-700 tabular-nums">
+              <div className="rounded-md border border-border/60 bg-muted/15 px-2.5 py-2">
+                <div className="flex items-center gap-1.5 text-[0.6875rem] text-muted-foreground">
+                  <span className="size-1.5 rounded-full bg-amber-500" />
+                  <span>数据缺失</span>
+                </div>
+                <div className="mt-0.5 font-mono text-sm font-semibold text-foreground tabular-nums">
                   {evalSummary.overall.unavailable}
                 </div>
               </div>
-              <div className="rounded-md border border-border/70 bg-muted/20 px-2.5 py-2">
+              <div className="rounded-md border border-border/60 bg-muted/15 px-2.5 py-2">
                 <div className="text-[0.6875rem] text-muted-foreground">场景通过情况</div>
                 <div className="mt-0.5 font-mono text-sm font-semibold text-foreground tabular-nums">
                   {evalSummary.overall.passed_scenarios} / {evalSummary.overall.total_scenarios}
@@ -226,7 +240,7 @@ export const EvalMetricsView: React.FC<EvalMetricsViewProps> = ({
           </section>
 
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-1.5">
+            <div className="inline-flex flex-wrap items-center gap-0.5 rounded-lg bg-muted/50 p-0.5">
               {EVAL_STATUS_FILTER_OPTIONS.map((option) => {
                 const active = statusFilter === option.id;
                 const count = filterCounts.get(option.id) ?? 0;
@@ -238,17 +252,17 @@ export const EvalMetricsView: React.FC<EvalMetricsViewProps> = ({
                     aria-pressed={active}
                     onClick={() => setStatusFilter(option.id)}
                     className={cn(
-                      'inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors',
+                      'inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors',
                       active
-                        ? 'border-primary/50 bg-primary text-primary-foreground'
-                        : 'border-border/80 bg-background text-muted-foreground hover:bg-muted hover:text-foreground',
+                        ? 'bg-background text-foreground shadow-2xs'
+                        : 'text-muted-foreground hover:text-foreground',
                     )}
                   >
                     <span>{option.label}</span>
                     <span
                       className={cn(
-                        'rounded-full px-1.5 py-0.5 font-mono text-[0.625rem] tabular-nums',
-                        active ? 'bg-primary-foreground/20' : 'bg-muted',
+                        'rounded px-1.5 py-0.5 font-mono text-[0.625rem] tabular-nums',
+                        active ? 'bg-muted/70 text-foreground' : 'text-muted-foreground',
                       )}
                     >
                       {count}
@@ -268,7 +282,7 @@ export const EvalMetricsView: React.FC<EvalMetricsViewProps> = ({
                     targetDirectory,
                   })
                 }
-                className="inline-flex items-center gap-1 font-mono text-[0.6875rem] text-primary hover:underline"
+                className="inline-flex items-center gap-1 font-mono text-[0.6875rem] text-muted-foreground hover:text-foreground hover:underline"
               >
                 <Icon name="file-code" className="size-3.5" />
                 <span>{evalSummary.source_path}</span>
@@ -290,9 +304,9 @@ export const EvalMetricsView: React.FC<EvalMetricsViewProps> = ({
                   <section
                     key={group.id}
                     data-eval-group={group.id}
-                    className="space-y-2 rounded-lg border border-border/80 bg-background p-3"
+                    className="space-y-2 rounded-lg border border-border/70 bg-background p-3"
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/50 pb-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-2">
                       <div>
                         <h4 className="text-xs font-semibold text-foreground">{group.label}</h4>
                         <p className="text-[0.6875rem] text-muted-foreground">{group.description}</p>
@@ -306,7 +320,8 @@ export const EvalMetricsView: React.FC<EvalMetricsViewProps> = ({
                       {groupMetrics.map((metric) => {
                         const statusMeta = EVAL_STATUS_META.get(metric.status) ?? {
                           label: metric.status,
-                          className: 'border-border bg-muted text-muted-foreground',
+                          className: 'bg-muted/60 text-muted-foreground',
+                          dotClassName: 'bg-muted-foreground/50',
                         };
                         const formattedValue = formatEvalMetricValue(metric);
                         const ratioDetail = formatEvalRatioDetail(metric);
@@ -352,11 +367,12 @@ export const EvalMetricsView: React.FC<EvalMetricsViewProps> = ({
                               </span>
                               <span
                                 className={cn(
-                                  'rounded-full border px-2 py-0.5 text-[0.625rem] font-medium',
+                                  'inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-[0.625rem] font-medium',
                                   statusMeta.className,
                                 )}
                               >
-                                {statusMeta.label}
+                                <span className={cn('size-1.5 rounded-full', statusMeta.dotClassName)} />
+                                <span>{statusMeta.label}</span>
                               </span>
                             </div>
                           </div>

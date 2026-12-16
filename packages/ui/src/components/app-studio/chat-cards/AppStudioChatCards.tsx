@@ -85,11 +85,11 @@ export const AppStudioChatCards: React.FC = () => {
       {blockedGlobalEdit && activeProject ? (
         <div
           data-global-guard-card="true"
-          className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs"
+          className="rounded-lg border border-border/80 bg-muted/30 p-3 text-xs"
         >
           <div className="flex items-start justify-between gap-2">
             <div className="flex items-start gap-2">
-              <Icon name="alert" className="mt-0.5 size-4 shrink-0 text-amber-600" />
+              <Icon name="alert" className="mt-0.5 size-3.5 shrink-0 text-amber-600" />
               <div className="min-w-0">
                 <div className="font-semibold text-foreground">
                   全局对话仅用于快速微调，已拦截后端/数据表改动
@@ -130,10 +130,10 @@ export const AppStudioChatCards: React.FC = () => {
         <form
           onSubmit={(event) => void handleSaveEnv(event)}
           data-missing-env-card="true"
-          className="rounded-xl border border-border bg-card p-3 text-xs shadow-xs"
+          className="rounded-lg border border-border/70 bg-card p-3 text-xs"
         >
           <div className="flex items-center gap-2 font-semibold text-foreground">
-            <Icon name="error-warning" className="size-4 shrink-0 text-amber-500" />
+            <Icon name="error-warning" className="size-3.5 shrink-0 text-amber-500" />
             <span>缺失运行环境变量（写入当前工作区 .env）</span>
           </div>
           <div className="mt-2 flex flex-col gap-2">
@@ -173,20 +173,20 @@ export const AppStudioChatCards: React.FC = () => {
         activeBuild && activeBuild.status !== 'idle' ? (
           <div
             data-app-studio-build-progress="true"
-            className="rounded-xl border border-border bg-card p-3 text-xs shadow-xs"
+            className="rounded-lg border border-border/70 bg-card p-3 text-xs"
           >
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 font-semibold text-foreground">
                 {activeBuild.status === 'building' ? (
-                  <Icon name="loader-4" className="size-4 shrink-0 animate-spin text-primary" />
+                  <Icon name="loader-4" className="size-3.5 shrink-0 animate-spin text-muted-foreground" />
                 ) : activeBuild.status === 'preview_ready' ? (
-                  <Icon name="check" className="size-4 shrink-0 text-emerald-500" />
+                  <Icon name="check" className="size-3.5 shrink-0 text-emerald-500" />
                 ) : (
-                  <Icon name="error-warning" className="size-4 shrink-0 text-amber-500" />
+                  <Icon name="error-warning" className="size-3.5 shrink-0 text-amber-500" />
                 )}
                 <span>{activeRequirementTitle || activeSliceId} · 自动构建进度</span>
               </div>
-              <span className="rounded bg-muted px-1.5 py-0.5 text-[0.625rem] text-muted-foreground">
+              <span className="rounded-md bg-muted/60 px-1.5 py-0.5 text-[0.625rem] text-muted-foreground">
                 {activeBuild.status}
               </span>
             </div>
@@ -196,17 +196,27 @@ export const AppStudioChatCards: React.FC = () => {
                 <span
                   key={entry.stage}
                   className={cn(
-                    'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[0.6875rem]',
-                    entry.status === 'passed'
-                      ? 'bg-emerald-500/15 text-emerald-700'
-                      : entry.status === 'running'
-                        ? 'bg-sky-500/15 text-sky-700'
-                        : entry.status === 'failed'
-                          ? 'bg-destructive/15 text-destructive'
-                          : 'bg-muted text-muted-foreground',
+                    'inline-flex items-center gap-1.5 rounded-md bg-muted/60 px-2 py-0.5 text-[0.6875rem] font-medium',
+                    entry.status === 'failed'
+                      ? 'text-destructive'
+                      : entry.status === 'passed' || entry.status === 'running'
+                        ? 'text-foreground'
+                        : 'text-muted-foreground',
                   )}
                 >
-                  {STAGE_LABEL_MAP.get(entry.stage) ?? entry.stage} · {entry.detail ?? entry.status}
+                  <span
+                    className={cn(
+                      'size-1.5 shrink-0 rounded-full',
+                      entry.status === 'passed'
+                        ? 'bg-emerald-500'
+                        : entry.status === 'running'
+                          ? 'bg-sky-500'
+                          : entry.status === 'failed'
+                            ? 'bg-rose-500'
+                            : 'bg-muted-foreground/50',
+                    )}
+                  />
+                  <span>{STAGE_LABEL_MAP.get(entry.stage) ?? entry.stage} · {entry.detail ?? entry.status}</span>
                 </span>
               ))}
             </div>
@@ -235,7 +245,7 @@ export const AppStudioChatCards: React.FC = () => {
         ) : (
           <div
             data-app-studio-plan-card="true"
-            className="rounded-xl border border-primary/30 bg-primary/5 p-3 text-xs shadow-xs"
+            className="rounded-lg border border-border/70 bg-muted/20 p-3 text-xs"
           >
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
