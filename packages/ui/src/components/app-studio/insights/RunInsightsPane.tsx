@@ -16,7 +16,6 @@ import {
 import { QualityReportView } from './QualityReportView';
 import { RetroLedgerView } from './RetroLedgerView';
 import { WorkflowTimelineView } from './WorkflowTimelineView';
-import { TestsHubPane } from '../tests-hub/TestsHubPane';
 
 interface RunInsightsPaneProps {
   initialSection?: InsightsSectionId;
@@ -122,8 +121,6 @@ export const RunInsightsPane: React.FC<RunInsightsPaneProps> = ({ initialSection
             <Icon name="bar-chart-box" className="size-7 text-muted-foreground/50" />
             <p className="text-xs">请先在左侧选择项目或需求工作区以加载生成与评估视图。</p>
           </div>
-        ) : activeSection === 'tests' ? (
-          <TestsHubPane />
         ) : (
           <>
             <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-background px-3 py-1.5">
@@ -193,7 +190,6 @@ export const RunInsightsPane: React.FC<RunInsightsPaneProps> = ({ initialSection
                 targetDirectory={normalizedTargetDirectory}
                 report={data.qualityReport}
                 summary={data.qualityReportSummary}
-                onOpenTests={() => handleSelectSection('tests')}
               >
               {data.quality ? (
                 <QualityRoundReview
