@@ -856,8 +856,8 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     const tabs = Array.from(container?.querySelectorAll('[role="tab"]') ?? []);
     expect(tabs.length).toBe(6);
     expect(tabs.map((tab) => tab.textContent?.trim())).toEqual([
-      '需求文档',
       '页面预览',
+      '架构设计',
       '生成与评估',
       '其他配置',
       '接口与验证',

@@ -27,6 +27,7 @@ const requirementSliceItemSchema = z.object({
   worktree_dir: z.string(),
   branch: z.string(),
   main_session_id: z.string().nullable().optional(),
+  prototype_ready: z.boolean().default(false),
   preview_ready: z.boolean().default(false),
   preview_dirty: z.boolean().default(false),
   fast_verify_passed: z.boolean().default(false),

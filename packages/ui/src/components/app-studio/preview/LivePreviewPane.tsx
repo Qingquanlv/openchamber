@@ -52,6 +52,7 @@ import {
 
 interface LivePreviewPaneProps {
   enabled?: boolean;
+  draftPrototypeUrl?: string | null;
   defaultPort?: number;
   toolbarContainer?: HTMLElement | null;
   compactToolbar?: boolean;
@@ -60,6 +61,7 @@ interface LivePreviewPaneProps {
 
 export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
   enabled = true,
+  draftPrototypeUrl = null,
   toolbarContainer = null,
   compactToolbar = false,
   ultraCompactToolbar = false,
@@ -150,7 +152,8 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
     previewPath,
     iframeRef,
   });
-  const iframeSrc = enabled ? frameSrc : 'about:blank';
+  const isDraftPrototype = !enabled && Boolean(draftPrototypeUrl);
+  const iframeSrc = enabled ? frameSrc : (draftPrototypeUrl || 'about:blank');
 
   const { routeOptions, handleRoutesDiscovered } = usePreviewDiscoveredRoutes({
     enabled,
@@ -568,6 +571,15 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
   return (
     <div data-live-preview-pane="true" className="relative flex h-full min-h-0 flex-col bg-background">
       {toolbarContainer ? createPortal(toolbarNode, toolbarContainer) : toolbarNode}
+
+      {isDraftPrototype ? (
+        <div
+          data-draft-prototype-banner="true"
+          className="flex shrink-0 items-center justify-between gap-2 border-b border-edge-muted bg-muted/20 px-3 py-1 text-[0.6875rem] text-muted-foreground"
+        >
+          <span className="truncate">草稿 HTML 原型预览 · 确认页面设计后可点击右上角生成架构设计</span>
+        </div>
+      ) : null}
 
       {previewPickedChips.length > 0 ? (
         <div

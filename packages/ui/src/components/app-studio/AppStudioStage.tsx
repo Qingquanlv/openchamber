@@ -19,8 +19,8 @@ import { normalizeStudioDirectory, type ActiveStageTab, type RequirementRowNode 
 import { TestsHubPane } from './tests-hub/TestsHubPane';
 
 const STAGE_TABS: ReadonlyArray<{ id: ActiveStageTab; label: string; icon: IconName }> = [
-  { id: 'spec', label: '需求文档', icon: 'flow-chart' },
   { id: 'preview', label: '页面预览', icon: 'global' },
+  { id: 'spec', label: '架构设计', icon: 'flow-chart' },
   { id: 'insights', label: '生成与评估', icon: 'bar-chart-box' },
   { id: 'data-backend', label: '其他配置', icon: 'database-2' },
   { id: 'tests', label: '接口与验证', icon: 'flask' },
@@ -52,6 +52,7 @@ function findActiveRequirement(
             worktreeDir: item.worktree_dir,
             branch: item.branch,
             sessionId: item.main_session_id ?? null,
+            prototypeReady: item.prototype_ready ?? false,
             previewReady: item.preview_ready,
             previewDirty: item.preview_dirty,
             fastVerifyPassed: item.fast_verify_passed,
@@ -114,23 +115,27 @@ export const AppStudioStage: React.FC = () => {
 
   const isBuildingOrVerifying =
     isDeepAcceptanceRunning || buildStatus === 'building' || buildStatus === 'verifying';
-  const canGenerateFrontendFromSpec =
-    Boolean(activeReq) &&
-    !isRequirementFinalized &&
-    !isBuildingOrVerifying &&
-    !canFinalize &&
-    !canRunDeepAcceptance &&
-    activeStageTab === 'spec';
-  const canGenerateCodeFromPreview =
+  const canGenerateArchitectureFromPreview =
     Boolean(activeReq) &&
     !isRequirementFinalized &&
     !isBuildingOrVerifying &&
     !canFinalize &&
     !canRunDeepAcceptance &&
     activeStageTab === 'preview';
+  const canGenerateCodeFromSpec =
+    Boolean(activeReq) &&
+    !isRequirementFinalized &&
+    !isBuildingOrVerifying &&
+    !canFinalize &&
+    !canRunDeepAcceptance &&
+    activeStageTab === 'spec';
 
   const projectDir = activeReq?.projectDirectory ?? activeProject?.path ?? null;
   const specDirectory = normalizeStudioDirectory(activeTargetDir ?? projectDir);
+  const draftPrototypeUrl =
+    !previewVerified && activeReq?.prototypeReady && activeSliceId && specDirectory
+      ? `/api/fda/studio/prototype?targetDir=${encodeURIComponent(specDirectory)}&sliceId=${encodeURIComponent(activeSliceId)}`
+      : null;
   const isPreviewTab = activeStageTab === 'preview';
   const compactTabs = headerWidth > 0 && headerWidth < 760;
   const compactPreviewControls = headerWidth > 0 && headerWidth < 960;
@@ -303,26 +308,26 @@ export const AppStudioStage: React.FC = () => {
                 )}
                 <span>深度验收</span>
               </Button>
-            ) : canGenerateFrontendFromSpec ? (
+            ) : canGenerateArchitectureFromPreview ? (
               <Button
                 type="button"
                 size="sm"
                 data-stage-primary-cta="true"
-                data-stage-cta-kind="generate-frontend"
+                data-stage-cta-kind="generate-architecture"
                 onClick={() => {
                   useInputStore
                     .getState()
                     .setPendingInputText(
-                      '需求文档已确认，请基于当前需求文档生成前端 HTML 原型页面。',
+                      '前端页面原型已确认，请基于当前页面设计反推架构设计与用例流程。',
                       'replace',
                     );
                 }}
                 className="h-7 shrink-0 gap-1.5 whitespace-nowrap px-2.5 text-xs"
               >
-                <Icon name="global" className="size-3.5 shrink-0" />
-                <span>生成前端页面</span>
+                <Icon name="flow-chart" className="size-3.5 shrink-0" />
+                <span>生成架构设计</span>
               </Button>
-            ) : canGenerateCodeFromPreview ? (
+            ) : canGenerateCodeFromSpec ? (
               <Button
                 type="button"
                 size="sm"
@@ -332,7 +337,7 @@ export const AppStudioStage: React.FC = () => {
                   useInputStore
                     .getState()
                     .setPendingInputText(
-                      '前端页面原型已确认，请开始生成前后端代码并执行自测验证。',
+                      '架构设计已确认，请基于当前架构设计与用例流程开始生成前后端代码并执行自测验证。',
                       'replace',
                     );
                 }}
@@ -400,12 +405,13 @@ export const AppStudioStage: React.FC = () => {
           ) : (
             <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-muted-foreground">
               <Icon name="flow-chart" className="size-7 text-muted-foreground/50" />
-              <p className="text-xs">请先在左侧选择项目或需求工作区以加载需求文档视图。</p>
+              <p className="text-xs">请先在左侧选择项目或需求工作区以加载架构设计视图。</p>
             </div>
           )
         ) : activeStageTab === 'preview' ? (
           <LivePreviewPane
             enabled={!activeSliceId || previewVerified}
+            draftPrototypeUrl={draftPrototypeUrl}
             toolbarContainer={previewToolbarSlot}
             compactToolbar={compactPreviewControls}
             ultraCompactToolbar={ultraCompactPreviewControls}
