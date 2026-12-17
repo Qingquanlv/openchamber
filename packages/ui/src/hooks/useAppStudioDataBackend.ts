@@ -9,6 +9,7 @@ import type { OpenChamberProjectAction } from '@/lib/openchamberConfig';
 import { useAppStudioStageStore } from '@/stores/useAppStudioStageStore';
 
 export type StudioOpenApiData = Awaited<ReturnType<typeof appStudioApi.getOpenApi>>;
+export type StudioComponentsData = Awaited<ReturnType<typeof appStudioApi.getComponents>>;
 export type StudioTableSchema = Awaited<ReturnType<typeof appStudioApi.listTables>>['tables'][number];
 export type StudioTablePage = Awaited<ReturnType<typeof appStudioApi.queryTableRows>>;
 export type StudioErdData = Awaited<ReturnType<typeof appStudioApi.getErd>>;
@@ -94,6 +95,77 @@ export function useOpenApiDocument(options: {
 
   const scopedData = state.scopeKey === scopeKey ? state.data : null;
   const scopedStatus = state.scopeKey === scopeKey ? state.status : enabled && normalizedTargetDir ? 'loading' : 'idle';
+  const scopedError = state.scopeKey === scopeKey ? state.error : null;
+
+  return { status: scopedStatus, data: scopedData, error: scopedError, refresh };
+}
+
+export function useStudioComponents(options: {
+  enabled: boolean;
+  targetDirectory: string | null;
+  sliceId: string | null;
+}) {
+  const { enabled, targetDirectory, sliceId } = options;
+  const normalizedTargetDir = targetDirectory
+    ? normalizeStudioDirectory(targetDirectory) || targetDirectory
+    : null;
+  const scopeKey = enabled && normalizedTargetDir ? `${normalizedTargetDir}::${sliceId ?? ''}` : '';
+  const [nonce, setNonce] = React.useState(0);
+  const [state, setState] = React.useState<{
+    scopeKey: string;
+    status: 'idle' | 'loading' | 'loaded' | 'error';
+    data: StudioComponentsData | null;
+    error: string | null;
+  }>({ scopeKey: '', status: 'idle', data: null, error: null });
+
+  React.useEffect(() => {
+    if (!enabled || !normalizedTargetDir || !scopeKey) {
+      setState({ scopeKey: '', status: 'idle', data: null, error: null });
+      return;
+    }
+    const controller = new AbortController();
+    setState((prev) => ({
+      scopeKey,
+      status: 'loading',
+      data: prev.scopeKey === scopeKey ? prev.data : null,
+      error: null,
+    }));
+
+    void appStudioApi
+      .getComponents(normalizedTargetDir, {
+        sliceId: sliceId ?? undefined,
+        signal: controller.signal,
+      })
+      .then((data) => {
+        if (controller.signal.aborted) return;
+        setState({ scopeKey, status: 'loaded', data, error: null });
+      })
+      .catch((cause: unknown) => {
+        if (controller.signal.aborted || isAbortCause(cause)) return;
+        setState((prev) => ({
+          scopeKey,
+          status: 'error',
+          data: prev.scopeKey === scopeKey ? prev.data : null,
+          error: formatCaughtError(cause, '加载外部组件清单失败'),
+        }));
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, [enabled, nonce, normalizedTargetDir, scopeKey, sliceId]);
+
+  const refresh = React.useCallback(() => {
+    setNonce((prev) => prev + 1);
+  }, []);
+
+  const scopedData = state.scopeKey === scopeKey ? state.data : null;
+  const scopedStatus =
+    state.scopeKey === scopeKey
+      ? state.status
+      : enabled && normalizedTargetDir
+        ? 'loading'
+        : 'idle';
   const scopedError = state.scopeKey === scopeKey ? state.error : null;
 
   return { status: scopedStatus, data: scopedData, error: scopedError, refresh };
