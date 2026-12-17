@@ -6,7 +6,13 @@ import type { IconName } from '@/components/icon/icons';
 import { Button } from '@/components/ui/button';
 import { useActiveProjectLayoutMode } from '@/hooks/useAppStudioSync';
 import { useElementWidth } from '@/hooks/useAppStudioWorkspaceHooks';
+import { useConsumeHostedInitialPrompt } from '@/hooks/usePlatformPortal';
 import { cn } from '@/lib/utils';
+import {
+  buildPortalNavigationUrl,
+  extractStudioAppIdFromHostname,
+  getAppDownloadUrl,
+} from '@/lib/app-studio/platformApi';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
 import { useAppStudioStageStore } from '@/stores/useAppStudioStageStore';
 import { useInputStore } from '@/sync/input-store';
@@ -92,6 +98,8 @@ export const AppStudioStage: React.FC = () => {
   const buildStatus = useAppStudioStageStore((state) => activeSliceId ? state.buildStreamByWorkspace[resolvePreviewWorkspaceKey(activeSliceId, activeTargetDir)]?.status : undefined);
   const [headerRef, headerWidth] = useElementWidth<HTMLElement>();
   const [previewToolbarSlot, setPreviewToolbarSlot] = React.useState<HTMLDivElement | null>(null);
+  const hostedAppId = React.useMemo(() => extractStudioAppIdFromHostname(), []);
+  useConsumeHostedInitialPrompt(hostedAppId, activeProject);
   const activeReq = findActiveRequirement(activeSliceId, activeTargetDir, requirementsByProject);
   const deepAcceptance = activeSliceId ? deepAcceptanceBySlice[resolvePreviewWorkspaceKey(activeSliceId,activeTargetDir)] : undefined;
   const finalizePending = activeSliceId ? Boolean(finalizePendingBySlice[resolvePreviewWorkspaceKey(activeSliceId,activeTargetDir)]) : false;
@@ -154,11 +162,23 @@ export const AppStudioStage: React.FC = () => {
         data-stage-compact={compactTabs ? 'true' : undefined}
         className="relative z-20 flex h-10 shrink-0 flex-nowrap items-center justify-between gap-2 border-b border-edge-muted bg-background px-2.5"
       >
-        <div
-          role="tablist"
-          aria-label="App Studio 视图切换"
-          className="inline-flex shrink-0 flex-nowrap items-center gap-0.5 rounded-lg bg-muted/50 p-0.5"
-        >
+        <div className="flex shrink-0 flex-nowrap items-center gap-1.5">
+          {hostedAppId ? (
+            <a
+              href={buildPortalNavigationUrl('/apps')}
+              data-stage-portal-back="true"
+              className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 text-xs font-medium text-muted-foreground hover:bg-interactive-hover hover:text-foreground"
+            >
+              <Icon name="arrow-left" className="size-3.5 shrink-0" />
+              <span>All apps</span>
+            </a>
+          ) : null}
+
+          <div
+            role="tablist"
+            aria-label="App Studio 视图切换"
+            className="inline-flex shrink-0 flex-nowrap items-center gap-0.5 rounded-lg bg-muted/50 p-0.5"
+          >
           {STAGE_TABS.map((tab) => {
             const active = activeStageTab === tab.id;
             const showLabel = active || !compactTabs;
@@ -187,6 +207,7 @@ export const AppStudioStage: React.FC = () => {
               </button>
             );
           })}
+          </div>
         </div>
 
         {isPreviewTab ? (
@@ -209,6 +230,26 @@ export const AppStudioStage: React.FC = () => {
                 已修改 · 需重新验证预览
               </span>
             </span>
+          ) : null}
+
+          {hostedAppId ? (
+            <Button
+              type="button"
+              size={compactDrawerLabel ? 'icon' : 'sm'}
+              variant="outline"
+              title="Download Code (.zip)"
+              data-stage-download-zip="true"
+              onClick={() => {
+                window.location.assign(getAppDownloadUrl(hostedAppId));
+              }}
+              className={cn(
+                'h-7 shrink-0 whitespace-nowrap text-xs',
+                compactDrawerLabel ? 'w-7 px-0' : 'gap-1.5 px-2',
+              )}
+            >
+              <Icon name="download" className="size-3.5 shrink-0" />
+              <span className={cn(compactDrawerLabel && 'sr-only')}>Download Code (.zip)</span>
+            </Button>
           ) : null}
 
           <Button

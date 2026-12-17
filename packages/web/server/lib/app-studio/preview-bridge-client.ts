@@ -9,6 +9,11 @@ export const PREVIEW_BRIDGE_SCRIPT = `${String.raw`(function () {
 
   var SOURCE = 'oc-app-preview';
   var HOST_SOURCE = 'oc-app-preview-host';
+  var currentScriptEl = document.currentScript;
+  var configuredStudioOrigin = currentScriptEl && currentScriptEl.getAttribute
+    ? (currentScriptEl.getAttribute('data-studio-origin') || '').trim()
+    : '';
+  var hostOrigin = configuredStudioOrigin || window.location.origin;
   var pickModeEnabled = false;
   var outline = null;
   var outlineLabel = null;
@@ -69,7 +74,7 @@ ${String.raw`
   function emit(type, payload) {
     try {
       if (window.parent && window.parent !== window) {
-        window.parent.postMessage({ source: SOURCE, type: type, payload: payload }, window.location.origin);
+        window.parent.postMessage({ source: SOURCE, type: type, payload: payload }, hostOrigin);
       }
     } catch (e) {
       void e;
@@ -456,7 +461,7 @@ ${String.raw`
   }, true);
 
   window.addEventListener('message', function (event) {
-    if (event.origin !== window.location.origin) return;
+    if (event.origin !== hostOrigin) return;
     var msg = event.data;
     if (!msg || typeof msg !== 'object' || msg.source !== HOST_SOURCE) return;
     if (msg.type === 'set-pick-mode') {

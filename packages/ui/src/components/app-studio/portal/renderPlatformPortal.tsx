@@ -1,0 +1,27 @@
+import { StrictMode } from 'react';
+import { createRoot } from 'react-dom/client';
+import { ThemeProvider } from '@/components/providers/ThemeProvider';
+import { ThemeSystemProvider } from '@/contexts/ThemeSystemContext';
+import { initializeLocale, I18nProvider } from '@/lib/i18n';
+import { PortalShell } from './PortalShell';
+
+const PORTAL_PATH_PATTERN = /^\/(?:login|new|apps|wake\/[^/]+)\/?$/;
+
+export function isPlatformPortalPath(pathname: string): boolean {
+  return PORTAL_PATH_PATTERN.test(pathname);
+}
+
+export function renderPlatformPortal(rootElement: HTMLElement): void {
+  initializeLocale();
+  createRoot(rootElement).render(
+    <StrictMode>
+      <I18nProvider>
+        <ThemeSystemProvider>
+          <ThemeProvider>
+            <PortalShell />
+          </ThemeProvider>
+        </ThemeSystemProvider>
+      </I18nProvider>
+    </StrictMode>,
+  );
+}

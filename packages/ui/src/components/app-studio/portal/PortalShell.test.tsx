@@ -1,0 +1,293 @@
+import { afterAll, afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import React, { act } from 'react';
+import type { Root } from 'react-dom/client';
+import { Window } from 'happy-dom';
+
+const dom = new Window({ url: 'https://portal.example.com/new' });
+const globals = {
+  window: dom,
+  document: dom.document,
+  navigator: dom.navigator,
+  location: dom.location,
+  history: dom.history,
+  localStorage: dom.localStorage,
+  Element: dom.Element,
+  HTMLElement: dom.HTMLElement,
+  HTMLInputElement: dom.HTMLInputElement,
+  HTMLTextAreaElement: dom.HTMLTextAreaElement,
+  HTMLButtonElement: dom.HTMLButtonElement,
+  Node: dom.Node,
+  Event: dom.Event,
+  MouseEvent: dom.MouseEvent,
+  KeyboardEvent: dom.KeyboardEvent,
+  PointerEvent: dom.PointerEvent,
+  CustomEvent: dom.CustomEvent,
+  MutationObserver: dom.MutationObserver,
+  ResizeObserver: dom.ResizeObserver,
+  getComputedStyle: dom.getComputedStyle.bind(dom),
+  requestAnimationFrame: dom.requestAnimationFrame.bind(dom),
+  cancelAnimationFrame: dom.cancelAnimationFrame.bind(dom),
+  IS_REACT_ACT_ENVIRONMENT: true,
+};
+
+const previous = new Map<string, PropertyDescriptor | undefined>();
+for (const [key, value] of Object.entries(globals)) {
+  previous.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+  Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+}
+
+const { createRoot } = await import('react-dom/client');
+const { I18nProvider } = await import('@/lib/i18n');
+const { platformApi } = await import('@/lib/app-studio/platformApi');
+const { PortalShell } = await import('./PortalShell');
+
+const SAMPLE_USER = {
+  id: 'user-1',
+  email: 'founder@example.com',
+  full_name: 'Ada Lovelace',
+  is_active: true,
+  is_superuser: false,
+};
+
+const SAMPLE_CREDITS = {
+  monthly_spend_usd: 1.8,
+  monthly_budget_usd: 25,
+  renews_at: '2026-06-01T00:00:00Z',
+  daily_spend_usd: 0.4,
+  daily_limit_usd: 5,
+};
+
+const SAMPLE_APPS = [
+  {
+    id: 'app-1',
+    slug: 'crm-app',
+    name: 'CRM Dashboard',
+    initial_prompt: 'Build a CRM dashboard',
+    initial_prompt_consumed: true,
+    template_repo: 'templates/base-fullstack',
+    gitlab_project_id: 101,
+    gitlab_path_with_namespace: 'apps/crm-app',
+    gitlab_http_url: 'http://gitlab.local/apps/crm-app.git',
+    status: 'active',
+    owner_id: 'user-1',
+    created_at: '2026-05-01T10:00:00Z',
+    updated_at: '2026-05-02T10:00:00Z',
+  },
+  {
+    id: 'app-2',
+    slug: 'invoice-tracker',
+    name: 'Invoice Tracker',
+    initial_prompt: 'Track invoices',
+    initial_prompt_consumed: false,
+    template_repo: 'templates/base-fullstack',
+    gitlab_project_id: 102,
+    gitlab_path_with_namespace: 'apps/invoice-tracker',
+    gitlab_http_url: 'http://gitlab.local/apps/invoice-tracker.git',
+    status: 'active',
+    owner_id: 'user-1',
+    created_at: '2026-05-03T10:00:00Z',
+    updated_at: '2026-05-04T10:00:00Z',
+  },
+];
+
+let container: HTMLDivElement | null = null;
+let root: Root | null = null;
+const spies: Array<{ mockRestore: () => void }> = [];
+let createAppSpy: ReturnType<typeof spyOn>;
+
+async function flushUi(): Promise<void> {
+  await act(async () => {
+    for (let i = 0; i < 20; i += 1) {
+      await Promise.resolve();
+    }
+  });
+}
+
+function setTextareaValue(el: HTMLTextAreaElement, value: string): void {
+  const setter = Object.getOwnPropertyDescriptor(
+    dom.HTMLTextAreaElement.prototype,
+    'value',
+  )?.set;
+  setter?.call(el, value);
+  el.dispatchEvent(new dom.Event('input', { bubbles: true }));
+  el.dispatchEvent(new dom.Event('change', { bubbles: true }));
+}
+
+beforeEach(() => {
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+  dom.happyDOM.setURL('https://portal.example.com/new');
+
+  createAppSpy = spyOn(platformApi, 'createApp').mockResolvedValue(SAMPLE_APPS[1]);
+  spies.push(
+    spyOn(platformApi, 'getMe').mockResolvedValue(SAMPLE_USER),
+    spyOn(platformApi, 'getCredits').mockResolvedValue(SAMPLE_CREDITS),
+    spyOn(platformApi, 'listApps').mockResolvedValue({
+      data: SAMPLE_APPS,
+      count: SAMPLE_APPS.length,
+    }),
+    createAppSpy,
+    spyOn(platformApi, 'deleteApp').mockResolvedValue({ message: 'Deleted' }),
+    spyOn(platformApi, 'logout').mockResolvedValue({ message: 'Logged out' }),
+  );
+});
+
+afterEach(async () => {
+  while (spies.length > 0) {
+    spies.pop()?.mockRestore();
+  }
+  if (root) {
+    await act(async () => {
+      root?.unmount();
+    });
+    root = null;
+  }
+  container?.remove();
+  container = null;
+});
+
+afterAll(() => {
+  for (const [key, descriptor] of previous.entries()) {
+    if (descriptor) {
+      Object.defineProperty(globalThis, key, descriptor);
+    } else {
+      Reflect.deleteProperty(globalThis, key);
+    }
+  }
+});
+
+describe('PortalShell', () => {
+  test('sidebar renders strictly New, All apps with count, and Account trigger without Base44 bloat', async () => {
+    await act(async () => {
+      root?.render(
+        <I18nProvider>
+          <PortalShell initialPath="/new" />
+        </I18nProvider>,
+      );
+    });
+    await flushUi();
+
+    const sidebar = container?.querySelector('[data-portal-sidebar="true"]');
+    expect(sidebar).not.toBeNull();
+    const sidebarText = sidebar?.textContent ?? '';
+    expect(sidebarText).toContain('New');
+    expect(sidebarText).toContain('All apps');
+    expect(sidebarText).toContain('2');
+    expect(sidebar?.querySelector('[data-portal-account-trigger="true"]')).not.toBeNull();
+
+    const fullText = container?.textContent ?? '';
+    for (const forbidden of [
+      'Explore',
+      'Templates',
+      'Community',
+      'Connectors',
+      'Upgrade your plan',
+    ]) {
+      expect(fullText).not.toContain(forbidden);
+    }
+  });
+
+  test('opening AccountPopover shows Credits monthly and daily bars, email, Preferences, and Sign out', async () => {
+    await act(async () => {
+      root?.render(
+        <I18nProvider>
+          <PortalShell initialPath="/new" />
+        </I18nProvider>,
+      );
+    });
+    await flushUi();
+
+    const trigger = container?.querySelector<HTMLButtonElement>('[data-portal-account-trigger="true"]');
+    expect(trigger).not.toBeNull();
+    await act(async () => {
+      trigger?.click();
+    });
+    await flushUi();
+
+    const popover = container?.querySelector('[data-portal-account-popover="true"]');
+    expect(popover).not.toBeNull();
+    const popoverText = popover?.textContent ?? '';
+    expect(popoverText).toContain('Credits');
+    expect(popoverText).toContain('1.8 / 25');
+    expect(popoverText).toContain('0.4 / 5');
+    expect(popoverText).toContain('Daily limit');
+    expect(popoverText).toContain('founder@example.com');
+    expect(popoverText).toContain('Preferences');
+    expect(popoverText).toContain('Sign out');
+  });
+
+  test('submitting a prompt on NewAppView calls platformApi.createApp with initial_prompt', async () => {
+    const navigatedPaths: string[] = [];
+
+    await act(async () => {
+      root?.render(
+        <I18nProvider>
+          <PortalShell
+            initialPath="/new"
+            onNavigate={(nextPath) => {
+              navigatedPaths.push(nextPath);
+            }}
+          />
+        </I18nProvider>,
+      );
+    });
+    await flushUi();
+
+    const textarea = container?.querySelector<HTMLTextAreaElement>(
+      '[data-portal-prompt-input="true"]',
+    );
+    const form = textarea?.closest('form');
+    expect(textarea).not.toBeNull();
+    expect(form).not.toBeNull();
+
+    await act(async () => {
+      if (textarea) {
+        setTextareaValue(textarea, 'Build a minimalist habit tracker with streaks');
+      }
+    });
+    await act(async () => {
+      form?.dispatchEvent(new dom.Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await flushUi();
+
+    expect(createAppSpy).toHaveBeenCalledWith({
+      initial_prompt: 'Build a minimalist habit tracker with streaks',
+    });
+    expect(navigatedPaths).toContain('/wake/app-2');
+  });
+
+  test('AllAppsView card triggers download URL and renders no Deploy button', async () => {
+    const downloadedUrls: string[] = [];
+
+    await act(async () => {
+      root?.render(
+        <I18nProvider>
+          <PortalShell
+            initialPath="/apps"
+            onDownloadApp={(url) => {
+              downloadedUrls.push(url);
+            }}
+          />
+        </I18nProvider>,
+      );
+    });
+    await flushUi();
+
+    const text = container?.textContent ?? '';
+    expect(text).toContain('CRM Dashboard');
+    expect(text).toContain('Invoice Tracker');
+    expect(text).not.toContain('Deploy');
+
+    const downloadBtn = container?.querySelector<HTMLButtonElement>(
+      '[data-portal-app-download="app-1"]',
+    );
+    expect(downloadBtn).not.toBeNull();
+    await act(async () => {
+      downloadBtn?.click();
+    });
+    await flushUi();
+
+    expect(downloadedUrls).toEqual(['/api/platform/v1/apps/app-1/download']);
+  });
+});

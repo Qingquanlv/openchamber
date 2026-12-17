@@ -69,6 +69,7 @@ export interface AppStudioStageState {
   previewReloadByWorkspace: Record<string, number>;
   previewTargets: PreviewTargetEntry[];
   defaultPreviewTarget: DefaultPreviewTarget | null;
+  previewOrigin: string | null;
   previewTargetsLoaded: boolean;
   previewPortInput: string;
   previewTargetRegistration: (() => boolean) | null;
@@ -160,6 +161,7 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
   previewReloadByWorkspace: {},
   previewTargets: [],
   defaultPreviewTarget: null,
+  previewOrigin: null,
   previewTargetsLoaded: false,
   previewPortInput: '5173',
   previewTargetRegistration: null,
@@ -247,6 +249,7 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
       set((state) => ({
         previewTargets: response.targets,
         defaultPreviewTarget: defaultTarget,
+        previewOrigin: response.previewOrigin ?? null,
         previewTargetsLoaded: true,
         previewPortInput:
           !state.previewTargetsLoaded && defaultTarget && state.previewPortInput === '5173'
@@ -748,6 +751,7 @@ subscribeRuntimeEndpointChanged(() => {
   useAppStudioStageStore.setState({
     previewTargets: [],
     defaultPreviewTarget: null,
+    previewOrigin: null,
     previewTargetsLoaded: false,
     previewPortInput: '5173',
     deepAcceptanceBySlice: {},
