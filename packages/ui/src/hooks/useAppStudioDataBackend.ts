@@ -421,8 +421,9 @@ export function useFeatureDiagramHub(options: {
   targetDirectory: string | null;
   sliceId: string | null;
   selectedFeatureId: string | null;
+  featureIds?: string;
 }) {
-  const { enabled, targetDirectory, sliceId, selectedFeatureId } = options;
+  const { enabled, targetDirectory, sliceId, selectedFeatureId, featureIds } = options;
   const normalizedTargetDir = targetDirectory
     ? normalizeStudioDirectory(targetDirectory) || targetDirectory
     : null;
@@ -452,6 +453,7 @@ export function useFeatureDiagramHub(options: {
       .getDiagrams(normalizedTargetDir, {
         sliceId: sliceId ?? undefined,
         featureId: selectedFeatureId ?? undefined,
+        featureIds,
         signal: controller.signal,
       })
       .then((data) => {
@@ -471,7 +473,7 @@ export function useFeatureDiagramHub(options: {
     return () => {
       controller.abort();
     };
-  }, [enabled, nonce, normalizedTargetDir, scopeKey, selectedFeatureId, sliceId]);
+  }, [enabled, featureIds, nonce, normalizedTargetDir, scopeKey, selectedFeatureId, sliceId]);
 
   const refresh = React.useCallback(() => {
     setNonce((prev) => prev + 1);
