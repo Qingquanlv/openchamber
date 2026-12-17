@@ -1,5 +1,5 @@
 import { qualityReport as roundReportSchema, qualitySummary as roundSummarySchema, type QualityReport as RoundReport, type QualitySummary } from '@/lib/app-studio/apiSchemas';
-import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
+import { captureRuntimeInstance, getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { delay } from '@/lib/timing/delay';
 import React from 'react';
 import { z } from 'zod';
@@ -33,7 +33,7 @@ const workflowStepViewSchema = z.object({
   label_zh: z.string().default(''),
   label_en: z.string().default(''),
   execution_kind: z.enum(['command', 'agent', 'gate']).default('command'),
-  status: workflowStepStatusSchema.default('pending'),
+  status: workflowStepStatusSchema,
   attempt_count: z.number().default(0),
   max_rounds: z.number().nullable().optional(),
   latest_session_id: z.string().nullable().optional(),
@@ -348,6 +348,7 @@ export interface ParsedRunInsights {
   quality?: {report:RoundReport; summary:QualitySummary};
   qualityProgress?: Record<string, string>;
   workflowSteps: WorkflowStepView[];
+  workflowStepsComplete: boolean;
   attempts: RunAttemptSummary[];
   qualityReport: QualityReport | null;
   qualityReportSummary: QualityReportSummary | null;
@@ -469,6 +470,7 @@ function parseRunInsightsPayload(raw: RawRunInsightsData): ParsedRunInsights {
     lifecycle: raw.lifecycle,
     qualityProgress: { ...raw.quality_baseline_progress, ...raw.preview_checks },
     workflowSteps,
+    workflowStepsComplete: workflowSteps.length === raw.workflow_steps.length,
     attempts,
     qualityReport,
     qualityReportSummary,
@@ -483,7 +485,8 @@ function parseRunInsightsPayload(raw: RawRunInsightsData): ParsedRunInsights {
 }
 
 export function useAppStudioRunInsights(options: {
-  revision?: number;
+  revision?: number | string;
+  followWorkflow?: 'busy' | 'idle';
   enabled: boolean;
   targetDirectory: string | null;
   sliceId: string | null;
@@ -492,8 +495,9 @@ export function useAppStudioRunInsights(options: {
   const normalizedTargetDir = targetDirectory
     ? normalizeStudioDirectory(targetDirectory) || targetDirectory
     : null;
+  const runtimeKey = React.useSyncExternalStore(subscribeRuntimeEndpointChanged, getRuntimeKey, getRuntimeKey);
   const scopeKey =
-    enabled && normalizedTargetDir ? `${getRuntimeKey()}::${normalizedTargetDir}::${sliceId ?? ''}` : '';
+    enabled && normalizedTargetDir ? `${runtimeKey}::${normalizedTargetDir}::${sliceId ?? ''}` : '';
 
   const [nonce, setNonce] = React.useState(0);
   const [state, setState] = React.useState<{
@@ -546,10 +550,15 @@ export function useAppStudioRunInsights(options: {
       .then((raw) => {
         if (controller.signal.aborted || !current()) return;
         if (sliceId && raw.slice_id && raw.slice_id !== sliceId) throw new Error('FDA slice mismatch');
-        if (Object.values(raw.quality_baseline_progress).some((status) => ['running', 'queued'].includes(status))) {
-          void delay(2500).then(() => { if (!controller.signal.aborted) setNonce((value) => value + 1); });
-        }
         const parsed = parseRunInsightsPayload(raw);
+        const qualityRunning = Object.values(raw.quality_baseline_progress).some((status) => ['running', 'queued'].includes(status));
+        const follow = options.followWorkflow !== undefined;
+        const workflowRunning = options.followWorkflow === 'busy' || parsed.workflowSteps.some((step) => step.status === 'running');
+        if (qualityRunning || (follow && workflowRunning && !document.hidden)) {
+          void delay(qualityRunning ? 2500 : 5000).then(() => {
+            if (!controller.signal.aborted && current() && (!follow || !document.hidden)) setNonce((value) => value + 1);
+          });
+        }
         setState({ scopeKey, status: 'loaded', data: parsed, error: null });
       })
       .catch((cause: unknown) => {
@@ -565,11 +574,24 @@ export function useAppStudioRunInsights(options: {
     return () => {
       controller.abort();
     };
-  }, [options.revision, enabled, nonce, normalizedTargetDir, scopeKey, sliceId]);
+  }, [options.revision, options.followWorkflow, enabled, nonce, normalizedTargetDir, scopeKey, sliceId]);
 
   const refresh = React.useCallback(() => {
     setNonce((prev) => prev + 1);
   }, []);
+
+  React.useEffect(() => {
+    if (!enabled || options.followWorkflow === undefined) return;
+    const onVisible = () => {
+      if (!document.hidden) refresh();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onVisible);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onVisible);
+    };
+  }, [enabled, options.followWorkflow, refresh]);
 
   const decideRetro = React.useCallback(
     async (candidateId: string, action: 'apply' | 'reject', note?: string): Promise<boolean> => {

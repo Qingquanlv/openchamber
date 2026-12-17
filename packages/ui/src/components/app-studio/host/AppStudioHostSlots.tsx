@@ -9,6 +9,8 @@ import {
   useAppStudioSync,
 } from '@/hooks/useAppStudioSync';
 import { isVSCodeRuntime } from '@/lib/desktop';
+import { useSessionUIStore } from '@/sync/session-ui-store';
+import { useSessionStatus } from '@/sync/sync-context';
 import './app-studio-overrides.css';
 
 const AppStudioSyncHost = React.memo(() => {
@@ -33,10 +35,17 @@ export const AppStudioHeaderSlot: React.FC<{ visible?: boolean; className?: stri
   return <AppStudioRequirementSwitcher className={className} />;
 };
 
+function SessionStudioCards() {
+  const sessionId = useSessionUIStore((state) => state.currentSessionId);
+  const directory = useSessionUIStore((state) => state.currentSessionDirectory);
+  const status = useSessionStatus(sessionId ?? '', directory ?? undefined);
+  return <AppStudioChatCards sessionBusy={status?.type === 'busy' || status?.type === 'retry'} />;
+}
+
 export const AppStudioChatCardsSlot: React.FC = () => {
   const { isAppStudioMode } = useActiveProjectLayoutMode();
   if (!isAppStudioMode) return null;
-  return <AppStudioChatCards />;
+  return <SessionStudioCards />;
 };
 
 export const AppStudioComposerSuggestionsSlot: React.FC<{ sessionId: string | null }> = ({

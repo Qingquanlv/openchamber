@@ -1,24 +1,14 @@
 import { resolvePreviewWorkspaceKey } from '@/stores/appStudioStageHelpers';
 import React from 'react';
+import { RequirementWorkflowCard } from './RequirementWorkflowCard';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
 import { useAppStudioRuntimeBootstrap } from '@/hooks/useAppStudioPreviewBridge';
 import { useActiveProjectLayoutMode } from '@/hooks/useAppStudioSync';
-import { cn } from '@/lib/utils';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
 import { useAppStudioStageStore } from '@/stores/useAppStudioStageStore';
 
-const STAGE_LABEL_MAP = new Map<string, string>([
-  ['ignite', '点火 Worktree'],
-  ['clarify', '锁定契约骨架'],
-  ['implement', '代码实现'],
-  ['implementation_check', '实施检查'],
-  ['service_health', '服务更新与健康检查'],
-  ['smoke', '冒烟测试'],
-  ['fast_api', '冒烟测试'],
-]);
-
-export const AppStudioChatCards: React.FC = () => {
+export const AppStudioChatCards: React.FC<{ sessionBusy?: boolean }> = ({ sessionBusy = false }) => {
   const { activeProject, isAppStudioMode } = useActiveProjectLayoutMode();
   const activeSliceId = useAppStudioStore((state) => state.activeSliceId);
   const activeTargetDir = useAppStudioStore((state) => state.activeTargetDirectory);
@@ -54,13 +44,8 @@ export const AppStudioChatCards: React.FC = () => {
   const activeSettings = activeTargetDir ? settingsByDir[activeTargetDir] : undefined;
   const missingEnvKeys = activeSettings?.missing_env_keys ?? [];
 
-  const showConfirmCard =
-    activeChatScopeKind === 'requirement' &&
-    Boolean(activeSliceId) &&
-    Boolean(activeTargetDir) &&
-    (activeRequirementStatus === 'clarifying' ||
-      driftReasons.length > 0 ||
-      Boolean(activeBuild && activeBuild.status !== 'idle'));
+  const showWorkflow = activeChatScopeKind === 'requirement' && activeSliceId && activeTargetDir &&
+    activeRequirementStatus !== 'finalized';
 
   const handleSaveEnv = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -76,7 +61,7 @@ export const AppStudioChatCards: React.FC = () => {
     await saveEnvUpdates(activeTargetDir, updates);
   };
 
-  if (!showConfirmCard && missingEnvKeys.length === 0 && !blockedGlobalEdit) {
+  if (!showWorkflow && missingEnvKeys.length === 0 && !blockedGlobalEdit) {
     return null;
   }
 
@@ -169,114 +154,18 @@ export const AppStudioChatCards: React.FC = () => {
         </form>
       ) : null}
 
-      {showConfirmCard && activeSliceId && activeTargetDir ? (
-        activeBuild && activeBuild.status !== 'idle' ? (
-          <div
-            data-app-studio-build-progress="true"
-            className="rounded-lg border border-border/70 bg-card p-3 text-xs"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 font-semibold text-foreground">
-                {activeBuild.status === 'building' ? (
-                  <Icon name="loader-4" className="size-3.5 shrink-0 animate-spin text-muted-foreground" />
-                ) : activeBuild.status === 'preview_ready' ? (
-                  <Icon name="check" className="size-3.5 shrink-0 text-emerald-500" />
-                ) : (
-                  <Icon name="error-warning" className="size-3.5 shrink-0 text-amber-500" />
-                )}
-                <span>{activeRequirementTitle || activeSliceId} · 自动构建进度</span>
-              </div>
-              <span className="rounded-md bg-muted/60 px-1.5 py-0.5 text-[0.625rem] text-muted-foreground">
-                {activeBuild.status}
-              </span>
-            </div>
-
-            <div className="mt-2 flex flex-wrap items-center gap-1.5">
-              {activeBuild.stages.map((entry) => (
-                <span
-                  key={entry.stage}
-                  className={cn(
-                    'inline-flex items-center gap-1.5 rounded-md bg-muted/60 px-2 py-0.5 text-[0.6875rem] font-medium',
-                    entry.status === 'failed'
-                      ? 'text-destructive'
-                      : entry.status === 'passed' || entry.status === 'running'
-                        ? 'text-foreground'
-                        : 'text-muted-foreground',
-                  )}
-                >
-                  <span
-                    className={cn(
-                      'size-1.5 shrink-0 rounded-full',
-                      entry.status === 'passed'
-                        ? 'bg-emerald-500'
-                        : entry.status === 'running'
-                          ? 'bg-sky-500'
-                          : entry.status === 'failed'
-                            ? 'bg-rose-500'
-                            : 'bg-muted-foreground/50',
-                    )}
-                  />
-                  <span>{STAGE_LABEL_MAP.get(entry.stage) ?? entry.stage} · {entry.detail ?? entry.status}</span>
-                </span>
-              ))}
-            </div>
-
-            {activeBuild.summary ? (
-              <p className="mt-2 text-muted-foreground">{activeBuild.summary}</p>
-            ) : null}
-            {activeBuild.errors.length > 0 ? (
-              <p className="mt-1 text-destructive">{activeBuild.errors.join('；')}</p>
-            ) : null}
-            {activeBuild.status === 'failed' ? (
-              <div className="mt-2">
-                <Button
-                  type="button"
-                  size="sm"
-                  onClick={() =>
-                    void confirmAndStartBuild(activeSliceId, activeTargetDir, projectDir)
-                  }
-                  className="h-7 whitespace-nowrap px-2.5 text-xs"
-                >
-                  重试构建
-                </Button>
-              </div>
-            ) : null}
-          </div>
-        ) : (
-          <div
-            data-app-studio-plan-card="true"
-            className="rounded-lg border border-border/70 bg-muted/20 p-3 text-xs"
-          >
-            <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0">
-                <div className="font-semibold text-foreground">
-                  {driftReasons.length > 0
-                    ? `契约变更轻量重确认 · ${activeRequirementTitle || activeSliceId}`
-                    : `方案确认卡 · ${activeRequirementTitle || activeSliceId}`}
-                </div>
-                <p className="mt-1 text-muted-foreground">
-                  {driftReasons.length > 0
-                    ? `检测到已锁定契约发生变动（${driftReasons.join('，')}），确认后将重新校准骨架与接口验证。`
-                    : '确认后将自动建立独立 Worktree、锁定契约与用例骨架，并在完成快速接口验证后热刷右侧 Preview。'}
-                </p>
-              </div>
-            </div>
-            <div className="mt-2.5 flex items-center justify-end gap-2">
-              <Button
-                type="button"
-                size="sm"
-                data-app-studio-confirm-build="true"
-                onClick={() =>
-                  void confirmAndStartBuild(activeSliceId, activeTargetDir, projectDir)
-                }
-                className="h-7 gap-1 whitespace-nowrap px-3 text-xs"
-              >
-                <Icon name="play" className="size-3.5 shrink-0" />
-                <span>{driftReasons.length > 0 ? '重新确认并构建' : '确认并开始构建'}</span>
-              </Button>
-            </div>
-          </div>
-        )
+      {showWorkflow && activeSliceId && activeTargetDir ? (
+        <RequirementWorkflowCard
+          key={resolvePreviewWorkspaceKey(activeSliceId, activeTargetDir)}
+          sliceId={activeSliceId}
+          targetDirectory={activeTargetDir}
+          title={activeRequirementTitle || activeSliceId}
+          requirementStatus={activeRequirementStatus}
+          build={activeBuild}
+          sessionBusy={sessionBusy}
+          driftReasons={driftReasons}
+          onConfirm={() => void confirmAndStartBuild(activeSliceId, activeTargetDir, projectDir)}
+        />
       ) : null}
     </div>
   );

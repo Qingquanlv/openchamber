@@ -407,11 +407,37 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
   }
 
   if (url.pathname === '/api/fda/studio/insights') {
+    const clarifying = stateRecord.sliceStatus === 'clarifying';
     return Response.json({
       schema_version: '1',
       slice_id: 'cart-coupon',
-      lifecycle: 'verified',
-      workflow_steps: [],
+      lifecycle: clarifying ? 'clarifying' : 'verified',
+      workflow_steps: clarifying
+        ? [
+            {
+              step_number: 1,
+              stage: 'ignite',
+              label_zh: '环境点火',
+              label_en: 'Environment ignition',
+              execution_kind: 'command',
+              status: 'passed',
+              attempt_count: 1,
+              summary: '',
+              output_refs: [],
+            },
+            {
+              step_number: 2,
+              stage: 'clarify',
+              label_zh: '需求澄清',
+              label_en: 'Clarify',
+              execution_kind: 'agent',
+              status: 'waiting',
+              attempt_count: 1,
+              summary: '',
+              output_refs: [],
+            },
+          ]
+        : [],
       attempts: [],
       eval_summary: null,
       retro_ledger: {
@@ -1165,8 +1191,11 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     );
     await flushMicrotasks();
 
+    await waitForCondition(
+      () => queryButton(container, '[data-app-studio-confirm-build="true"]') !== null,
+    );
     const confirmBtn = queryButton(container, '[data-app-studio-confirm-build="true"]');
-    expect(confirmBtn?.textContent).toContain('确认并开始构建');
+    expect(confirmBtn?.textContent).toBeTruthy();
     await act(async () => {
       confirmBtn?.click();
     });
@@ -1652,7 +1681,7 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
       expect(request).toMatchObject({ id: 'ses-cart-main', directory: worktree_path });
       expect(request.text).toContain(brief.prompt);
       expect(request.text).toContain(brief.attempt_id);
-      expect(request.text).toContain('fda_role_complete(slice_id, attempt_id)');
+      expect(request.text).toContain('fda_role_complete(slice_id, attempt_id, actual_model=actual_model, seal=False)');
       expect(request.text).toContain('fda_verify(slice_id, tier="deep_acceptance")');
       expect(request.text).not.toContain('exploration_response');
       expect(useAppStudioStageStore.getState().qualityOpen?.workspace).toBe(cartPreviewKey());

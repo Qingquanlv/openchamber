@@ -19,7 +19,7 @@ interface InsightsNavItem {
 }
 
 export const INSIGHTS_NAV_ITEMS: ReadonlyArray<InsightsNavItem> = [
-  { id: 'workflow', label: 'Workflow 生成过程', icon: 'git-branch' },
+  { id: 'workflow', label: '执行日志', icon: 'git-branch' },
   { id: 'report', label: '质量报告', icon: 'file-code' },
   { id: 'eval', label: 'Eval 评测指标', icon: 'bar-chart-2' },
   { id: 'retro', label: 'Retro 复盘指标', icon: 'sparkling' },
