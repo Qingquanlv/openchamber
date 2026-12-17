@@ -76,7 +76,6 @@ function RequirementRowButton({
   onSelect: (req: RequirementRowNode) => void;
 }): React.ReactElement {
   const {t}=useI18n();
-  const effectiveHideDirectoryControls = hideDirectoryControls || extractStudioAppIdFromHostname() !== null;
   const meta = STATUS_META[item.status];
   const merging = item.status==='finalized' && !item.archived;
   const badge = merging ? t('studio.quality.merge') : meta.badge;
@@ -350,6 +349,8 @@ export const RequirementTreeSidebar: React.FC<RequirementTreeSidebarProps> = ({
   showRuntimeButtons = true,
   showUpdateButton = false,
 }) => {
+  const effectiveHideDirectoryControls =
+    hideDirectoryControls || extractStudioAppIdFromHostname() !== null;
   useAppStudioSync({ enabled: isVisible });
   const groups = useProjectRequirementGroups();
   const activeProjectId = useProjectsStore((state) => state.activeProjectId);
