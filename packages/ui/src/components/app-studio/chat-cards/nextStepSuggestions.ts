@@ -145,16 +145,24 @@ export function buildProjectNextStepSuggestions(
     });
   }
 
+  if (context.activeStageTab === 'preview' && !context.isArchived) {
+    pushUnique({
+      id: 'preview-generate-architecture',
+      label: '基于页面生成架构设计',
+      prompt: '前端页面原型已确认，请基于当前页面设计反推架构设计与用例流程。',
+    });
+  }
+
   if (context.activeStageTab === 'spec' && !context.isArchived) {
     pushUnique({
       id: 'spec-derive-edge-cases',
       label: '补充异常分支用例',
-      prompt: '请检查当前需求文档的流程图，为关键接口和表单操作补充异常与边界分支场景。',
+      prompt: '请检查当前架构设计的流程图，为关键接口和表单操作补充异常与边界分支场景。',
     });
     pushUnique({
-      id: 'spec-generate-frontend',
-      label: '生成前端页面原型',
-      prompt: '需求文档已确认，请基于当前需求文档生成前端 HTML 原型页面。',
+      id: 'spec-generate-code',
+      label: '确认架构并生成代码',
+      prompt: '架构设计已确认，请基于当前架构设计与用例流程开始生成前后端代码并执行自测验证。',
     });
   }
 

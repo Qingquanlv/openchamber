@@ -204,7 +204,7 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps> = ({
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-background px-3 py-2">
         <div className="flex min-w-0 items-center gap-2">
           <span className="truncate text-xs font-semibold text-foreground">
-            {activeFeature ? activeFeature.title : '需求文档'}
+            {activeFeature ? activeFeature.title : '架构设计'}
           </span>
           {activeFeature ? (
             <div className="flex flex-wrap items-center gap-1 text-[0.6875rem] text-muted-foreground">
@@ -296,7 +296,7 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps> = ({
             type="button"
             size="icon"
             variant="ghost"
-            aria-label="刷新需求文档"
+            aria-label="刷新架构设计"
             onClick={refresh}
             className="h-7 w-7 shrink-0"
           >
