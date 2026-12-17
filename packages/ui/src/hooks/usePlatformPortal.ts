@@ -58,25 +58,41 @@ export function usePortalWorkspaceData() {
   const [credits, setCredits] = React.useState<AccountCredits | null>(null);
   const [apps, setApps] = React.useState<StudioApp[]>([]);
   const [appsLoading, setAppsLoading] = React.useState(false);
+  const [appsLoadError, setAppsLoadError] = React.useState<string | null>(null);
 
   const reload = React.useCallback(async () => {
     setAppsLoading(true);
+    setAppsLoadError(null);
+    let me: PlatformUser;
     try {
-      const [me, appsRes, creditsRes] = await Promise.all([
-        platformApi.getMe(),
-        platformApi.listApps(),
-        platformApi.getCredits().catch(() => null),
-      ]);
-      setUser(me);
-      setApps(appsRes.data);
-      setCredits(creditsRes);
-      setAuthChecked(true);
+      me = await platformApi.getMe();
     } catch {
       setUser(null);
       setAuthChecked(true);
-    } finally {
       setAppsLoading(false);
+      return;
     }
+
+    setUser(me);
+    setAuthChecked(true);
+
+    const [appsResult, creditsResult] = await Promise.allSettled([
+      platformApi.listApps(),
+      platformApi.getCredits(),
+    ]);
+    if (appsResult.status === 'fulfilled') {
+      setApps(appsResult.value.data);
+    } else {
+      setAppsLoadError(
+        appsResult.reason instanceof Error
+          ? appsResult.reason.message
+          : 'Unable to load apps. Please refresh and try again.',
+      );
+    }
+    if (creditsResult.status === 'fulfilled') {
+      setCredits(creditsResult.value);
+    }
+    setAppsLoading(false);
   }, []);
 
   React.useEffect(() => {
@@ -89,6 +105,7 @@ export function usePortalWorkspaceData() {
     credits,
     apps,
     appsLoading,
+    appsLoadError,
     setUser,
     setCredits,
     setApps,
@@ -202,21 +219,33 @@ export function useConsumeHostedInitialPrompt(
   hostedAppId: string | null,
   activeProject: { id: string; path: string } | null | undefined,
 ): void {
-  const consumedPromptAppIdRef = React.useRef<string | null>(null);
+  const completedPromptAppIdRef = React.useRef<string | null>(null);
+  const inFlightPromptAppIdRef = React.useRef<string | null>(null);
 
   React.useEffect(() => {
     if (!hostedAppId || !activeProject?.id || !activeProject.path) return;
-    if (consumedPromptAppIdRef.current === hostedAppId) return;
-    consumedPromptAppIdRef.current = hostedAppId;
+    if (
+      completedPromptAppIdRef.current === hostedAppId ||
+      inFlightPromptAppIdRef.current === hostedAppId
+    ) {
+      return;
+    }
 
     let cancelled = false;
+    inFlightPromptAppIdRef.current = hostedAppId;
     void platformApi
       .getApp(hostedAppId)
       .then(async (app) => {
-        if (cancelled || !app.initial_prompt || app.initial_prompt_consumed) return;
-        const promptText = app.initial_prompt.trim();
-        if (!promptText) return;
+        if (cancelled) return;
+        const promptText = app.initial_prompt?.trim() ?? '';
+        if (!promptText || app.initial_prompt_consumed) {
+          completedPromptAppIdRef.current = hostedAppId;
+          inFlightPromptAppIdRef.current = null;
+          return;
+        }
         await platformApi.consumeInitialPrompt(hostedAppId);
+        completedPromptAppIdRef.current = hostedAppId;
+        inFlightPromptAppIdRef.current = null;
         if (cancelled) return;
         await useAppStudioStore.getState().createRequirementFromMessage({
           projectId: activeProject.id,
@@ -225,11 +254,16 @@ export function useConsumeHostedInitialPrompt(
         });
       })
       .catch(() => {
-        void 0;
+        if (inFlightPromptAppIdRef.current === hostedAppId) {
+          inFlightPromptAppIdRef.current = null;
+        }
       });
 
     return () => {
       cancelled = true;
+      if (inFlightPromptAppIdRef.current === hostedAppId) {
+        inFlightPromptAppIdRef.current = null;
+      }
     };
   }, [activeProject?.id, activeProject?.path, hostedAppId]);
 }

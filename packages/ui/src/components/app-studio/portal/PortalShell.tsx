@@ -52,6 +52,7 @@ export const PortalShell: React.FC<PortalShellProps> = ({
     credits,
     apps,
     appsLoading,
+    appsLoadError,
     setUser,
     setCredits,
     setApps,
@@ -244,7 +245,7 @@ export const PortalShell: React.FC<PortalShellProps> = ({
             apps={apps}
             loading={appsLoading}
             deletingAppId={deletingAppId}
-            errorMessage={actionError}
+            errorMessage={actionError ?? appsLoadError}
             onCreateNew={() => navigate('/new')}
             onOpenApp={(appId) => navigate(`/wake/${encodeURIComponent(appId)}`)}
             onDownloadApp={handleDownloadApp}
@@ -255,7 +256,7 @@ export const PortalShell: React.FC<PortalShellProps> = ({
             user={user}
             recentApps={apps}
             creating={creatingApp}
-            errorMessage={actionError}
+            errorMessage={actionError ?? appsLoadError}
             onCreateApp={handleCreateApp}
             onOpenApp={(appId) => navigate(`/wake/${encodeURIComponent(appId)}`)}
             onViewAllApps={() => navigate('/apps')}

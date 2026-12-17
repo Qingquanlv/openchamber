@@ -13,7 +13,15 @@ export const PREVIEW_BRIDGE_SCRIPT = `${String.raw`(function () {
   var configuredStudioOrigin = currentScriptEl && currentScriptEl.getAttribute
     ? (currentScriptEl.getAttribute('data-studio-origin') || '').trim()
     : '';
-  var hostOrigin = configuredStudioOrigin || window.location.origin;
+  var hostOrigin = window.location.origin;
+  if (configuredStudioOrigin) {
+    try {
+      hostOrigin = new URL(configuredStudioOrigin).origin;
+    } catch (e) {
+      void e;
+      hostOrigin = configuredStudioOrigin.replace(/\/+$/, '') || window.location.origin;
+    }
+  }
   var pickModeEnabled = false;
   var outline = null;
   var outlineLabel = null;

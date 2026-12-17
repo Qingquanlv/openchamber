@@ -39,6 +39,9 @@ for (const [key, value] of Object.entries(globals)) {
 const { createRoot } = await import('react-dom/client');
 const { I18nProvider } = await import('@/lib/i18n');
 const { platformApi } = await import('@/lib/app-studio/platformApi');
+const { useConsumeHostedInitialPrompt } = await import('@/hooks/usePlatformPortal');
+const { usePreviewIframeNavigation } = await import('@/hooks/useAppStudioPreviewBridge');
+const { useAppStudioStore } = await import('@/stores/useAppStudioStore');
 const { PortalShell } = await import('./PortalShell');
 
 const SAMPLE_USER = {
@@ -289,5 +292,99 @@ describe('PortalShell', () => {
     await flushUi();
 
     expect(downloadedUrls).toEqual(['/api/platform/v1/apps/app-1/download']);
+  });
+
+  test('useConsumeHostedInitialPrompt consumes initial_prompt once under StrictMode', async () => {
+    const getAppSpy = spyOn(platformApi, 'getApp').mockResolvedValue(SAMPLE_APPS[1]);
+    const consumeSpy = spyOn(platformApi, 'consumeInitialPrompt').mockResolvedValue({
+      ...SAMPLE_APPS[1],
+      initial_prompt_consumed: true,
+    });
+    const createReqSpy = spyOn(
+      useAppStudioStore.getState(),
+      'createRequirementFromMessage',
+    ).mockResolvedValue(null);
+    spies.push(getAppSpy, consumeSpy, createReqSpy);
+
+    const Probe: React.FC = () => {
+      useConsumeHostedInitialPrompt('app-2', { id: 'proj-1', path: '/workspace' });
+      return <div data-probe="ok" />;
+    };
+
+    await act(async () => {
+      root?.render(
+        <React.StrictMode>
+          <Probe />
+        </React.StrictMode>,
+      );
+    });
+    await flushUi();
+
+    expect(consumeSpy).toHaveBeenCalledTimes(1);
+    expect(consumeSpy).toHaveBeenCalledWith('app-2');
+    expect(createReqSpy).toHaveBeenCalledWith({
+      projectId: 'proj-1',
+      projectDirectory: '/workspace',
+      firstMessage: 'Track invoices',
+    });
+  });
+
+  test('usePreviewIframeNavigation mints preview ticket under StrictMode without unticketed flash', async () => {
+    const mintSpy = spyOn(platformApi, 'mintTicket').mockResolvedValue({
+      ticket: 'preview-ticket-xyz',
+      redirect_url: 'https://app-2-preview.example.com/api/v1/gateway/redeem?ticket=preview-ticket-xyz',
+    });
+    spies.push(mintSpy);
+
+    const observedSrcs: string[] = [];
+    const Probe: React.FC = () => {
+      const iframeRef = React.useRef<HTMLIFrameElement | null>(null);
+      const { frameSrc } = usePreviewIframeNavigation({
+        enabled: true,
+        workspaceKey: 'ws-1',
+        previewReloadNonce: 0,
+        previewPath: '/orders',
+        iframeRef,
+        previewOrigin: 'https://app-2-preview.example.com',
+        studioAppId: 'app-2',
+      });
+      observedSrcs.push(frameSrc);
+      return <div data-frame-src={frameSrc} />;
+    };
+
+    await act(async () => {
+      root?.render(
+        <React.StrictMode>
+          <Probe />
+        </React.StrictMode>,
+      );
+    });
+    await flushUi();
+
+    expect(mintSpy).toHaveBeenCalledWith('app-2', 'preview');
+    expect(observedSrcs).not.toContain('https://app-2-preview.example.com/orders');
+    expect(container?.querySelector('[data-frame-src]')?.getAttribute('data-frame-src')).toBe(
+      'https://app-2-preview.example.com/api/v1/gateway/redeem?ticket=preview-ticket-xyz&next=%2Forders',
+    );
+  });
+
+  test('transient listApps failure keeps authenticated user signed in and surfaces error', async () => {
+    const listSpy = spyOn(platformApi, 'listApps').mockRejectedValue(
+      new Error('Control plane temporarily unavailable'),
+    );
+    spies.push(listSpy);
+
+    await act(async () => {
+      root?.render(
+        <I18nProvider>
+          <PortalShell initialPath="/apps" />
+        </I18nProvider>,
+      );
+    });
+    await flushUi();
+
+    expect(container?.querySelector('[data-portal-sidebar="true"]')).not.toBeNull();
+    expect(container?.querySelector('[data-portal-login="true"]')).toBeNull();
+    expect(container?.textContent ?? '').toContain('Control plane temporarily unavailable');
   });
 });
