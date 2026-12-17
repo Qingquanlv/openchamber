@@ -35,6 +35,12 @@ const workflowStepViewSchema = z.object({
   execution_kind: z.enum(['command', 'agent', 'gate']).default('command'),
   status: workflowStepStatusSchema,
   attempt_count: z.number().default(0),
+  attempt_orders: z.array(z.number().int()).optional().catch(undefined),
+  command_runs: z.array(z.object({
+    started_at: z.string().nullable(),
+    ended_at: z.string(),
+    passed: z.boolean(),
+  })).optional().catch(undefined),
   max_rounds: z.number().nullable().optional(),
   latest_session_id: z.string().nullable().optional(),
   started_at: z.string().nullable().optional(),
@@ -322,7 +328,26 @@ const qualityRecommendationItemSchema = z.object({
   related_issue_ids: z.array(z.string()).default([]),
 });
 
+const testRunSchema = z.object({
+  family: z.enum(['baseline', 'exploratory', 'fuzz', 'performance']),
+  included_in: z.enum(['api', 'e2e']).nullish(),
+  status: z.enum(['passed', 'failed', 'skipped', 'unavailable']),
+  passed: z.number().int().nonnegative().default(0),
+  failed: z.number().int().nonnegative().default(0),
+  skipped: z.number().int().nonnegative().default(0),
+  duration_ms: z.number().nonnegative().nullish(),
+  routes: z.number().int().nonnegative().nullish(),
+  skipped_routes: z.number().int().nonnegative().default(0),
+  p95_ms: z.number().nonnegative().nullish(),
+});
+
 const qualityReportSummarySchema = z.object({
+  test_runs: z.array(z.unknown()).catch([]).transform((rows) =>
+    rows.flatMap((row) => {
+      const parsed = testRunSchema.safeParse(row);
+      return parsed.success ? [parsed.data] : [];
+    }),
+  ),
   report_path: z.string().nullable().default(null),
   report_sha256: z.string().nullable().default(null),
   verify_report_path: z.string().nullable().default(null),
