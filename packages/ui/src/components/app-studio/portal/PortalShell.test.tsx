@@ -38,7 +38,12 @@ for (const [key, value] of Object.entries(globals)) {
 
 const { createRoot } = await import('react-dom/client');
 const { I18nProvider } = await import('@/lib/i18n');
-const { platformApi } = await import('@/lib/app-studio/platformApi');
+const {
+  buildPortalNavigationUrl,
+  platformApi,
+  setCachedPortalOrigin,
+} = await import('@/lib/app-studio/platformApi');
+const { isPlatformPortalPath } = await import('./renderPlatformPortal');
 const { useConsumeHostedInitialPrompt } = await import('@/hooks/usePlatformPortal');
 const { usePreviewIframeNavigation } = await import('@/hooks/useAppStudioPreviewBridge');
 const { useAppStudioStore } = await import('@/stores/useAppStudioStore');
@@ -417,5 +422,36 @@ describe('PortalShell', () => {
       googleButton?.click();
     });
     expect(assignSpy).toHaveBeenCalledWith('/api/platform/v1/login/google/start');
+  });
+
+  test('isPlatformPortalPath handles root / on portal host and rejects studio subdomains', async () => {
+    expect(isPlatformPortalPath('/', 'localhost')).toBe(true);
+    expect(isPlatformPortalPath('/new', 'portal.example.com')).toBe(true);
+    expect(isPlatformPortalPath('/wake/app-1', 'portal.example.com')).toBe(true);
+    expect(
+      isPlatformPortalPath('/', '12345678-1234-1234-1234-1234567890ab-studio.localhost'),
+    ).toBe(false);
+
+    await act(async () => {
+      root?.render(
+        <I18nProvider>
+          <PortalShell initialPath="/" />
+        </I18nProvider>,
+      );
+    });
+    await flushUi();
+
+    expect(container?.querySelector('[data-portal-sidebar="true"]')).not.toBeNull();
+    expect(container?.querySelector('[data-portal-prompt-input="true"]')).not.toBeNull();
+  });
+
+  test('buildPortalNavigationUrl prefers cached portal origin and falls back to host stripping', () => {
+    dom.happyDOM.setURL('http://12345678-1234-1234-1234-1234567890ab-studio.localhost/');
+    setCachedPortalOrigin(null);
+    expect(buildPortalNavigationUrl('/apps')).toBe('http://localhost/apps');
+
+    setCachedPortalOrigin('http://localhost:5180/');
+    expect(buildPortalNavigationUrl('/apps')).toBe('http://localhost:5180/apps');
+    setCachedPortalOrigin(null);
   });
 });

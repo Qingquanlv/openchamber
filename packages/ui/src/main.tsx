@@ -41,7 +41,7 @@ function bootApp(): void {
 
   if (
     import.meta.env.VITE_PLATFORM_MODE === '1' &&
-    isPlatformPortalPath(window.location.pathname)
+    isPlatformPortalPath(window.location.pathname, window.location.hostname)
   ) {
     renderPlatformPortal(rootElement);
     return;

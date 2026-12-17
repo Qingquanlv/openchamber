@@ -44,6 +44,7 @@ const studioAppSchema = z.object({
   owner_id: z.string(),
   created_at: z.string().nullable().optional(),
   updated_at: z.string().nullable().optional(),
+  portal_origin: z.string().nullable().optional(),
 });
 
 export type StudioApp = z.infer<typeof studioAppSchema>;
@@ -138,6 +139,39 @@ async function platformFetchJson<T>(
 
 const STUDIO_HOST_PATTERN = /^([0-9a-f-]+)-studio\.(.+)$/i;
 
+let cachedPortalOrigin: string | null = null;
+const portalOriginListeners = new Set<() => void>();
+
+function normalizeHttpOrigin(raw: string | null | undefined): string | null {
+  const trimmed = raw?.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return null;
+    }
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
+export function setCachedPortalOrigin(origin: string | null | undefined): void {
+  const next = normalizeHttpOrigin(origin);
+  if (next === cachedPortalOrigin) return;
+  cachedPortalOrigin = next;
+  for (const listener of portalOriginListeners) {
+    listener();
+  }
+}
+
+export function subscribePortalOrigin(listener: () => void): () => void {
+  portalOriginListeners.add(listener);
+  return () => {
+    portalOriginListeners.delete(listener);
+  };
+}
+
 export function extractStudioAppIdFromHostname(
   hostname: string = globalThis.window?.location?.hostname ?? '',
 ): string | null {
@@ -147,6 +181,15 @@ export function extractStudioAppIdFromHostname(
 
 export function buildPortalNavigationUrl(targetPath: string): string {
   const normalized = targetPath.startsWith('/') ? targetPath : `/${targetPath}`;
+  const configuredOrigin =
+    cachedPortalOrigin ??
+    normalizeHttpOrigin(
+      (import.meta.env as Record<string, string | undefined> | undefined)
+        ?.VITE_PLATFORM_PORTAL_ORIGIN,
+    );
+  if (configuredOrigin) {
+    return `${configuredOrigin}${normalized}`;
+  }
   const loc = globalThis.window?.location;
   if (!loc) return normalized;
   const match = STUDIO_HOST_PATTERN.exec(loc.hostname.trim());
@@ -207,8 +250,12 @@ export const platformApi = {
     });
   },
 
-  getApp(appId: string): Promise<StudioApp> {
-    return platformFetchJson(`/apps/${encodeURIComponent(appId)}`, studioAppSchema);
+  async getApp(appId: string): Promise<StudioApp> {
+    const app = await platformFetchJson(`/apps/${encodeURIComponent(appId)}`, studioAppSchema);
+    if (app.portal_origin) {
+      setCachedPortalOrigin(app.portal_origin);
+    }
+    return app;
   },
 
   consumeInitialPrompt(appId: string): Promise<StudioApp> {

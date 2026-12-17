@@ -63,6 +63,7 @@ export async function syncWorkspaceToOrigin(
   await git(['add', '-A'], cwd);
   const statusOutput = await git(['status', '--porcelain'], cwd);
   if (!statusOutput.trim()) {
+    await git(['push', 'origin', 'HEAD'], cwd);
     return { ok: true, committed: false };
   }
 

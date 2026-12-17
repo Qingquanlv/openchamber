@@ -183,6 +183,30 @@ describe('workspace-sync route and git helper', () => {
     expect(direct).toMatchObject({ ok: true, committed: false });
   });
 
+  it('pushes unpushed local commits even when the worktree is clean', async () => {
+    const { workDir, originDir } = createRepoWithBareOrigin();
+    const server = await startRouteServer({
+      syncToken: 'expected-sync-secret',
+      workspaceDir: workDir,
+    });
+
+    fs.writeFileSync(path.join(workDir, 'committed-locally.ts'), 'export const local = true;\n');
+    runGit(workDir, ['add', 'committed-locally.ts']);
+    runGit(workDir, ['commit', '-m', 'local commit before sync']);
+
+    const res = await fetch(`${server.baseUrl}/api/app-studio/workspace/sync`, {
+      method: 'POST',
+      headers: { 'X-App-Studio-Sync-Token': 'expected-sync-secret' },
+    });
+
+    expect(res.status).toBe(200);
+    const body = syncResponseSchema.parse(await res.json());
+    expect(body).toMatchObject({ ok: true, committed: false });
+
+    const remoteFiles = runGit(originDir, ['ls-tree', '-r', '--name-only', 'main']).split('\n');
+    expect(remoteFiles).toContain('committed-locally.ts');
+  });
+
   it('exposes previewOrigin on GET /api/app-studio/preview/targets', async () => {
     const { workDir } = createRepoWithBareOrigin();
     const server = await startRouteServer({

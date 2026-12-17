@@ -12,6 +12,7 @@ import {
   buildPortalNavigationUrl,
   extractStudioAppIdFromHostname,
   getAppDownloadUrl,
+  subscribePortalOrigin,
 } from '@/lib/app-studio/platformApi';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
 import { useAppStudioStageStore } from '@/stores/useAppStudioStageStore';
@@ -99,6 +100,11 @@ export const AppStudioStage: React.FC = () => {
   const [headerRef, headerWidth] = useElementWidth<HTMLElement>();
   const [previewToolbarSlot, setPreviewToolbarSlot] = React.useState<HTMLDivElement | null>(null);
   const hostedAppId = React.useMemo(() => extractStudioAppIdFromHostname(), []);
+  const portalAppsHref = React.useSyncExternalStore(
+    subscribePortalOrigin,
+    () => buildPortalNavigationUrl('/apps'),
+    () => '/apps',
+  );
   useConsumeHostedInitialPrompt(hostedAppId, activeProject);
   const activeReq = findActiveRequirement(activeSliceId, activeTargetDir, requirementsByProject);
   const deepAcceptance = activeSliceId ? deepAcceptanceBySlice[resolvePreviewWorkspaceKey(activeSliceId,activeTargetDir)] : undefined;
@@ -165,7 +171,7 @@ export const AppStudioStage: React.FC = () => {
         <div className="flex shrink-0 flex-nowrap items-center gap-1.5">
           {hostedAppId ? (
             <a
-              href={buildPortalNavigationUrl('/apps')}
+              href={portalAppsHref}
               data-stage-portal-back="true"
               className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 text-xs font-medium text-muted-foreground hover:bg-interactive-hover hover:text-foreground"
             >
