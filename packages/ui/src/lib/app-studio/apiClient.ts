@@ -282,20 +282,26 @@ export const appStudioApi = {
     },
     onEvent: (event: AppStudioSseEvent) => void,
     signal?: AbortSignal,
-  ) =>
-    streamPostSse(
+  ) => {
+    const base = {
+      target_dir: input.targetDir,
+      app_spec: input.appSpec,
+      database_url: input.databaseUrl,
+      api_base_url: input.apiBaseUrl,
+      frontend_base_url: input.frontendBaseUrl,
+      fuzz_max_examples: input.fuzzMaxExamples,
+    };
+    const body =
+      input.appSpec || input.databaseUrl || input.apiBaseUrl || input.frontendBaseUrl
+        ? { ...base, include_baselines: false, fuzz_isolated_writes: false }
+        : base;
+    return streamPostSse(
       `/api/fda/studio/slices/${encodeURIComponent(sliceId)}/deep-acceptance-stream`,
-      {
-        target_dir: input.targetDir,
-        app_spec: input.appSpec,
-        database_url: input.databaseUrl,
-        api_base_url: input.apiBaseUrl,
-        frontend_base_url: input.frontendBaseUrl,
-        fuzz_max_examples: input.fuzzMaxExamples,
-      },
+      body,
       onEvent,
       signal,
-    ),
+    );
+  },
 
   decideIssues: (sliceId: string, targetDir: string, digest: string, decisions: IssueDecision[]) =>
     requestJson(

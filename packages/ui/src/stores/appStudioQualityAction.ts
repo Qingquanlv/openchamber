@@ -97,8 +97,8 @@ async function dispatchExploration(
     text: [
       'Continue the already prepared FDA Step 9 attempt. Delegate its exact prompt to the named host specialist once, respecting its tool and write limits. Do not prepare this attempt again.',
       JSON.stringify(brief),
-      'Have the specialist write its required files inside the prepared role boundary. Complete with fda_role_complete(slice_id, attempt_id). Stop on failure, human input or pending decisions.',
-      'Once the cycle completes, resume fda_verify(slice_id, tier="deep_acceptance") to refresh delivery status. Never classify, approve or finalize.',
+      'Use the model requested in the brief. Check the actual child model from the host. Complete the prepared draft with fda_role_complete(slice_id, attempt_id, actual_model=actual_model, seal=False). Stop on failure, human input or pending decisions.',
+      'Resume fda_verify(slice_id, tier="deep_acceptance") in the same worktree with the managed defaults. Dispatch each new next_role_brief once and resume until finished. Never restart the slice, classify, approve or finalize.',
     ].join('\n'),
   });
   return { attemptId: brief.attempt_id, previousRound: qualitySummary.safeParse(before.quality_report_summary).data?.round_number ?? 0 };

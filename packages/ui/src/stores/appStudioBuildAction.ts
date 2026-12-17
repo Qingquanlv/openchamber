@@ -53,8 +53,8 @@ export function createStudioBuildAction(
           if (event.data.preview_ready === true) previewUrl = previewUrlSchema.safeParse(event.data.preview_url).data;
         }
         const progress = reduceBuildStreamEvent(get().buildStreamByWorkspace[workspace], event);
-        if (progress.status === 'preview_ready') verified = progress;
-        else set((state) => ({ buildStreamByWorkspace: { ...state.buildStreamByWorkspace, [workspace]: progress } }));
+        verified = event.event === 'build_finished' && progress.status === 'preview_ready' ? progress : undefined;
+        if (!verified) set((state) => ({ buildStreamByWorkspace: { ...state.buildStreamByWorkspace, [workspace]: progress } }));
 
       });
 
@@ -106,6 +106,7 @@ export function createStudioBuildAction(
         set((state) => ({ buildStreamByWorkspace: { ...state.buildStreamByWorkspace, [workspace]: ready } }));
         markActivePreviewReady(sliceId, targetDir, resolvedProjectDir);
         registered = true;
+        if (!onPreview && current()) void get().runDeepAcceptance(sliceId, targetDir, resolvedProjectDir);
       }
     } catch (error) {
       if (!current()) return;

@@ -608,6 +608,7 @@ interface MockInsightsState {
   decideCalls: Array<{ candidateId: string; body: z.infer<typeof retroDecideBodySchema> }>;
   candidates: MockRetroCandidate[];
   qualityReport: MockQualityReport | null;
+  qualityBaselineProgress: Record<string, string>;
   retroRecord: MockRetroRecord | null;
   retroPatterns: MockRetroPattern[];
   retroHotspots: MockRetroHotspot[];
@@ -626,6 +627,7 @@ const mockState: MockInsightsState = {
   decideCalls: [],
   candidates: defaultRetroCandidates(),
   qualityReport: null,
+  qualityBaselineProgress: {},
   retroRecord: null,
   retroPatterns: [],
   retroHotspots: [],
@@ -644,6 +646,7 @@ function resetMockState(): void {
   mockState.decideCalls = [];
   mockState.candidates = defaultRetroCandidates();
   mockState.qualityReport = null;
+  mockState.qualityBaselineProgress = {};
   mockState.retroRecord = null;
   mockState.retroPatterns = [];
   mockState.retroHotspots = [];
@@ -729,6 +732,7 @@ function buildInsightsResponse(sliceId: string | null, targetDir: string | null)
     schema_version: '1',
     slice_id: sliceId ?? 'cart-coupon',
     lifecycle: 'paused',
+    quality_baseline_progress: mockState.qualityBaselineProgress,
     workflow_steps: mockState.customSteps ?? [
       {
         step_number: 1,
@@ -1159,6 +1163,7 @@ const { createProjectIdFromPath } = await import('@/lib/projectId');
 const resolvedProjectId = createProjectIdFromPath('/workspace/shop-app') ?? 'proj-shop';
 const { AppStudioStage } = await import('../AppStudioStage');
 const { RunInsightsPane } = await import('./RunInsightsPane');
+const { RequirementWorkflowCard } = await import('../chat-cards/RequirementWorkflowCard');
 
 let mountedRoot: Root | null = null;
 let container: HTMLDivElement | null = null;
@@ -1528,7 +1533,7 @@ describe('RunInsightsPane (Tab 4 运行洞察)', () => {
       'retro',
     ]);
     expect(navButtons.map((el) => el.textContent?.trim())).toEqual([
-      'Workflow 生成过程',
+      '执行日志',
       'Quality report',
       'Eval 评测指标',
       'Retro 复盘指标',
@@ -1581,45 +1586,47 @@ describe('RunInsightsPane (Tab 4 运行洞察)', () => {
     expect(view?.textContent).toContain('SCN_LIST_ITEMS');
   });
 
-  test('Row 1 WorkflowTimelineView renders stage timeline, gate status, attempts history, and expandable output_refs', async () => {
+  test('Row 1 WorkflowTimelineView renders execution log with collapsed failure logs in textbox on expand', async () => {
     mount(<RunInsightsPane initialSection="workflow" />);
     await flushMicrotasks();
 
     await waitForCondition(() => Boolean(container?.querySelector('[data-workflow-timeline="true"]')));
 
-    expect(container?.querySelector('[data-workflow-lifecycle="paused"]')).not.toBeNull();
-    expect(container?.textContent).toContain('fix_code');
-    expect(container?.textContent).toContain('Assertion failed at step s2 in coupons.case.yaml');
+    const timeline = container?.querySelector('[data-workflow-timeline="true"]');
+    expect(timeline?.querySelector('[data-workflow-lifecycle="paused"]')).not.toBeNull();
+    expect(timeline?.textContent).toContain('fix_code');
+    expect(timeline?.querySelector('[data-workflow-log-box="gate"]')).toBeNull();
 
-    const stages = Array.from(container?.querySelectorAll('[data-workflow-step-stage]') ?? []).map((el) =>
-      el.getAttribute('data-workflow-step-stage'),
+    const gateToggle = timeline?.querySelector('[data-workflow-log-toggle="gate"]');
+    expect(gateToggle instanceof HTMLButtonElement).toBe(true);
+    await act(async () => {
+      gateToggle?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(timeline?.querySelector('[data-workflow-log-box="gate"]')?.textContent).toContain(
+      'Assertion failed at step s2 in coupons.case.yaml',
     );
-    expect(stages).toEqual(['ignite', 'clarify', 'skeleton', 'spec', 'implement', 'verify', 'evolve']);
 
-    const attempts = Array.from(container?.querySelectorAll('[data-workflow-attempt]') ?? []);
+    expect(timeline?.querySelector('[data-workflow-execution-log="true"]')).not.toBeNull();
+
+    const attempts = Array.from(timeline?.querySelectorAll('[data-workflow-attempt]') ?? []);
     expect(attempts.length).toBe(2);
-    expect(attempts[0]?.textContent).toContain('#1');
+    expect(attempts[0]?.textContent).toContain('1.');
     expect(attempts[0]?.textContent).toContain('backend-implementer');
-    expect(attempts[0]?.textContent).toContain('45.0s');
-    expect(attempts[0]?.textContent).toContain('Missing alembic revision for coupons table');
-    expect(attempts[1]?.textContent).toContain('#2');
-    expect(attempts[1]?.textContent).toContain('1m 00s');
+    expect(attempts[0]?.querySelectorAll('time').length).toBe(2);
+    expect(attempts[0]?.querySelector('[data-workflow-log-box="1"]')).toBeNull();
+    expect(attempts[0]?.textContent).not.toContain('Missing alembic revision for coupons table');
 
-    const toggleOutputsBtn = container?.querySelector('[data-workflow-outputs-toggle="6"]');
-    expect(toggleOutputsBtn instanceof HTMLButtonElement).toBe(true);
+    const attemptToggle = attempts[0]?.querySelector('[data-workflow-log-toggle="1"]');
+    expect(attemptToggle instanceof HTMLButtonElement).toBe(true);
     await act(async () => {
-      toggleOutputsBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      attemptToggle?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
-    await waitForCondition(() => Boolean(container?.querySelector('[data-workflow-output-path="qa/.fda-run/verify-report.json"]')));
+    expect(attempts[0]?.querySelector('[data-workflow-log-box="1"]')?.textContent).toContain(
+      'Missing alembic revision for coupons table',
+    );
 
-    const openOutputBtn = container?.querySelector('[data-workflow-output-path="qa/.fda-run/verify-report.json"]');
-    await act(async () => {
-      openOutputBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    });
-    const drawerState = useAppStudioStageStore.getState();
-    expect(drawerState.codeDrawerOpen).toBe(true);
-    expect(drawerState.codeDrawerMode).toBe('file');
-    expect(drawerState.codeDrawerFilePath).toBe('qa/.fda-run/verify-report.json');
+    expect(attempts[1]?.textContent).toContain('2.');
+    expect(attempts[1]?.querySelectorAll('time').length).toBe(2);
   });
 
   test('Row 2 EvalMetricsView renders 25 tri-state metrics without faking unavailable as 0% and surfaces live session telemetry with — fallback', async () => {
@@ -2157,6 +2164,9 @@ describe('RunInsightsPane (Tab 4 运行洞察)', () => {
       mount(<RunInsightsPane initialSection="workflow" />);
       await flushMicrotasks();
       await waitForCondition(() => Boolean(container?.querySelector('[data-workflow-gate-notice="true"]')));
+      await act(async () => {
+        container?.querySelector('[data-workflow-log-toggle="gate"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      });
       const noticeText = container?.querySelector('[data-workflow-gate-notice="true"]')?.textContent ?? '';
       expect(noticeText).toContain('Actual failed step diagnostic');
       expect(noticeText).not.toContain('Waiting gate notice should not shadow failed step');
@@ -2233,5 +2243,44 @@ describe('RunInsightsPane (Tab 4 运行洞察)', () => {
     expect(patternEl).not.toBeNull();
     expect(patternEl?.textContent).toContain('ignition-blocked');
     expect(patternEl?.textContent).toContain('1/2');
+  });
+
+  test('RequirementWorkflowCard merges build progress, hides step numbers, and folds qualityProgress and internal steps', async () => {
+    mockState.qualityBaselineProgress = {
+      python_ruff: 'completed',
+      openapi_fuzz: 'failed',
+    };
+
+    mount(
+      <RequirementWorkflowCard
+        sliceId="cart-coupon"
+        targetDirectory="/workspace/.worktrees/shop-app/cart-coupon"
+        title="Cart coupon flow"
+        requirementStatus="building"
+        build={{
+          status: 'preview_ready',
+          stages: [
+            { stage: 'ignite', status: 'passed', detail: 'ok' },
+            { stage: 'smoke', status: 'passed', detail: 'ok' },
+          ],
+          summary: '',
+          errors: [],
+        }}
+        sessionBusy={false}
+        driftReasons={[]}
+        onConfirm={() => {}}
+      />,
+    );
+
+    await waitForCondition(() => Boolean(container?.querySelector('[data-app-studio-workflow="verify"]')));
+    const card = container?.querySelector('[data-app-studio-workflow="verify"]');
+    expect(card?.getAttribute('data-app-studio-build-progress')).toBe('true');
+    expect(card?.textContent).not.toContain('6 / 7');
+
+    const details = card?.querySelector('details[data-app-studio-workflow-details="true"]');
+    expect(details).not.toBeNull();
+    expect(details?.hasAttribute('open')).toBe(false);
+    expect(details?.textContent).toContain('python_ruff');
+    expect(details?.textContent).toContain('openapi_fuzz');
   });
 });
