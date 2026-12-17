@@ -651,11 +651,12 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
             className="absolute inset-y-0 inset-s-0 z-10 w-1.5 cursor-ew-resize bg-transparent transition-colors hover:bg-primary/40"
           />
           <iframe
-            key={`${workspaceKey}:${previewReloadNonce}`}
+            key={`${workspaceKey}:${previewReloadNonce}:${isDraftPrototype ? 'draft' : 'live'}`}
             ref={iframeRef}
             title="App Studio Live Preview"
             data-app-preview-iframe="true"
             src={iframeSrc}
+            sandbox={isDraftPrototype ? 'allow-scripts allow-forms' : undefined}
             onLoad={handleIframeLoad}
             className={cn('h-full w-full border-0 bg-background', resizingWidth && 'pointer-events-none')}
           />

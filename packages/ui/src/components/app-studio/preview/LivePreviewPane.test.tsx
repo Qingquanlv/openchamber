@@ -2360,4 +2360,25 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     expect(prompt).toContain('把这两个卡片改成两列对齐');
     expect(prompt).toContain('div.product-card');
   });
+
+  test('renders draft HTML prototype banner and sandboxes iframe when enabled is false and draftPrototypeUrl is set', async () => {
+    mount(
+      <LivePreviewPane
+        enabled={false}
+        draftPrototypeUrl="/api/app-studio/studio/prototype?targetDir=%2Fworkspace%2Fshop-app"
+      />,
+    );
+    await flushMicrotasks();
+
+    const banner = container?.querySelector('[data-draft-prototype-banner="true"]');
+    expect(banner).not.toBeNull();
+    expect(banner?.textContent).toContain('草稿 HTML 原型预览');
+
+    const iframe = queryIframe(container, 'iframe[data-app-preview-iframe="true"]');
+    expect(iframe).not.toBeNull();
+    expect(iframe?.getAttribute('src')).toBe(
+      '/api/app-studio/studio/prototype?targetDir=%2Fworkspace%2Fshop-app',
+    );
+    expect(iframe?.getAttribute('sandbox')).toBe('allow-scripts allow-forms');
+  });
 });
