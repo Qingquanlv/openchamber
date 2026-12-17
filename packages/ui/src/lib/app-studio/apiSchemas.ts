@@ -430,6 +430,89 @@ export const mockSandboxConfigSchema = z.object({
 });
 export type MockSandboxConfigV1 = z.infer<typeof mockSandboxConfigSchema>;
 
+export const studioComponentKindSchema = z.enum(['http', 'email', 'mq', 'redis', 'storage']);
+export type StudioComponentKind = z.infer<typeof studioComponentKindSchema>;
+
+export const studioComponentDirectionSchema = z.enum([
+  'outbound',
+  'publish',
+  'subscribe',
+  'read',
+  'write',
+]);
+export type StudioComponentDirection = z.infer<typeof studioComponentDirectionSchema>;
+
+export const studioComponentFieldSchema = z.object({
+  name: z.string(),
+  type: z.string(),
+  required: z.boolean().default(true),
+  default: z.string().nullable().optional(),
+  constraints: z.array(z.string()).default([]),
+});
+export type StudioComponentFieldV1 = z.infer<typeof studioComponentFieldSchema>;
+
+export const studioComponentResponseFieldSchema = z.object({
+  name: z.string(),
+  type: z.string(),
+  sample: z.string().default(''),
+});
+export type StudioComponentResponseFieldV1 = z.infer<typeof studioComponentResponseFieldSchema>;
+
+export const studioComponentMockBindingSchema = z.object({
+  binding_key: z.string(),
+  def_ref: z.string().default(''),
+  enabled: z.boolean().default(true),
+  method: z.string().default('*'),
+  url_pattern: z.string().default(''),
+  base_url_env: z.string().default(''),
+  smtp_host_env: z.string().default('SMTP_HOST'),
+  smtp_port_env: z.string().default('SMTP_PORT'),
+  default_status: z.number().int().default(200),
+  default_behavior: z.string().default('status_200'),
+  latency_ms: z.number().int().default(0),
+  default_response: z.record(z.string(), jsonValueSchema).default({}),
+  response_fields: z.array(studioComponentResponseFieldSchema).default([]),
+});
+export type StudioComponentMockBindingV1 = z.infer<typeof studioComponentMockBindingSchema>;
+
+export const studioComponentItemSchema = z.object({
+  id: z.string(),
+  kind: studioComponentKindSchema,
+  operation: z.string().default(''),
+  direction: studioComponentDirectionSchema.default('outbound'),
+  target: z.string().default(''),
+  source_file: z.string().default(''),
+  line: z.number().int().default(1),
+  explicit: z.boolean().default(false),
+  business_name: z.string().default(''),
+  description: z.string().default(''),
+  role: z.string().default(''),
+  key_template: z.string().default(''),
+  effective_key_template: z.string().default(''),
+  topic: z.string().default(''),
+  effective_topic: z.string().default(''),
+  payload_model: z.string().default(''),
+  payload_fields: z.array(studioComponentFieldSchema).default([]),
+  url_pattern: z.string().default(''),
+  effective_url_pattern: z.string().default(''),
+  base_url_env: z.string().default(''),
+  enclosing_symbol: z.string().default(''),
+  code_snippet: z.string().default(''),
+  snippet_start_line: z.number().int().default(1),
+  mock_binding: studioComponentMockBindingSchema.nullable().default(null),
+});
+export type StudioComponentItemV1 = z.infer<typeof studioComponentItemSchema>;
+
+export const studioComponentsSchema = z.object({
+  schema_version: z.literal('1').default('1'),
+  source_digest: z.string().default(''),
+  egress_guard: egressGuardModeSchema.default('block_unmocked'),
+  sandbox_enabled: z.boolean().default(true),
+  counts: z.record(z.string(), z.number().int()).default({}),
+  items: z.array(studioComponentItemSchema).default([]),
+});
+export type StudioComponentsPayloadV1 = z.infer<typeof studioComponentsSchema>;
+
 export const studioSettingsSchema = z.object({
   schema_version: z.literal('1').default('1'),
   env_path: z.string(),

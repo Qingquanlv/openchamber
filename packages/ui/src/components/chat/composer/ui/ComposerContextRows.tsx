@@ -489,7 +489,8 @@ function ComposerContextRowsView({ draftTarget, isMobile, onOpenAttachment, surf
                 return { icon: 'file-text', title, snippet: location(file, draft.startLine, draft.endLine), quote: draft.code, mono: false, comment: draft.text, editable: true };
             }
             default: {
-                const file = fileWithDiffCommentOrigin(basename(draft.fileLabel), draft.origin);
+                const displayLabel = draft.source === 'plan' ? draft.fileLabel : basename(draft.fileLabel);
+                const file = fileWithDiffCommentOrigin(displayLabel, draft.origin);
                 const wholeFile = isWholeFileComment(draft);
                 const title = wholeFile
                     ? t('chat.message.context.codeCommentFile', { file })

@@ -7,6 +7,7 @@ import { appStudioApi, AppStudioApiError } from '@/lib/app-studio/apiClient';
 import type { JsonValue, StudioBaselineEntryV1 } from '@/lib/app-studio/apiSchemas';
 import { cn } from '@/lib/utils';
 import { normalizeStudioDirectory } from '../sidebar/projectRequirementModel';
+import { attachContextToChat, buildTableDraftPayload } from './chatContextBridge';
 import { DatabaseErdCanvas } from './DatabaseErdCanvas';
 
 interface DatabaseGridAndErdViewProps {
@@ -108,6 +109,7 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
   const [editingCell, setEditingCell] = React.useState<EditingCellState | null>(null);
   const [savingCell, setSavingCell] = React.useState(false);
   const [cellError, setCellError] = React.useState<string | null>(null);
+  const [lastPinnedHint, setLastPinnedHint] = React.useState<string | null>(null);
   const [availableBaselines, setAvailableBaselines] = React.useState<StudioBaselineEntryV1[]>([]);
   const [selectedBaselineKey, setSelectedBaselineKey] = React.useState<string>('');
 
@@ -171,6 +173,35 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
     setOffset(0);
     setEditingCell(null);
     setCellError(null);
+    setLastPinnedHint(null);
+  };
+
+  const handleAttachTable = (tableName: string) => {
+    const hint = attachContextToChat(targetDirectory, buildTableDraftPayload(tableName));
+    setLastPinnedHint(hint);
+  };
+
+  const handleAttachColumn = (
+    tableName: string,
+    col: {
+      name: string;
+      type: string;
+      nullable: boolean;
+      primary_key: boolean;
+      foreign_key: string | null;
+    },
+  ) => {
+    const hint = attachContextToChat(
+      targetDirectory,
+      buildTableDraftPayload(tableName, {
+        name: col.name,
+        type: col.type,
+        nullable: col.nullable,
+        primaryKey: col.primary_key,
+        foreignKey: col.foreign_key,
+      }),
+    );
+    setLastPinnedHint(hint);
   };
 
   const handleStartCellEdit = (
@@ -346,9 +377,33 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
               {effectiveBaseline ? `重置 ${effectiveBaseline.baseline_id}` : '重置 seed0'}
             </span>
           </Button>
+
+          {viewMode === 'grid' && effectiveTable ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              data-table-attach-chat="true"
+              onClick={() => handleAttachTable(effectiveTable)}
+              className="h-7 shrink-0 gap-1.5 whitespace-nowrap px-2.5 text-xs"
+            >
+              <Icon name="chat-forward" className="size-3.5 shrink-0 text-muted-foreground" />
+              <span>引用到对话</span>
+            </Button>
+          ) : null}
         </div>
 
         <div className="flex items-center gap-1.5">
+          {lastPinnedHint ? (
+            <span
+              role="status"
+              data-table-pinned-hint="true"
+              className="max-w-64 truncate rounded-md bg-muted/50 px-2 py-0.5 text-[0.6875rem] text-foreground"
+              title={lastPinnedHint}
+            >
+              {lastPinnedHint}
+            </span>
+          ) : null}
           <div className="inline-flex items-center gap-0.5 rounded-md bg-muted/50 p-0.5">
             <button
               type="button"
@@ -485,9 +540,15 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
                             className="border-b border-e border-border/60 px-2.5 py-2 text-start font-medium last:border-e-0"
                           >
                             <div className="flex items-center gap-1.5">
-                              <span className="font-mono font-semibold text-foreground">
-                                {col.name}
-                              </span>
+                              <button
+                                type="button"
+                                data-table-column-attach={col.name}
+                                onClick={() => handleAttachColumn(page.table_name, col)}
+                                title={`引用列 ${page.table_name}.${col.name} 到左侧对话`}
+                                className="inline-flex items-center gap-1 rounded font-mono font-semibold text-foreground transition-colors hover:text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                              >
+                                <span>{col.name}</span>
+                              </button>
                               {col.primary_key ? (
                                 <span className="rounded bg-muted/70 px-1 py-0.5 text-[0.5625rem] font-semibold text-foreground">
                                   PK

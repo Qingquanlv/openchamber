@@ -64,13 +64,25 @@ const baselineResetReqSchema = z.object({
 });
 
 const settingsScalarSchema = z.union([z.string(), z.number(), z.boolean(), z.null()]);
+type TestJsonValue =
+  | string
+  | number
+  | boolean
+  | null
+  | TestJsonValue[]
+  | { [key: string]: TestJsonValue };
+const testJsonValueSchema: z.ZodType<TestJsonValue> = z.lazy(() =>
+  z.union([
+    settingsScalarSchema,
+    z.array(testJsonValueSchema),
+    z.record(z.string(), testJsonValueSchema),
+  ]),
+);
 
 const settingsPostReqSchema = z.object({
   target_dir: z.string(),
   env_updates: z.record(z.string(), z.string()).optional(),
-  mock_sandbox: z
-    .record(z.string(), z.union([settingsScalarSchema, z.array(z.string())]))
-    .optional(),
+  mock_sandbox: z.record(z.string(), testJsonValueSchema).optional(),
   webhook_trigger: z
     .object({
       target_url: z.string(),
@@ -92,6 +104,8 @@ const couponApplyBodySchema = z.object({
 
 interface MockDataBackendState {
   openApiCalls: Array<{ targetDir: string | null; onlyChanged: boolean; sliceId: string | null }>;
+  componentsCalls: Array<{ targetDir: string | null; sliceId: string | null }>;
+  componentsPayloadByDir: { [dir: string]: { [key: string]: TestJsonValue } };
   diagramCalls: Array<{ targetDir: string | null; sliceId: string | null; featureId: string | null }>;
   rowCalls: Array<{ targetDir: string | null; table: string; limit: number; offset: number }>;
   cellUpdates: Array<z.infer<typeof cellUpdateReqSchema>>;
@@ -107,12 +121,14 @@ interface MockDataBackendState {
   releaseCouponsDiagram: (() => void) | null;
   envVars: { [key: string]: string };
   missingEnvKeys: string[];
-  mockSandbox: { [key: string]: string | number | boolean | string[] | null };
+  mockSandbox: { [key: string]: TestJsonValue };
   externalRequests: string[];
 }
 
 const mockState: MockDataBackendState = {
   openApiCalls: [],
+  componentsCalls: [],
+  componentsPayloadByDir: {},
   diagramCalls: [],
   rowCalls: [],
   cellUpdates: [],
@@ -140,6 +156,8 @@ const mockState: MockDataBackendState = {
 
 function resetMockState(): void {
   mockState.openApiCalls = [];
+  mockState.componentsCalls = [];
+  mockState.componentsPayloadByDir = {};
   mockState.diagramCalls = [];
   mockState.rowCalls = [];
   mockState.cellUpdates = [];
@@ -994,6 +1012,23 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
     });
   }
 
+  if (url.pathname === '/api/fda/studio/components') {
+    const targetDir = url.searchParams.get('targetDir');
+    const sliceId = url.searchParams.get('sliceId');
+    mockState.componentsCalls.push({ targetDir, sliceId });
+    if (targetDir && mockState.componentsPayloadByDir[targetDir]) {
+      return Response.json(mockState.componentsPayloadByDir[targetDir]);
+    }
+    return Response.json({
+      schema_version: '1',
+      source_digest: 'empty-digest',
+      egress_guard: 'block_unmocked',
+      sandbox_enabled: true,
+      counts: { http: 0, email: 0, mq: 0, redis: 0, storage: 0 },
+      items: [],
+    });
+  }
+
   return Response.json({ ok: true });
 }
 
@@ -1011,6 +1046,8 @@ const { I18nProvider } = await import('@/lib/i18n');
 const { TooltipProvider } = await import('@/components/ui/tooltip');
 const { useAppStudioStore } = await import('@/stores/useAppStudioStore');
 const { useAppStudioStageStore } = await import('@/stores/useAppStudioStageStore');
+const { useInlineCommentDraftStore } = await import('@/stores/useInlineCommentDraftStore');
+const { useInputStore } = await import('@/sync/input-store');
 const { useProjectsStore } = await import('@/stores/useProjectsStore');
 const { createProjectIdFromPath } = await import('@/lib/projectId');
 const { ProjectActionsRunnerContext } = await import('@/components/layout/projectActionsRunnerContext');
@@ -1146,6 +1183,12 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
     resetMockState();
     useAppStudioStore.getState().resetStudioStateForTests();
     useAppStudioStageStore.getState().resetStageStateForTests();
+    useInputStore.getState().setComposerAddress(null);
+    useInputStore.getState().setPendingInputText(null);
+    useInlineCommentDraftStore.getState().clearDrafts({
+      directory: '/workspace/.worktrees/shop-app/cart-coupon',
+      sessionKey: 'draft',
+    });
     setupStudioContext();
     const div = document.createElement('div');
     document.body.appendChild(div);
@@ -1955,5 +1998,1030 @@ views {
     });
     await waitForCondition(() => Boolean(container?.querySelector('[data-openapi-try-form="true"]')));
     expect(container?.textContent).toContain('填入预览 Token');
+  });
+
+  test('MockSandboxView edits egress_guard, allowlist, HTTP/SMTP bindings and saves to deployment.yaml via studio settings', async () => {
+    mount(<DataBackendPane initialSection="mock" />);
+    await flushMicrotasks();
+
+    await waitForCondition(() => Boolean(container?.querySelector('[data-mock-sandbox-view="true"]')));
+    await waitForCondition(() =>
+      Boolean(container?.querySelector('[data-settings-outbound="outbound:http:stripe_checkout"]')),
+    );
+
+    expect(container?.textContent).toContain('.fda/deployment.yaml');
+    expect(container?.querySelector('[data-mock-runtime-mode]')).toBeNull();
+
+    const egressGuardSelect = container?.querySelector('[data-mock-egress-guard]');
+    expect(egressGuardSelect instanceof HTMLSelectElement).toBe(true);
+    if (egressGuardSelect instanceof HTMLSelectElement) {
+      setInputValue(egressGuardSelect, 'block_unmocked');
+    }
+
+    const allowlistInput = container?.querySelector('[data-mock-egress-allowlist]');
+    expect(allowlistInput instanceof HTMLInputElement).toBe(true);
+    if (allowlistInput instanceof HTMLInputElement) {
+      setInputValue(allowlistInput, 'hooks.slack.com, api.github.com');
+    }
+
+    const expandHttpBtn = container?.querySelector(
+      '[data-mock-binding-toggle="outbound:http:stripe_checkout"]',
+    );
+    expect(expandHttpBtn instanceof HTMLButtonElement).toBe(true);
+    await act(async () => {
+      expandHttpBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+
+    const httpEditor = container?.querySelector(
+      '[data-mock-binding-editor="outbound:http:stripe_checkout"]',
+    );
+    expect(httpEditor).not.toBeNull();
+
+    const methodSelect = httpEditor?.querySelector('[data-mock-binding-method]');
+    expect(methodSelect instanceof HTMLSelectElement).toBe(true);
+    if (methodSelect instanceof HTMLSelectElement) {
+      setInputValue(methodSelect, 'POST');
+    }
+
+    const urlPatternInput = httpEditor?.querySelector('[data-mock-binding-url-pattern]');
+    expect(urlPatternInput instanceof HTMLInputElement).toBe(true);
+    if (urlPatternInput instanceof HTMLInputElement) {
+      setInputValue(urlPatternInput, 'https://api.stripe.com/v1/checkout/sessions');
+    }
+
+    const baseUrlEnvInput = httpEditor?.querySelector('[data-mock-binding-base-url-env]');
+    expect(baseUrlEnvInput instanceof HTMLInputElement).toBe(true);
+    if (baseUrlEnvInput instanceof HTMLInputElement) {
+      setInputValue(baseUrlEnvInput, 'STRIPE_BASE_URL');
+    }
+
+    const defaultResponseInput = httpEditor?.querySelector('[data-mock-binding-response]');
+    expect(defaultResponseInput instanceof HTMLTextAreaElement).toBe(true);
+    if (defaultResponseInput instanceof HTMLTextAreaElement) {
+      setInputValue(defaultResponseInput, '{"id":"cs_test_1"}');
+    }
+
+    const addBindingBtn = container?.querySelector('[data-mock-add-binding]');
+    expect(addBindingBtn instanceof HTMLButtonElement).toBe(true);
+    await act(async () => {
+      addBindingBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+
+    const customEditors = Array.from(container?.querySelectorAll('[data-mock-custom-binding]') ?? []);
+    expect(customEditors.length).toBe(1);
+    const customCard = customEditors[0];
+
+    const customIdInput = customCard?.querySelector('[data-mock-binding-id]');
+    expect(customIdInput instanceof HTMLInputElement).toBe(true);
+    if (customIdInput instanceof HTMLInputElement) {
+      setInputValue(customIdInput, 'outbound:email:welcome');
+    }
+
+    const customKindSelect = customCard?.querySelector('[data-mock-binding-kind]');
+    expect(customKindSelect instanceof HTMLSelectElement).toBe(true);
+    if (customKindSelect instanceof HTMLSelectElement) {
+      setInputValue(customKindSelect, 'email');
+    }
+
+    const smtpHostInput = customCard?.querySelector('[data-mock-binding-smtp-host-env]');
+    expect(smtpHostInput instanceof HTMLInputElement).toBe(true);
+    if (smtpHostInput instanceof HTMLInputElement) {
+      setInputValue(smtpHostInput, 'SMTP_HOST');
+    }
+
+    const smtpPortInput = customCard?.querySelector('[data-mock-binding-smtp-port-env]');
+    expect(smtpPortInput instanceof HTMLInputElement).toBe(true);
+    if (smtpPortInput instanceof HTMLInputElement) {
+      setInputValue(smtpPortInput, 'SMTP_PORT');
+    }
+
+    const smtpBehaviorSelect = customCard?.querySelector('[data-mock-binding-behavior]');
+    expect(smtpBehaviorSelect instanceof HTMLSelectElement).toBe(true);
+    if (smtpBehaviorSelect instanceof HTMLSelectElement) {
+      setInputValue(smtpBehaviorSelect, 'accept');
+    }
+
+    const saveBtn = container?.querySelector('[data-settings-save-mock="true"]');
+    expect(saveBtn instanceof HTMLButtonElement).toBe(true);
+    await act(async () => {
+      saveBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+
+    await waitForCondition(() => mockState.settingsUpdates.length === 1);
+    const saved = mockState.settingsUpdates[0]?.mock_sandbox;
+    expect(saved).toEqual({
+      schema_version: '1',
+      enabled: true,
+      egress_guard: 'block_unmocked',
+      egress_allowlist: ['hooks.slack.com', 'api.github.com'],
+      default_status: 200,
+      latency_ms: 0,
+      disabled_ids: [],
+      bindings: {
+        'outbound:http:stripe_checkout': {
+          def_ref: 'outbound:http:stripe_checkout',
+          kind: 'http',
+          method: 'POST',
+          url_pattern: 'https://api.stripe.com/v1/checkout/sessions',
+          base_url_env: 'STRIPE_BASE_URL',
+          path: '',
+          smtp_host_env: 'SMTP_HOST',
+          smtp_port_env: 'SMTP_PORT',
+          enabled: true,
+          default_status: 200,
+          latency_ms: 0,
+          default_behavior: 'status_200',
+          default_response: { id: 'cs_test_1' },
+        },
+        'outbound:email:welcome': {
+          def_ref: 'outbound:email:welcome',
+          kind: 'email',
+          method: '*',
+          url_pattern: '',
+          base_url_env: '',
+          path: '',
+          smtp_host_env: 'SMTP_HOST',
+          smtp_port_env: 'SMTP_PORT',
+          enabled: true,
+          default_status: 200,
+          latency_ms: 0,
+          default_behavior: 'accept',
+          default_response: {},
+        },
+      },
+    });
+  });
+
+  test('MockSandboxView blocks save on invalid outbound default_response JSON', async () => {
+    mount(<DataBackendPane initialSection="mock" />);
+    await flushMicrotasks();
+
+    await waitForCondition(() =>
+      Boolean(container?.querySelector('[data-mock-binding-toggle="outbound:http:stripe_checkout"]')),
+    );
+
+    const expandHttpBtn = container?.querySelector(
+      '[data-mock-binding-toggle="outbound:http:stripe_checkout"]',
+    );
+    await act(async () => {
+      expandHttpBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+
+    const defaultResponseInput = container?.querySelector(
+      '[data-mock-binding-editor="outbound:http:stripe_checkout"] [data-mock-binding-response]',
+    );
+    expect(defaultResponseInput instanceof HTMLTextAreaElement).toBe(true);
+    if (defaultResponseInput instanceof HTMLTextAreaElement) {
+      setInputValue(defaultResponseInput, '{not valid json');
+    }
+
+    const saveBtn = container?.querySelector('[data-settings-save-mock="true"]');
+    await act(async () => {
+      saveBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await flushMicrotasks();
+
+    const alertEl = container?.querySelector('[data-settings-mock-section="true"] [role="alert"]');
+    expect(alertEl).not.toBeNull();
+    expect(mockState.settingsUpdates.length).toBe(0);
+  });
+
+  test('MockSandboxView resets binding default_status to 200 when switching default_behavior from status_500 back to status_200', async () => {
+    mount(<DataBackendPane initialSection="mock" />);
+    await flushMicrotasks();
+
+    await waitForCondition(() =>
+      Boolean(container?.querySelector('[data-mock-binding-toggle="outbound:http:stripe_checkout"]')),
+    );
+
+    const expandHttpBtn = container?.querySelector(
+      '[data-mock-binding-toggle="outbound:http:stripe_checkout"]',
+    );
+    await act(async () => {
+      expandHttpBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+
+    const getBehaviorSelect = () =>
+      container?.querySelector(
+        '[data-mock-binding-editor="outbound:http:stripe_checkout"] [data-mock-binding-behavior]',
+      );
+    const saveBtn = container?.querySelector('[data-settings-save-mock="true"]');
+
+    const behaviorSelect500 = getBehaviorSelect();
+    expect(behaviorSelect500 instanceof HTMLSelectElement).toBe(true);
+    if (behaviorSelect500 instanceof HTMLSelectElement) {
+      setInputValue(behaviorSelect500, 'status_500');
+    }
+
+    await act(async () => {
+      saveBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await waitForCondition(() => mockState.settingsUpdates.length === 1);
+    const firstSavedBindings = mockState.settingsUpdates[0]?.mock_sandbox?.bindings;
+    expect(
+      firstSavedBindings &&
+        typeof firstSavedBindings === 'object' &&
+        !Array.isArray(firstSavedBindings)
+        ? firstSavedBindings['outbound:http:stripe_checkout']
+        : null,
+    ).toMatchObject({
+      default_behavior: 'status_500',
+      default_status: 500,
+    });
+
+    const behaviorSelect200 = getBehaviorSelect();
+    expect(behaviorSelect200 instanceof HTMLSelectElement).toBe(true);
+    if (behaviorSelect200 instanceof HTMLSelectElement) {
+      setInputValue(behaviorSelect200, 'status_200');
+    }
+
+    await act(async () => {
+      saveBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await waitForCondition(() => mockState.settingsUpdates.length === 2);
+    const secondSavedBindings = mockState.settingsUpdates[1]?.mock_sandbox?.bindings;
+    expect(
+      secondSavedBindings &&
+        typeof secondSavedBindings === 'object' &&
+        !Array.isArray(secondSavedBindings)
+        ? secondSavedBindings['outbound:http:stripe_checkout']
+        : null,
+    ).toMatchObject({
+      default_behavior: 'status_200',
+      default_status: 200,
+    });
+  });
+
+  test('keeps strictly 6 base sidebar rows when /studio/components returns empty counts', async () => {
+    mount(<DataBackendPane />);
+    await waitForCondition(() => mockState.componentsCalls.length >= 1);
+    await flushMicrotasks();
+
+    const navButtons = Array.from(container?.querySelectorAll('[data-data-backend-nav-item]') ?? []);
+    expect(navButtons.map((el) => el.getAttribute('data-data-backend-nav-item'))).toEqual([
+      'openapi',
+      'database',
+      'baselines',
+      'kb',
+      'mock',
+      'settings',
+    ]);
+  });
+
+  test('dynamically inserts detected component kinds right after database with count badges and hides undetected kinds', async () => {
+    const cartDir = '/workspace/.worktrees/shop-app/cart-coupon';
+    mockState.componentsPayloadByDir[cartDir] = {
+      schema_version: '1',
+      source_digest: 'digest-mixed',
+      egress_guard: 'block_unmocked',
+      sandbox_enabled: true,
+      counts: { http: 1, email: 0, mq: 1, redis: 1, storage: 0 },
+      items: [
+        {
+          id: 'outbound:http:stripe_charge',
+          kind: 'http',
+          operation: 'post',
+          direction: 'outbound',
+          target: 'https://api.stripe.com/v1/charges',
+          source_file: 'backend/app/services/payment.py',
+          line: 42,
+          explicit: true,
+          business_name: '支付扣款',
+          description: '调用 Stripe 创建扣款',
+          role: 'payment_gateway',
+          key_template: '',
+          effective_key_template: '',
+          topic: '',
+          effective_topic: '',
+          payload_model: '',
+          payload_fields: [],
+          url_pattern: 'https://api.stripe.com/v1/charges',
+          effective_url_pattern: 'https://api.stripe.com/v1/charges',
+          base_url_env: 'STRIPE_BASE_URL',
+          enclosing_symbol: 'charge_order',
+          code_snippet: 'async def charge_order():\n    return await client.post("/v1/charges")',
+          snippet_start_line: 41,
+          mock_binding: {
+            binding_key: 'stripe_charge',
+            def_ref: 'outbound:http:stripe_charge',
+            enabled: true,
+            method: 'POST',
+            url_pattern: 'https://api.stripe.com/v1/charges',
+            base_url_env: 'STRIPE_BASE_URL',
+            smtp_host_env: 'SMTP_HOST',
+            smtp_port_env: 'SMTP_PORT',
+            default_status: 200,
+            default_behavior: 'status_200',
+            latency_ms: 10,
+            default_response: { charge_id: 'ch_001', paid: true },
+            response_fields: [
+              { name: 'charge_id', type: 'string', sample: 'ch_001' },
+              { name: 'paid', type: 'boolean', sample: 'true' },
+            ],
+          },
+        },
+        {
+          id: 'outbound:mq:order_created',
+          kind: 'mq',
+          operation: 'publish',
+          direction: 'publish',
+          target: 'rabbitmq',
+          source_file: 'backend/app/events.py',
+          line: 25,
+          explicit: true,
+          business_name: '订单创建事件',
+          description: '广播订单创建事件',
+          role: 'event_bus',
+          key_template: '',
+          effective_key_template: '',
+          topic: 'order.created',
+          effective_topic: 'order.created',
+          payload_model: 'OrderCreatedEvent',
+          payload_fields: [
+            { name: 'order_id', type: 'str', required: true, default: null, constraints: [] },
+            { name: 'amount', type: 'int', required: true, default: null, constraints: ['gt=0'] },
+          ],
+          url_pattern: '',
+          effective_url_pattern: '',
+          base_url_env: '',
+          enclosing_symbol: 'emit_order_created',
+          code_snippet:
+            'async def emit_order_created(event: OrderCreatedEvent):\n    await producer.publish("order.created", event)',
+          snippet_start_line: 24,
+          mock_binding: null,
+        },
+        {
+          id: 'outbound:redis:order_lock',
+          kind: 'redis',
+          operation: 'set',
+          direction: 'write',
+          target: 'lock:order:{order_id}',
+          source_file: 'backend/app/cache.py',
+          line: 12,
+          explicit: false,
+          business_name: '订单幂等锁',
+          description: '防止并发重复支付',
+          role: 'distributed_lock',
+          key_template: 'lock:order:{order_id}',
+          effective_key_template: 'lock:order:{order_id}',
+          topic: '',
+          effective_topic: '',
+          payload_model: '',
+          payload_fields: [],
+          url_pattern: '',
+          effective_url_pattern: '',
+          base_url_env: '',
+          enclosing_symbol: 'acquire_order_lock',
+          code_snippet: 'await redis.set(f"lock:order:{order_id}", "1", ex=30)',
+          snippet_start_line: 11,
+          mock_binding: null,
+        },
+      ],
+    };
+
+    mount(<DataBackendPane />);
+    await waitForCondition(() =>
+      Boolean(container?.querySelector('[data-data-backend-nav-item="component:mq"]')),
+    );
+
+    const navButtons = Array.from(container?.querySelectorAll('[data-data-backend-nav-item]') ?? []);
+    expect(navButtons.map((el) => el.getAttribute('data-data-backend-nav-item'))).toEqual([
+      'openapi',
+      'database',
+      'component:http',
+      'component:mq',
+      'component:redis',
+      'baselines',
+      'kb',
+      'mock',
+      'settings',
+    ]);
+    expect(container?.querySelector('[data-data-backend-nav-item="component:email"]')).toBeNull();
+    expect(container?.querySelector('[data-data-backend-nav-item="component:storage"]')).toBeNull();
+    expect(container?.querySelector('[data-data-backend-nav-count="component:http"]')?.textContent).toBe('1');
+    expect(container?.querySelector('[data-data-backend-nav-count="component:mq"]')?.textContent).toBe('1');
+    expect(container?.querySelector('[data-data-backend-nav-count="component:redis"]')?.textContent).toBe('1');
+  });
+
+  test('MQ explorer renders topic, payload_fields, source snippet, attaches field draft without mutating pendingInputText, and opens source without :line', async () => {
+    const cartDir = '/workspace/.worktrees/shop-app/cart-coupon';
+    mockState.componentsPayloadByDir[cartDir] = {
+      schema_version: '1',
+      source_digest: 'digest-mq',
+      egress_guard: 'block_unmocked',
+      sandbox_enabled: true,
+      counts: { http: 0, email: 0, mq: 1, redis: 0, storage: 0 },
+      items: [
+        {
+          id: 'outbound:mq:order_created',
+          kind: 'mq',
+          operation: 'publish',
+          direction: 'publish',
+          target: 'rabbitmq',
+          source_file: 'backend/app/events.py:25',
+          line: 25,
+          explicit: true,
+          business_name: '订单创建事件',
+          description: '广播订单创建事件',
+          role: 'event_bus',
+          key_template: '',
+          effective_key_template: '',
+          topic: 'order.created',
+          effective_topic: 'order.created',
+          payload_model: 'OrderCreatedEvent',
+          payload_fields: [
+            { name: 'order_id', type: 'str', required: true, default: null, constraints: [] },
+            { name: 'amount', type: 'int', required: true, default: null, constraints: ['gt=0'] },
+          ],
+          url_pattern: '',
+          effective_url_pattern: '',
+          base_url_env: '',
+          enclosing_symbol: 'emit_order_created',
+          code_snippet:
+            'async def emit_order_created(event: OrderCreatedEvent):\n    await producer.publish("order.created", event)',
+          snippet_start_line: 24,
+          mock_binding: null,
+        },
+      ],
+    };
+
+    useInputStore.getState().setPendingInputText('keep-existing-input');
+    mount(<DataBackendPane />);
+    await waitForCondition(() =>
+      Boolean(container?.querySelector('[data-data-backend-nav-item="component:mq"]')),
+    );
+
+    await act(async () => {
+      container
+        ?.querySelector('[data-data-backend-nav-item="component:mq"]')
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await waitForCondition(() =>
+      Boolean(container?.querySelector('[data-component-explorer-view="mq"]')),
+    );
+
+    expect(container?.textContent).toContain('order.created');
+    expect(container?.querySelector('[data-component-field-row="order_id"]')).not.toBeNull();
+    expect(container?.querySelector('[data-component-field-row="amount"]')?.textContent).toContain(
+      'gt=0',
+    );
+    expect(container?.querySelector('[data-component-open-source="true"]')?.textContent).toBe(
+      'backend/app/events.py:25',
+    );
+    expect(container?.textContent).not.toContain('backend/app/events.py:25:25');
+    expect(container?.querySelector('[data-component-source-snippet="true"]')?.textContent).toContain(
+      'producer.publish("order.created", event)',
+    );
+    expect(
+      container?.querySelector('[data-snippet-line="25"][data-snippet-active="true"]'),
+    ).not.toBeNull();
+
+    await act(async () => {
+      container
+        ?.querySelector('[data-component-field-row="amount"]')
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+
+    expect(useInputStore.getState().pendingInputText).toBe('keep-existing-input');
+    const drafts = useInlineCommentDraftStore
+      .getState()
+      .getDrafts({ directory: cartDir, sessionKey: 'draft' });
+    expect(drafts).toHaveLength(1);
+    expect(drafts[0]?.fileLabel).toContain('order.created');
+    expect(drafts[0]?.fileLabel).toContain('amount');
+    expect(container?.querySelector('[data-component-pinned-hint="true"]')?.textContent).toContain(
+      '已引用到左侧对话',
+    );
+
+    await act(async () => {
+      container
+        ?.querySelector('[data-component-open-source="true"]')
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    const stageState = useAppStudioStageStore.getState();
+    expect(stageState.codeDrawerOpen).toBe(true);
+    expect(stageState.codeDrawerMode).toBe('file');
+    expect(stageState.codeDrawerFilePath).toBe('backend/app/events.py');
+    expect(stageState.codeDrawerTargetDirectory).toBe(cartDir);
+  });
+
+  test('HTTP explorer renders mock_binding response_fields with click-to-chat and Redis explorer highlights {order_id} placeholder', async () => {
+    const cartDir = '/workspace/.worktrees/shop-app/cart-coupon';
+    mockState.componentsPayloadByDir[cartDir] = {
+      schema_version: '1',
+      source_digest: 'digest-http-redis',
+      egress_guard: 'block_unmocked',
+      sandbox_enabled: true,
+      counts: { http: 1, email: 0, mq: 0, redis: 1, storage: 0 },
+      items: [
+        {
+          id: 'outbound:http:stripe_charge',
+          kind: 'http',
+          operation: 'post',
+          direction: 'outbound',
+          target: 'https://api.stripe.com/v1/charges',
+          source_file: 'backend/app/services/payment.py',
+          line: 42,
+          explicit: true,
+          business_name: '支付扣款',
+          description: '调用 Stripe 创建扣款',
+          role: 'payment_gateway',
+          key_template: '',
+          effective_key_template: '',
+          topic: '',
+          effective_topic: '',
+          payload_model: '',
+          payload_fields: [],
+          url_pattern: 'https://api.stripe.com/v1/charges',
+          effective_url_pattern: 'https://api.stripe.com/v1/charges',
+          base_url_env: 'STRIPE_BASE_URL',
+          enclosing_symbol: 'charge_order',
+          code_snippet: 'return await client.post("/v1/charges")',
+          snippet_start_line: 42,
+          mock_binding: {
+            binding_key: 'stripe_charge',
+            def_ref: 'outbound:http:stripe_charge',
+            enabled: true,
+            method: 'POST',
+            url_pattern: 'https://api.stripe.com/v1/charges',
+            base_url_env: 'STRIPE_BASE_URL',
+            smtp_host_env: 'SMTP_HOST',
+            smtp_port_env: 'SMTP_PORT',
+            default_status: 200,
+            default_behavior: 'status_200',
+            latency_ms: 15,
+            default_response: { charge_id: 'ch_123' },
+            response_fields: [{ name: 'charge_id', type: 'string', sample: 'ch_123' }],
+          },
+        },
+        {
+          id: 'outbound:redis:order_lock',
+          kind: 'redis',
+          operation: 'set',
+          direction: 'write',
+          target: 'lock:order:{order_id}',
+          source_file: 'backend/app/cache.py',
+          line: 12,
+          explicit: false,
+          business_name: '订单幂等锁',
+          description: '',
+          role: 'distributed_lock',
+          key_template: 'lock:order:{order_id}',
+          effective_key_template: 'lock:order:{order_id}',
+          topic: '',
+          effective_topic: '',
+          payload_model: '',
+          payload_fields: [],
+          url_pattern: '',
+          effective_url_pattern: '',
+          base_url_env: '',
+          enclosing_symbol: 'acquire_order_lock',
+          code_snippet: 'await redis.set(f"lock:order:{order_id}", "1", ex=30)',
+          snippet_start_line: 12,
+          mock_binding: null,
+        },
+      ],
+    };
+
+    mount(<DataBackendPane />);
+    await waitForCondition(() =>
+      Boolean(container?.querySelector('[data-data-backend-nav-item="component:http"]')),
+    );
+
+    await act(async () => {
+      container
+        ?.querySelector('[data-data-backend-nav-item="component:http"]')
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await waitForCondition(() =>
+      Boolean(container?.querySelector('[data-component-response-field-row="charge_id"]')),
+    );
+
+    expect(container?.querySelector('[data-component-egress-badge="true"]')?.textContent).toContain(
+      'Egress: 拦截未 Mock',
+    );
+
+    await act(async () => {
+      container
+        ?.querySelector('[data-component-response-field-row="charge_id"]')
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    const drafts = useInlineCommentDraftStore
+      .getState()
+      .getDrafts({ directory: cartDir, sessionKey: 'draft' });
+    expect(drafts).toHaveLength(1);
+    expect(drafts[0]?.fileLabel).toContain('charge_id');
+    expect(drafts[0]?.code).toContain('field_sample: ch_123');
+
+    await act(async () => {
+      container
+        ?.querySelector('[data-data-backend-nav-item="component:redis"]')
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await waitForCondition(() =>
+      Boolean(container?.querySelector('[data-component-explorer-view="redis"]')),
+    );
+
+    const paramPill = container?.querySelector('[data-template-param="{order_id}"]');
+    expect(paramPill).not.toBeNull();
+    expect(paramPill?.textContent).toBe('{order_id}');
+    expect(container?.textContent).toContain(
+      '当前展示离线代码契约；运行态实时键值浏览将在后续版本接入',
+    );
+  });
+
+  test('falls back automatically to openapi when switching workspace removes the active component kind', async () => {
+    const cartDir = '/workspace/.worktrees/shop-app/cart-coupon';
+    const billingDir = '/workspace/.worktrees/shop-app/billing-ws';
+    mockState.componentsPayloadByDir[cartDir] = {
+      schema_version: '1',
+      source_digest: 'digest-mq-only',
+      egress_guard: 'block_unmocked',
+      sandbox_enabled: true,
+      counts: { http: 0, email: 0, mq: 1, redis: 0, storage: 0 },
+      items: [
+        {
+          id: 'outbound:mq:order_created',
+          kind: 'mq',
+          operation: 'publish',
+          direction: 'publish',
+          target: 'rabbitmq',
+          source_file: 'backend/app/events.py',
+          line: 25,
+          explicit: true,
+          business_name: '订单创建事件',
+          description: '',
+          role: 'event_bus',
+          key_template: '',
+          effective_key_template: '',
+          topic: 'order.created',
+          effective_topic: 'order.created',
+          payload_model: '',
+          payload_fields: [],
+          url_pattern: '',
+          effective_url_pattern: '',
+          base_url_env: '',
+          enclosing_symbol: 'emit_order_created',
+          code_snippet: '',
+          snippet_start_line: 1,
+          mock_binding: null,
+        },
+      ],
+    };
+    mockState.componentsPayloadByDir[billingDir] = {
+      schema_version: '1',
+      source_digest: 'digest-billing-empty',
+      egress_guard: 'block_unmocked',
+      sandbox_enabled: true,
+      counts: { http: 0, email: 0, mq: 0, redis: 0, storage: 0 },
+      items: [],
+    };
+
+    mount(<DataBackendPane />);
+    await waitForCondition(() =>
+      Boolean(container?.querySelector('[data-data-backend-nav-item="component:mq"]')),
+    );
+
+    await act(async () => {
+      container
+        ?.querySelector('[data-data-backend-nav-item="component:mq"]')
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await waitForCondition(() =>
+      Boolean(container?.querySelector('[data-component-explorer-view="mq"]')),
+    );
+
+    await act(async () => {
+      useAppStudioStore.setState({
+        activeTargetDirectory: billingDir,
+        activeSliceId: 'billing-ws',
+      });
+    });
+
+    await waitForCondition(() =>
+      Boolean(container?.querySelector('[data-openapi-doc-view="true"]')),
+    );
+    expect(container?.querySelector('[data-data-backend-nav-item="component:mq"]')).toBeNull();
+    expect(
+      container
+        ?.querySelector('[data-data-backend-nav-item="openapi"]')
+        ?.getAttribute('aria-selected'),
+    ).toBe('true');
+  });
+
+  test('Email and Storage explorers render SMTP/placeholder details and header 引用到对话 attaches whole-item draft without mutating pendingInputText', async () => {
+    const cartDir = '/workspace/.worktrees/shop-app/cart-coupon';
+    mockState.componentsPayloadByDir[cartDir] = {
+      schema_version: '1',
+      source_digest: 'digest-email-storage',
+      egress_guard: 'warn',
+      sandbox_enabled: true,
+      counts: { http: 0, email: 1, mq: 0, redis: 0, storage: 1 },
+      items: [
+        {
+          id: 'outbound:email:order_receipt',
+          kind: 'email',
+          operation: 'send',
+          direction: 'outbound',
+          target: 'receipt_template',
+          source_file: 'backend/app/services/mailer.py',
+          line: 18,
+          explicit: true,
+          business_name: '订单回执邮件',
+          description: '发送支付成功回执',
+          role: 'transactional_mail',
+          key_template: '',
+          effective_key_template: '',
+          topic: '',
+          effective_topic: '',
+          payload_model: '',
+          payload_fields: [],
+          url_pattern: '',
+          effective_url_pattern: '',
+          base_url_env: '',
+          enclosing_symbol: 'send_receipt',
+          code_snippet: 'await smtp.send_message(msg)',
+          snippet_start_line: 18,
+          mock_binding: {
+            binding_key: 'order_receipt',
+            def_ref: 'outbound:email:order_receipt',
+            enabled: true,
+            method: '*',
+            url_pattern: '',
+            base_url_env: '',
+            smtp_host_env: 'MAIL_SMTP_HOST',
+            smtp_port_env: 'MAIL_SMTP_PORT',
+            default_status: 250,
+            default_behavior: 'accept_250',
+            latency_ms: 5,
+            default_response: {},
+            response_fields: [],
+          },
+        },
+        {
+          id: 'outbound:storage:invoice_pdf',
+          kind: 'storage',
+          operation: 'put_object',
+          direction: 'write',
+          target: 's3://invoices/{year}/{order_id}.pdf',
+          source_file: 'backend/app/storage.py',
+          line: 33,
+          explicit: true,
+          business_name: '发票归档',
+          description: '上传 PDF 发票',
+          role: 'invoice_archive',
+          key_template: '',
+          effective_key_template: '',
+          topic: '',
+          effective_topic: '',
+          payload_model: '',
+          payload_fields: [],
+          url_pattern: '',
+          effective_url_pattern: '',
+          base_url_env: '',
+          enclosing_symbol: 'upload_invoice',
+          code_snippet: 'await s3.put_object(Bucket="invoices", Key=key, Body=pdf_bytes)',
+          snippet_start_line: 33,
+          mock_binding: null,
+        },
+      ],
+    };
+
+    useInputStore.getState().setPendingInputText('existing-composer-text');
+    mount(<DataBackendPane />);
+    await waitForCondition(() =>
+      Boolean(container?.querySelector('[data-data-backend-nav-item="component:email"]')),
+    );
+
+    await act(async () => {
+      container
+        ?.querySelector('[data-data-backend-nav-item="component:email"]')
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await waitForCondition(() =>
+      Boolean(container?.querySelector('[data-component-explorer-view="email"]')),
+    );
+
+    expect(container?.querySelector('[data-component-egress-badge="true"]')?.textContent).toContain(
+      'Egress: 警告',
+    );
+    expect(container?.textContent).toContain('MAIL_SMTP_HOST');
+    expect(container?.textContent).toContain('MAIL_SMTP_PORT');
+    expect(container?.textContent).toContain('accept_250');
+
+    await act(async () => {
+      container
+        ?.querySelector('[data-component-attach-chat="true"]')
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(useInputStore.getState().pendingInputText).toBe('existing-composer-text');
+    const emailDrafts = useInlineCommentDraftStore
+      .getState()
+      .getDrafts({ directory: cartDir, sessionKey: 'draft' });
+    expect(emailDrafts).toHaveLength(1);
+    expect(emailDrafts[0]?.fileLabel).toContain('邮件 (SMTP)');
+    expect(emailDrafts[0]?.code).toContain('smtp_host_env: MAIL_SMTP_HOST');
+
+    await act(async () => {
+      container
+        ?.querySelector('[data-data-backend-nav-item="component:storage"]')
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await waitForCondition(() =>
+      Boolean(container?.querySelector('[data-component-explorer-view="storage"]')),
+    );
+
+    expect(container?.querySelector('[data-template-param="{year}"]')?.textContent).toBe('{year}');
+    expect(container?.querySelector('[data-template-param="{order_id}"]')?.textContent).toBe(
+      '{order_id}',
+    );
+    expect(container?.querySelector('[data-component-egress-badge="true"]')).toBeNull();
+  });
+
+  test('OpenApiDocView and DatabaseGridAndErdView attach endpoint/field and table/column InlineCommentDrafts without mutating pendingInputText', async () => {
+    const cartDir = '/workspace/.worktrees/shop-app/cart-coupon';
+    useInputStore.getState().setPendingInputText('keep-my-draft-text');
+
+    mount(<DataBackendPane />);
+    await waitForCondition(() =>
+      Boolean(container?.querySelector('[data-openapi-endpoint="POST /api/v1/coupons/apply"]')),
+    );
+
+    // Select POST /api/v1/coupons/apply which has requestBody (code, order_id) and response (discount_cents)
+    await act(async () => {
+      container
+        ?.querySelector('[data-openapi-endpoint="POST /api/v1/coupons/apply"]')
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await waitForCondition(() =>
+      Boolean(container?.querySelector('[data-openapi-field-row="code"]')),
+    );
+
+    // 1. Endpoint-level citation in OpenApiDocView
+    await act(async () => {
+      container
+        ?.querySelector('[data-openapi-attach-chat="true"]')
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(useInputStore.getState().pendingInputText).toBe('keep-my-draft-text');
+    expect(container?.querySelector('[data-openapi-pinned-hint="true"]')?.textContent).toContain(
+      'POST /api/v1/coupons/apply',
+    );
+
+    // 2. Request schema field-level citation via click
+    await act(async () => {
+      container
+        ?.querySelector('[data-openapi-field-row="code"]')
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+
+    // 3. Response schema field-level citation via Enter key
+    await act(async () => {
+      container
+        ?.querySelector('[data-openapi-field-row="discount_cents"]')
+        ?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+
+    const openApiDrafts = useInlineCommentDraftStore
+      .getState()
+      .getDrafts({ directory: cartDir, sessionKey: 'draft' });
+    expect(openApiDrafts).toHaveLength(3);
+    expect(openApiDrafts[0]?.fileLabel).toBe('API · POST /api/v1/coupons/apply');
+    expect(openApiDrafts[0]?.code).toContain('method: POST');
+    expect(openApiDrafts[0]?.code).toContain('path: /api/v1/coupons/apply');
+    expect(openApiDrafts[1]?.fileLabel).toBe('API · POST /api/v1/coupons/apply · 字段 code');
+    expect(openApiDrafts[1]?.code).toContain('selected_field: code');
+    expect(openApiDrafts[1]?.code).toContain('field_required: true');
+    expect(openApiDrafts[2]?.fileLabel).toBe(
+      'API · POST /api/v1/coupons/apply · 字段 discount_cents',
+    );
+    expect(openApiDrafts[2]?.code).toContain('selected_field: discount_cents');
+    expect(useInputStore.getState().pendingInputText).toBe('keep-my-draft-text');
+
+    // Switch to Database tab
+    await act(async () => {
+      container
+        ?.querySelector('[data-data-backend-nav-item="database"]')
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await waitForCondition(() =>
+      Boolean(container?.querySelector('[data-table-column-attach="coupon_id"]')),
+    );
+
+    // 4. Table-level citation in DatabaseGridAndErdView
+    await act(async () => {
+      container
+        ?.querySelector('[data-table-attach-chat="true"]')
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(container?.querySelector('[data-table-pinned-hint="true"]')?.textContent).toContain(
+      '数据表 · orders',
+    );
+
+    // 5. Column-level citation in DatabaseGridAndErdView
+    await act(async () => {
+      container
+        ?.querySelector('[data-table-column-attach="coupon_id"]')
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+
+    const allDrafts = useInlineCommentDraftStore
+      .getState()
+      .getDrafts({ directory: cartDir, sessionKey: 'draft' });
+    expect(allDrafts).toHaveLength(5);
+    expect(allDrafts[3]?.fileLabel).toBe('数据表 · orders');
+    expect(allDrafts[3]?.code).toContain('table: orders');
+    expect(allDrafts[4]?.fileLabel).toBe('数据表 · orders.coupon_id');
+    expect(allDrafts[4]?.code).toContain('column: coupon_id');
+    expect(allDrafts[4]?.code).toContain('foreign_key: coupons.id');
+    expect(useInputStore.getState().pendingInputText).toBe('keep-my-draft-text');
+
+    // Switching table clears the pinned hint
+    const tableSelect = container?.querySelector(
+      '[data-db-table-select="true"]',
+    ) as HTMLSelectElement | null;
+    expect(tableSelect).not.toBeNull();
+    await act(async () => {
+      if (tableSelect) {
+        tableSelect.value = 'coupons';
+        tableSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    });
+    expect(container?.querySelector('[data-table-pinned-hint="true"]')).toBeNull();
+  });
+
+  test('ComponentKindExplorerView shows sandbox-disabled badge and binding status when sandbox_enabled is false', async () => {
+    const cartDir = '/workspace/.worktrees/shop-app/cart-coupon';
+    mockState.componentsPayloadByDir[cartDir] = {
+      schema_version: '1',
+      source_digest: 'd'.repeat(64),
+      egress_guard: 'off',
+      sandbox_enabled: false,
+      counts: { http: 1, email: 0, mq: 0, redis: 0, storage: 0 },
+      items: [
+        {
+          id: 'outbound:http:payment_charge',
+          kind: 'http',
+          operation: 'post',
+          direction: 'outbound',
+          target: 'https://api.stripe.com/v1/charges',
+          source_file: 'backend/app/services/payment.py',
+          line: 42,
+          explicit: true,
+          business_name: '扣款接口',
+          description: '调用支付网关扣款',
+          role: 'payment_gateway',
+          key_template: '',
+          effective_key_template: '',
+          topic: '',
+          effective_topic: '',
+          payload_model: '',
+          payload_fields: [],
+          url_pattern: 'https://api.stripe.com/v1/charges',
+          effective_url_pattern: 'https://api.stripe.com/v1/charges',
+          base_url_env: 'PAYMENT_BASE_URL',
+          enclosing_symbol: 'charge_order',
+          code_snippet: 'return await client.post("/v1/charges")',
+          snippet_start_line: 42,
+          mock_binding: {
+            binding_key: 'payment_charge',
+            def_ref: 'outbound:http:payment_charge',
+            enabled: true,
+            method: 'POST',
+            url_pattern: 'https://api.stripe.com/v1/charges',
+            base_url_env: 'PAYMENT_BASE_URL',
+            smtp_host_env: '',
+            smtp_port_env: '',
+            default_status: 200,
+            default_behavior: 'status_200',
+            latency_ms: 10,
+            default_response: {},
+            response_fields: [],
+          },
+        },
+      ],
+    };
+
+    mount(<DataBackendPane />);
+    await waitForCondition(() =>
+      Boolean(container?.querySelector('[data-data-backend-nav-item="component:http"]')),
+    );
+
+    await act(async () => {
+      container
+        ?.querySelector('[data-data-backend-nav-item="component:http"]')
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await waitForCondition(() =>
+      Boolean(container?.querySelector('[data-component-explorer-view="http"]')),
+    );
+
+    expect(
+      container?.querySelector('[data-component-sandbox-disabled-badge="true"]')?.textContent,
+    ).toBe('沙盒已关闭');
+    expect(container?.querySelector('[data-component-mock-status="true"]')?.textContent).toBe(
+      '全局沙盒已关闭',
+    );
+    expect(container?.textContent).not.toContain('Mock 已启用');
   });
 });

@@ -164,7 +164,8 @@ const UserContextPart: React.FC<{
 
     switch (payload.kind) {
         case 'code-comment': {
-            const file = fileWithDiffCommentOrigin(basename(payload.fileLabel), payload.origin);
+            const displayLabel = payload.source === 'plan' ? payload.fileLabel : basename(payload.fileLabel);
+            const file = fileWithDiffCommentOrigin(displayLabel, payload.origin);
             const fullFile = fileWithDiffCommentOrigin(payload.fileLabel, payload.origin);
             const wholeFile = isWholeFileComment(payload);
             const summary = wholeFile

@@ -10,6 +10,7 @@ import {
   useAppStudioStageStore,
 } from '@/stores/useAppStudioStageStore';
 import { normalizeStudioDirectory } from '../sidebar/projectRequirementModel';
+import { attachContextToChat, buildOpenApiDraftPayload } from './chatContextBridge';
 import {
   buildSampleValue,
   describeSchemaType,
@@ -37,6 +38,7 @@ const METHOD_BADGE_MAP = new Map<ParsedOpenApiEndpoint['method'], string>([
 function renderSchemaFields(
   schema: OpenApiSchemaNode | null,
   schemas: { [name: string]: OpenApiSchemaNode },
+  onSelectField?: (field: { name: string; type: string; required: boolean }) => void,
 ) {
   const resolved = resolveSchemaRef(schema, schemas);
   const properties = resolved?.properties;
@@ -59,23 +61,50 @@ function renderSchemaFields(
           </tr>
         </thead>
         <tbody className="divide-y divide-border/50">
-          {Object.entries(properties).map(([fieldName, propSchema]) => (
-            <tr key={fieldName}>
-              <td className="px-2.5 py-1.5 font-mono text-[0.6875rem] text-foreground">
-                {fieldName}
-              </td>
-              <td className="px-2.5 py-1.5 font-mono text-[0.6875rem] text-muted-foreground">
-                {describeSchemaType(propSchema, schemas)}
-              </td>
-              <td className="px-2.5 py-1.5 text-[0.6875rem]">
-                {requiredSet.has(fieldName) ? (
-                  <span className="font-medium text-rose-600 dark:text-rose-400">必填</span>
-                ) : (
-                  <span className="text-muted-foreground">可选</span>
+          {Object.entries(properties).map(([fieldName, propSchema]) => {
+            const fieldType = describeSchemaType(propSchema, schemas);
+            const required = requiredSet.has(fieldName);
+            const triggerSelect = onSelectField
+              ? () => onSelectField({ name: fieldName, type: fieldType, required })
+              : undefined;
+            return (
+              <tr
+                key={fieldName}
+                data-openapi-field-row={fieldName}
+                tabIndex={onSelectField ? 0 : undefined}
+                onClick={triggerSelect}
+                onKeyDown={
+                  triggerSelect
+                    ? (event) => {
+                        if (event.key === 'Enter' || event.key === ' ') {
+                          event.preventDefault();
+                          triggerSelect();
+                        }
+                      }
+                    : undefined
+                }
+                title={onSelectField ? '点击引用此字段到左侧对话' : undefined}
+                className={cn(
+                  onSelectField &&
+                    'cursor-pointer transition-colors hover:bg-interactive-hover focus-visible:bg-interactive-hover focus-visible:outline-none',
                 )}
-              </td>
-            </tr>
-          ))}
+              >
+                <td className="px-2.5 py-1.5 font-mono text-[0.6875rem] text-foreground">
+                  {fieldName}
+                </td>
+                <td className="px-2.5 py-1.5 font-mono text-[0.6875rem] text-muted-foreground">
+                  {fieldType}
+                </td>
+                <td className="px-2.5 py-1.5 text-[0.6875rem]">
+                  {required ? (
+                    <span className="font-medium text-rose-600 dark:text-rose-400">必填</span>
+                  ) : (
+                    <span className="text-muted-foreground">可选</span>
+                  )}
+                </td>
+              </tr>
+            );
+          })}
         </tbody>
       </table>
     </div>
@@ -125,6 +154,7 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
   const [bodyDraftByOp, setBodyDraftByOp] = React.useState<{ [opId: string]: string }>({});
   const [sending, setSending] = React.useState(false);
   const [tryError, setTryError] = React.useState<string | null>(null);
+  const [lastPinnedHint, setLastPinnedHint] = React.useState<string | null>(null);
   const [tryResponse, setTryResponse] = React.useState<{
     status: number;
     durationMs: number;
@@ -197,6 +227,36 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
     setSelectedEndpointId(endpoint.id);
     setTryResponse(null);
     setTryError(null);
+  };
+
+  const handleAttachEndpoint = (endpoint: ParsedOpenApiEndpoint) => {
+    const hint = attachContextToChat(
+      targetDirectory,
+      buildOpenApiDraftPayload({
+        method: endpoint.method,
+        path: endpoint.path,
+        summary: endpoint.summary,
+      }),
+    );
+    setLastPinnedHint(hint);
+  };
+
+  const handleAttachField = (
+    endpoint: ParsedOpenApiEndpoint,
+    field: { name: string; type: string; required: boolean },
+  ) => {
+    const hint = attachContextToChat(
+      targetDirectory,
+      buildOpenApiDraftPayload(
+        {
+          method: endpoint.method,
+          path: endpoint.path,
+          summary: endpoint.summary,
+        },
+        field,
+      ),
+    );
+    setLastPinnedHint(hint);
   };
 
   const handleSendTryIt = async (event: React.FormEvent<HTMLFormElement>) => {
@@ -314,6 +374,17 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
               className="h-7 w-44 rounded-md border border-border/80 bg-background pe-2 ps-7 text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             />
           </div>
+
+          {lastPinnedHint ? (
+            <span
+              role="status"
+              data-openapi-pinned-hint="true"
+              className="max-w-64 truncate rounded-md bg-muted/50 px-2 py-0.5 text-[0.6875rem] text-foreground"
+              title={lastPinnedHint}
+            >
+              {lastPinnedHint}
+            </span>
+          ) : null}
 
           <Button
             type="button"
@@ -433,20 +504,34 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
                   ) : null}
                 </div>
 
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  data-openapi-try-toggle="true"
-                  onClick={() => setTryOpen((prev) => !prev)}
-                  className={cn(
-                    'h-7 shrink-0 gap-1.5 whitespace-nowrap px-2.5 text-xs',
-                    tryOpen && 'bg-interactive-selection text-foreground',
-                  )}
-                >
-                  <Icon name="play" className="size-3.5 shrink-0 text-muted-foreground" />
-                  <span>{tryOpen ? '收起调试' : '试运行 Try-It'}</span>
-                </Button>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    data-openapi-attach-chat="true"
+                    onClick={() => handleAttachEndpoint(activeEndpoint)}
+                    className="h-7 shrink-0 gap-1.5 whitespace-nowrap px-2.5 text-xs"
+                  >
+                    <Icon name="chat-forward" className="size-3.5 shrink-0 text-muted-foreground" />
+                    <span>引用到对话</span>
+                  </Button>
+
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    data-openapi-try-toggle="true"
+                    onClick={() => setTryOpen((prev) => !prev)}
+                    className={cn(
+                      'h-7 shrink-0 gap-1.5 whitespace-nowrap px-2.5 text-xs',
+                      tryOpen && 'bg-interactive-selection text-foreground',
+                    )}
+                  >
+                    <Icon name="play" className="size-3.5 shrink-0 text-muted-foreground" />
+                    <span>{tryOpen ? '收起调试' : '试运行 Try-It'}</span>
+                  </Button>
+                </div>
               </div>
 
               {tryOpen ? (
@@ -640,7 +725,9 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
                   <h4 className="text-xs font-semibold text-foreground">
                     Request Body {activeEndpoint.requestBodyRequired ? '(必填)' : '(可选)'}
                   </h4>
-                  {renderSchemaFields(activeEndpoint.requestBodySchema, parsedDoc.schemas)}
+                  {renderSchemaFields(activeEndpoint.requestBodySchema, parsedDoc.schemas, (field) =>
+                    handleAttachField(activeEndpoint, field),
+                  )}
                 </div>
               ) : null}
 
@@ -656,7 +743,11 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
                         <span className="text-muted-foreground">{resp.description || 'Response'}</span>
                       </div>
                       {resp.schema && parsedDoc ? (
-                        <div className="mt-2">{renderSchemaFields(resp.schema, parsedDoc.schemas)}</div>
+                        <div className="mt-2">
+                          {renderSchemaFields(resp.schema, parsedDoc.schemas, (field) =>
+                            handleAttachField(activeEndpoint, field),
+                          )}
+                        </div>
                       ) : null}
                     </div>
                   ))}

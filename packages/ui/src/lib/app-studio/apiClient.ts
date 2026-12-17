@@ -20,6 +20,7 @@ import {
   studioBaselineInitSchema,
   studioBaselineResetSchema,
   studioBaselinesSchema,
+  studioComponentsSchema,
   studioErdSchema,
   studioHealthSchema,
   studioKbSchema,
@@ -37,6 +38,7 @@ import {
   type RequirementSliceItemV1,
   type RequirementStatus,
   type ScopeKind,
+  type StudioComponentsPayloadV1,
   type TrackKind,
 } from './apiSchemas';
 
@@ -354,6 +356,18 @@ export const appStudioApi = {
         targetDir,
         sliceId: options?.sliceId,
         onlyChanged: Boolean(options?.onlyChanged),
+      },
+      signal: options?.signal,
+    }),
+
+  getComponents: (
+    targetDirectory: string,
+    options?: { sliceId?: string; signal?: AbortSignal },
+  ): Promise<StudioComponentsPayloadV1> =>
+    requestJson('/api/fda/studio/components', studioComponentsSchema, {
+      query: {
+        targetDir: targetDirectory,
+        sliceId: options?.sliceId,
       },
       signal: options?.signal,
     }),

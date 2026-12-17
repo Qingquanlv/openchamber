@@ -1,19 +1,30 @@
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import type { IconName } from '@/components/icon/icons';
+import { useStudioComponents } from '@/hooks/useAppStudioDataBackend';
+import type { StudioComponentKind } from '@/lib/app-studio/apiSchemas';
 import { cn } from '@/lib/utils';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
 import { normalizeStudioDirectory } from '../sidebar/projectRequirementModel';
 import { AppSettingsView } from './AppSettingsView';
+import {
+  COMPONENT_KIND_NAV_META,
+  ComponentKindExplorerView,
+} from './ComponentKindExplorerView';
 import { DataBaselinesView } from './DataBaselinesView';
 import { DatabaseGridAndErdView } from './DatabaseGridAndErdView';
 import { KnowledgeBaseView } from './KnowledgeBaseView';
 import { MockSandboxView } from './MockSandboxView';
 import { OpenApiDocView } from './OpenApiDocView';
 
-type DataBackendSectionId =
+export type DataBackendSectionId =
   | 'openapi'
   | 'database'
+  | 'component:http'
+  | 'component:email'
+  | 'component:mq'
+  | 'component:redis'
+  | 'component:storage'
   | 'baselines'
   | 'kb'
   | 'mock'
@@ -23,18 +34,41 @@ interface DataBackendPaneProps {
   initialSection?: DataBackendSectionId;
 }
 
-const DATA_BACKEND_NAV_ITEMS: ReadonlyArray<{
+interface DataBackendNavItem {
   id: DataBackendSectionId;
   label: string;
   icon: IconName;
-}> = [
+  count?: number;
+}
+
+const HEAD_NAV_ITEMS: ReadonlyArray<DataBackendNavItem> = [
   { id: 'openapi', label: 'OpenAPI 接口文档', icon: 'file-code' },
   { id: 'database', label: '数据库表 (Data)', icon: 'database-2' },
+];
+
+const TAIL_NAV_ITEMS: ReadonlyArray<DataBackendNavItem> = [
   { id: 'baselines', label: '数据基线 (Baselines)', icon: 'archive-stack' },
   { id: 'kb', label: '知识库 (KB)', icon: 'book-open' },
   { id: 'mock', label: 'Mock 沙盒', icon: 'shield-check' },
   { id: 'settings', label: '应用设置 (App Settings)', icon: 'settings-3' },
 ];
+
+function parseComponentSectionKind(section: DataBackendSectionId): StudioComponentKind | null {
+  switch (section) {
+    case 'component:http':
+      return 'http';
+    case 'component:email':
+      return 'email';
+    case 'component:mq':
+      return 'mq';
+    case 'component:redis':
+      return 'redis';
+    case 'component:storage':
+      return 'storage';
+    default:
+      return null;
+  }
+}
 
 export const DataBackendPane: React.FC<DataBackendPaneProps> = ({
   initialSection = 'openapi',
@@ -45,6 +79,42 @@ export const DataBackendPane: React.FC<DataBackendPaneProps> = ({
   const normalizedTargetDirectory = activeTargetDirectory
     ? normalizeStudioDirectory(activeTargetDirectory) || activeTargetDirectory
     : null;
+
+  const componentsQuery = useStudioComponents({
+    enabled: Boolean(normalizedTargetDirectory),
+    targetDirectory: normalizedTargetDirectory,
+    sliceId: activeSliceId,
+  });
+
+  const navItems = React.useMemo<DataBackendNavItem[]>(() => {
+    const counts = componentsQuery.data?.counts;
+    const dynamicItems: DataBackendNavItem[] = [];
+    if (counts) {
+      for (const meta of COMPONENT_KIND_NAV_META) {
+        const count = counts[meta.kind] ?? 0;
+        if (count > 0) {
+          dynamicItems.push({
+            id: `component:${meta.kind}`,
+            label: meta.label,
+            icon: meta.icon,
+            count,
+          });
+        }
+      }
+    }
+    return [...HEAD_NAV_ITEMS, ...dynamicItems, ...TAIL_NAV_ITEMS];
+  }, [componentsQuery.data]);
+
+  const activeComponentKind = parseComponentSectionKind(activeSection);
+
+  React.useEffect(() => {
+    if (!activeComponentKind) return;
+    if (componentsQuery.status !== 'loaded') return;
+    const count = componentsQuery.data?.counts[activeComponentKind] ?? 0;
+    if (count === 0) {
+      setActiveSection('openapi');
+    }
+  }, [activeComponentKind, componentsQuery.data, componentsQuery.status, normalizedTargetDirectory]);
 
   return (
     <div
@@ -58,7 +128,7 @@ export const DataBackendPane: React.FC<DataBackendPaneProps> = ({
         aria-orientation="vertical"
         className="flex w-44 shrink-0 flex-col gap-0.5 border-e border-border/60 bg-background p-2"
       >
-        {DATA_BACKEND_NAV_ITEMS.map((item) => {
+        {navItems.map((item) => {
           const active = activeSection === item.id;
           return (
             <button
@@ -79,7 +149,15 @@ export const DataBackendPane: React.FC<DataBackendPaneProps> = ({
                 name={item.icon}
                 className={cn('size-3.5 shrink-0', active ? 'text-foreground' : 'text-muted-foreground')}
               />
-              <span className="truncate">{item.label}</span>
+              <span className="min-w-0 flex-1 truncate">{item.label}</span>
+              {item.count !== undefined ? (
+                <span
+                  data-data-backend-nav-count={item.id}
+                  className="shrink-0 text-[0.625rem] text-muted-foreground tabular-nums"
+                >
+                  {item.count}
+                </span>
+              ) : null}
             </button>
           );
         })}
@@ -95,6 +173,16 @@ export const DataBackendPane: React.FC<DataBackendPaneProps> = ({
           <OpenApiDocView targetDirectory={normalizedTargetDirectory} sliceId={activeSliceId} />
         ) : activeSection === 'database' ? (
           <DatabaseGridAndErdView targetDirectory={normalizedTargetDirectory} sliceId={activeSliceId} />
+        ) : activeComponentKind ? (
+          <ComponentKindExplorerView
+            kind={activeComponentKind}
+            targetDirectory={normalizedTargetDirectory}
+            sliceId={activeSliceId}
+            status={componentsQuery.status}
+            data={componentsQuery.data}
+            error={componentsQuery.error}
+            onRefresh={componentsQuery.refresh}
+          />
         ) : activeSection === 'baselines' ? (
           <DataBaselinesView targetDirectory={normalizedTargetDirectory} sliceId={activeSliceId} />
         ) : activeSection === 'kb' ? (
