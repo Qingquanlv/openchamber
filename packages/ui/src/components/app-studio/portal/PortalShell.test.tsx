@@ -387,4 +387,35 @@ describe('PortalShell', () => {
     expect(container?.querySelector('[data-portal-login="true"]')).toBeNull();
     expect(container?.textContent ?? '').toContain('Control plane temporarily unavailable');
   });
+
+  test('PlatformLoginView renders Continue with Google pointing to /api/platform/v1/login/google/start when enabled', async () => {
+    const meSpy = spyOn(platformApi, 'getMe').mockRejectedValue(new Error('Unauthorized'));
+    const providersSpy = spyOn(platformApi, 'getProviders').mockResolvedValue({
+      password: true,
+      google: true,
+    });
+    const assignSpy = spyOn(dom.location, 'assign').mockImplementation(() => {});
+    spies.push(meSpy, providersSpy, assignSpy);
+
+    await act(async () => {
+      root?.render(
+        <I18nProvider>
+          <PortalShell initialPath="/new" />
+        </I18nProvider>,
+      );
+    });
+    await flushUi();
+
+    const loginView = container?.querySelector('[data-portal-login="true"]');
+    expect(loginView).not.toBeNull();
+    const googleButton = Array.from(loginView?.querySelectorAll('button') ?? []).find((btn) =>
+      btn.textContent?.includes('Continue with Google'),
+    );
+    expect(googleButton).toBeDefined();
+
+    await act(async () => {
+      googleButton?.click();
+    });
+    expect(assignSpy).toHaveBeenCalledWith('/api/platform/v1/login/google/start');
+  });
 });

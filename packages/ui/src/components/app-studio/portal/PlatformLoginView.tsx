@@ -115,7 +115,7 @@ export const PlatformLoginView: React.FC<PlatformLoginViewProps> = ({ onAuthenti
               variant="outline"
               className="w-full"
               onClick={() => {
-                window.location.assign('/api/platform/v1/auth/google/start');
+                window.location.assign('/api/platform/v1/login/google/start');
               }}
             >
               <Icon name="global" className="size-4" />
