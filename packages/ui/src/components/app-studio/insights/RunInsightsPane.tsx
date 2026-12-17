@@ -38,6 +38,10 @@ export const RunInsightsPane: React.FC<RunInsightsPaneProps> = ({ initialSection
 
   const finalized = useAppStudioStore((state) => state.activeRequirementStatus === 'finalized');
   const workspace = resolvePreviewWorkspaceKey(activeSliceId, normalizedTargetDirectory);
+  const acceptance = useAppStudioStageStore((state) => state.deepAcceptanceBySlice[workspace]);
+  const liveChecks = acceptance?.status === 'running'
+    ? Object.fromEntries(acceptance.stages.map(({ stage, status }) => [stage, status]))
+    : undefined;
   const revision = useAppStudioStageStore((state) =>
     state.qualityOpen?.workspace === workspace ? state.qualityOpen.revision : 0,
   );
@@ -180,7 +184,9 @@ export const RunInsightsPane: React.FC<RunInsightsPaneProps> = ({ initialSection
                 targetDirectory={normalizedTargetDirectory}
                 sliceId={data.sliceId ?? activeSliceId}
                 lifecycle={data.lifecycle}
-                qualityProgress={data.qualityProgress}
+                qualityProgress={liveChecks}
+                summary={liveChecks ? null : data.qualityReportSummary}
+                performance={liveChecks ? undefined : data.quality?.report.performance}
                 steps={data.workflowSteps}
                 attempts={data.attempts}
               />
