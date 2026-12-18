@@ -49,6 +49,16 @@ const { usePreviewIframeNavigation } = await import('@/hooks/useAppStudioPreview
 const { useAppStudioStore } = await import('@/stores/useAppStudioStore');
 const { PortalShell } = await import('./PortalShell');
 const { HostedAppSwitcher } = await import('./HostedAppSwitcher');
+const { AppStudioMainSplit } = await import('@/components/app-studio/AppStudioMainSplit');
+const { notifyAppStudioComposerSubmitted } = await import(
+  '@/components/app-studio/host/composerSubmitHooks'
+);
+const { useUIStore } = await import('@/stores/useUIStore');
+const { useSessionUIStore } = await import('@/sync/session-ui-store');
+const { ChildStoreManager } = await import('@/sync/child-store');
+const { SessionMessageLoader } = await import('@/sync/session-message-loader');
+const { SyncRuntimeContext } = await import('@/sync/sync-runtime-context');
+const { OpenCode } = await import('@opencode/client');
 
 const SAMPLE_USER = {
   id: 'user-1',
@@ -425,7 +435,7 @@ describe('PortalShell', () => {
     expect(assignSpy).toHaveBeenCalledWith('/api/platform/v1/login/google/start');
   });
 
-  test('isPlatformPortalPath handles root / on portal host and rejects studio subdomains', async () => {
+  test('isPlatformPortalPath handles root / and auto-enters latest app when apps exist, or NewAppView when empty', async () => {
     expect(isPlatformPortalPath('/', 'localhost')).toBe(true);
     expect(isPlatformPortalPath('/new', 'portal.example.com')).toBe(true);
     expect(isPlatformPortalPath('/admin', 'portal.example.com')).toBe(true);
@@ -434,10 +444,51 @@ describe('PortalShell', () => {
       isPlatformPortalPath('/', '12345678-1234-1234-1234-1234567890ab-studio.localhost'),
     ).toBe(false);
 
+    const startSpy = spyOn(platformApi, 'startWorkspace').mockResolvedValue({
+      app_id: 'app-1',
+      status: 'running',
+    });
+    const mintSpy = spyOn(platformApi, 'mintTicket').mockResolvedValue({
+      ticket: 'studio-ticket-1',
+      redirect_url: 'http://app-1-studio.portal.example.com/api/v1/gateway/redeem?ticket=studio-ticket-1',
+    });
+    spies.push(startSpy, mintSpy);
+
+    const redirected: string[] = [];
     await act(async () => {
       root?.render(
         <I18nProvider>
-          <PortalShell initialPath="/" />
+          <PortalShell
+            initialPath="/"
+            onWakeRedirect={(url) => {
+              redirected.push(url);
+            }}
+          />
+        </I18nProvider>,
+      );
+    });
+    await flushUi();
+
+    expect(container?.querySelector('[data-portal-sidebar="true"]')).toBeNull();
+    expect(container?.querySelector('[data-portal-prompt-input="true"]')).toBeNull();
+    expect(container?.querySelector('[data-portal-wake-view="true"]')).not.toBeNull();
+    expect(startSpy).toHaveBeenCalledWith('app-1');
+    expect(mintSpy).toHaveBeenCalledWith('app-1', 'studio');
+    expect(redirected).toEqual([
+      'http://app-1-studio.portal.example.com/api/v1/gateway/redeem?ticket=studio-ticket-1',
+    ]);
+
+    // Brand-new user with 0 apps lands on NewAppView onboarding
+    const emptyListSpy = spyOn(platformApi, 'listApps').mockResolvedValue({
+      data: [],
+      count: 0,
+    });
+    spies.push(emptyListSpy);
+
+    await act(async () => {
+      root?.render(
+        <I18nProvider>
+          <PortalShell key="empty-root" initialPath="/" />
         </I18nProvider>,
       );
     });
@@ -522,7 +573,7 @@ describe('PortalShell', () => {
     expect(container?.textContent ?? '').toContain('admin@demoso.example.com');
   });
 
-  test('HostedAppSwitcher renders real app name, sibling apps, and superuser Admin link', async () => {
+  test('HostedAppSwitcher renders real app name, sibling apps, superuser Admin link, and in-Studio New workspace modal', async () => {
     const getAppSpy = spyOn(platformApi, 'getApp').mockResolvedValue({
       ...SAMPLE_APPS[0],
       id: 'app-1',
@@ -534,12 +585,23 @@ describe('PortalShell', () => {
         { id: 'app-2', slug: 'crm-board', name: 'CRM Board' },
       ],
     });
-    spies.push(getAppSpy);
+    const siblingSpy = spyOn(platformApi, 'createSiblingApp').mockResolvedValue({
+      ...SAMPLE_APPS[1],
+      id: 'app-3',
+      name: 'Landing Page',
+    });
+    spies.push(getAppSpy, siblingSpy);
 
+    const navigatedUrls: string[] = [];
     await act(async () => {
       root?.render(
         <I18nProvider>
-          <HostedAppSwitcher appId="app-1" />
+          <HostedAppSwitcher
+            appId="app-1"
+            onNavigateToUrl={(url) => {
+              navigatedUrls.push(url);
+            }}
+          />
         </I18nProvider>,
       );
     });
@@ -565,6 +627,100 @@ describe('PortalShell', () => {
       a.textContent?.includes('CRM Board'),
     );
     expect(crmLink?.getAttribute('href')).toBe('http://43.133.109.79.nip.io/wake/app-2');
+
+    // Clicking New workspace opens in-Studio modal and calls createSiblingApp
+    const newWsBtn = container?.querySelector<HTMLButtonElement>(
+      '[data-hosted-new-workspace-trigger="true"]',
+    );
+    expect(newWsBtn).not.toBeNull();
+    await act(async () => {
+      newWsBtn?.click();
+    });
+    await flushUi();
+
+    const modalInput = document.body.querySelector<HTMLTextAreaElement>(
+      '[data-hosted-new-workspace-input="true"]',
+    );
+    expect(modalInput).not.toBeNull();
+    await act(async () => {
+      if (modalInput) {
+        setTextareaValue(modalInput, 'Build a landing page with pricing');
+      }
+    });
+    const modalForm = modalInput?.closest('form');
+    await act(async () => {
+      modalForm?.dispatchEvent(new dom.Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await flushUi();
+
+    expect(siblingSpy).toHaveBeenCalledWith('app-1', {
+      initial_prompt: 'Build a landing page with pricing',
+    });
+    expect(navigatedUrls).toEqual(['http://43.133.109.79.nip.io/wake/app-3']);
     setCachedPortalOrigin(null);
+  });
+
+  test('AppStudioMainSplit hides stage on empty welcome chat and reveals stage while collapsing sidebar on submit', async () => {
+    const childStores = new ChildStoreManager();
+    const runtimeKey = 'app-studio-split-test';
+    const sdk = OpenCode.make({
+      baseUrl: 'https://portal.example.com',
+      fetch: async () => new Response('{}', { status: 200 }),
+    });
+    const syncRuntime = {
+      childStores,
+      runtimeKey,
+      sdk,
+      messageLoader: new SessionMessageLoader(childStores, {
+        sdk: { getSessionMessages: async () => [] },
+        runtimeKey,
+      }),
+      currentDirectory: { get: () => '/workspace/app', subscribe: () => () => {} },
+    };
+
+    useUIStore.getState().setSidebarOpen(false);
+    useAppStudioStore.setState({ activeSliceId: null });
+    useSessionUIStore.setState({
+      currentSessionId: null,
+      currentSessionDirectory: '/workspace/app',
+      newSessionDraft: { open: true, directoryOverride: null, parentID: null, initialPrompt: '' },
+    });
+
+    await act(async () => {
+      root?.render(
+        <I18nProvider>
+          <SyncRuntimeContext.Provider value={syncRuntime}>
+            <AppStudioMainSplit>
+              <div data-test-chat="true">Welcome composer</div>
+            </AppStudioMainSplit>
+          </SyncRuntimeContext.Provider>
+        </I18nProvider>,
+      );
+    });
+    await flushUi();
+
+    // Landing on empty chat: stage hidden, left sidebar open
+    expect(
+      container
+        ?.querySelector('[data-app-studio-stage-shell="true"]')
+        ?.getAttribute('data-app-studio-stage-hidden'),
+    ).toBe('true');
+    expect(container?.querySelector('[data-app-studio-resizer="true"]')).toBeNull();
+    expect(useUIStore.getState().isSidebarOpen).toBe(true);
+
+    // Submitting a message reveals split stage and auto-collapses left sidebar
+    await act(async () => {
+      notifyAppStudioComposerSubmitted();
+    });
+    await flushUi();
+
+    expect(
+      container
+        ?.querySelector('[data-app-studio-stage-shell="true"]')
+        ?.getAttribute('data-app-studio-stage-hidden'),
+    ).toBeNull();
+    expect(container?.querySelector('[data-app-studio-resizer="true"]')).not.toBeNull();
+    expect(useUIStore.getState().isSidebarOpen).toBe(false);
+    childStores.disposeAll();
   });
 });

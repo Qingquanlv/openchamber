@@ -23,6 +23,7 @@ export interface PortalShellProps {
 }
 
 type PortalRoute =
+  | { kind: 'root' }
   | { kind: 'login' }
   | { kind: 'new' }
   | { kind: 'apps' }
@@ -30,15 +31,17 @@ type PortalRoute =
   | { kind: 'wake'; appId: string };
 
 function parsePortalRoute(pathname: string): PortalRoute {
-  const clean = pathname.split('?', 1)[0]?.replace(/\/+$/, '') || '/new';
+  const clean = pathname.split('?', 1)[0]?.replace(/\/+$/, '') || '/';
+  if (clean === '/' || clean === '') return { kind: 'root' };
   if (clean === '/login') return { kind: 'login' };
+  if (clean === '/new') return { kind: 'new' };
   if (clean === '/apps') return { kind: 'apps' };
   if (clean === '/admin') return { kind: 'admin' };
   const wakeMatch = /^\/wake\/([^/]+)$/.exec(clean);
   if (wakeMatch?.[1]) {
     return { kind: 'wake', appId: decodeURIComponent(wakeMatch[1]) };
   }
-  return { kind: 'new' };
+  return { kind: 'root' };
 }
 
 export const PortalShell: React.FC<PortalShellProps> = ({
@@ -48,7 +51,7 @@ export const PortalShell: React.FC<PortalShellProps> = ({
   onWakeRedirect,
 }) => {
   const [pathname, setPathname] = React.useState<string>(() =>
-    initialPath ?? (globalThis.window?.location?.pathname || '/new'),
+    initialPath ?? (globalThis.window?.location?.pathname || '/'),
   );
   const {
     user,
@@ -90,7 +93,7 @@ export const PortalShell: React.FC<PortalShellProps> = ({
     void reload().then(() => {
       const current = parsePortalRoute(pathname);
       if (current.kind === 'login') {
-        navigate('/new');
+        navigate('/');
       }
     });
   };
@@ -150,8 +153,11 @@ export const PortalShell: React.FC<PortalShellProps> = ({
 
   if (!authChecked) {
     return (
-      <div className="flex min-h-screen w-full items-center justify-center bg-background text-muted-foreground">
-        <Icon name="loader-4" className="size-5 animate-spin" />
+      <div
+        data-portal-loading-splash="true"
+        className="flex min-h-screen w-full items-center justify-center bg-background text-muted-foreground"
+      >
+        <OpenChamberLogo width={40} height={40} isAnimated />
       </div>
     );
   }
@@ -159,6 +165,44 @@ export const PortalShell: React.FC<PortalShellProps> = ({
   if (!user || route.kind === 'login') {
     return <PlatformLoginView onAuthenticated={handleAuthenticated} />;
   }
+
+  if (route.kind === 'wake') {
+    const matchedApp = apps.find((item) => item.id === route.appId);
+    return (
+      <WorkspaceWakeView
+        appId={route.appId}
+        appName={matchedApp?.name}
+        onBackToApps={() => navigate('/apps')}
+        onRedirect={onWakeRedirect}
+      />
+    );
+  }
+
+  if (route.kind === 'root') {
+    if (appsLoading) {
+      return (
+        <div
+          data-portal-loading-splash="true"
+          className="flex min-h-screen w-full items-center justify-center bg-background text-muted-foreground"
+        >
+          <OpenChamberLogo width={44} height={44} isAnimated />
+        </div>
+      );
+    }
+    const recentApp = apps[0];
+    if (recentApp && !appsLoadError) {
+      return (
+        <WorkspaceWakeView
+          appId={recentApp.id}
+          appName={recentApp.name}
+          onBackToApps={() => navigate('/apps')}
+          onRedirect={onWakeRedirect}
+        />
+      );
+    }
+  }
+
+  const isNewPage = route.kind === 'new' || route.kind === 'root';
 
   return (
     <div className="flex h-screen min-h-screen w-full overflow-hidden bg-background text-foreground">
@@ -178,11 +222,11 @@ export const PortalShell: React.FC<PortalShellProps> = ({
           <nav className="flex flex-col gap-0.5">
             <button
               type="button"
-              aria-current={route.kind === 'new' ? 'page' : undefined}
+              aria-current={isNewPage ? 'page' : undefined}
               onClick={() => navigate('/new')}
               className={cn(
                 'flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-start text-xs font-medium transition-colors',
-                route.kind === 'new'
+                isNewPage
                   ? 'bg-interactive-selection text-interactive-selection-foreground'
                   : 'text-foreground/80 hover:bg-interactive-hover hover:text-foreground',
               )}
@@ -264,13 +308,7 @@ export const PortalShell: React.FC<PortalShellProps> = ({
       </aside>
 
       <main className="min-w-0 flex-1 overflow-y-auto bg-background">
-        {route.kind === 'wake' ? (
-          <WorkspaceWakeView
-            appId={route.appId}
-            onBackToApps={() => navigate('/apps')}
-            onRedirect={onWakeRedirect}
-          />
-        ) : route.kind === 'admin' && user.is_superuser ? (
+        {route.kind === 'admin' && user.is_superuser ? (
           <AdminView currentUserId={user.id} />
         ) : route.kind === 'apps' ? (
           <AllAppsView
