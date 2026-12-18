@@ -23,7 +23,7 @@ export function renderPlatformPortal(rootElement: HTMLElement): void {
   createRoot(rootElement).render(
     <StrictMode>
       <I18nProvider>
-        <ThemeSystemProvider>
+        <ThemeSystemProvider disableServerSync>
           <ThemeProvider>
             <PortalShell />
           </ThemeProvider>
