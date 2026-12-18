@@ -76,6 +76,14 @@ const accountCreditsSchema = z.object({
 
 export type AccountCredits = z.infer<typeof accountCreditsSchema>;
 
+const studioAppSummarySchema = z.object({
+  id: z.string(),
+  slug: z.string(),
+  name: z.string(),
+});
+
+export type StudioAppSummary = z.infer<typeof studioAppSummarySchema>;
+
 const studioAppSchema = z.object({
   id: z.string(),
   slug: z.string(),
@@ -91,6 +99,8 @@ const studioAppSchema = z.object({
   created_at: z.string().nullable().optional(),
   updated_at: z.string().nullable().optional(),
   portal_origin: z.string().nullable().optional(),
+  owner_is_superuser: z.boolean().default(false),
+  switcher_apps: z.array(studioAppSummarySchema).default([]),
 });
 
 export type StudioApp = z.infer<typeof studioAppSchema>;

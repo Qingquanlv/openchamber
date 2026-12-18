@@ -48,6 +48,7 @@ const { useConsumeHostedInitialPrompt } = await import('@/hooks/usePlatformPorta
 const { usePreviewIframeNavigation } = await import('@/hooks/useAppStudioPreviewBridge');
 const { useAppStudioStore } = await import('@/stores/useAppStudioStore');
 const { PortalShell } = await import('./PortalShell');
+const { HostedAppSwitcher } = await import('./HostedAppSwitcher');
 
 const SAMPLE_USER = {
   id: 'user-1',
@@ -519,5 +520,51 @@ describe('PortalShell', () => {
     expect(sidebarButtonsAdmin.some((text) => text === 'Admin')).toBe(true);
     expect(container?.textContent ?? '').toContain('Users & Quotas (1)');
     expect(container?.textContent ?? '').toContain('admin@demoso.example.com');
+  });
+
+  test('HostedAppSwitcher renders real app name, sibling apps, and superuser Admin link', async () => {
+    const getAppSpy = spyOn(platformApi, 'getApp').mockResolvedValue({
+      ...SAMPLE_APPS[0],
+      id: 'app-1',
+      name: 'Invoice Tracker',
+      portal_origin: 'http://43.133.109.79.nip.io',
+      owner_is_superuser: true,
+      switcher_apps: [
+        { id: 'app-1', slug: 'invoice-tracker', name: 'Invoice Tracker' },
+        { id: 'app-2', slug: 'crm-board', name: 'CRM Board' },
+      ],
+    });
+    spies.push(getAppSpy);
+
+    await act(async () => {
+      root?.render(
+        <I18nProvider>
+          <HostedAppSwitcher appId="app-1" />
+        </I18nProvider>,
+      );
+    });
+    await flushUi();
+
+    const trigger = container?.querySelector<HTMLButtonElement>(
+      '[data-hosted-app-switcher-trigger="true"]',
+    );
+    expect(trigger?.textContent).toContain('Invoice Tracker');
+
+    await act(async () => {
+      trigger?.click();
+    });
+    await flushUi();
+
+    const menu = container?.querySelector('[data-hosted-app-switcher-menu="true"]');
+    expect(menu).not.toBeNull();
+    expect(menu?.textContent).toContain('CRM Board');
+    expect(menu?.textContent).toContain('New workspace');
+    expect(menu?.textContent).toContain('All apps');
+    expect(menu?.textContent).toContain('Admin');
+    const crmLink = Array.from(menu?.querySelectorAll('a') ?? []).find((a) =>
+      a.textContent?.includes('CRM Board'),
+    );
+    expect(crmLink?.getAttribute('href')).toBe('http://43.133.109.79.nip.io/wake/app-2');
+    setCachedPortalOrigin(null);
   });
 });
