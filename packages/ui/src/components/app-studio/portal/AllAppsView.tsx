@@ -32,13 +32,13 @@ export const AllAppsView: React.FC<AllAppsViewProps> = ({
   onDeleteApp,
 }) => {
   return (
-    <div data-portal-all-apps="true" className="mx-auto flex h-full w-full max-w-5xl flex-col px-6 py-8">
-      <div className="mb-6 flex items-center justify-between gap-4">
-        <div>
-          <h1 className="text-xl font-semibold text-foreground">All apps</h1>
-          <p className="text-xs text-muted-foreground">
-            {apps.length} {apps.length === 1 ? 'app' : 'apps'} in your workspace
-          </p>
+    <div data-portal-all-apps="true" className="mx-auto flex h-full w-full max-w-4xl flex-col px-6 py-6">
+      <div className="mb-5 flex items-center justify-between gap-4">
+        <div className="flex items-center gap-2">
+          <h1 className="text-sm font-semibold text-foreground">All apps</h1>
+          <span className="oc-tile-inset rounded px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+            {apps.length}
+          </span>
         </div>
         <Button type="button" size="sm" onClick={onCreateNew}>
           <Icon name="add" className="size-3.5" />
@@ -57,23 +57,23 @@ export const AllAppsView: React.FC<AllAppsViewProps> = ({
 
       {loading && apps.length === 0 ? (
         <div className="flex flex-1 items-center justify-center gap-2 text-xs text-muted-foreground">
-          <Icon name="loader-4" className="size-4 animate-spin" />
-          <span>Loading apps...</span>
+          <Icon name="loader-4" className="size-3.5 animate-spin" />
+          <span>Loading apps</span>
         </div>
       ) : apps.length === 0 ? (
-        <div className="flex flex-1 flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-[var(--interactive-border)] p-10 text-center">
-          <Icon name="apps" className="size-8 text-muted-foreground/60" />
-          <div className="text-sm font-medium text-foreground">No apps yet</div>
+        <div className="flex flex-1 flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-edge-muted p-10 text-center">
+          <Icon name="code-box" className="size-6 text-muted-foreground" />
+          <div className="text-xs font-medium text-foreground">No apps yet</div>
           <p className="max-w-xs text-xs text-muted-foreground">
-            Describe your first idea to spin up a dedicated full-stack workspace.
+            Start a new workspace to provision a GitLab repository and container.
           </p>
           <Button type="button" size="sm" onClick={onCreateNew}>
             <Icon name="add" className="size-3.5" />
-            <span>Create app</span>
+            <span>New workspace</span>
           </Button>
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="flex flex-col gap-1.5">
           {apps.map((app) => {
             const updatedLabel = formatUpdatedAt(app.updated_at ?? app.created_at);
             const isDeleting = deletingAppId === app.id;
@@ -81,20 +81,29 @@ export const AllAppsView: React.FC<AllAppsViewProps> = ({
               <article
                 key={app.id}
                 data-portal-app-card={app.id}
-                className="flex flex-col justify-between gap-4 rounded-xl border border-[var(--interactive-border)] bg-[var(--surface-elevated)] p-4"
+                className="oc-tile flex flex-wrap items-center justify-between gap-3 rounded-lg px-3.5 py-2.5"
               >
-                <div className="min-w-0">
-                  <h2 className="truncate text-sm font-semibold text-foreground">{app.name}</h2>
-                  <p className="mt-0.5 truncate text-xs text-muted-foreground">{app.slug}</p>
+                <div className="flex min-w-0 flex-1 items-center gap-2">
+                  <Icon name="code-box" className="size-3.5 shrink-0 text-muted-foreground" />
+                  <h2 className="truncate text-xs font-medium text-foreground">{app.name}</h2>
+                  <span className="text-muted-foreground/50">·</span>
+                  <span className="truncate font-mono text-[11px] text-muted-foreground">
+                    {app.slug}
+                  </span>
                   {updatedLabel ? (
-                    <p className="mt-2 text-[11px] text-muted-foreground">Updated {updatedLabel}</p>
+                    <>
+                      <span className="text-muted-foreground/50">·</span>
+                      <span className="shrink-0 text-[11px] text-muted-foreground">
+                        {updatedLabel}
+                      </span>
+                    </>
                   ) : null}
                 </div>
 
-                <div className="flex items-center justify-between gap-1.5 border-t border-[var(--interactive-border)] pt-3">
+                <div className="flex items-center gap-1.5">
                   <Button
                     type="button"
-                    size="sm"
+                    size="xs"
                     data-portal-app-open={app.id}
                     onClick={() => onOpenApp(app.id)}
                   >
@@ -102,36 +111,34 @@ export const AllAppsView: React.FC<AllAppsViewProps> = ({
                     <span>Open</span>
                   </Button>
 
-                  <div className="flex items-center gap-1">
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      data-portal-app-download={app.id}
-                      title="Download .zip"
-                      onClick={() => onDownloadApp(getAppDownloadUrl(app.id))}
-                    >
-                      <Icon name="download" className="size-3.5" />
-                      <span>Download .zip</span>
-                    </Button>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    data-portal-app-download={app.id}
+                    title="Download .zip"
+                    onClick={() => onDownloadApp(getAppDownloadUrl(app.id))}
+                  >
+                    <Icon name="download" className="size-3.5" />
+                    <span>Download .zip</span>
+                  </Button>
 
-                    <Button
-                      type="button"
-                      size="icon"
-                      variant="ghost"
-                      data-portal-app-delete={app.id}
-                      aria-label={`Delete ${app.name}`}
-                      disabled={isDeleting}
-                      onClick={() => void onDeleteApp(app.id)}
-                      className="size-7 text-muted-foreground hover:text-[var(--status-error-text)]"
-                    >
-                      {isDeleting ? (
-                        <Icon name="loader-4" className="size-3.5 animate-spin" />
-                      ) : (
-                        <Icon name="delete-bin" className="size-3.5" />
-                      )}
-                    </Button>
-                  </div>
+                  <Button
+                    type="button"
+                    size="icon"
+                    variant="ghost"
+                    data-portal-app-delete={app.id}
+                    aria-label={`Delete ${app.name}`}
+                    disabled={isDeleting}
+                    onClick={() => void onDeleteApp(app.id)}
+                    className="size-7 text-muted-foreground hover:text-[var(--status-error-text)]"
+                  >
+                    {isDeleting ? (
+                      <Icon name="loader-4" className="size-3.5 animate-spin" />
+                    ) : (
+                      <Icon name="delete-bin" className="size-3.5" />
+                    )}
+                  </Button>
                 </div>
               </article>
             );

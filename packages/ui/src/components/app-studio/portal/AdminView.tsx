@@ -1,5 +1,6 @@
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
+import { Button } from '@/components/ui/button';
 import {
   platformApi,
   type AdminApp,
@@ -193,63 +194,60 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUserId }) => {
   const runningCount = workspaces.filter((ws) => ws.status === 'running').length;
 
   return (
-    <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-6 py-8">
-      <div className="flex items-center justify-between gap-4">
-        <div>
-          <h1 className="text-xl font-semibold text-foreground">Admin</h1>
-          <p className="mt-1 text-xs text-muted-foreground">
-            Manage users, credit quotas, tenant apps, and running workspace containers.
-          </p>
+    <div className="mx-auto flex w-full max-w-4xl flex-col gap-5 px-6 py-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <h1 className="text-sm font-semibold text-foreground">Admin</h1>
+          <div className="oc-recessed inline-flex items-center gap-0.5 rounded-lg p-0.5">
+            {(
+              [
+                ['users', `Users & Quotas (${users.length})`],
+                ['apps', `Apps (${apps.length})`],
+                ['workspaces', `Workspaces (${runningCount}/${workspaces.length})`],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setTab(key)}
+                className={cn(
+                  'rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
+                  tab === key
+                    ? 'oc-raised text-foreground'
+                    : 'text-muted-foreground hover:text-foreground',
+                )}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
         </div>
-        <button
+        <Button
           type="button"
+          size="sm"
+          variant="outline"
           onClick={() => void loadAll()}
           disabled={loading}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--interactive-border)] bg-[var(--surface-elevated)] px-3 py-1.5 text-xs font-medium text-foreground hover:bg-interactive-hover disabled:opacity-50"
         >
           <Icon name="refresh" className={cn('size-3.5', loading && 'animate-spin')} />
           <span>Refresh</span>
-        </button>
-      </div>
-
-      <div className="flex items-center gap-2 border-b border-[var(--interactive-border)] pb-2">
-        {(
-          [
-            ['users', `Users & Quotas (${users.length})`],
-            ['apps', `Apps (${apps.length})`],
-            ['workspaces', `Workspaces (${runningCount} running / ${workspaces.length})`],
-          ] as const
-        ).map(([key, label]) => (
-          <button
-            key={key}
-            type="button"
-            onClick={() => setTab(key)}
-            className={cn(
-              'rounded-lg px-3 py-1.5 text-xs font-medium',
-              tab === key
-                ? 'bg-interactive-selection text-interactive-selection-foreground'
-                : 'text-muted-foreground hover:bg-interactive-hover hover:text-foreground',
-            )}
-          >
-            {label}
-          </button>
-        ))}
+        </Button>
       </div>
 
       {error ? (
         <div
           role="alert"
-          className="rounded-lg border border-[var(--status-error-border)] bg-[var(--status-error-background)] px-3 py-2 text-xs text-[var(--status-error)]"
+          className="rounded-lg bg-[var(--status-error-background)] px-3 py-2 text-xs text-[var(--status-error-text)]"
         >
           {error}
         </div>
       ) : null}
 
       {tab === 'users' ? (
-        <div className="flex flex-col gap-5">
+        <div className="flex flex-col gap-4">
           <form
             onSubmit={(e) => void handleCreateUser(e)}
-            className="grid grid-cols-1 gap-2 rounded-xl border border-[var(--interactive-border)] bg-[var(--surface-elevated)] p-4 sm:grid-cols-6"
+            className="oc-tile grid grid-cols-1 gap-2 rounded-xl p-3.5 sm:grid-cols-6"
           >
             <input
               type="email"
@@ -257,14 +255,14 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUserId }) => {
               placeholder="Email"
               value={newEmail}
               onChange={(e) => setNewEmail(e.target.value)}
-              className="rounded-lg border border-[var(--interactive-border)] bg-background px-2.5 py-1.5 text-xs text-foreground sm:col-span-2"
+              className="oc-raised oc-field h-8 rounded-md px-2.5 text-xs text-foreground focus:outline-none sm:col-span-2"
             />
             <input
               type="text"
               placeholder="Full name"
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
-              className="rounded-lg border border-[var(--interactive-border)] bg-background px-2.5 py-1.5 text-xs text-foreground"
+              className="oc-raised oc-field h-8 rounded-md px-2.5 text-xs text-foreground focus:outline-none"
             />
             <input
               type="password"
@@ -273,7 +271,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUserId }) => {
               placeholder="Password (8+)"
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
-              className="rounded-lg border border-[var(--interactive-border)] bg-background px-2.5 py-1.5 text-xs text-foreground"
+              className="oc-raised oc-field h-8 rounded-md px-2.5 text-xs text-foreground focus:outline-none"
             />
             <div className="flex items-center gap-1.5">
               <input
@@ -283,7 +281,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUserId }) => {
                 aria-label="Monthly budget USD"
                 value={newMonthly}
                 onChange={(e) => setNewMonthly(e.target.value)}
-                className="w-full rounded-lg border border-[var(--interactive-border)] bg-background px-2 py-1.5 text-xs text-foreground"
+                className="oc-raised oc-field h-8 w-full rounded-md px-2 text-xs text-foreground focus:outline-none"
               />
               <input
                 type="number"
@@ -292,7 +290,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUserId }) => {
                 aria-label="Daily limit USD"
                 value={newDaily}
                 onChange={(e) => setNewDaily(e.target.value)}
-                className="w-full rounded-lg border border-[var(--interactive-border)] bg-background px-2 py-1.5 text-xs text-foreground"
+                className="oc-raised oc-field h-8 w-full rounded-md px-2 text-xs text-foreground focus:outline-none"
               />
             </div>
             <div className="flex items-center justify-between gap-2">
@@ -304,19 +302,15 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUserId }) => {
                 />
                 <span>Admin</span>
               </label>
-              <button
-                type="submit"
-                disabled={creatingUser}
-                className="rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
-              >
+              <Button type="submit" size="sm" disabled={creatingUser}>
                 Add user
-              </button>
+              </Button>
             </div>
           </form>
 
-          <div className="overflow-x-auto rounded-xl border border-[var(--interactive-border)] bg-[var(--surface-elevated)]">
+          <div className="oc-tile overflow-x-auto rounded-xl">
             <table className="w-full text-left text-xs">
-              <thead className="border-b border-[var(--interactive-border)] text-muted-foreground">
+              <thead className="border-b border-edge-muted text-muted-foreground">
                 <tr>
                   <th className="px-3 py-2 font-medium">User</th>
                   <th className="px-3 py-2 font-medium">Role / Status</th>
@@ -325,7 +319,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUserId }) => {
                   <th className="px-3 py-2 font-medium text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[var(--interactive-border)]">
+              <tbody className="divide-y divide-edge-muted">
                 {users.map((u) => {
                   const draft = quotaDrafts[u.id] ?? {
                     monthly: String(u.monthly_budget_usd),
@@ -341,7 +335,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUserId }) => {
                         ) : null}
                       </td>
                       <td className="px-3 py-2 text-muted-foreground">
-                        {u.is_superuser ? 'Admin' : 'Member'} / {u.is_active ? 'Active' : 'Disabled'}
+                        {u.is_superuser ? 'Admin' : 'Member'} · {u.is_active ? 'Active' : 'Disabled'}
                       </td>
                       <td className="px-3 py-2">
                         <input
@@ -355,7 +349,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUserId }) => {
                               [u.id]: { ...draft, monthly: e.target.value },
                             }))
                           }
-                          className="w-20 rounded border border-[var(--interactive-border)] bg-background px-2 py-1 text-xs text-foreground"
+                          className="oc-raised oc-field h-7 w-20 rounded px-2 font-mono text-xs text-foreground focus:outline-none"
                         />
                       </td>
                       <td className="px-3 py-2">
@@ -370,35 +364,39 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUserId }) => {
                               [u.id]: { ...draft, daily: e.target.value },
                             }))
                           }
-                          className="w-20 rounded border border-[var(--interactive-border)] bg-background px-2 py-1 text-xs text-foreground"
+                          className="oc-raised oc-field h-7 w-20 rounded px-2 font-mono text-xs text-foreground focus:outline-none"
                         />
                       </td>
                       <td className="px-3 py-2 text-right">
                         <div className="inline-flex items-center gap-1.5">
-                          <button
+                          <Button
                             type="button"
+                            size="xs"
+                            variant="outline"
                             disabled={busyId === u.id}
                             onClick={() => void handleSaveQuota(u.id)}
-                            className="rounded border border-[var(--interactive-border)] px-2 py-1 text-xs hover:bg-interactive-hover disabled:opacity-50"
                           >
-                            Save quota
-                          </button>
-                          <button
+                            Save
+                          </Button>
+                          <Button
                             type="button"
+                            size="xs"
+                            variant="ghost"
                             disabled={busyId === u.id || isSelf}
                             onClick={() => void handleToggleActive(u)}
-                            className="rounded border border-[var(--interactive-border)] px-2 py-1 text-xs hover:bg-interactive-hover disabled:opacity-50"
                           >
                             {u.is_active ? 'Disable' : 'Enable'}
-                          </button>
-                          <button
+                          </Button>
+                          <Button
                             type="button"
+                            size="xs"
+                            variant="ghost"
                             disabled={busyId === u.id || isSelf}
                             onClick={() => void handleDeleteUser(u.id)}
-                            className="rounded border border-[var(--status-error-border)] px-2 py-1 text-xs text-[var(--status-error)] hover:bg-[var(--status-error-background)] disabled:opacity-50"
+                            className="text-[var(--status-error-text)]"
                           >
                             Delete
-                          </button>
+                          </Button>
                         </div>
                       </td>
                     </tr>
@@ -411,9 +409,9 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUserId }) => {
       ) : null}
 
       {tab === 'apps' ? (
-        <div className="overflow-x-auto rounded-xl border border-[var(--interactive-border)] bg-[var(--surface-elevated)]">
+        <div className="oc-tile overflow-x-auto rounded-xl">
           <table className="w-full text-left text-xs">
-            <thead className="border-b border-[var(--interactive-border)] text-muted-foreground">
+            <thead className="border-b border-edge-muted text-muted-foreground">
               <tr>
                 <th className="px-3 py-2 font-medium">App</th>
                 <th className="px-3 py-2 font-medium">Owner</th>
@@ -422,7 +420,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUserId }) => {
                 <th className="px-3 py-2 font-medium text-right">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[var(--interactive-border)]">
+            <tbody className="divide-y divide-edge-muted">
               {apps.map((item) => (
                 <tr key={item.id}>
                   <td className="px-3 py-2 font-medium text-foreground">{item.name}</td>
@@ -431,17 +429,19 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUserId }) => {
                     {item.gitlab_path_with_namespace}
                   </td>
                   <td className="px-3 py-2 text-muted-foreground">
-                    {item.status} / {item.workspace_status ?? 'none'}
+                    {item.status} · {item.workspace_status ?? 'none'}
                   </td>
                   <td className="px-3 py-2 text-right">
-                    <button
+                    <Button
                       type="button"
+                      size="xs"
+                      variant="ghost"
                       disabled={busyId === item.id || item.status === 'archived'}
                       onClick={() => void handleArchiveApp(item.id)}
-                      className="rounded border border-[var(--status-error-border)] px-2 py-1 text-xs text-[var(--status-error)] hover:bg-[var(--status-error-background)] disabled:opacity-50"
+                      className="text-[var(--status-error-text)]"
                     >
                       Archive
-                    </button>
+                    </Button>
                   </td>
                 </tr>
               ))}
@@ -458,9 +458,9 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUserId }) => {
       ) : null}
 
       {tab === 'workspaces' ? (
-        <div className="overflow-x-auto rounded-xl border border-[var(--interactive-border)] bg-[var(--surface-elevated)]">
+        <div className="oc-tile overflow-x-auto rounded-xl">
           <table className="w-full text-left text-xs">
-            <thead className="border-b border-[var(--interactive-border)] text-muted-foreground">
+            <thead className="border-b border-edge-muted text-muted-foreground">
               <tr>
                 <th className="px-3 py-2 font-medium">App</th>
                 <th className="px-3 py-2 font-medium">Owner</th>
@@ -469,7 +469,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUserId }) => {
                 <th className="px-3 py-2 font-medium text-right">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[var(--interactive-border)]">
+            <tbody className="divide-y divide-edge-muted">
               {workspaces.map((ws) => (
                 <tr key={ws.id}>
                   <td className="px-3 py-2 font-medium text-foreground">{ws.app_name}</td>
@@ -479,14 +479,15 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUserId }) => {
                   </td>
                   <td className="px-3 py-2 text-muted-foreground">{ws.status}</td>
                   <td className="px-3 py-2 text-right">
-                    <button
+                    <Button
                       type="button"
+                      size="xs"
+                      variant="outline"
                       disabled={busyId === ws.app_id || ws.status === 'stopped'}
                       onClick={() => void handleStopWorkspace(ws.app_id)}
-                      className="rounded border border-[var(--interactive-border)] px-2 py-1 text-xs hover:bg-interactive-hover disabled:opacity-50"
                     >
                       Force stop
-                    </button>
+                    </Button>
                   </td>
                 </tr>
               ))}

@@ -1,6 +1,7 @@
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
+import { OpenChamberLogo } from '@/components/ui/OpenChamberLogo';
 import { usePlatformAuthProviders } from '@/hooks/usePlatformPortal';
 import {
   PlatformApiError,
@@ -46,16 +47,15 @@ export const PlatformLoginView: React.FC<PlatformLoginViewProps> = ({ onAuthenti
       data-portal-login="true"
       className="flex min-h-screen w-full items-center justify-center bg-background p-6 text-foreground"
     >
-      <div className="w-full max-w-sm rounded-xl border border-[var(--interactive-border)] bg-[var(--surface-elevated)] p-6 shadow-sm">
-        <div className="mb-6 flex flex-col gap-1">
-          <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
-            <Icon name="sparkling" className="size-4 text-[var(--primary-base)]" />
-            <span>OpenChamber Studio</span>
+      <div className="oc-panel-edge w-full max-w-sm rounded-xl bg-[var(--surface-muted)] p-6">
+        <div className="mb-6 flex flex-col items-center gap-2 text-center">
+          <OpenChamberLogo width={36} height={36} isAnimated={submitting} />
+          <div className="flex flex-col gap-0.5">
+            <h1 className="text-sm font-semibold text-foreground">OpenChamber</h1>
+            <p className="text-xs text-muted-foreground">
+              Sign in to access your cloud workspaces
+            </p>
           </div>
-          <h1 className="text-lg font-semibold text-foreground">Sign in to your workspace</h1>
-          <p className="text-xs text-muted-foreground">
-            Build and preview full-stack apps in isolated cloud workspaces.
-          </p>
         </div>
 
         {errorMessage ? (
@@ -78,7 +78,7 @@ export const PlatformLoginView: React.FC<PlatformLoginViewProps> = ({ onAuthenti
                 onChange={(event) => setEmail(event.target.value)}
                 placeholder="you@example.com"
                 disabled={submitting}
-                className="h-9 rounded-lg border border-[var(--interactive-border)] bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-[var(--interactive-focus-ring)]"
+                className="oc-raised oc-field h-8 rounded-lg px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
               />
             </label>
 
@@ -91,15 +91,15 @@ export const PlatformLoginView: React.FC<PlatformLoginViewProps> = ({ onAuthenti
                 onChange={(event) => setPassword(event.target.value)}
                 placeholder="Enter your password"
                 disabled={submitting}
-                className="h-9 rounded-lg border border-[var(--interactive-border)] bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-[var(--interactive-focus-ring)]"
+                className="oc-raised oc-field h-8 rounded-lg px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
               />
             </label>
 
-            <Button type="submit" disabled={submitting} className="mt-1 w-full">
+            <Button type="submit" size="sm" disabled={submitting} className="mt-1 w-full">
               {submitting ? (
                 <>
-                  <Icon name="loader-4" className="size-4 animate-spin" />
-                  <span>Signing in...</span>
+                  <Icon name="loader-4" className="size-3.5 animate-spin" />
+                  <span>Signing in</span>
                 </>
               ) : (
                 <span>Sign in</span>
@@ -109,16 +109,17 @@ export const PlatformLoginView: React.FC<PlatformLoginViewProps> = ({ onAuthenti
         ) : null}
 
         {providers.google ? (
-          <div className="mt-4 border-t border-[var(--interactive-border)] pt-4">
+          <div className="mt-4 pt-2">
             <Button
               type="button"
+              size="sm"
               variant="outline"
               className="w-full"
               onClick={() => {
                 window.location.assign('/api/platform/v1/login/google/start');
               }}
             >
-              <Icon name="global" className="size-4" />
+              <Icon name="global" className="size-3.5" />
               <span>Continue with Google</span>
             </Button>
           </div>

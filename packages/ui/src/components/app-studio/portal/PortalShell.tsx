@@ -1,5 +1,6 @@
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
+import { OpenChamberLogo } from '@/components/ui/OpenChamberLogo';
 import { useDismissOnOutsideOrEscape } from '@/hooks/useAppStudioPreviewBridge';
 import {
   usePortalPopstateSync,
@@ -164,61 +165,70 @@ export const PortalShell: React.FC<PortalShellProps> = ({
       <aside
         data-portal-sidebar="true"
         aria-label="Portal navigation"
-        className="flex w-56 shrink-0 flex-col justify-between border-e border-[var(--interactive-border)] bg-[var(--surface-muted)] p-3"
+        className="flex w-56 shrink-0 flex-col justify-between bg-[var(--surface-muted)] p-3 shadow-[inset_-0.5px_0_0_var(--oc-edge-strong)]"
       >
-        <nav className="flex flex-col gap-1">
-          <button
-            type="button"
-            aria-current={route.kind === 'new' ? 'page' : undefined}
-            onClick={() => navigate('/new')}
-            className={cn(
-              'flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-start text-xs font-medium',
-              route.kind === 'new'
-                ? 'bg-interactive-selection text-interactive-selection-foreground'
-                : 'text-foreground hover:bg-interactive-hover',
-            )}
-          >
-            <Icon name="add" className="size-4 shrink-0" />
-            <span>New</span>
-          </button>
-
-          <button
-            type="button"
-            aria-current={route.kind === 'apps' ? 'page' : undefined}
-            onClick={() => navigate('/apps')}
-            className={cn(
-              'flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-start text-xs font-medium',
-              route.kind === 'apps'
-                ? 'bg-interactive-selection text-interactive-selection-foreground'
-                : 'text-foreground hover:bg-interactive-hover',
-            )}
-          >
-            <span className="inline-flex items-center gap-2">
-              <Icon name="apps" className="size-4 shrink-0" />
-              <span>All apps</span>
+        <div className="flex flex-col gap-4">
+          <div className="flex items-center gap-2 px-2 pt-0.5">
+            <OpenChamberLogo width={20} height={20} className="shrink-0" />
+            <span className="truncate text-xs font-semibold tracking-tight text-foreground">
+              OpenChamber
             </span>
-            <span className="rounded-md bg-[var(--surface-elevated)] px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
-              {apps.length}
-            </span>
-          </button>
+          </div>
 
-          {user.is_superuser ? (
+          <nav className="flex flex-col gap-0.5">
             <button
               type="button"
-              aria-current={route.kind === 'admin' ? 'page' : undefined}
-              onClick={() => navigate('/admin')}
+              aria-current={route.kind === 'new' ? 'page' : undefined}
+              onClick={() => navigate('/new')}
               className={cn(
-                'flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-start text-xs font-medium',
-                route.kind === 'admin'
+                'flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-start text-xs font-medium transition-colors',
+                route.kind === 'new'
                   ? 'bg-interactive-selection text-interactive-selection-foreground'
-                  : 'text-foreground hover:bg-interactive-hover',
+                  : 'text-foreground/80 hover:bg-interactive-hover hover:text-foreground',
               )}
             >
-              <Icon name="settings" className="size-4 shrink-0" />
-              <span>Admin</span>
+              <Icon name="add" className="size-3.5 shrink-0" />
+              <span>New</span>
             </button>
-          ) : null}
-        </nav>
+
+            <button
+              type="button"
+              aria-current={route.kind === 'apps' ? 'page' : undefined}
+              onClick={() => navigate('/apps')}
+              className={cn(
+                'flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-start text-xs font-medium transition-colors',
+                route.kind === 'apps'
+                  ? 'bg-interactive-selection text-interactive-selection-foreground'
+                  : 'text-foreground/80 hover:bg-interactive-hover hover:text-foreground',
+              )}
+            >
+              <span className="inline-flex items-center gap-2">
+                <Icon name="apps" className="size-3.5 shrink-0" />
+                <span>All apps</span>
+              </span>
+              <span className="oc-tile-inset rounded px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+                {apps.length}
+              </span>
+            </button>
+
+            {user.is_superuser ? (
+              <button
+                type="button"
+                aria-current={route.kind === 'admin' ? 'page' : undefined}
+                onClick={() => navigate('/admin')}
+                className={cn(
+                  'flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-start text-xs font-medium transition-colors',
+                  route.kind === 'admin'
+                    ? 'bg-interactive-selection text-interactive-selection-foreground'
+                    : 'text-foreground/80 hover:bg-interactive-hover hover:text-foreground',
+                )}
+              >
+                <Icon name="shield-user" className="size-3.5 shrink-0" />
+                <span>Admin</span>
+              </button>
+            ) : null}
+          </nav>
+        </div>
 
         <div ref={accountContainerRef} className="relative pt-2">
           {accountOpen ? (
@@ -237,13 +247,13 @@ export const PortalShell: React.FC<PortalShellProps> = ({
             aria-pressed={accountOpen}
             onClick={() => setAccountOpen((prev) => !prev)}
             className={cn(
-              'flex w-full items-center gap-2 rounded-lg border border-[var(--interactive-border)] px-2.5 py-2 text-start text-xs font-medium',
+              'flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-start text-xs font-medium transition-colors',
               accountOpen
                 ? 'bg-interactive-selection text-interactive-selection-foreground'
-                : 'bg-[var(--surface-elevated)] text-foreground hover:bg-interactive-hover',
+                : 'oc-tile oc-tile-hover text-foreground',
             )}
           >
-            <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-[var(--surface-muted)] text-foreground">
+            <span className="oc-tile-inset flex size-6 shrink-0 items-center justify-center rounded-full text-foreground">
               <Icon name="user" className="size-3.5" />
             </span>
             <span className="min-w-0 flex-1 truncate">
