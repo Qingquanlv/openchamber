@@ -104,6 +104,10 @@ interface RecordedFetchState {
   intakeRequests: number;
   guardRequests: Array<z.infer<typeof guardReqSchema>>;
   previewTargetsRegistered: Array<{ workspaceKey: string; port: number }>;
+  managedDirectory?: string;
+  previousDirectory?: string;
+  discovery?: Promise<Response>;
+  registryUnavailable?: boolean;
   previewTargetsOverride: {
     targets: Array<{ workspaceKey: string; port: number; host: string; protocol: 'http' | 'https' }>;
     defaultTarget?: { port: number; host: string; protocol: 'http' | 'https' } | null;
@@ -150,6 +154,10 @@ function resetFetchState(): void {
   stateRecord.guardRequests = [];
   stateRecord.previewTargetsRegistered = [];
   stateRecord.previewTargetsOverride = null;
+  stateRecord.managedDirectory = undefined;
+  stateRecord.previousDirectory = '/workspace/.worktrees/shop-app/cart-coupon/frontend';
+  stateRecord.discovery = undefined;
+  stateRecord.registryUnavailable = false;
   stateRecord.sliceStatus = 'preview_ready';
   stateRecord.previewReady = true;
   stateRecord.previewDirty = false;
@@ -258,6 +266,7 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
         target: { workspaceKey: parsed.workspaceKey, port: parsed.port, host: '127.0.0.1', protocol: 'http' },
       });
     }
+    if (stateRecord.registryUnavailable) return new Response(null, { status: 503 });
     if (stateRecord.previewTargetsOverride) {
       return Response.json(stateRecord.previewTargetsOverride);
     }
@@ -406,12 +415,20 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
     });
   }
 
+  if (url.pathname === '/api/dev-servers') {
+    if (stateRecord.discovery) return stateRecord.discovery;
+    return Response.json({ servers: [
+      { port: 7101, url: 'http://localhost:7101/', directory: stateRecord.managedDirectory, command: 'vite' },
+      { port: 5173, url: 'http://localhost:5173/', directory: stateRecord.previousDirectory, command: 'vite' },
+    ] });
+  }
   if (url.pathname === '/api/fda/studio/insights') {
     const clarifying = stateRecord.sliceStatus === 'clarifying';
     return Response.json({
       schema_version: '1',
       slice_id: 'cart-coupon',
       lifecycle: clarifying ? 'clarifying' : 'verified',
+      preview_port: stateRecord.managedDirectory ? 7101 : null,
       workflow_steps: clarifying
         ? [
             {
@@ -604,6 +621,7 @@ function setupStudioContext(): void {
             worktree_dir: '/workspace/.worktrees/shop-app/cart-coupon',
             branch: 'slice/cart-coupon',
             main_session_id: 'ses-cart-main',
+            prototype_ready: false,
             preview_ready: stateRecord.previewReady,
             preview_dirty: stateRecord.previewDirty,
             fast_verify_passed: stateRecord.previewReady,
@@ -863,7 +881,212 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     }
   });
 
-  test('AppStudioStage renders single-line non-wrapping 5-pill topbar with merged preview toolbar, permanent code tab, dynamic CTA transitions, and opens CodeWalkthroughDrawer', async () => {
+  test('binds the verified FDA port after resume only for the active worktree', async () => {
+    stateRecord.previewTargetsOverride = { targets: [] };
+    stateRecord.managedDirectory = '/workspace/.worktrees/shop-app/cart-coupon/frontend';
+    mount(<AppStudioMainSplit><AppStudioChatCards /></AppStudioMainSplit>);
+    await flushMicrotasks();
+    expect(stateRecord.previewTargetsRegistered).toEqual([{ workspaceKey: cartPreviewKey(), port: 7101 }]);
+    expect(queryIframe(container, 'iframe[data-app-preview-iframe="true"]')?.getAttribute('src'))
+      .toBe(`/__app_preview/${cartPreviewKey()}/orders`);
+  });
+
+  test('replaces an old port occupied by a sibling worktree with the current verified port', async () => {
+    stateRecord.managedDirectory = '/workspace/.worktrees/shop-app/cart-coupon/frontend';
+    stateRecord.previousDirectory = '/workspace/.worktrees/shop-app/cart-coupon-old';
+    mount(<AppStudioMainSplit><AppStudioChatCards /></AppStudioMainSplit>);
+    await flushMicrotasks();
+    expect(stateRecord.previewTargetsRegistered).toEqual([{ workspaceKey: cartPreviewKey(), port: 7101 }]);
+  });
+
+  test('waits for the selected requirement tree and ownership without navigating to the host folder or prototype', async () => {
+    const { buildProjectRequirementTree } = await import('../sidebar/projectRequirementModel');
+    const { scopeKeyFor } = await import('@/stores/appStudioScope');
+    const { requirementsByProject, activeTargetDirectory, activeSliceId } = useAppStudioStore.getState();
+    const tree = requirementsByProject['/workspace/shop-app'];
+    const sessionId = 'ses-cart-main';
+    const previous = useSessionUIStore.getState().currentSessionId;
+    let finish: (value: Response) => void = () => {};
+    stateRecord.discovery = new Promise<Response>((resolve) => { finish = resolve; });
+    const src = () => queryIframe(container, 'iframe[data-app-preview-iframe]')?.getAttribute('src');
+    try {
+      useSessionUIStore.setState({ currentSessionId: sessionId });
+      useAppStudioStore.setState({
+        selectedRequirement: { projectId: testProjectId, sessionId, scope: scopeKeyFor(activeTargetDirectory, activeSliceId) },
+        activeSliceId: null,
+        activeChatScopeKind: 'global-chat',
+        activeTargetDirectory: '/workspace/.worktrees/shop-app/previous',
+        requirementsByProject: {},
+      });
+      mount(<AppStudioMainSplit><div>Chat</div></AppStudioMainSplit>);
+      await flushMicrotasks();
+      expect(src()).toBe('about:blank');
+      expect(container?.querySelector('[data-preview-restoring]')).not.toBeNull();
+      const ready = { '/workspace/shop-app': { ...tree, active: tree.active.map(item => ({ ...item, prototype_ready: true })) } };
+      await act(async () => { useAppStudioStore.setState({ requirementsByProject: ready }); });
+      expect(src()).toBe('about:blank');
+      const groups = buildProjectRequirementTree(useProjectsStore.getState().projects, [], ready);
+      await act(async () => {
+        useAppStudioStore.getState().syncScopeFromDirectory('/workspace/.worktrees/shop-app/previous', groups, { currentSessionId: sessionId });
+      });
+      expect(src()).toBe('about:blank');
+      expect(container?.querySelector('[data-draft-prototype-banner]')).toBeNull();
+      finish(Response.json({ servers: [
+        { port: 5173, url: 'http://localhost:5173/', directory: stateRecord.previousDirectory, command: 'vite' },
+      ] }));
+      await flushMicrotasks();
+      expect(src()).toBe(`/__app_preview/${cartPreviewKey()}/orders`);
+      expect(container?.querySelector('[data-preview-restoring]')).toBeNull();
+    } finally {
+      await act(async () => { useSessionUIStore.setState({ currentSessionId: previous }); });
+    }
+  });
+
+  test('retries a failed tree and keeps the previous folder closed when the session arrives last', async () => {
+    const { buildProjectRequirementTree } = await import('../sidebar/projectRequirementModel');
+    const { scopeKeyFor } = await import('@/stores/appStudioScope');
+    const { activeTargetDirectory, activeSliceId } = useAppStudioStore.getState();
+    const previous = useSessionUIStore.getState().currentSessionId;
+    const sessionId = 'ses-cart-main';
+    const dir = '/workspace/shop-app';
+    const older = '/workspace/.worktrees/shop-app/previous';
+    try {
+      useSessionUIStore.setState({ currentSessionId: null });
+      useAppStudioStore.setState({
+        selectedRequirement: { projectId: testProjectId, sessionId, scope: scopeKeyFor(activeTargetDirectory, activeSliceId) },
+        activeSliceId: null,
+        activeChatScopeKind: 'global-chat',
+        activeTargetDirectory: older,
+        requirementsByProject: {},
+        requirementsErrorByProject: { [dir]: 'offline' },
+      });
+      mount(<AppStudioMainSplit><div>Chat</div></AppStudioMainSplit>);
+      await flushMicrotasks();
+      expect(container?.querySelector('[data-preview-unavailable]')).not.toBeNull();
+      await act(async () => queryButton(container, '[data-preview-refresh]')?.click());
+      await flushMicrotasks();
+      const { requirementsByProject } = useAppStudioStore.getState();
+      expect(requirementsByProject[dir]?.active[0]?.slice_id).toBe('cart-coupon');
+      expect(container?.querySelector('[data-preview-restoring]')).not.toBeNull();
+      expect(queryIframe(container, 'iframe[data-app-preview-iframe]')?.getAttribute('src')).toBe('about:blank');
+      const groups = buildProjectRequirementTree(useProjectsStore.getState().projects, [], requirementsByProject);
+      await act(async () => {
+        useSessionUIStore.setState({ currentSessionId: sessionId });
+        useAppStudioStore.getState().syncScopeFromDirectory(older, groups, { currentSessionId: sessionId });
+      });
+      await flushMicrotasks();
+      expect(queryIframe(container, 'iframe[data-app-preview-iframe]')?.getAttribute('src'))
+        .toBe(`/__app_preview/${cartPreviewKey()}/orders`);
+    } finally {
+      await act(async () => { useSessionUIStore.setState({ currentSessionId: previous }); });
+    }
+  });
+
+  test('shows an unavailable registry and recovers with the existing preview refresh control', async () => {
+    stateRecord.registryUnavailable = true;
+    mount(<AppStudioMainSplit><div>Chat</div></AppStudioMainSplit>);
+    await flushMicrotasks();
+    expect(container?.querySelector('[data-preview-restoring]')).toBeNull();
+    expect(container?.querySelector('[data-preview-unavailable]')).not.toBeNull();
+    stateRecord.registryUnavailable = false;
+    await act(async () => queryButton(container, '[data-preview-refresh]')?.click());
+    await flushMicrotasks();
+    expect(queryIframe(container, 'iframe[data-app-preview-iframe]')?.getAttribute('src'))
+      .toBe(`/__app_preview/${cartPreviewKey()}/orders`);
+  });
+
+  test('waits for ownership before opening a restored preview', async () => {
+    let finish: (value: Response) => void = () => {};
+    stateRecord.discovery = new Promise<Response>((resolve) => { finish = resolve; });
+    mount(<AppStudioMainSplit><AppStudioChatCards /></AppStudioMainSplit>);
+    await flushMicrotasks();
+    const src = () => queryIframe(container, 'iframe[data-app-preview-iframe]')?.getAttribute('src');
+    expect(src()).toBe('about:blank');
+    finish(Response.json({ servers: [
+      { port: 5173, url: 'http://localhost:5173/', directory: stateRecord.previousDirectory, command: 'vite' },
+    ] }));
+    await flushMicrotasks();
+    expect(src()).toBe(`/__app_preview/${cartPreviewKey()}/orders`);
+  });
+
+  test('keeps a restored preview closed if server ownership is unavailable', async () => {
+    stateRecord.discovery = Promise.resolve(new Response(null, { status: 503 }));
+    mount(<AppStudioMainSplit><AppStudioChatCards /></AppStudioMainSplit>);
+    await flushMicrotasks();
+    expect(queryIframe(container, 'iframe[data-app-preview-iframe]')?.getAttribute('src')).toBe('about:blank');
+    expect(stateRecord.previewTargetsRegistered).toEqual([]);
+  });
+
+  test('stops displaying a matching saved port when it is now owned by a sibling', async () => {
+    stateRecord.previewTargetsOverride = { targets: [
+      { workspaceKey: cartPreviewKey(), port: 7101, host: '127.0.0.1', protocol: 'http' },
+    ] };
+    stateRecord.managedDirectory = '/workspace/.worktrees/shop-app/cart-coupon-old/frontend';
+    mount(<AppStudioMainSplit><AppStudioChatCards /></AppStudioMainSplit>);
+    await flushMicrotasks();
+    expect(queryIframe(container, 'iframe[data-app-preview-iframe="true"]')?.getAttribute('src')).toBe('about:blank');
+    expect(stateRecord.previewTargetsRegistered).toEqual([]);
+  });
+
+  test('keeps an explicit live preview owned by the same worktree', async () => {
+    stateRecord.managedDirectory = '/workspace/.worktrees/shop-app/cart-coupon/frontend';
+    stateRecord.previousDirectory = '/workspace/.worktrees/shop-app/cart-coupon';
+    mount(<AppStudioMainSplit><AppStudioChatCards /></AppStudioMainSplit>);
+    await flushMicrotasks();
+    expect(stateRecord.previewTargetsRegistered).toEqual([]);
+  });
+
+  test('rejects a reused preview port from a sibling worktree with a shared prefix', async () => {
+    stateRecord.previewTargetsOverride = { targets: [] };
+    stateRecord.managedDirectory = '/workspace/.worktrees/shop-app/cart-coupon-old/frontend';
+    mount(<AppStudioMainSplit><AppStudioChatCards /></AppStudioMainSplit>);
+    await flushMicrotasks();
+    expect(stateRecord.previewTargetsRegistered).toEqual([]);
+  });
+
+  test('shows the explicitly bound workspace while FDA verification is blocked without changing the gate', async () => {
+    stateRecord.previewReady = false;
+    setupStudioContext();
+    mount(<AppStudioMainSplit><AppStudioChatCards /></AppStudioMainSplit>);
+    await flushMicrotasks();
+    expect(queryIframe(container, 'iframe[data-app-preview-iframe="true"]')?.getAttribute('src'))
+      .toBe(`/__app_preview/${cartPreviewKey()}/orders`);
+    expect(useAppStudioStore.getState().requirementsByProject['/workspace/shop-app'].active[0].preview_ready).toBe(false);
+  });
+
+  test('keeps the active tab, moves preview controls into available space and exposes roles through More', async () => {
+    mount(<AppStudioMainSplit><div>Chat</div></AppStudioMainSplit>);
+    await flushMicrotasks();
+    expect(container?.querySelector('[data-stage-topbar]')?.getAttribute('data-stage-compact')).toBe('true');
+    expect(container?.querySelector('[data-stage-tab="preview"] span')?.className).not.toContain('sr-only');
+    expect(container?.querySelector('[data-stage-tab="spec"] span')?.className).toContain('sr-only');
+    expect(container?.querySelector('[data-stage-preview-toolbar-slot]')?.className).toContain('basis-full');
+    await act(async () => queryButton(container, '[data-preview-more-trigger]')?.click());
+    expect(queryButton(container, '[data-preview-role-option="admin"]')).not.toBeNull();
+  });
+
+  test('a failed actor change keeps the applied role, reports the failure and sends no credential', async () => {
+    const { appStudioApi } = await import('@/lib/app-studio/apiClient');
+    mount(<LivePreviewPane />);
+    await flushMicrotasks();
+    const iframe = queryIframe(container, 'iframe[data-app-preview-iframe]');
+    if (!iframe) throw new Error('Missing live preview');
+    const { posted } = attachIframeMockWindow(iframe);
+    const mint = spyOn(appStudioApi, 'mintPreviewAuth').mockRejectedValueOnce(new Error('do not expose response'));
+    try {
+      await act(async () => queryButton(container, '[data-preview-role-trigger]')?.click());
+      await act(async () => queryButton(container, '[data-preview-role-option="admin"]')?.click());
+      await flushMicrotasks();
+      expect(container?.querySelector('[data-preview-role-error]')?.textContent).toBeTruthy();
+      expect(container?.textContent).not.toContain('do not expose response');
+      expect(queryButton(container, '[data-preview-role-trigger]')?.textContent).toContain('普通会员');
+      expect(posted.filter((m) => m.type === 'apply-auth-token')).toHaveLength(0);
+    } finally {
+      mint.mockRestore();
+    }
+  });
+
+  test('AppStudioStage renders a responsive six-tab topbar with merged preview toolbar, dynamic CTA transitions, and opens CodeWalkthroughDrawer', async () => {
     mount(
       <AppStudioMainSplit>
         <div data-mock-chat="true">Chat Pane</div>
@@ -1080,6 +1303,28 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     expect(posted.some((m) => m.type === 'navigate' && m.payload?.path === '/pricing')).toBe(true);
   });
 
+  test('does not deliver a managed identity for a different preview port', async () => {
+    const { appStudioApi } = await import('@/lib/app-studio/apiClient');
+    mount(<LivePreviewPane />);
+    await flushMicrotasks();
+    const iframe = queryIframe(container, 'iframe[data-app-preview-iframe]');
+    if (!iframe) throw new Error('Missing live preview');
+    const { posted } = attachIframeMockWindow(iframe);
+    const mint = appStudioApi.mintPreviewAuth;
+    const mock = spyOn(appStudioApi, 'mintPreviewAuth').mockImplementationOnce(async (input) => ({
+      ...await mint(input), preview_port: 49123,
+    }));
+    try {
+      await act(async () => queryButton(container, '[data-preview-role-trigger]')?.click());
+      await act(async () => queryButton(container, '[data-preview-role-option="admin"]')?.click());
+      await flushMicrotasks();
+      expect(container?.querySelector('[data-preview-role-error]')).not.toBeNull();
+      expect(posted.filter((m) => m.type === 'apply-auth-token')).toHaveLength(0);
+    } finally {
+      mock.mockRestore();
+    }
+  });
+
   test('LivePreviewPane switches preview roles, vendors all 22 themes, and shows runtime-error overlay with AI fix button', async () => {
     expect(DESIGN_THEME_PRESETS.length).toBe(22);
 
@@ -1111,6 +1356,13 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
       ),
     ).toBe(true);
 
+    // Posting to a loading frame does not mean the new actor was applied.
+    expect(roleTrigger?.textContent).toContain('普通会员');
+    await act(async () => {
+      frameWindow.localStorage.setItem('access_token', 'token-for-admin');
+      iframe.dispatchEvent(new Event('load'));
+    });
+    expect(roleTrigger?.textContent).toContain('管理员');
     const themeTrigger = queryButton(container, '[data-preview-theme-trigger="true"]');
     await act(async () => {
       themeTrigger?.click();

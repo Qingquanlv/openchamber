@@ -2320,6 +2320,27 @@ describe('RunInsightsPane (Tab 4 运行洞察)', () => {
     expect(patternEl?.textContent).toContain('1/2');
   });
 
+  test('shows the signed fuzz result separately from a missing historical comparison', async () => {
+    mockState.qualityBaselineProgress = { openapi_fuzz: 'pending' };
+    mockState.testRuns = [{ family: 'fuzz', status: 'passed', passed: 2, baseline_status: 'unavailable' }];
+    mount(
+      <RequirementWorkflowCard
+        sliceId="cart-coupon"
+        targetDirectory="/workspace/.worktrees/shop-app/cart-coupon"
+        title="Cart coupon flow"
+        requirementStatus="preview_ready"
+        build={undefined}
+        sessionBusy={false}
+        driftReasons={[]}
+        onConfirm={() => {}}
+      />,
+    );
+    await waitForCondition(() => Boolean(container?.querySelector('[data-app-studio-workflow="verify"]')));
+    const rows = Array.from(container?.querySelectorAll('details li') ?? []).map((row) => row.textContent);
+    expect(rows).toContain('openapi_fuzz_baselineunavailable');
+    expect(rows).toContain('openapi_fuzzpassed');
+  });
+
   test('RequirementWorkflowCard merges build progress, hides step numbers, and folds qualityProgress and internal steps', async () => {
     mockState.qualityBaselineProgress = {
       python_ruff: 'completed',

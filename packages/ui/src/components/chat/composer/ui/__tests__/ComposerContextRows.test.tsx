@@ -210,7 +210,7 @@ describe('plan context fileLabel preservation', () => {
 
     const planText = host.querySelector('[data-plan-card="true"]')?.textContent ?? '';
     expect(planText).toContain('外部 HTTP · POST https://api.stripe.com/v1/charges');
-    expect(planText).not.toMatch(/^\s*charges:42/);
+    expect(/^\s*charges:42/.test(planText)).toBe(false);
 
     const fileText = host.querySelector('[data-file-card="true"]')?.textContent ?? '';
     expect(fileText).toContain('payment.py');

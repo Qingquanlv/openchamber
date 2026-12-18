@@ -68,8 +68,9 @@ export interface AppStudioStageState {
   previewPickMode: boolean;
   previewReloadByWorkspace: Record<string, number>;
   previewTargets: PreviewTargetEntry[];
+  lastRegisteredTarget: PreviewTargetEntry | null;
   defaultPreviewTarget: DefaultPreviewTarget | null;
-  previewTargetsLoaded: boolean;
+  previewTargetsStatus: 'pending' | 'ready' | 'failed';
   previewPortInput: string;
   previewTargetRegistration: (() => boolean) | null;
   previewTargetError: string | null;
@@ -125,7 +126,11 @@ export interface AppStudioStageState {
     envUpdates: { [key: string]: string },
   ) => Promise<StudioSettingsData | null>;
   loadPreviewActors: (targetDir: string) => Promise<PreviewAuthData | null>;
-  selectPreviewActor: (targetDir: string, actorId: string) => Promise<PreviewAuthData | null>;
+  selectPreviewActor: (
+    targetDir: string,
+    actorId: string,
+    apply: (auth: PreviewAuthData) => Promise<boolean>,
+  ) => Promise<boolean>;
   confirmAndStartBuild: (
     sliceId: string,
     targetDir: string,
@@ -159,8 +164,9 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
   previewPickMode: false,
   previewReloadByWorkspace: {},
   previewTargets: [],
+  lastRegisteredTarget: null,
   defaultPreviewTarget: null,
-  previewTargetsLoaded: false,
+  previewTargetsStatus: 'pending',
   previewPortInput: '5173',
   previewTargetRegistration: null,
   previewTargetError: null,
@@ -247,15 +253,15 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
       set((state) => ({
         previewTargets: response.targets,
         defaultPreviewTarget: defaultTarget,
-        previewTargetsLoaded: true,
+        previewTargetsStatus: 'ready',
         previewPortInput:
-          !state.previewTargetsLoaded && defaultTarget && state.previewPortInput === '5173'
+          state.previewTargetsStatus !== 'ready' && defaultTarget && state.previewPortInput === '5173'
             ? String(defaultTarget.port)
             : state.previewPortInput,
       }));
     } catch {
       if (!current()) return;
-      set({ previewTargetsLoaded: true });
+      set({ previewTargetsStatus: 'failed' });
     }
   },
 
@@ -272,7 +278,8 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
       const res = await appStudioApi.registerPreviewTarget({ workspaceKey, port, host, protocol });
       if (!current()) return false;
       set((state) => ({
-        previewTargetsLoaded: true,
+        previewTargetsStatus: 'ready',
+        lastRegisteredTarget: res.target,
         previewTargets: [
           ...state.previewTargets.filter((item) => item.workspaceKey !== res.target.workspaceKey),
           res.target,
@@ -482,14 +489,18 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
   loadPreviewActors: async (targetDir) => {
     const norm = normalizeStudioDirectory(targetDir) || targetDir;
     if (!norm) return null;
+    const current = captureRuntimeInstance();
+    const previous = get().previewAuthByDir[norm];
     try {
       const auth = await appStudioApi.mintPreviewAuth({ targetDir: norm });
+      if (!current() || get().previewAuthByDir[norm] !== previous) return null;
+      const selected = previous?.selected_actor_id;
+      const retain = selected && previous.preview_port === auth.preview_port
+        && auth.actors.some((actor) => actor.actor_id === selected && actor.available);
+      const next = retain ? { ...previous, actors: auth.actors } : auth;
       set((state) => ({
-        previewAuthByDir: { ...state.previewAuthByDir, [norm]: auth },
-        selectedActorIdByDir: {
-          ...state.selectedActorIdByDir,
-          [norm]: state.selectedActorIdByDir[norm] ?? auth.selected_actor_id ?? null,
-        },
+        previewAuthByDir: { ...state.previewAuthByDir, [norm]: next },
+        selectedActorIdByDir: { ...state.selectedActorIdByDir, [norm]: next.selected_actor_id ?? null },
       }));
       return auth;
     } catch {
@@ -497,18 +508,20 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
     }
   },
 
-  selectPreviewActor: async (targetDir, actorId) => {
+  selectPreviewActor: async (targetDir, actorId, apply) => {
     const norm = normalizeStudioDirectory(targetDir) || targetDir;
-    if (!norm) return null;
+    const current = captureRuntimeInstance();
     try {
       const auth = await appStudioApi.mintPreviewAuth({ targetDir: norm, actorId });
+      if (!current() || auth.selected_actor_id !== actorId) return false;
+      if (!await apply(auth) || !current()) return false;
       set((state) => ({
         previewAuthByDir: { ...state.previewAuthByDir, [norm]: auth },
-        selectedActorIdByDir: { ...state.selectedActorIdByDir, [norm]: auth.selected_actor_id ?? actorId },
+        selectedActorIdByDir: { ...state.selectedActorIdByDir, [norm]: actorId },
       }));
-      return auth;
+      return true;
     } catch {
-      return null;
+      return false;
     }
   },
 
@@ -667,8 +680,9 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
       previewPickMode: false,
       previewReloadByWorkspace: {},
       previewTargets: [],
+      lastRegisteredTarget: null,
       defaultPreviewTarget: null,
-      previewTargetsLoaded: false,
+      previewTargetsStatus: 'pending',
       previewPortInput: '5173',
       previewTargetRegistration: null,
       previewTargetError: null,
@@ -747,8 +761,9 @@ useInlineCommentDraftStore.subscribe((state, prevState) => {
 subscribeRuntimeEndpointChanged(() => {
   useAppStudioStageStore.setState({
     previewTargets: [],
+    lastRegisteredTarget: null,
     defaultPreviewTarget: null,
-    previewTargetsLoaded: false,
+    previewTargetsStatus: 'pending',
     previewPortInput: '5173',
     deepAcceptanceBySlice: {},
     qualityOpen: null,

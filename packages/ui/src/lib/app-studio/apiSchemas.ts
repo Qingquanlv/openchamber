@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { previewActorSchema, previewPortSchema } from './previewSchemas';
 
 const requirementStatusSchema = z.enum([
   'clarifying',
@@ -586,18 +587,8 @@ export const studioSettingsSchema = z.object({
 
 export const previewAuthSchema = z.object({
   schema_version: z.literal('1').default('1'),
-  actors: z.array(
-    z.object({
-      actor_id: z.string(),
-      label: z.string(),
-      role: z.string(),
-      email_env: z.string().nullable().optional(),
-      password_env: z.string().nullable().optional(),
-      login_path: z.string().nullable().optional(),
-      available: z.boolean().default(false),
-      authenticated: z.boolean().default(true),
-    }),
-  ),
+  preview_port: previewPortSchema,
+  actors: z.array(previewActorSchema),
   selected_actor_id: z.string().nullable().optional(),
   authenticated: z.boolean().default(false),
   access_token: z.string().nullable().optional(),
@@ -738,6 +729,7 @@ export const runInsightsSchema = z.object({
   implementation_round: z.number().int().default(0),
   quality_baseline_progress: z.record(z.string(), z.string()).default({}),
   preview_checks: z.record(z.string(), z.string()).default({}),
+  preview_port: previewPortSchema,
   schema_version: z.literal('1').default('1'),
   slice_id: z.string().nullable().default(null),
   lifecycle: z.string(),
