@@ -13,6 +13,7 @@ describe('useAppStudioStore', () => {
     useAppStudioStore.getState().resetStudioStateForTests();
     env.storage.clear();
     env.respond(async (url) => {
+      if (url.pathname === '/api/git/toplevel') return Response.json({ root: '/workspace/shop-app', prefix: '' });
       if (url.pathname === '/api/fs/home') {
         return Response.json({ home: '/workspace', chatsRoot: '/workspace/chats' });
       }
@@ -210,6 +211,7 @@ describe('useAppStudioStore', () => {
     );
     let bound = false;
     env.respond(async (url) => {
+      if (url.pathname === '/api/git/toplevel') return Response.json({ root: '/workspace/shop-app', prefix: '' });
       expect(url.pathname).toBe('/api/fda/studio/slices/wishlist/main-session');
       bound = true;
       return Response.json({ slice_id: 'wishlist', worktree_dir: '/workspace/.worktrees/shop-app/wishlist', main_session_id: 'new-session' });

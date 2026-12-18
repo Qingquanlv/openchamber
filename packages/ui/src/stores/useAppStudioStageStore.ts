@@ -70,7 +70,7 @@ export interface AppStudioStageState {
   previewTargets: PreviewTargetEntry[];
   lastRegisteredTarget: PreviewTargetEntry | null;
   defaultPreviewTarget: DefaultPreviewTarget | null;
-  previewTargetsLoaded: boolean;
+  previewTargetsStatus: 'pending' | 'ready' | 'failed';
   previewPortInput: string;
   previewTargetRegistration: (() => boolean) | null;
   previewTargetError: string | null;
@@ -166,7 +166,7 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
   previewTargets: [],
   lastRegisteredTarget: null,
   defaultPreviewTarget: null,
-  previewTargetsLoaded: false,
+  previewTargetsStatus: 'pending',
   previewPortInput: '5173',
   previewTargetRegistration: null,
   previewTargetError: null,
@@ -253,15 +253,15 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
       set((state) => ({
         previewTargets: response.targets,
         defaultPreviewTarget: defaultTarget,
-        previewTargetsLoaded: true,
+        previewTargetsStatus: 'ready',
         previewPortInput:
-          !state.previewTargetsLoaded && defaultTarget && state.previewPortInput === '5173'
+          state.previewTargetsStatus !== 'ready' && defaultTarget && state.previewPortInput === '5173'
             ? String(defaultTarget.port)
             : state.previewPortInput,
       }));
     } catch {
       if (!current()) return;
-      set({ previewTargetsLoaded: false });
+      set({ previewTargetsStatus: 'failed' });
     }
   },
 
@@ -278,7 +278,7 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
       const res = await appStudioApi.registerPreviewTarget({ workspaceKey, port, host, protocol });
       if (!current()) return false;
       set((state) => ({
-        previewTargetsLoaded: true,
+        previewTargetsStatus: 'ready',
         lastRegisteredTarget: res.target,
         previewTargets: [
           ...state.previewTargets.filter((item) => item.workspaceKey !== res.target.workspaceKey),
@@ -682,7 +682,7 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
       previewTargets: [],
       lastRegisteredTarget: null,
       defaultPreviewTarget: null,
-      previewTargetsLoaded: false,
+      previewTargetsStatus: 'pending',
       previewPortInput: '5173',
       previewTargetRegistration: null,
       previewTargetError: null,
@@ -763,7 +763,7 @@ subscribeRuntimeEndpointChanged(() => {
     previewTargets: [],
     lastRegisteredTarget: null,
     defaultPreviewTarget: null,
-    previewTargetsLoaded: false,
+    previewTargetsStatus: 'pending',
     previewPortInput: '5173',
     deepAcceptanceBySlice: {},
     qualityOpen: null,

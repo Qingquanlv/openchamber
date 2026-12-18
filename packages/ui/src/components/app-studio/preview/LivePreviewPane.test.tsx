@@ -107,6 +107,7 @@ interface RecordedFetchState {
   managedDirectory?: string;
   previousDirectory?: string;
   discovery?: Promise<Response>;
+  registryUnavailable?: boolean;
   previewTargetsOverride: {
     targets: Array<{ workspaceKey: string; port: number; host: string; protocol: 'http' | 'https' }>;
     defaultTarget?: { port: number; host: string; protocol: 'http' | 'https' } | null;
@@ -156,6 +157,7 @@ function resetFetchState(): void {
   stateRecord.managedDirectory = undefined;
   stateRecord.previousDirectory = '/workspace/.worktrees/shop-app/cart-coupon/frontend';
   stateRecord.discovery = undefined;
+  stateRecord.registryUnavailable = false;
   stateRecord.sliceStatus = 'preview_ready';
   stateRecord.previewReady = true;
   stateRecord.previewDirty = false;
@@ -264,6 +266,7 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
         target: { workspaceKey: parsed.workspaceKey, port: parsed.port, host: '127.0.0.1', protocol: 'http' },
       });
     }
+    if (stateRecord.registryUnavailable) return new Response(null, { status: 503 });
     if (stateRecord.previewTargetsOverride) {
       return Response.json(stateRecord.previewTargetsOverride);
     }
@@ -894,6 +897,102 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     mount(<AppStudioMainSplit><AppStudioChatCards /></AppStudioMainSplit>);
     await flushMicrotasks();
     expect(stateRecord.previewTargetsRegistered).toEqual([{ workspaceKey: cartPreviewKey(), port: 7101 }]);
+  });
+
+  test('waits for the selected requirement tree and ownership without navigating to the host folder or prototype', async () => {
+    const { buildProjectRequirementTree } = await import('../sidebar/projectRequirementModel');
+    const { scopeKeyFor } = await import('@/stores/appStudioScope');
+    const { requirementsByProject, activeTargetDirectory, activeSliceId } = useAppStudioStore.getState();
+    const tree = requirementsByProject['/workspace/shop-app'];
+    const sessionId = 'ses-cart-main';
+    const previous = useSessionUIStore.getState().currentSessionId;
+    let finish: (value: Response) => void = () => {};
+    stateRecord.discovery = new Promise<Response>((resolve) => { finish = resolve; });
+    const src = () => queryIframe(container, 'iframe[data-app-preview-iframe]')?.getAttribute('src');
+    try {
+      useSessionUIStore.setState({ currentSessionId: sessionId });
+      useAppStudioStore.setState({
+        selectedRequirement: { projectId: testProjectId, sessionId, scope: scopeKeyFor(activeTargetDirectory, activeSliceId) },
+        activeSliceId: null,
+        activeChatScopeKind: 'global-chat',
+        activeTargetDirectory: '/workspace/.worktrees/shop-app/previous',
+        requirementsByProject: {},
+      });
+      mount(<AppStudioMainSplit><div>Chat</div></AppStudioMainSplit>);
+      await flushMicrotasks();
+      expect(src()).toBe('about:blank');
+      expect(container?.querySelector('[data-preview-restoring]')).not.toBeNull();
+      const ready = { '/workspace/shop-app': { ...tree, active: tree.active.map(item => ({ ...item, prototype_ready: true })) } };
+      await act(async () => { useAppStudioStore.setState({ requirementsByProject: ready }); });
+      expect(src()).toBe('about:blank');
+      const groups = buildProjectRequirementTree(useProjectsStore.getState().projects, [], ready);
+      await act(async () => {
+        useAppStudioStore.getState().syncScopeFromDirectory('/workspace/.worktrees/shop-app/previous', groups, { currentSessionId: sessionId });
+      });
+      expect(src()).toBe('about:blank');
+      expect(container?.querySelector('[data-draft-prototype-banner]')).toBeNull();
+      finish(Response.json({ servers: [
+        { port: 5173, url: 'http://localhost:5173/', directory: stateRecord.previousDirectory, command: 'vite' },
+      ] }));
+      await flushMicrotasks();
+      expect(src()).toBe(`/__app_preview/${cartPreviewKey()}/orders`);
+      expect(container?.querySelector('[data-preview-restoring]')).toBeNull();
+    } finally {
+      await act(async () => { useSessionUIStore.setState({ currentSessionId: previous }); });
+    }
+  });
+
+  test('retries a failed tree and keeps the previous folder closed when the session arrives last', async () => {
+    const { buildProjectRequirementTree } = await import('../sidebar/projectRequirementModel');
+    const { scopeKeyFor } = await import('@/stores/appStudioScope');
+    const { activeTargetDirectory, activeSliceId } = useAppStudioStore.getState();
+    const previous = useSessionUIStore.getState().currentSessionId;
+    const sessionId = 'ses-cart-main';
+    const dir = '/workspace/shop-app';
+    const older = '/workspace/.worktrees/shop-app/previous';
+    try {
+      useSessionUIStore.setState({ currentSessionId: null });
+      useAppStudioStore.setState({
+        selectedRequirement: { projectId: testProjectId, sessionId, scope: scopeKeyFor(activeTargetDirectory, activeSliceId) },
+        activeSliceId: null,
+        activeChatScopeKind: 'global-chat',
+        activeTargetDirectory: older,
+        requirementsByProject: {},
+        requirementsErrorByProject: { [dir]: 'offline' },
+      });
+      mount(<AppStudioMainSplit><div>Chat</div></AppStudioMainSplit>);
+      await flushMicrotasks();
+      expect(container?.querySelector('[data-preview-unavailable]')).not.toBeNull();
+      await act(async () => queryButton(container, '[data-preview-refresh]')?.click());
+      await flushMicrotasks();
+      const { requirementsByProject } = useAppStudioStore.getState();
+      expect(requirementsByProject[dir]?.active[0]?.slice_id).toBe('cart-coupon');
+      expect(container?.querySelector('[data-preview-restoring]')).not.toBeNull();
+      expect(queryIframe(container, 'iframe[data-app-preview-iframe]')?.getAttribute('src')).toBe('about:blank');
+      const groups = buildProjectRequirementTree(useProjectsStore.getState().projects, [], requirementsByProject);
+      await act(async () => {
+        useSessionUIStore.setState({ currentSessionId: sessionId });
+        useAppStudioStore.getState().syncScopeFromDirectory(older, groups, { currentSessionId: sessionId });
+      });
+      await flushMicrotasks();
+      expect(queryIframe(container, 'iframe[data-app-preview-iframe]')?.getAttribute('src'))
+        .toBe(`/__app_preview/${cartPreviewKey()}/orders`);
+    } finally {
+      await act(async () => { useSessionUIStore.setState({ currentSessionId: previous }); });
+    }
+  });
+
+  test('shows an unavailable registry and recovers with the existing preview refresh control', async () => {
+    stateRecord.registryUnavailable = true;
+    mount(<AppStudioMainSplit><div>Chat</div></AppStudioMainSplit>);
+    await flushMicrotasks();
+    expect(container?.querySelector('[data-preview-restoring]')).toBeNull();
+    expect(container?.querySelector('[data-preview-unavailable]')).not.toBeNull();
+    stateRecord.registryUnavailable = false;
+    await act(async () => queryButton(container, '[data-preview-refresh]')?.click());
+    await flushMicrotasks();
+    expect(queryIframe(container, 'iframe[data-app-preview-iframe]')?.getAttribute('src'))
+      .toBe(`/__app_preview/${cartPreviewKey()}/orders`);
   });
 
   test('waits for ownership before opening a restored preview', async () => {

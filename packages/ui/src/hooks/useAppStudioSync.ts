@@ -8,6 +8,7 @@ import {
 } from '@/components/app-studio/sidebar/projectRequirementModel';
 import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
 import type { ProjectEntry } from '@/lib/api/types';
+import { scopeKeyFor } from '@/stores/appStudioScope';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
@@ -43,6 +44,30 @@ export function useActiveProjectLayoutMode(): ActiveProjectLayoutState {
     layoutMode: 'app-studio',
     isAppStudioMode: true,
   };
+}
+
+export function usePreviewScope() {
+  const sessionId = useSessionUIStore((state) => state.currentSessionId);
+  const draft = useSessionUIStore((state) => Boolean(state.newSessionDraft?.open));
+  const selection = useAppStudioStore((state) => state.selectedRequirement);
+  const directory = useProjectsStore((state) => normalizeStudioDirectory(
+    state.projects.find((project) => project.id === selection?.projectId)?.path,
+  ));
+  const status = useAppStudioStore((state) => {
+    if (!state.activeChatScopeKind && !state.activeTargetDirectory) return 'pending';
+    if (draft || !selection || !directory || (sessionId && selection.sessionId !== sessionId)) return 'ready';
+    if (scopeKeyFor(state.activeTargetDirectory, state.activeSliceId) === selection.scope) return 'ready';
+    const tree = state.requirementsByProject[directory];
+    if (!tree) return state.requirementsErrorByProject[directory] ? 'failed' : 'pending';
+    const waitingForSync = [...tree.active, ...tree.archived].some((item) =>
+      item.main_session_id === selection.sessionId && scopeKeyFor(item.worktree_dir, item.slice_id) === selection.scope,
+    );
+    return waitingForSync ? 'pending' : 'ready';
+  });
+  const retry = () => {
+    if (directory) void useAppStudioStore.getState().loadProjectRequirements(directory, { force: true });
+  };
+  return { status, retry };
 }
 
 export function useProjectRequirementGroups(): ProjectRequirementGroup[] {

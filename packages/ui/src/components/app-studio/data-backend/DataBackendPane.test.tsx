@@ -595,7 +595,7 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
       primary_keys: ['id'],
       columns: [
         { name: 'id', type: 'INTEGER', nullable: false, primary_key: true, unique: true, foreign_key: null },
-        { name: 'status', type: 'VARCHAR(32)', nullable: false, primary_key: false, unique: false, foreign_key: null },
+        { name: 'status', type: 'VARCHAR(32)', nullable: false, primary_key: false, unique: false },
         { name: 'total_cents', type: 'INTEGER', nullable: false, primary_key: false, unique: false, foreign_key: null },
         { name: 'discount_amount', type: 'NUMERIC(10,2)', nullable: false, primary_key: false, unique: false, foreign_key: null },
         { name: 'coupon_id', type: 'INTEGER', nullable: true, primary_key: false, unique: false, foreign_key: 'coupons.id' },
@@ -1199,6 +1199,7 @@ function setupStudioContext(): void {
             worktree_dir: '/workspace/.worktrees/shop-app/cart-coupon',
             branch: 'slice/cart-coupon',
             main_session_id: 'ses-cart-main',
+            prototype_ready: false,
             preview_ready: true,
             preview_dirty: false,
             fast_verify_passed: true,
@@ -3014,6 +3015,15 @@ views {
     expect(allDrafts[4]?.code).toContain('column: coupon_id');
     expect(allDrafts[4]?.code).toContain('foreign_key: coupons.id');
     expect(useInputStore.getState().pendingInputText).toBe('keep-my-draft-text');
+
+    await act(async () => {
+      container?.querySelector('[data-table-column-attach="status"]')
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    const statusColumn = useInlineCommentDraftStore.getState()
+      .getDrafts({ directory: cartDir, sessionKey: 'draft' }).at(-1);
+    expect(statusColumn?.code).toContain('column: status');
+    expect(statusColumn?.code).not.toContain('foreign_key:');
 
     // Switching table clears the pinned hint
     const tableSelect = container?.querySelector(

@@ -5,7 +5,8 @@ import { Icon } from '@/components/icon/Icon';
 import type { IconName } from '@/components/icon/icons';
 import { Button } from '@/components/ui/button';
 import { useRestoredPreview } from '@/hooks/useAppStudioPreviewBridge';
-import { useActiveProjectLayoutMode } from '@/hooks/useAppStudioSync';
+import { Spinner } from '@/components/ui/spinner';
+import { useActiveProjectLayoutMode, usePreviewScope } from '@/hooks/useAppStudioSync';
 import { useElementWidth } from '@/hooks/useAppStudioWorkspaceHooks';
 import { cn } from '@/lib/utils';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
@@ -140,9 +141,12 @@ export const AppStudioStage: React.FC = () => {
   const projectDir = activeReq?.projectDirectory ?? activeProject?.path ?? null;
   const specDirectory = normalizeStudioDirectory(activeTargetDir ?? projectDir);
   const restoredPreview = useRestoredPreview(workspaceKey, specDirectory, previewVerified);
-  const showLivePreview = !activeSliceId || restoredPreview;
+  const { status: scopeStatus, retry: retryScope } = usePreviewScope();
+  const reloadTargets = useAppStudioStageStore((state) => state.loadPreviewTargets);
+  const previewStatus = scopeStatus === 'ready' && activeSliceId ? restoredPreview : scopeStatus;
+  const showLivePreview = previewStatus === 'ready';
   const draftPrototypeUrl =
-    !showLivePreview && activeReq?.prototypeReady && activeSliceId && specDirectory
+    previewStatus === 'inactive' && activeReq?.prototypeReady && activeSliceId && specDirectory
       ? `/api/fda/studio/prototype?targetDir=${encodeURIComponent(specDirectory)}&sliceId=${encodeURIComponent(activeSliceId)}`
       : null;
   const isPreviewTab = activeStageTab === 'preview';
@@ -429,6 +433,7 @@ export const AppStudioStage: React.FC = () => {
         ) : activeStageTab === 'preview' ? (
           <LivePreviewPane
             enabled={showLivePreview}
+            onRetry={scopeStatus === 'failed' ? retryScope : previewStatus === 'failed' ? reloadTargets : undefined}
             draftPrototypeUrl={draftPrototypeUrl}
             toolbarContainer={previewToolbarSlot}
             compactToolbar={compactPreviewControls}
@@ -443,6 +448,17 @@ export const AppStudioStage: React.FC = () => {
         ) : (
           <CodeWorkspacePane />
         )}
+        {isPreviewTab && previewStatus === 'pending' ? (
+          <div role="status" data-preview-restoring="true" className="absolute inset-0 flex items-center justify-center gap-2 bg-background text-xs text-muted-foreground">
+            <Spinner aria-hidden="true" />
+            {t('common.loading')}
+          </div>
+        ) : null}
+        {isPreviewTab && previewStatus === 'failed' ? (
+          <div role="alert" data-preview-unavailable="true" className="absolute inset-0 flex items-center justify-center bg-background text-xs text-muted-foreground">
+            {t('common.unavailable')}
+          </div>
+        ) : null}
       </div>
     </section>
   );

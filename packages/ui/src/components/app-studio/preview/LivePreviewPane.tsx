@@ -54,6 +54,7 @@ import {
 
 interface LivePreviewPaneProps {
   enabled?: boolean;
+  onRetry?: () => void;
   draftPrototypeUrl?: string | null;
   defaultPort?: number;
   toolbarContainer?: HTMLElement | null;
@@ -63,6 +64,7 @@ interface LivePreviewPaneProps {
 
 export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
   enabled = true,
+  onRetry,
   draftPrototypeUrl = null,
   toolbarContainer = null,
   compactToolbar = false,
@@ -256,6 +258,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
   };
 
   const handleRefresh = () => {
+    if (onRetry) return onRetry();
     setPreviewRuntimeError(null);
     setActiveInspection(null);
     setStagedEditsBySelector({});
@@ -269,6 +272,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
   };
 
   const handleIframeLoad = () => {
+    if (!enabled) return;
     markIframeLoaded();
     if (previewPickMode) {
       postMessageToPreviewFrame(iframeRef.current, {

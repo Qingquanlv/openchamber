@@ -2,7 +2,7 @@ import React from 'react';
 import { z } from 'zod';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
-import { useStudioErd, useStudioTablesAndRows } from '@/hooks/useAppStudioDataBackend';
+import { useStudioErd, useStudioTablesAndRows, type StudioTablePage } from '@/hooks/useAppStudioDataBackend';
 import { appStudioApi, AppStudioApiError } from '@/lib/app-studio/apiClient';
 import type { JsonValue, StudioBaselineEntryV1 } from '@/lib/app-studio/apiSchemas';
 import { cn } from '@/lib/utils';
@@ -181,16 +181,7 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
     setLastPinnedHint(hint);
   };
 
-  const handleAttachColumn = (
-    tableName: string,
-    col: {
-      name: string;
-      type: string;
-      nullable: boolean;
-      primary_key: boolean;
-      foreign_key: string | null;
-    },
-  ) => {
+  const handleAttachColumn = (tableName: string, col: StudioTablePage['columns'][number]) => {
     const hint = attachContextToChat(
       targetDirectory,
       buildTableDraftPayload(tableName, {
