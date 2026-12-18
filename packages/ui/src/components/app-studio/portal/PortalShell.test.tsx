@@ -49,6 +49,8 @@ const { usePreviewIframeNavigation } = await import('@/hooks/useAppStudioPreview
 const { useAppStudioStore } = await import('@/stores/useAppStudioStore');
 const { PortalShell } = await import('./PortalShell');
 const { HostedAppSwitcher } = await import('./HostedAppSwitcher');
+const { HostedNewView } = await import('./HostedNewView');
+const { useHostedNewViewStore } = await import('./hostedNewViewState');
 const { AppStudioMainSplit } = await import('@/components/app-studio/AppStudioMainSplit');
 const { notifyAppStudioComposerSubmitted } = await import(
   '@/components/app-studio/host/composerSubmitHooks'
@@ -573,7 +575,8 @@ describe('PortalShell', () => {
     expect(container?.textContent ?? '').toContain('admin@demoso.example.com');
   });
 
-  test('HostedAppSwitcher renders real app name, sibling apps, superuser Admin link, and in-Studio New workspace modal', async () => {
+  test('HostedAppSwitcher renders top New nav above app switcher and omits New workspace from dropdown', async () => {
+    useHostedNewViewStore.setState({ hostedNewOpen: false, hostedAppInfo: null });
     const getAppSpy = spyOn(platformApi, 'getApp').mockResolvedValue({
       ...SAMPLE_APPS[0],
       id: 'app-1',
@@ -585,27 +588,23 @@ describe('PortalShell', () => {
         { id: 'app-2', slug: 'crm-board', name: 'CRM Board' },
       ],
     });
-    const siblingSpy = spyOn(platformApi, 'createSiblingApp').mockResolvedValue({
-      ...SAMPLE_APPS[1],
-      id: 'app-3',
-      name: 'Landing Page',
-    });
-    spies.push(getAppSpy, siblingSpy);
+    spies.push(getAppSpy);
 
-    const navigatedUrls: string[] = [];
     await act(async () => {
       root?.render(
         <I18nProvider>
-          <HostedAppSwitcher
-            appId="app-1"
-            onNavigateToUrl={(url) => {
-              navigatedUrls.push(url);
-            }}
-          />
+          <HostedAppSwitcher appId="app-1" />
         </I18nProvider>,
       );
     });
     await flushUi();
+
+    const newNavBtn = container?.querySelector<HTMLButtonElement>('[data-hosted-new-nav="true"]');
+    expect(newNavBtn?.textContent).toContain('New');
+    await act(async () => {
+      newNavBtn?.click();
+    });
+    expect(useHostedNewViewStore.getState().hostedNewOpen).toBe(true);
 
     const trigger = container?.querySelector<HTMLButtonElement>(
       '[data-hosted-app-switcher-trigger="true"]',
@@ -620,43 +619,123 @@ describe('PortalShell', () => {
     const menu = container?.querySelector('[data-hosted-app-switcher-menu="true"]');
     expect(menu).not.toBeNull();
     expect(menu?.textContent).toContain('CRM Board');
-    expect(menu?.textContent).toContain('New workspace');
+    expect(menu?.textContent).not.toContain('New workspace');
     expect(menu?.textContent).toContain('All apps');
     expect(menu?.textContent).toContain('Admin');
     const crmLink = Array.from(menu?.querySelectorAll('a') ?? []).find((a) =>
       a.textContent?.includes('CRM Board'),
     );
     expect(crmLink?.getAttribute('href')).toBe('http://43.133.109.79.nip.io/wake/app-2');
+    setCachedPortalOrigin(null);
+  });
 
-    // Clicking New workspace opens in-Studio modal and calls createSiblingApp
-    const newWsBtn = container?.querySelector<HTMLButtonElement>(
-      '[data-hosted-new-workspace-trigger="true"]',
-    );
-    expect(newWsBtn).not.toBeNull();
+  test('HostedNewView project picker switches between existing projects and New Project creation', async () => {
+    setCachedPortalOrigin('http://43.133.109.79.nip.io');
+    useHostedNewViewStore.setState({
+      hostedNewOpen: true,
+      hostedAppInfo: {
+        ...SAMPLE_APPS[0],
+        id: 'app-1',
+        name: 'Invoice Tracker',
+        portal_origin: 'http://43.133.109.79.nip.io',
+        owner_is_superuser: true,
+        switcher_apps: [
+          { id: 'app-1', slug: 'invoice-tracker', name: 'Invoice Tracker' },
+          { id: 'app-2', slug: 'crm-board', name: 'CRM Board' },
+        ],
+      },
+    });
+    const siblingSpy = spyOn(platformApi, 'createSiblingApp').mockResolvedValue({
+      ...SAMPLE_APPS[1],
+      id: 'app-3',
+      name: 'Landing Page',
+    });
+    const queueSpy = spyOn(platformApi, 'queueSiblingAppPrompt').mockResolvedValue({
+      ...SAMPLE_APPS[1],
+      id: 'app-2',
+      name: 'CRM Board',
+    });
+    spies.push(siblingSpy, queueSpy);
+
+    const navigatedUrls: string[] = [];
     await act(async () => {
-      newWsBtn?.click();
+      root?.render(
+        <I18nProvider>
+          <HostedNewView
+            appId="app-1"
+            onNavigateToUrl={(url) => {
+              navigatedUrls.push(url);
+            }}
+          />
+        </I18nProvider>,
+      );
     });
     await flushUi();
 
-    const modalInput = document.body.querySelector<HTMLTextAreaElement>(
-      '[data-hosted-new-workspace-input="true"]',
+    const pickerTrigger = container?.querySelector<HTMLButtonElement>(
+      '[data-hosted-project-picker-trigger="true"]',
     );
-    expect(modalInput).not.toBeNull();
+    expect(pickerTrigger?.textContent).toContain('Invoice Tracker');
+
+    // Open dropdown, pick existing project app-2, submit -> calls queueSiblingAppPrompt
     await act(async () => {
-      if (modalInput) {
-        setTextareaValue(modalInput, 'Build a landing page with pricing');
-      }
+      pickerTrigger?.click();
     });
-    const modalForm = modalInput?.closest('form');
+    await flushUi();
+    const crmOption = container?.querySelector<HTMLButtonElement>(
+      '[data-hosted-project-option="app-2"]',
+    );
+    expect(crmOption?.textContent).toContain('CRM Board');
     await act(async () => {
-      modalForm?.dispatchEvent(new dom.Event('submit', { bubbles: true, cancelable: true }));
+      crmOption?.click();
+    });
+    await flushUi();
+
+    const promptInput = container?.querySelector<HTMLTextAreaElement>(
+      '[data-hosted-new-prompt-input="true"]',
+    );
+    await act(async () => {
+      if (promptInput) setTextareaValue(promptInput, 'Add CSV export');
+    });
+    await act(async () => {
+      promptInput?.closest('form')?.dispatchEvent(new dom.Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await flushUi();
+
+    expect(queueSpy).toHaveBeenCalledWith('app-1', 'app-2', {
+      initial_prompt: 'Add CSV export',
+    });
+    expect(navigatedUrls).toEqual(['http://43.133.109.79.nip.io/wake/app-2']);
+
+    // Switch dropdown to + 新建项目 and submit -> calls createSiblingApp
+    await act(async () => {
+      pickerTrigger?.click();
+    });
+    await flushUi();
+    const newProjOption = container?.querySelector<HTMLButtonElement>(
+      '[data-hosted-project-option="__new__"]',
+    );
+    expect(newProjOption?.textContent).toContain('新建项目');
+    await act(async () => {
+      newProjOption?.click();
+    });
+    await flushUi();
+    await act(async () => {
+      if (promptInput) setTextareaValue(promptInput, 'Build a landing page');
+    });
+    await act(async () => {
+      promptInput?.closest('form')?.dispatchEvent(new dom.Event('submit', { bubbles: true, cancelable: true }));
     });
     await flushUi();
 
     expect(siblingSpy).toHaveBeenCalledWith('app-1', {
-      initial_prompt: 'Build a landing page with pricing',
+      initial_prompt: 'Build a landing page',
     });
-    expect(navigatedUrls).toEqual(['http://43.133.109.79.nip.io/wake/app-3']);
+    expect(navigatedUrls).toEqual([
+      'http://43.133.109.79.nip.io/wake/app-2',
+      'http://43.133.109.79.nip.io/wake/app-3',
+    ]);
+    useHostedNewViewStore.setState({ hostedNewOpen: false, hostedAppInfo: null });
     setCachedPortalOrigin(null);
   });
 

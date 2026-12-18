@@ -3,6 +3,7 @@ import React from 'react';
 import { createPortal } from 'react-dom';
 import { Icon } from '@/components/icon/Icon';
 import { HostedAppSwitcher } from '@/components/app-studio/portal/HostedAppSwitcher';
+import { useHostedNewViewStore } from '@/components/app-studio/portal/hostedNewViewState';
 import { SidebarFooter } from '@/components/session/sidebar/shell/SidebarFooter';
 import { Button } from '@/components/ui/button';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
@@ -128,6 +129,7 @@ function ProjectRequirementSection({
   group,
   isActiveProject,
   flattenProjectHeader = false,
+  suppressSelectionHighlight = false,
   isCollapsed,
   isArchivedExpanded,
   isDraftOpen,
@@ -149,6 +151,7 @@ function ProjectRequirementSection({
   group: ProjectRequirementGroup;
   isActiveProject: boolean;
   flattenProjectHeader?: boolean;
+  suppressSelectionHighlight?: boolean;
   isCollapsed: boolean;
   isArchivedExpanded: boolean;
   isDraftOpen: boolean;
@@ -168,7 +171,9 @@ function ProjectRequirementSection({
   activeChatScopeKind: 'global-chat' | 'requirement' | null;
 }): React.ReactElement {
   const isGlobalSelected =
-    activeChatScopeKind === 'global-chat' && activeTargetDirectory === group.directory;
+    !suppressSelectionHighlight &&
+    activeChatScopeKind === 'global-chat' &&
+    activeTargetDirectory === group.directory;
 
   return (
     <div data-project-requirement-group={group.projectId} className="space-y-0.5">
@@ -236,61 +241,65 @@ function ProjectRequirementSection({
             <span className="min-w-0 flex-1 truncate">{group.globalChat.label}</span>
           </button>
 
-          <button
-            type="button"
-            data-new-requirement-trigger={group.projectId}
-            onClick={onOpenNewRequirement}
-            className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-start text-xs text-muted-foreground transition-colors hover:bg-interactive-hover hover:text-foreground"
-          >
-            <Icon name="add-circle" className="size-3.5 shrink-0" />
-            <span>+ 新需求</span>
-          </button>
+          {!flattenProjectHeader ? (
+            <>
+              <button
+                type="button"
+                data-new-requirement-trigger={group.projectId}
+                onClick={onOpenNewRequirement}
+                className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-start text-xs text-muted-foreground transition-colors hover:bg-interactive-hover hover:text-foreground"
+              >
+                <Icon name="add-circle" className="size-3.5 shrink-0" />
+                <span>+ 新需求</span>
+              </button>
 
-          {isDraftOpen ? (
-            <form
-              onSubmit={(event) => {
-                event.preventDefault();
-                onSubmitNewRequirement();
-              }}
-              className="space-y-1.5 rounded-md border border-border bg-muted/30 p-2"
-            >
-              <input
-                type="text"
-                autoFocus
-                disabled={creatingRequirement}
-                value={draftInputText}
-                onChange={(event) => onDraftInputChange(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Escape') {
+              {isDraftOpen ? (
+                <form
+                  onSubmit={(event) => {
                     event.preventDefault();
-                    onCancelNewRequirement();
-                  }
-                }}
-                placeholder="一句话描述新需求，回车创建…"
-                className="w-full rounded border border-border/70 bg-background px-2 py-1 text-xs text-foreground outline-none focus:border-ring"
-              />
-              {createRequirementError ? (
-                <p className="text-[0.6875rem] text-destructive">{createRequirementError}</p>
+                    onSubmitNewRequirement();
+                  }}
+                  className="space-y-1.5 rounded-md border border-border bg-muted/30 p-2"
+                >
+                  <input
+                    type="text"
+                    autoFocus
+                    disabled={creatingRequirement}
+                    value={draftInputText}
+                    onChange={(event) => onDraftInputChange(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Escape') {
+                        event.preventDefault();
+                        onCancelNewRequirement();
+                      }
+                    }}
+                    placeholder="一句话描述新需求，回车创建…"
+                    className="w-full rounded border border-border/70 bg-background px-2 py-1 text-xs text-foreground outline-none focus:border-ring"
+                  />
+                  {createRequirementError ? (
+                    <p className="text-[0.6875rem] text-destructive">{createRequirementError}</p>
+                  ) : null}
+                  <div className="flex items-center justify-end gap-1.5">
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="ghost"
+                      disabled={creatingRequirement}
+                      onClick={onCancelNewRequirement}
+                    >
+                      取消
+                    </Button>
+                    <Button
+                      type="submit"
+                      size="xs"
+                      disabled={creatingRequirement || !draftInputText.trim()}
+                    >
+                      {creatingRequirement ? '创建中…' : '创建'}
+                    </Button>
+                  </div>
+                </form>
               ) : null}
-              <div className="flex items-center justify-end gap-1.5">
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="ghost"
-                  disabled={creatingRequirement}
-                  onClick={onCancelNewRequirement}
-                >
-                  取消
-                </Button>
-                <Button
-                  type="submit"
-                  size="xs"
-                  disabled={creatingRequirement || !draftInputText.trim()}
-                >
-                  {creatingRequirement ? '创建中…' : '创建'}
-                </Button>
-              </div>
-            </form>
+            </>
           ) : null}
 
           {group.activeRequirements.map((req) => (
@@ -298,6 +307,7 @@ function ProjectRequirementSection({
               key={`${req.projectId}:${req.sliceId}`}
               item={req}
               isSelected={
+                !suppressSelectionHighlight &&
                 activeSliceId === req.sliceId &&
                 (activeTargetDirectory === req.worktreeDir || activeTargetDirectory === null)
               }
@@ -355,6 +365,8 @@ export const RequirementTreeSidebar: React.FC<RequirementTreeSidebarProps> = ({
   showUpdateButton = false,
 }) => {
   const hostedAppId = extractStudioAppIdFromHostname();
+  const hostedNewOpen = useHostedNewViewStore((state) => state.hostedNewOpen);
+  const closeHostedNewView = useHostedNewViewStore((state) => state.closeHostedNewView);
   const effectiveHideDirectoryControls =
     hideDirectoryControls || hostedAppId !== null;
   useAppStudioSync({ enabled: isVisible });
@@ -498,6 +510,7 @@ export const RequirementTreeSidebar: React.FC<RequirementTreeSidebarProps> = ({
                   group={group}
                   isActiveProject={activeProjectId === group.projectId}
                   flattenProjectHeader={hostedAppId !== null}
+                  suppressSelectionHighlight={hostedAppId !== null && hostedNewOpen}
                   isCollapsed={Boolean(collapsedProjectIds[group.projectId])}
                   isArchivedExpanded={Boolean(archivedExpandedByProject[group.projectId])}
                   isDraftOpen={newRequirementProjectDir === group.directory}
@@ -531,6 +544,7 @@ export const RequirementTreeSidebar: React.FC<RequirementTreeSidebarProps> = ({
                     });
                   }}
                   onSelectGlobalChat={() => {
+                    closeHostedNewView();
                     selectGlobalChat({
                       projectId: group.projectId,
                       projectDirectory: group.directory,
@@ -542,6 +556,7 @@ export const RequirementTreeSidebar: React.FC<RequirementTreeSidebarProps> = ({
                     }
                   }}
                   onSelectRequirement={(req) => {
+                    closeHostedNewView();
                     selectRequirement(req);
                     if (mobileVariant) setSessionSwitcherOpen(false);
                     if (req.sessionId) onSessionSelected?.(req.sessionId);

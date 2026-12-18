@@ -8,7 +8,12 @@ import {
   type StudioApp,
 } from '@/lib/app-studio/platformApi';
 import { afterDelay } from '@/lib/timing/afterDelay';
+import { notifyAppStudioComposerSubmitted } from '@/components/app-studio/host/composerSubmitHooks';
+import { useHostedNewViewStore } from '@/components/app-studio/portal/hostedNewViewState';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
+import { useConfigStore } from '@/stores/useConfigStore';
+import { useUIStore } from '@/stores/useUIStore';
+import { useSessionUIStore } from '@/sync/session-ui-store';
 
 const POLL_INTERVAL_MS = 1500;
 const MAX_POLL_ATTEMPTS = 80;
@@ -247,11 +252,36 @@ export function useConsumeHostedInitialPrompt(
         completedPromptAppIdRef.current = hostedAppId;
         inFlightPromptAppIdRef.current = null;
         if (cancelled) return;
-        await useAppStudioStore.getState().createRequirementFromMessage({
+        useHostedNewViewStore.getState().closeHostedNewView();
+        notifyAppStudioComposerSubmitted();
+        useUIStore.getState().setSidebarOpen(false);
+        const createdReq = await useAppStudioStore.getState().createRequirementFromMessage({
           projectId: activeProject.id,
           projectDirectory: activeProject.path,
           firstMessage: promptText,
         });
+        if (!createdReq) {
+          const config = useConfigStore.getState();
+          const sessionUi = useSessionUIStore.getState();
+          if (config.currentProviderId && config.currentModelId) {
+            sessionUi.openNewSessionDraft({ directoryOverride: activeProject.path });
+            void sessionUi.sendMessage(
+              promptText,
+              config.currentProviderId,
+              config.currentModelId,
+              config.currentAgentName || undefined,
+              undefined,
+              undefined,
+              undefined,
+              config.currentVariant || undefined,
+            );
+          } else {
+            sessionUi.openNewSessionDraft({
+              directoryOverride: activeProject.path,
+              initialPrompt: promptText,
+            });
+          }
+        }
       })
       .catch(() => {
         if (inFlightPromptAppIdRef.current === hostedAppId) {
