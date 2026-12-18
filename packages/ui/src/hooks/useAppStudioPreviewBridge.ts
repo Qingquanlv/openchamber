@@ -553,7 +553,7 @@ type ScopedFileResolution =
   | { ok: true; rootDirectory: string; resolvedPath: string; relativePath: string }
   | { ok: false; rootDirectory: string; reason: string };
 
-function resolveFilePathWithinDirectory(
+export function resolveFilePathWithinDirectory(
   targetDirectory: string | null,
   filePath: string | null,
 ): ScopedFileResolution {

@@ -1,5 +1,6 @@
 import React from 'react';
 import type { FeatureDiagramHubData } from '@/hooks/useAppStudioDataBackend';
+import { useI18n } from '@/lib/i18n';
 import type { C4ChangeTag, ComponentC4Layout, ComponentC4Node } from './componentC4Parser';
 
 const C4_SVG_NODE_STYLE_MAP = new Map<
@@ -102,6 +103,8 @@ export const FeatureComponentC4Canvas: React.FC<FeatureComponentC4CanvasProps> =
   onSelectModuleForFlow,
   onAttachC4ItemToChat,
 }) => {
+  const { t } = useI18n();
+  const architectureTitle = t('studio.architecture.title');
   const useMultiRoleC4 = actors.length > 0 && features.length > 0;
 
   const multiRoleGraph = React.useMemo(() => {
@@ -466,7 +469,7 @@ export const FeatureComponentC4Canvas: React.FC<FeatureComponentC4CanvasProps> =
       >
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-muted/10 px-3 py-1.5 text-[0.6875rem] text-muted-foreground">
           <span>
-            多角色 C4 架构图 · 点击后端模块可下钻至该模块的时序图 / 用例
+            {architectureTitle} · {t('studio.architecture.drillDown')}
             {multiRoleGraph.tableCollapsed ? ` · 已自动聚合为 ${databaseLabel} 容器` : ''}
           </span>
           <div className="flex items-center gap-3">
@@ -490,7 +493,7 @@ export const FeatureComponentC4Canvas: React.FC<FeatureComponentC4CanvasProps> =
             <svg
               data-component-c4-diagram="true"
               role="img"
-              aria-label="多角色 C4 架构图"
+              aria-label={architectureTitle}
               viewBox={`0 0 ${multiRoleGraph.width} ${multiRoleGraph.height}`}
               width={multiRoleGraph.width}
               height={multiRoleGraph.height}
@@ -564,7 +567,7 @@ export const FeatureComponentC4Canvas: React.FC<FeatureComponentC4CanvasProps> =
                 fill="#d97706"
                 fontFamily="ui-monospace, SFMono-Regular, monospace"
               >
-                C4 ARCHITECTURE · MULTI-ROLE TOPOLOGY
+                {architectureTitle} · {t('studio.architecture.topology')}
               </text>
               <text x="28" y="46" fontSize="14" fontWeight="700" fill="currentColor">
                 角色 → 页面 → 后端模块 → 数据与中间件
@@ -680,7 +683,7 @@ export const FeatureComponentC4Canvas: React.FC<FeatureComponentC4CanvasProps> =
                         onJumpToPreviewRoute(card.uiRoute);
                         return;
                       }
-                      onAttachC4ItemToChat?.(`C4 · ${card.title}`, [
+                      onAttachC4ItemToChat?.(`${architectureTitle} · ${card.title}`, [
                         `Node: ${card.title} (${card.id})`,
                         `Role/Layer: ${card.tag}`,
                         `Detail: ${card.sub}`,
@@ -737,7 +740,7 @@ export const FeatureComponentC4Canvas: React.FC<FeatureComponentC4CanvasProps> =
                     </text>
                     <title>
                       {card.featureId
-                        ? `${card.title} · 点击下钻查看该模块的时序图 / 用例`
+                        ? `${card.title} · ${t('studio.architecture.drillDown')}`
                         : `${card.title} · ${card.sub}`}
                     </title>
                   </g>
@@ -751,12 +754,9 @@ export const FeatureComponentC4Canvas: React.FC<FeatureComponentC4CanvasProps> =
   }
 
   return (
-    <div
-      data-component-c4-panel="true"
-      className="flex min-h-0 flex-1 flex-col overflow-hidden"
-    >
+    <div data-component-c4-panel="true" className="flex min-h-0 flex-1 flex-col overflow-hidden">
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-muted/10 px-3 py-1.5 text-[0.6875rem] text-muted-foreground">
-        <span>LikeC4 Component 视图（点击组件可带入左侧对话调整）</span>
+        <span>{architectureTitle} · {t('studio.architecture.attach')}</span>
         <div className="flex items-center gap-3">
           {selectedNode?.source ? (
             <button

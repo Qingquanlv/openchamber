@@ -2,9 +2,12 @@ import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
 import { useFeatureDiagramHub, type FlatCaseFlowItem } from '@/hooks/useAppStudioDataBackend';
+import { resolveFilePathWithinDirectory } from '@/hooks/useAppStudioPreviewBridge';
+import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { useAppStudioStageStore } from '@/stores/useAppStudioStageStore';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
+import { useFilesViewTabsStore } from '@/stores/useFilesViewTabsStore';
 import {
   useInlineCommentDraftStore,
   type InlineCommentDraftTarget,
@@ -33,6 +36,10 @@ const EMPTY_FEATURES: NonNullable<ReturnType<typeof useFeatureDiagramHub>['data'
 const EMPTY_ACTORS: NonNullable<ReturnType<typeof useFeatureDiagramHub>['data']>['actors'] = [];
 const EMPTY_ROLE_EDGES: NonNullable<ReturnType<typeof useFeatureDiagramHub>['data']>['role_module_edges'] = [];
 
+function sourceFilePath(path: string): string {
+  return path.trim().replace(/(?::\d+)+$/, '');
+}
+
 function basenameOf(path: string): string {
   const parts = path.split('/');
   return parts[parts.length - 1] || path;
@@ -47,7 +54,8 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps> = ({
   targetDirectory,
   sliceId,
 }) => {
-  const [diagramMode, setDiagramMode] = React.useState<'flowchart' | 'component'>('flowchart');
+  const { t } = useI18n();
+  const [diagramMode, setDiagramMode] = React.useState<'flowchart' | 'component'>('component');
   const [caseRenderMode, setCaseRenderMode] = React.useState<CaseRenderMode>('sequence');
   const [caseOriginFilter, setCaseOriginFilter] = React.useState<CaseOriginFilter>('all');
   const [foldAuthMiddleware, setFoldAuthMiddleware] = React.useState(true);
@@ -214,8 +222,10 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps> = ({
     return componentLayout.nodes.find((n) => n.id === selectedC4NodeId) ?? null;
   }, [componentLayout, selectedC4NodeId]);
 
+  const caseSource = resolveFilePathWithinDirectory(targetDirectory, sourceFilePath(activeCase?.source_path ?? ''));
+
   const handleOpenSourceFile = (sourcePath: string) => {
-    const cleanedPath = sourcePath.trim().replace(/(?::\d+)+$/, '');
+    const cleanedPath = sourceFilePath(sourcePath);
     if (!cleanedPath) return;
     openCodeDrawer({
       mode: 'file',
@@ -225,7 +235,7 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps> = ({
   };
 
   const handleAttachSpecToChat = React.useCallback(
-    (label: string, codeLines: string[], promptText?: string) => {
+    (label: string, codeLines: string[]) => {
       const composerInline = useInputStore.getState().composerAddress?.inline ?? null;
       const inlineTarget: InlineCommentDraftTarget | null =
         composerInline ?? (targetDirectory ? { directory: targetDirectory, sessionKey: 'draft' } : null);
@@ -239,9 +249,6 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps> = ({
           code: codeLines.join('\n'),
           text: '',
         });
-      }
-      if (promptText) {
-        useInputStore.getState().setPendingInputText(promptText, 'append');
       }
       setLastPinnedHint(`已引用到左侧对话：${label}`);
     },
@@ -333,21 +340,6 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps> = ({
             <button
               type="button"
               role="tab"
-              aria-selected={diagramMode === 'flowchart'}
-              data-diagram-mode="flowchart"
-              onClick={() => setDiagramMode('flowchart')}
-              className={cn(
-                'shrink-0 whitespace-nowrap rounded px-2.5 py-1 text-[0.6875rem] font-medium transition-colors',
-                diagramMode === 'flowchart'
-                  ? 'bg-background text-foreground shadow-2xs'
-                  : 'text-muted-foreground hover:text-foreground',
-              )}
-            >
-              时序图 / 用例
-            </button>
-            <button
-              type="button"
-              role="tab"
               aria-selected={diagramMode === 'component'}
               data-diagram-mode="component"
               onClick={() => setDiagramMode('component')}
@@ -358,7 +350,22 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps> = ({
                   : 'text-muted-foreground hover:text-foreground',
               )}
             >
-              C4 架构图
+              {t('studio.architecture.title')}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={diagramMode === 'flowchart'}
+              data-diagram-mode="flowchart"
+              onClick={() => setDiagramMode('flowchart')}
+              className={cn(
+                'shrink-0 whitespace-nowrap rounded px-2.5 py-1 text-[0.6875rem] font-medium transition-colors',
+                diagramMode === 'flowchart'
+                  ? 'bg-background text-foreground shadow-2xs'
+                  : 'text-muted-foreground hover:text-foreground',
+              )}
+            >
+              {t('studio.architecture.sequenceCases')}
             </button>
           </div>
 
@@ -558,28 +565,6 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps> = ({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        data-case-derive-branch="true"
-                        onClick={() =>
-                          handleAttachSpecToChat(
-                            `用例 · ${activeCase.title}`,
-                            [
-                              `Case: ${activeCase.case_id} (${activeCase.title})`,
-                              `Capability: ${activeCase.capability_id}`,
-                              `Source: ${activeCase.source_path}`,
-                            ],
-                            `请基于需求用例「${activeCase.title}」派生异常/边界分支场景，并同步更新对应的时序与用例定义。`,
-                          )
-                        }
-                        className="h-7 shrink-0 gap-1 whitespace-nowrap px-2 text-xs"
-                      >
-                        <Icon name="sparkling" className="size-3.5 shrink-0 text-muted-foreground" />
-                        <span>派生异常分支</span>
-                      </Button>
-
                       {activeCaseUiRoute ? (
                         <Button
                           type="button"
@@ -599,7 +584,13 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps> = ({
                         size="sm"
                         variant="outline"
                         data-case-open-source="true"
-                        onClick={() => handleOpenSourceFile(activeCase.source_path)}
+                        disabled={!caseSource.ok}
+                        title={caseSource.ok ? caseSource.relativePath : caseSource.reason}
+                        onClick={() => {
+                          if (!caseSource.ok) return;
+                          useFilesViewTabsStore.getState().setSelectedPath(caseSource.rootDirectory, caseSource.resolvedPath);
+                          setActiveStageTab('code');
+                        }}
                         className="h-7 shrink-0 gap-1.5 whitespace-nowrap px-2.5 text-xs"
                       >
                         <Icon name="file-code" className="size-3.5 shrink-0 text-muted-foreground" />
