@@ -88,27 +88,29 @@ function RequirementRowButton({
       data-requirement-status={item.status}
       onClick={() => onSelect(item)}
       className={cn(
-        'group flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-start text-xs transition-colors',
+        'group flex h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-start text-[13px] transition-colors',
         isSelected
           ? 'bg-interactive-selection text-interactive-selection-foreground font-medium'
           : item.archived
             ? 'text-muted-foreground hover:bg-interactive-hover/70 hover:text-foreground'
-            : 'text-foreground hover:bg-interactive-hover',
+            : 'text-foreground/85 hover:bg-interactive-hover hover:text-foreground',
       )}
     >
-      {item.archived ? (
-        <Icon name="check" className="size-3.5 shrink-0 text-muted-foreground" />
-      ) : (
-        <span
-          title={merging?badge:meta.title}
-          className={cn(
-            'size-1.5 shrink-0 rounded-full',
-            meta.dotClass,
-            item.previewDirty && 'ring-2 ring-amber-400/70',
-          )}
-        />
-      )}
-      <span dir="auto" className="min-w-0 flex-1 truncate">
+      <span className="flex size-4 shrink-0 items-center justify-center">
+        {item.archived ? (
+          <Icon name="check" className="size-3.5 text-muted-foreground" />
+        ) : (
+          <span
+            title={merging?badge:meta.title}
+            className={cn(
+              'size-2 rounded-full',
+              meta.dotClass,
+              item.previewDirty && 'ring-2 ring-amber-400/70',
+            )}
+          />
+        )}
+      </span>
+      <span dir="auto" className="min-w-0 flex-1 truncate leading-none">
         {item.title}
       </span>
       <span
@@ -225,20 +227,22 @@ function ProjectRequirementSection({
       ) : null}
 
       {flattenProjectHeader || !isCollapsed ? (
-        <div className={cn('space-y-0.5', !flattenProjectHeader && 'ps-3')}>
+        <div className={cn('space-y-1', !flattenProjectHeader && 'ps-3')}>
           <button
             type="button"
             data-global-chat-project={group.projectId}
             onClick={onSelectGlobalChat}
             className={cn(
-              'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-start text-xs transition-colors',
+              'flex h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-start text-[13px] transition-colors',
               isGlobalSelected
                 ? 'bg-interactive-selection text-interactive-selection-foreground font-medium'
-                : 'text-foreground hover:bg-interactive-hover',
+                : 'text-foreground/85 hover:bg-interactive-hover hover:text-foreground',
             )}
           >
-            <Icon name="chat-3" className="size-3.5 shrink-0 text-muted-foreground" />
-            <span className="min-w-0 flex-1 truncate">{group.globalChat.label}</span>
+            <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground">
+              <Icon name="chat-3" className="size-4" />
+            </span>
+            <span className="min-w-0 flex-1 truncate leading-none">{group.globalChat.label}</span>
           </button>
 
           {!flattenProjectHeader ? (
@@ -450,17 +454,24 @@ export const RequirementTreeSidebar: React.FC<RequirementTreeSidebarProps> = ({
           mobileVariant ? '' : 'bg-transparent',
         )}
       >
-        {hostedAppId ? <HostedAppSwitcher appId={hostedAppId} /> : null}
+        {hostedAppId ? (
+          <>
+            <HostedAppSwitcher appId={hostedAppId} />
+            <div className="mx-2.5 my-1 h-px shrink-0 bg-border/50" />
+          </>
+        ) : null}
         <div className="shrink-0 px-2.5 py-1.5">
           <div className="flex items-center gap-1.5">
-            <div className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md border border-border/60 bg-background/60 px-2 py-1">
-              <Icon name="search" className="size-3.5 shrink-0 text-muted-foreground" />
+            <div className="oc-recessed flex h-8 min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2.5 transition-colors focus-within:bg-background/85 focus-within:ring-1 focus-within:ring-ring/40">
+              <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground">
+                <Icon name="search" className="size-4" />
+              </span>
               <input
                 type="text"
                 value={searchText}
                 onChange={(event) => setSearchText(event.target.value)}
                 placeholder={hostedAppId ? '搜索需求…' : '搜索项目或需求…'}
-                className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground"
+                className="min-w-0 flex-1 bg-transparent text-[13px] leading-none text-foreground outline-none placeholder:text-muted-foreground"
               />
               {searchText ? (
                 <button
@@ -469,7 +480,7 @@ export const RequirementTreeSidebar: React.FC<RequirementTreeSidebarProps> = ({
                   aria-label="清空搜索"
                   className="shrink-0 text-muted-foreground hover:text-foreground"
                 >
-                  <Icon name="close" className="size-3" />
+                  <Icon name="close" className="size-3.5" />
                 </button>
               ) : null}
             </div>
@@ -480,7 +491,7 @@ export const RequirementTreeSidebar: React.FC<RequirementTreeSidebarProps> = ({
             : null}
         </div>
 
-        <ScrollableOverlay outerClassName="min-h-0 flex-1 px-2 py-1" disableHorizontal>
+        <ScrollableOverlay outerClassName="min-h-0 flex-1 px-2.5 py-1" disableHorizontal>
           {filteredGroups.length === 0 ? (
             <div className="flex flex-col items-center px-3 py-8 text-center text-muted-foreground">
               <p className="text-xs font-medium">
