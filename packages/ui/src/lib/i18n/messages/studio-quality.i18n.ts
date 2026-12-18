@@ -1,5 +1,6 @@
 export const studioQualityI18n = {
   'en': {
+    'studio.preview.roleFailed': 'Could not switch roles. Check the preview service and the account for this role, then retry.',
     'studio.workflow.runs': 'Runs',
     'studio.workflow.skippedRoutes': 'Routes skipped',
     'studio.workflow.stagesPassed': 'Stages passed',
@@ -52,6 +53,7 @@ export const studioQualityI18n = {
     'studio.workflow.failureLog': 'Failure log',
   },
   'zh-CN': {
+    'studio.preview.roleFailed': '切换角色失败，请检查预览服务和该角色的账号后重试。',
     'studio.workflow.runs': '执行次数',
     'studio.workflow.skippedRoutes': '跳过接口',
     'studio.workflow.stagesPassed': '已通过阶段',
@@ -104,6 +106,7 @@ export const studioQualityI18n = {
     'studio.workflow.failureLog': '失败日志',
   },
   'zh-TW': {
+    'studio.preview.roleFailed': '切換角色失敗，請檢查預覽服務和該角色的帳號後重試。',
     'studio.workflow.runs': '執行次數',
     'studio.workflow.skippedRoutes': '略過端點',
     'studio.workflow.stagesPassed': '已通過階段',
@@ -156,6 +159,7 @@ export const studioQualityI18n = {
     'studio.workflow.failureLog': '失敗日誌',
   },
   'ar': {
+    'studio.preview.roleFailed': 'تعذّر تبديل الدور. تحقّق من خدمة المعاينة وحساب الدور ثم أعد المحاولة.',
     'studio.workflow.runs': 'مرات التشغيل',
     'studio.workflow.skippedRoutes': 'المسارات المتخطاة',
     'studio.workflow.stagesPassed': 'المراحل الناجحة',
@@ -208,6 +212,7 @@ export const studioQualityI18n = {
     'studio.workflow.failureLog': 'سجل الفشل',
   },
   'de': {
+    'studio.preview.roleFailed': 'Rollenwechsel fehlgeschlagen. Prüfe den Vorschaudienst und das Rollenkonto und versuche es erneut.',
     'studio.workflow.runs': 'Durchläufe',
     'studio.workflow.skippedRoutes': 'Übersprungene Routen',
     'studio.workflow.stagesPassed': 'Bestandene Phasen',
@@ -260,6 +265,7 @@ export const studioQualityI18n = {
     'studio.workflow.failureLog': 'Fehlerprotokoll',
   },
   'es': {
+    'studio.preview.roleFailed': 'No se pudo cambiar de rol. Comprueba el servicio de vista previa y la cuenta del rol y vuelve a intentarlo.',
     'studio.workflow.runs': 'Ejecuciones',
     'studio.workflow.skippedRoutes': 'Rutas omitidas',
     'studio.workflow.stagesPassed': 'Etapas superadas',
@@ -312,6 +318,7 @@ export const studioQualityI18n = {
     'studio.workflow.failureLog': 'Registro de error',
   },
   'fr': {
+    'studio.preview.roleFailed': 'Changement de rôle impossible. Vérifiez le service de prévisualisation et le compte du rôle, puis réessayez.',
     'studio.workflow.runs': 'Exécutions',
     'studio.workflow.skippedRoutes': 'Routes ignorées',
     'studio.workflow.stagesPassed': 'Étapes réussies',
@@ -364,6 +371,7 @@ export const studioQualityI18n = {
     'studio.workflow.failureLog': 'Journal d\'échec',
   },
   'gl': {
+    'studio.preview.roleFailed': 'Non se puido cambiar de rol. Comproba o servizo de previsualización e a conta do rol e téntao de novo.',
     'studio.workflow.runs': 'Execucións',
     'studio.workflow.skippedRoutes': 'Rutas omitidas',
     'studio.workflow.stagesPassed': 'Etapas superadas',
@@ -416,6 +424,7 @@ export const studioQualityI18n = {
     'studio.workflow.failureLog': 'Rexistro de erro',
   },
   'he': {
+    'studio.preview.roleFailed': 'החלפת התפקיד נכשלה. יש לבדוק את שירות התצוגה המקדימה ואת חשבון התפקיד ולנסות שוב.',
     'studio.workflow.runs': 'הרצות',
     'studio.workflow.skippedRoutes': 'נתיבים שדולגו',
     'studio.workflow.stagesPassed': 'שלבים שעברו',
@@ -468,6 +477,7 @@ export const studioQualityI18n = {
     'studio.workflow.failureLog': 'יומן שגיאה',
   },
   'it': {
+    'studio.preview.roleFailed': 'Impossibile cambiare ruolo. Controlla il servizio di anteprima e l’account del ruolo e riprova.',
     'studio.workflow.runs': 'Esecuzioni',
     'studio.workflow.skippedRoutes': 'Percorsi ignorati',
     'studio.workflow.stagesPassed': 'Fasi superate',
@@ -520,6 +530,7 @@ export const studioQualityI18n = {
     'studio.workflow.failureLog': 'Log errore',
   },
   'ja': {
+    'studio.preview.roleFailed': 'ロールを切り替えられませんでした。プレビューサービスとロールのアカウントを確認して、もう一度お試しください。',
     'studio.workflow.runs': '実行回数',
     'studio.workflow.skippedRoutes': 'スキップしたルート',
     'studio.workflow.stagesPassed': '合格した段階',
@@ -572,6 +583,7 @@ export const studioQualityI18n = {
     'studio.workflow.failureLog': '失敗ログ',
   },
   'ko': {
+    'studio.preview.roleFailed': '역할을 전환하지 못했습니다. 미리보기 서비스와 해당 역할의 계정을 확인한 후 다시 시도하세요.',
     'studio.workflow.runs': '실행 횟수',
     'studio.workflow.skippedRoutes': '건너뛴 경로',
     'studio.workflow.stagesPassed': '통과한 단계',
@@ -624,6 +636,7 @@ export const studioQualityI18n = {
     'studio.workflow.failureLog': '실패 로그',
   },
   'nl': {
+    'studio.preview.roleFailed': 'Wisselen van rol mislukt. Controleer de voorbeeldservice en het account voor deze rol en probeer het opnieuw.',
     'studio.workflow.runs': 'Uitvoeringen',
     'studio.workflow.skippedRoutes': 'Overgeslagen routes',
     'studio.workflow.stagesPassed': 'Geslaagde fasen',
@@ -676,6 +689,7 @@ export const studioQualityI18n = {
     'studio.workflow.failureLog': 'Foutlogboek',
   },
   'pl': {
+    'studio.preview.roleFailed': 'Nie udało się zmienić roli. Sprawdź usługę podglądu i konto roli, a następnie spróbuj ponownie.',
     'studio.workflow.runs': 'Uruchomienia',
     'studio.workflow.skippedRoutes': 'Pominięte trasy',
     'studio.workflow.stagesPassed': 'Zaliczone etapy',
@@ -728,6 +742,7 @@ export const studioQualityI18n = {
     'studio.workflow.failureLog': 'Dziennik błędów',
   },
   'pt-BR': {
+    'studio.preview.roleFailed': 'Não foi possível trocar de função. Confira o serviço de prévia e a conta da função e tente novamente.',
     'studio.workflow.runs': 'Execuções',
     'studio.workflow.skippedRoutes': 'Rotas ignoradas',
     'studio.workflow.stagesPassed': 'Etapas aprovadas',
@@ -780,6 +795,7 @@ export const studioQualityI18n = {
     'studio.workflow.failureLog': 'Log de falha',
   },
   'tr': {
+    'studio.preview.roleFailed': 'Rol değiştirilemedi. Önizleme hizmetini ve rol hesabını kontrol edip tekrar deneyin.',
     'studio.workflow.runs': 'Çalıştırma sayısı',
     'studio.workflow.skippedRoutes': 'Atlanan rotalar',
     'studio.workflow.stagesPassed': 'Geçilen aşamalar',
@@ -832,6 +848,7 @@ export const studioQualityI18n = {
     'studio.workflow.failureLog': 'Hata günlüğü',
   },
   'uk': {
+    'studio.preview.roleFailed': 'Не вдалося змінити роль. Перевірте службу попереднього перегляду й обліковий запис ролі та повторіть спробу.',
     'studio.workflow.runs': 'Запуски',
     'studio.workflow.skippedRoutes': 'Пропущені маршрути',
     'studio.workflow.stagesPassed': 'Пройдені етапи',

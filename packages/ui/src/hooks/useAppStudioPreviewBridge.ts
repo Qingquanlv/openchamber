@@ -7,7 +7,10 @@ import {
   normalizePath,
 } from '@/components/views/files/view/fileViewPaths';
 import type { FilesAPI } from '@/lib/api/files-api';
-import { subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
+import { captureRuntimeInstance, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
+import { fetchDevServers, type DevServerDiscovery } from '@/lib/browser/devServers';
+import { isLoopbackHttpUrl } from '@/lib/url';
+import { resolvePreviewWorkspaceKey, type PreviewTargetEntry } from '@/stores/appStudioStageHelpers';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
 import {
   buildPreviewIframeSrc,
@@ -461,6 +464,58 @@ export function usePreviewPostMessageBridge(options: {
       window.removeEventListener('message', handleMessage);
     };
   }, [enabled, iframeRef]);
+}
+
+function ownsPreviewPort(result: DevServerDiscovery, directory: string, port: number) {
+  return result.kind === 'ready' && result.servers.some((server) =>
+    server.port === port && isLoopbackHttpUrl(server.url) &&
+    server.directory && isPathWithinRoot(server.directory, directory),
+  );
+}
+
+export function useRestoredPreview(workspaceKey: string, directory: string, previewVerified: boolean) {
+  const loaded = useAppStudioStageStore((state) => state.previewTargetsLoaded);
+  const target = useAppStudioStageStore((state) =>
+    state.previewTargets.find((entry) => entry.workspaceKey === workspaceKey),
+  );
+  const registered = useAppStudioStageStore((state) => state.lastRegisteredTarget);
+  const [confirmed, setConfirmed] = React.useState<PreviewTargetEntry | null>(null);
+  React.useEffect(() => {
+    if (!loaded || !target || target === registered || !isAbsolutePath(directory)) return;
+    const current = captureRuntimeInstance();
+    const controller = new AbortController();
+    void fetchDevServers(controller.signal, directory).then((result) => {
+      if (!current() || controller.signal.aborted) return;
+      setConfirmed(ownsPreviewPort(result, directory, target.port) ? target : null);
+    });
+    return () => controller.abort();
+  }, [directory, loaded, registered, target]);
+  return loaded && (target ? target === registered || target === confirmed : previewVerified);
+}
+
+export function useVerifiedStudioPreview(sliceId: string, directory: string, port: number | null) {
+  const workspaceKey = resolvePreviewWorkspaceKey(sliceId, directory);
+  const loaded = useAppStudioStageStore((state) => state.previewTargetsLoaded);
+  const boundPort = useAppStudioStageStore((state) =>
+    state.previewTargets.find((target) => target.workspaceKey === workspaceKey)?.port,
+  );
+
+  React.useEffect(() => {
+    if (!loaded || !port || port === boundPort || !isAbsolutePath(directory)) return;
+    const current = captureRuntimeInstance();
+    const controller = new AbortController();
+    void fetchDevServers(controller.signal, directory).then((result) => {
+      if (!current() || controller.signal.aborted || result.kind !== 'ready') return;
+      const active = useAppStudioStore.getState();
+      if (resolvePreviewWorkspaceKey(active.activeSliceId, active.activeTargetDirectory) !== workspaceKey) return;
+      const studio = useAppStudioStageStore.getState();
+      if (studio.previewTargetRegistration ||
+        studio.previewTargets.find((target) => target.workspaceKey === workspaceKey)?.port !== boundPort) return;
+      if (boundPort && ownsPreviewPort(result, directory, boundPort)) return;
+      if (ownsPreviewPort(result, directory, port)) void studio.registerPreviewTarget({ workspaceKey, port });
+    });
+    return () => controller.abort();
+  }, [boundPort, directory, loaded, port, workspaceKey]);
 }
 
 export function useAppStudioRuntimeBootstrap(options: {

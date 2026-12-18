@@ -131,7 +131,7 @@ export function useAppStudioSync(options?: { enabled?: boolean; hostManaged?: bo
     const targetDir = newSessionDraftOpen
       ? newSessionDraftDir || currentDirectory || activeProjectDir
       : currentSessionDirectory || currentSessionDir || currentDirectory || activeProjectDir;
-    syncScopeFromDirectory(targetDir, groups, { currentSessionId });
+    syncScopeFromDirectory(targetDir, groups, { currentSessionId: newSessionDraftOpen ? null : currentSessionId });
   }, [
     activeProjectDir,
     currentDirectory,

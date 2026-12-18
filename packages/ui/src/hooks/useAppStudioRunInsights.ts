@@ -338,6 +338,7 @@ const testRunSchema = z.object({
   duration_ms: z.number().nonnegative().nullish(),
   routes: z.number().int().nonnegative().nullish(),
   skipped_routes: z.number().int().nonnegative().default(0),
+  baseline_status: z.enum(['available', 'incomparable', 'unavailable', 'failed']).nullish(),
   p95_ms: z.number().nonnegative().nullish(),
 });
 
@@ -372,6 +373,7 @@ export interface ParsedRunInsights {
   lifecycle: string;
   quality?: {report:RoundReport; summary:QualitySummary};
   qualityProgress?: Record<string, string>;
+  previewPort?: number | null;
   workflowSteps: WorkflowStepView[];
   workflowStepsComplete: boolean;
   attempts: RunAttemptSummary[];
@@ -494,6 +496,7 @@ function parseRunInsightsPayload(raw: RawRunInsightsData): ParsedRunInsights {
     sliceId: raw.slice_id,
     lifecycle: raw.lifecycle,
     qualityProgress: { ...raw.quality_baseline_progress, ...raw.preview_checks },
+    previewPort: raw.preview_port ?? null,
     workflowSteps,
     workflowStepsComplete: workflowSteps.length === raw.workflow_steps.length,
     attempts,
