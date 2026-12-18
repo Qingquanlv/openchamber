@@ -658,7 +658,7 @@ export const RequirementTreeSidebar: React.FC<RequirementTreeSidebarProps> = ({
 
         {hostedAppId ? <HostedSidebarFooterNav /> : null}
 
-        {onOpenSettings && onOpenUpdate ? (
+        {!hostedAppId && onOpenSettings && onOpenUpdate ? (
           <SidebarFooter
             onOpenSettings={onOpenSettings}
             onOpenUpdate={onOpenUpdate}
