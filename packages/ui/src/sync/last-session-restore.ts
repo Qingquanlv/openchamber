@@ -1,3 +1,4 @@
+import { extractStudioAppIdFromHostname } from '@/lib/app-studio/platformApi';
 import { normalizePath } from '@/lib/pathNormalization';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { ensureGlobalSessionsLoaded, refreshGlobalSessions, resolveGlobalSessionDirectory, useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
@@ -22,6 +23,7 @@ const loadSessionList = (refresh: boolean) =>
 export const restoreLastActiveSession = async (options: {
     readonly refresh: boolean;
 }): Promise<LastSessionRestoreResult> => {
+    if (extractStudioAppIdFromHostname() !== null) return 'none';
     if (useSessionUIStore.getState().currentSessionId) return 'none';
     const runtimeKey = getRuntimeKey();
     const persisted = readLastActiveSession(runtimeKey);
@@ -96,6 +98,7 @@ export const beginLastSessionRestore = (options: {
     readonly refresh: boolean;
 }): (() => Promise<LastSessionRestoreResult>) => {
     if (isContextWindow()) return async () => 'none';
+    if (extractStudioAppIdFromHostname() !== null) return async () => 'none';
     const reopened = options.selectNow ? reopenLastActiveSession() : null;
     return reopened
         ? () => confirmReopenedSession(reopened, options.refresh)
