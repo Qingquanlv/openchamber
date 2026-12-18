@@ -399,10 +399,13 @@ export const CaseSequenceDiagramView: React.FC<CaseSequenceDiagramViewProps> = (
           {participants.map((p, idx) => (
             <React.Fragment key={`line-${p.id}`}>
               <div
+                data-sequence-lifeline={p.id}
                 className="pointer-events-none absolute bottom-0 top-0 -translate-x-1/2"
                 style={{
                   left: `${centerPct(idx)}%`,
-                  borderLeft: `1px dashed ${p.isForbiddenTarget ? 'var(--destructive)' : 'var(--border)'}`,
+                  borderLeftWidth: '1px',
+                  borderLeftStyle: 'solid',
+                  borderLeftColor: p.isForbiddenTarget ? 'var(--destructive)' : 'var(--border)',
                 }}
               />
               {p.hasActivation ? (
