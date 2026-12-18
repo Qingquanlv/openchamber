@@ -321,6 +321,24 @@ export const platformApi = {
     });
   },
 
+  queueSiblingAppPrompt(
+    currentAppId: string,
+    targetAppId: string,
+    input: {
+      initial_prompt: string;
+    },
+  ): Promise<StudioApp> {
+    return platformFetchJson(
+      `/apps/${encodeURIComponent(currentAppId)}/siblings/${encodeURIComponent(targetAppId)}/queue-prompt`,
+      studioAppSchema,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(input),
+      },
+    );
+  },
+
   async getApp(appId: string): Promise<StudioApp> {
     const app = await platformFetchJson(`/apps/${encodeURIComponent(appId)}`, studioAppSchema);
     if (app.portal_origin) {
