@@ -14,10 +14,16 @@ import { extractStudioAppIdFromHostname } from '@/lib/app-studio/platformApi';
 import { sessionEvents } from '@/lib/sessionEvents';
 import { cn } from '@/lib/utils';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
+import {
+  resolveGlobalSessionDirectory,
+  useGlobalSessionsStore,
+} from '@/stores/useGlobalSessionsStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useUIStore } from '@/stores/useUIStore';
+import { useSessionUIStore } from '@/sync/session-ui-store';
 import {
   filterProjectRequirementTree,
+  normalizeStudioDirectory,
   type ProjectRequirementGroup,
   type RequirementRowNode,
 } from './projectRequirementModel';
@@ -228,22 +234,24 @@ function ProjectRequirementSection({
 
       {flattenProjectHeader || !isCollapsed ? (
         <div className={cn('space-y-1', !flattenProjectHeader && 'ps-3')}>
-          <button
-            type="button"
-            data-global-chat-project={group.projectId}
-            onClick={onSelectGlobalChat}
-            className={cn(
-              'flex h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-start text-[13px] transition-colors',
-              isGlobalSelected
-                ? 'bg-interactive-selection text-interactive-selection-foreground font-medium'
-                : 'text-foreground/85 hover:bg-interactive-hover hover:text-foreground',
-            )}
-          >
-            <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground">
-              <Icon name="chat-3" className="size-4" />
-            </span>
-            <span className="min-w-0 flex-1 truncate leading-none">{group.globalChat.label}</span>
-          </button>
+          {!flattenProjectHeader ? (
+            <button
+              type="button"
+              data-global-chat-project={group.projectId}
+              onClick={onSelectGlobalChat}
+              className={cn(
+                'flex h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-start text-[13px] transition-colors',
+                isGlobalSelected
+                  ? 'bg-interactive-selection text-interactive-selection-foreground font-medium'
+                  : 'text-foreground/85 hover:bg-interactive-hover hover:text-foreground',
+              )}
+            >
+              <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground">
+                <Icon name="chat-3" className="size-4" />
+              </span>
+              <span className="min-w-0 flex-1 truncate leading-none">{group.globalChat.label}</span>
+            </button>
+          ) : null}
 
           {!flattenProjectHeader ? (
             <>
@@ -401,10 +409,37 @@ export const RequirementTreeSidebar: React.FC<RequirementTreeSidebarProps> = ({
   const [searchText, setSearchText] = React.useState('');
   const [draftInputText, setDraftInputText] = React.useState('');
 
+  const activeSessions = useGlobalSessionsStore((state) => state.activeSessions);
+  const currentSessionId = useSessionUIStore((state) => state.currentSessionId);
+
   const filteredGroups = React.useMemo(
     () => filterProjectRequirementTree(groups, searchText),
     [groups, searchText],
   );
+
+  const hostedSessions = React.useMemo(() => {
+    if (!hostedAppId) return [];
+    const reqSessionIds = new Set<string>();
+    const projectDirs = new Set<string>();
+    for (const group of groups) {
+      if (group.directory) projectDirs.add(normalizeStudioDirectory(group.directory));
+      for (const req of [...group.activeRequirements, ...group.archivedRequirements]) {
+        if (req.sessionId) reqSessionIds.add(req.sessionId);
+      }
+    }
+    const query = searchText.trim().toLowerCase();
+    return activeSessions
+      .filter((session) => {
+        if (!session.id || reqSessionIds.has(session.id)) return false;
+        const record = session as typeof session & { parentID?: string; parentId?: string };
+        if (record.parentID || record.parentId) return false;
+        const sessionDir = normalizeStudioDirectory(resolveGlobalSessionDirectory(session) ?? '');
+        if (projectDirs.size > 0 && sessionDir && !projectDirs.has(sessionDir)) return false;
+        if (!query) return true;
+        return (session.title || 'Untitled Session').toLowerCase().includes(query);
+      })
+      .sort((a, b) => (b.time?.updated ?? b.time?.created ?? 0) - (a.time?.updated ?? a.time?.created ?? 0));
+  }, [activeSessions, groups, hostedAppId, searchText]);
 
   const handleRefreshAll = React.useCallback(() => {
     for (const group of groups) {
@@ -491,15 +526,15 @@ export const RequirementTreeSidebar: React.FC<RequirementTreeSidebarProps> = ({
             : null}
         </div>
 
-        <ScrollableOverlay outerClassName="min-h-0 flex-1 px-2.5 py-1" disableHorizontal>
-          {filteredGroups.length === 0 ? (
+        <ScrollableOverlay outerClassName="min-h-0 flex-1 py-1" disableHorizontal>
+          {filteredGroups.length === 0 && hostedSessions.length === 0 ? (
             <div className="flex flex-col items-center px-3 py-8 text-center text-muted-foreground">
               <p className="text-xs font-medium">
                 {groups.length === 0
                   ? effectiveHideDirectoryControls
                     ? '正在加载工作区…'
                     : '尚未添加项目'
-                  : '未找到匹配的需求'}
+                  : '未找到匹配的会话'}
               </p>
               {groups.length === 0 && !effectiveHideDirectoryControls ? (
                 <Button
@@ -514,7 +549,44 @@ export const RequirementTreeSidebar: React.FC<RequirementTreeSidebarProps> = ({
               ) : null}
             </div>
           ) : (
-            <div className="space-y-2 pb-3">
+            <div className="space-y-1 px-2.5 pb-3">
+              {hostedAppId && hostedSessions.length > 0 ? (
+                <div className="space-y-1" data-hosted-session-list="true">
+                  {hostedSessions.map((session) => {
+                    const isSelected = !hostedNewOpen && currentSessionId === session.id;
+                    const sessionDir =
+                      resolveGlobalSessionDirectory(session) ?? filteredGroups[0]?.directory ?? undefined;
+                    return (
+                      <button
+                        key={session.id}
+                        type="button"
+                        data-hosted-session-item={session.id}
+                        onClick={() => {
+                          closeHostedNewView();
+                          void useSessionUIStore
+                            .getState()
+                            .setCurrentSession(session.id, sessionDir);
+                          if (mobileVariant) setSessionSwitcherOpen(false);
+                          onSessionSelected?.(session.id);
+                        }}
+                        className={cn(
+                          'flex h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-start text-[13px] transition-colors',
+                          isSelected
+                            ? 'bg-interactive-selection text-interactive-selection-foreground font-medium'
+                            : 'text-foreground/85 hover:bg-interactive-hover hover:text-foreground',
+                        )}
+                      >
+                        <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground">
+                          <Icon name="chat-3" className="size-4" />
+                        </span>
+                        <span dir="auto" className="min-w-0 flex-1 truncate leading-none">
+                          {session.title?.trim() || 'Untitled Session'}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : null}
               {filteredGroups.map((group) => (
                 <ProjectRequirementSection
                   key={group.projectId}
