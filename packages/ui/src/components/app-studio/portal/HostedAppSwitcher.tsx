@@ -62,7 +62,7 @@ export const HostedAppSwitcher: React.FC<HostedAppSwitcherProps> = ({ appId }) =
   return (
     <div
       data-hosted-app-switcher="true"
-      className="flex shrink-0 flex-col gap-1.5 px-2.5 pt-2 pb-1"
+      className="flex shrink-0 flex-col gap-1 px-2.5 pt-2 pb-1.5"
     >
       <button
         type="button"
@@ -73,14 +73,16 @@ export const HostedAppSwitcher: React.FC<HostedAppSwitcherProps> = ({ appId }) =
           openHostedNewView();
         }}
         className={cn(
-          'flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-start text-xs font-medium transition-colors',
+          'flex h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-start text-[13px] font-medium transition-colors',
           hostedNewOpen
             ? 'bg-interactive-selection text-interactive-selection-foreground'
             : 'text-foreground/85 hover:bg-interactive-hover hover:text-foreground',
         )}
       >
-        <Icon name="add" className="size-3.5 shrink-0" />
-        <span>New</span>
+        <span className="flex size-4 shrink-0 items-center justify-center">
+          <Icon name="add-circle" className="size-4" />
+        </span>
+        <span className="truncate leading-none">New</span>
       </button>
 
       <div ref={containerRef} className="relative">
@@ -91,15 +93,17 @@ export const HostedAppSwitcher: React.FC<HostedAppSwitcherProps> = ({ appId }) =
           aria-haspopup="menu"
           onClick={() => setOpen((prev) => !prev)}
           className={cn(
-            'flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-start text-xs font-medium transition-colors',
+            'flex h-8 w-full items-center justify-between gap-2 rounded-lg px-2.5 text-start text-[13px] font-medium transition-colors',
             open
               ? 'bg-interactive-selection text-interactive-selection-foreground'
               : 'oc-tile oc-tile-hover text-foreground',
           )}
         >
-          <span className="flex min-w-0 items-center gap-2">
-            <OpenChamberLogo width={18} height={18} className="shrink-0" />
-            <span className="truncate font-semibold tracking-tight">{currentLabel}</span>
+          <span className="flex min-w-0 items-center gap-2.5">
+            <span className="flex size-4 shrink-0 items-center justify-center">
+              <OpenChamberLogo width={16} height={16} />
+            </span>
+            <span className="truncate leading-none font-medium tracking-tight">{currentLabel}</span>
           </span>
           <Icon
             name={open ? 'arrow-up-s' : 'arrow-down-s'}
@@ -111,11 +115,11 @@ export const HostedAppSwitcher: React.FC<HostedAppSwitcherProps> = ({ appId }) =
           <div
             role="menu"
             data-hosted-app-switcher-menu="true"
-            className="oc-glass-popover oc-glass-floating absolute start-0 end-0 top-full z-40 mt-1 flex flex-col gap-0.5 rounded-xl p-1.5 text-xs text-foreground"
+            className="oc-glass-popover oc-glass-floating absolute start-0 end-0 top-full z-40 mt-1.5 flex flex-col gap-0.5 rounded-xl p-1.5 text-[13px] text-foreground"
           >
             {switcherApps.length > 0 ? (
               <>
-                <div className="px-2 py-1 text-[11px] text-muted-foreground">Apps</div>
+                <div className="px-2.5 py-1 text-[11px] font-medium text-muted-foreground">Apps</div>
                 <div className="max-h-44 space-y-0.5 overflow-y-auto">
                   {switcherApps.map((item) => {
                     const isCurrent = item.id === appId;
@@ -124,9 +128,14 @@ export const HostedAppSwitcher: React.FC<HostedAppSwitcherProps> = ({ appId }) =
                         key={item.id}
                         role="menuitem"
                         aria-current="page"
-                        className="flex items-center justify-between gap-2 rounded-md bg-interactive-selection px-2 py-1.5 font-medium text-interactive-selection-foreground"
+                        className="flex h-8 items-center justify-between gap-2 rounded-lg bg-interactive-selection px-2.5 font-medium text-interactive-selection-foreground"
                       >
-                        <span className="truncate">{item.name}</span>
+                        <span className="flex min-w-0 items-center gap-2.5">
+                          <span className="flex size-4 shrink-0 items-center justify-center">
+                            <Icon name="code-box" className="size-4" />
+                          </span>
+                          <span className="truncate leading-none">{item.name}</span>
+                        </span>
                         <Icon name="check" className="size-3.5 shrink-0" />
                       </div>
                     ) : (
@@ -134,10 +143,12 @@ export const HostedAppSwitcher: React.FC<HostedAppSwitcherProps> = ({ appId }) =
                         key={item.id}
                         role="menuitem"
                         href={buildPortalNavigationUrl(`/wake/${encodeURIComponent(item.id)}`)}
-                        className="flex items-center gap-2 rounded-md px-2 py-1.5 text-foreground/85 hover:bg-interactive-hover hover:text-foreground"
+                        className="flex h-8 items-center gap-2.5 rounded-lg px-2.5 text-foreground/85 hover:bg-interactive-hover hover:text-foreground"
                       >
-                        <Icon name="code-box" className="size-3.5 shrink-0 text-muted-foreground" />
-                        <span className="truncate">{item.name}</span>
+                        <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground">
+                          <Icon name="code-box" className="size-4" />
+                        </span>
+                        <span className="truncate leading-none">{item.name}</span>
                       </a>
                     );
                   })}
@@ -149,20 +160,24 @@ export const HostedAppSwitcher: React.FC<HostedAppSwitcherProps> = ({ appId }) =
             <a
               role="menuitem"
               href={portalAppsHref}
-              className="flex items-center gap-2 rounded-md px-2 py-1.5 text-foreground/85 hover:bg-interactive-hover hover:text-foreground"
+              className="flex h-8 items-center gap-2.5 rounded-lg px-2.5 text-foreground/85 hover:bg-interactive-hover hover:text-foreground"
             >
-              <Icon name="apps" className="size-3.5 shrink-0 text-muted-foreground" />
-              <span>All apps</span>
+              <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground">
+                <Icon name="apps" className="size-4" />
+              </span>
+              <span className="leading-none">All apps</span>
             </a>
 
             {appInfo?.owner_is_superuser ? (
               <a
                 role="menuitem"
                 href={portalAdminHref}
-                className="flex items-center gap-2 rounded-md px-2 py-1.5 text-foreground/85 hover:bg-interactive-hover hover:text-foreground"
+                className="flex h-8 items-center gap-2.5 rounded-lg px-2.5 text-foreground/85 hover:bg-interactive-hover hover:text-foreground"
               >
-                <Icon name="shield-user" className="size-3.5 shrink-0 text-muted-foreground" />
-                <span>Admin</span>
+                <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground">
+                  <Icon name="shield-user" className="size-4" />
+                </span>
+                <span className="leading-none">Admin</span>
               </a>
             ) : null}
           </div>
