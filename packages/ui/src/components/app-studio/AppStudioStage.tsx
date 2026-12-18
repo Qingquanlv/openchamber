@@ -151,10 +151,12 @@ export const AppStudioStage: React.FC = () => {
       ? `/api/fda/studio/prototype?targetDir=${encodeURIComponent(specDirectory)}&sliceId=${encodeURIComponent(activeSliceId)}`
       : null;
   const isPreviewTab = activeStageTab === 'preview';
-  const compactTabs = headerWidth > 0 && headerWidth < 760;
-  const compactPreviewControls = headerWidth > 0 && headerWidth < 960;
-  const ultraCompactPreviewControls = headerWidth > 0 && headerWidth < 560;
-  const compactDrawerLabel = headerWidth > 0 && headerWidth < 720;
+  const hostedOffset = hostedAppId ? 260 : 0;
+  const compactTabs = headerWidth > 0 && headerWidth < 760 + hostedOffset;
+  const compactPreviewControls = headerWidth > 0 && headerWidth < 960 + hostedOffset;
+  const ultraCompactPreviewControls = headerWidth > 0 && headerWidth < 560 + hostedOffset;
+  const compactDrawerLabel = headerWidth > 0 && headerWidth < 720 + hostedOffset;
+  const compactHostedBack = headerWidth > 0 && headerWidth < 1120;
 
   return (
     <section
@@ -172,11 +174,16 @@ export const AppStudioStage: React.FC = () => {
           {hostedAppId ? (
             <a
               href={portalAppsHref}
+              title="All apps"
+              aria-label="All apps"
               data-stage-portal-back="true"
-              className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 text-xs font-medium text-muted-foreground hover:bg-interactive-hover hover:text-foreground"
+              className={cn(
+                'inline-flex h-7 shrink-0 items-center justify-center whitespace-nowrap rounded-md text-xs font-medium text-muted-foreground hover:bg-interactive-hover hover:text-foreground',
+                compactHostedBack ? 'w-7 px-0' : 'gap-1 px-2',
+              )}
             >
               <Icon name="arrow-left" className="size-3.5 shrink-0" />
-              <span>All apps</span>
+              <span className={cn(compactHostedBack && 'sr-only')}>All apps</span>
             </a>
           ) : null}
 
@@ -254,7 +261,7 @@ export const AppStudioStage: React.FC = () => {
               )}
             >
               <Icon name="download" className="size-3.5 shrink-0" />
-              <span className={cn(compactDrawerLabel && 'sr-only')}>Download Code (.zip)</span>
+              <span className={cn(compactDrawerLabel && 'sr-only')}>.zip</span>
             </Button>
           ) : null}
 
