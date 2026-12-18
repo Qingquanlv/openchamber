@@ -2,7 +2,10 @@ import { useI18n } from '@/lib/i18n';
 import React from 'react';
 import { createPortal } from 'react-dom';
 import { Icon } from '@/components/icon/Icon';
-import { HostedAppSwitcher } from '@/components/app-studio/portal/HostedAppSwitcher';
+import {
+  HostedAppSwitcher,
+  HostedSidebarFooterNav,
+} from '@/components/app-studio/portal/HostedAppSwitcher';
 import { useHostedNewViewStore } from '@/components/app-studio/portal/hostedNewViewState';
 import { SidebarFooter } from '@/components/session/sidebar/shell/SidebarFooter';
 import { Button } from '@/components/ui/button';
@@ -652,6 +655,8 @@ export const RequirementTreeSidebar: React.FC<RequirementTreeSidebarProps> = ({
             </div>
           )}
         </ScrollableOverlay>
+
+        {hostedAppId ? <HostedSidebarFooterNav /> : null}
 
         {onOpenSettings && onOpenUpdate ? (
           <SidebarFooter

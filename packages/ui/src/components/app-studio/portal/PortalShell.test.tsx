@@ -48,7 +48,7 @@ const { useConsumeHostedInitialPrompt } = await import('@/hooks/usePlatformPorta
 const { usePreviewIframeNavigation } = await import('@/hooks/useAppStudioPreviewBridge');
 const { useAppStudioStore } = await import('@/stores/useAppStudioStore');
 const { PortalShell } = await import('./PortalShell');
-const { HostedAppSwitcher } = await import('./HostedAppSwitcher');
+const { HostedAppSwitcher, HostedSidebarFooterNav } = await import('./HostedAppSwitcher');
 const { HostedNewView } = await import('./HostedNewView');
 const { useHostedNewViewStore } = await import('./hostedNewViewState');
 const { AppStudioMainSplit } = await import('@/components/app-studio/AppStudioMainSplit');
@@ -575,7 +575,7 @@ describe('PortalShell', () => {
     expect(container?.textContent ?? '').toContain('admin@demoso.example.com');
   });
 
-  test('HostedAppSwitcher renders top New nav above app switcher and omits New workspace from dropdown', async () => {
+  test('HostedAppSwitcher keeps dropdown to apps only while HostedSidebarFooterNav renders All apps and 配置 at bottom', async () => {
     useHostedNewViewStore.setState({ hostedNewOpen: false, hostedAppInfo: null });
     const getAppSpy = spyOn(platformApi, 'getApp').mockResolvedValue({
       ...SAMPLE_APPS[0],
@@ -594,6 +594,7 @@ describe('PortalShell', () => {
       root?.render(
         <I18nProvider>
           <HostedAppSwitcher appId="app-1" />
+          <HostedSidebarFooterNav />
         </I18nProvider>,
       );
     });
@@ -620,12 +621,19 @@ describe('PortalShell', () => {
     expect(menu).not.toBeNull();
     expect(menu?.textContent).toContain('CRM Board');
     expect(menu?.textContent).not.toContain('New workspace');
-    expect(menu?.textContent).toContain('All apps');
-    expect(menu?.textContent).toContain('Admin');
+    expect(menu?.textContent).not.toContain('All apps');
+    expect(menu?.textContent).not.toContain('Admin');
     const crmLink = Array.from(menu?.querySelectorAll('a') ?? []).find((a) =>
       a.textContent?.includes('CRM Board'),
     );
     expect(crmLink?.getAttribute('href')).toBe('http://43.133.109.79.nip.io/wake/app-2');
+
+    const footerApps = container?.querySelector<HTMLAnchorElement>('[data-hosted-footer-apps="true"]');
+    const footerAdmin = container?.querySelector<HTMLAnchorElement>('[data-hosted-footer-admin="true"]');
+    expect(footerApps?.textContent).toContain('All apps');
+    expect(footerApps?.getAttribute('href')).toBe('http://43.133.109.79.nip.io/apps');
+    expect(footerAdmin?.textContent).toContain('配置');
+    expect(footerAdmin?.getAttribute('href')).toBe('http://43.133.109.79.nip.io/admin');
     setCachedPortalOrigin(null);
   });
 
