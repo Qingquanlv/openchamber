@@ -8,6 +8,7 @@ import {
 import { platformApi } from '@/lib/app-studio/platformApi';
 import { cn } from '@/lib/utils';
 import { AccountPopover } from './AccountPopover';
+import { AdminView } from './AdminView';
 import { AllAppsView } from './AllAppsView';
 import { NewAppView } from './NewAppView';
 import { PlatformLoginView } from './PlatformLoginView';
@@ -24,12 +25,14 @@ type PortalRoute =
   | { kind: 'login' }
   | { kind: 'new' }
   | { kind: 'apps' }
+  | { kind: 'admin' }
   | { kind: 'wake'; appId: string };
 
 function parsePortalRoute(pathname: string): PortalRoute {
   const clean = pathname.split('?', 1)[0]?.replace(/\/+$/, '') || '/new';
   if (clean === '/login') return { kind: 'login' };
   if (clean === '/apps') return { kind: 'apps' };
+  if (clean === '/admin') return { kind: 'admin' };
   const wakeMatch = /^\/wake\/([^/]+)$/.exec(clean);
   if (wakeMatch?.[1]) {
     return { kind: 'wake', appId: decodeURIComponent(wakeMatch[1]) };
@@ -198,6 +201,23 @@ export const PortalShell: React.FC<PortalShellProps> = ({
               {apps.length}
             </span>
           </button>
+
+          {user.is_superuser ? (
+            <button
+              type="button"
+              aria-current={route.kind === 'admin' ? 'page' : undefined}
+              onClick={() => navigate('/admin')}
+              className={cn(
+                'flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-start text-xs font-medium',
+                route.kind === 'admin'
+                  ? 'bg-interactive-selection text-interactive-selection-foreground'
+                  : 'text-foreground hover:bg-interactive-hover',
+              )}
+            >
+              <Icon name="settings" className="size-4 shrink-0" />
+              <span>Admin</span>
+            </button>
+          ) : null}
         </nav>
 
         <div ref={accountContainerRef} className="relative pt-2">
@@ -240,6 +260,8 @@ export const PortalShell: React.FC<PortalShellProps> = ({
             onBackToApps={() => navigate('/apps')}
             onRedirect={onWakeRedirect}
           />
+        ) : route.kind === 'admin' && user.is_superuser ? (
+          <AdminView currentUserId={user.id} />
         ) : route.kind === 'apps' ? (
           <AllAppsView
             apps={apps}

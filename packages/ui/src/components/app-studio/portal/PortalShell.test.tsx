@@ -427,6 +427,7 @@ describe('PortalShell', () => {
   test('isPlatformPortalPath handles root / on portal host and rejects studio subdomains', async () => {
     expect(isPlatformPortalPath('/', 'localhost')).toBe(true);
     expect(isPlatformPortalPath('/new', 'portal.example.com')).toBe(true);
+    expect(isPlatformPortalPath('/admin', 'portal.example.com')).toBe(true);
     expect(isPlatformPortalPath('/wake/app-1', 'portal.example.com')).toBe(true);
     expect(
       isPlatformPortalPath('/', '12345678-1234-1234-1234-1234567890ab-studio.localhost'),
@@ -453,5 +454,70 @@ describe('PortalShell', () => {
     setCachedPortalOrigin('http://localhost:5180/');
     expect(buildPortalNavigationUrl('/apps')).toBe('http://localhost:5180/apps');
     setCachedPortalOrigin(null);
+  });
+
+  test('Admin navigation is hidden for normal users and renders AdminView for superusers', async () => {
+    await act(async () => {
+      root?.render(
+        <I18nProvider>
+          <PortalShell initialPath="/new" />
+        </I18nProvider>,
+      );
+    });
+    await flushUi();
+
+    const sidebarButtonsRegular = Array.from(
+      container?.querySelectorAll('[data-portal-sidebar="true"] nav button') ?? [],
+    ).map((btn) => btn.textContent?.trim() ?? '');
+    expect(sidebarButtonsRegular.some((text) => text === 'Admin')).toBe(false);
+
+    const meSpy = spyOn(platformApi, 'getMe').mockResolvedValue({
+      id: 'admin-1',
+      email: 'admin@demoso.example.com',
+      full_name: 'Admin User',
+      is_active: true,
+      is_superuser: true,
+      monthly_budget_usd: 100,
+      daily_limit_usd: 20,
+    });
+    const usersSpy = spyOn(platformApi, 'adminListUsers').mockResolvedValue({
+      data: [
+        {
+          id: 'admin-1',
+          email: 'admin@demoso.example.com',
+          full_name: 'Admin User',
+          is_active: true,
+          is_superuser: true,
+          monthly_budget_usd: 100,
+          daily_limit_usd: 20,
+        },
+      ],
+      count: 1,
+    });
+    const appsSpy = spyOn(platformApi, 'adminListApps').mockResolvedValue({
+      data: [],
+      count: 0,
+    });
+    const wsSpy = spyOn(platformApi, 'adminListWorkspaces').mockResolvedValue({
+      data: [],
+      count: 0,
+    });
+    spies.push(meSpy, usersSpy, appsSpy, wsSpy);
+
+    await act(async () => {
+      root?.render(
+        <I18nProvider>
+          <PortalShell key="admin-shell" initialPath="/admin" />
+        </I18nProvider>,
+      );
+    });
+    await flushUi();
+
+    const sidebarButtonsAdmin = Array.from(
+      container?.querySelectorAll('[data-portal-sidebar="true"] nav button') ?? [],
+    ).map((btn) => btn.textContent?.trim() ?? '');
+    expect(sidebarButtonsAdmin.some((text) => text === 'Admin')).toBe(true);
+    expect(container?.textContent ?? '').toContain('Users & Quotas (1)');
+    expect(container?.textContent ?? '').toContain('admin@demoso.example.com');
   });
 });

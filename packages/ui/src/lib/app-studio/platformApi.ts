@@ -9,9 +9,55 @@ const platformUserSchema = z.object({
   full_name: z.string().nullable().optional(),
   is_active: z.boolean().default(true),
   is_superuser: z.boolean().default(false),
+  monthly_budget_usd: z.number().default(25),
+  daily_limit_usd: z.number().default(5),
 });
 
 export type PlatformUser = z.infer<typeof platformUserSchema>;
+
+const platformUsersListSchema = z.object({
+  data: z.array(platformUserSchema),
+  count: z.number(),
+});
+
+const adminAppSchema = z.object({
+  id: z.string(),
+  slug: z.string(),
+  name: z.string(),
+  status: z.string(),
+  owner_id: z.string(),
+  owner_email: z.string(),
+  gitlab_path_with_namespace: z.string(),
+  workspace_status: z.string().nullable().optional(),
+  last_active_at: z.string().nullable().optional(),
+  created_at: z.string().nullable().optional(),
+});
+
+export type AdminApp = z.infer<typeof adminAppSchema>;
+
+const adminAppsListSchema = z.object({
+  data: z.array(adminAppSchema),
+  count: z.number(),
+});
+
+const adminWorkspaceSchema = z.object({
+  id: z.string(),
+  app_id: z.string(),
+  app_name: z.string(),
+  owner_email: z.string(),
+  container_name: z.string(),
+  container_id: z.string().nullable().optional(),
+  status: z.string(),
+  last_active_at: z.string().nullable().optional(),
+  sync_error: z.string().nullable().optional(),
+});
+
+export type AdminWorkspace = z.infer<typeof adminWorkspaceSchema>;
+
+const adminWorkspacesListSchema = z.object({
+  data: z.array(adminWorkspaceSchema),
+  count: z.number(),
+});
 
 const platformAuthProvidersSchema = z.object({
   password: z.boolean().default(true),
@@ -296,6 +342,70 @@ export const platformApi = {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ scope }),
       },
+    );
+  },
+
+  adminListUsers(): Promise<z.infer<typeof platformUsersListSchema>> {
+    return platformFetchJson('/users/', platformUsersListSchema);
+  },
+
+  adminCreateUser(input: {
+    email: string;
+    password: string;
+    full_name?: string | null;
+    is_superuser?: boolean;
+    monthly_budget_usd?: number;
+    daily_limit_usd?: number;
+  }): Promise<PlatformUser> {
+    return platformFetchJson('/users/', platformUserSchema, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+  },
+
+  adminUpdateUser(
+    userId: string,
+    input: {
+      full_name?: string | null;
+      is_active?: boolean;
+      is_superuser?: boolean;
+      monthly_budget_usd?: number;
+      daily_limit_usd?: number;
+    },
+  ): Promise<PlatformUser> {
+    return platformFetchJson(`/users/${encodeURIComponent(userId)}`, platformUserSchema, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+  },
+
+  adminDeleteUser(userId: string): Promise<{ message: string }> {
+    return platformFetchJson(`/users/${encodeURIComponent(userId)}`, messageSchema, {
+      method: 'DELETE',
+    });
+  },
+
+  adminListApps(): Promise<z.infer<typeof adminAppsListSchema>> {
+    return platformFetchJson('/admin/apps', adminAppsListSchema);
+  },
+
+  adminArchiveApp(appId: string): Promise<{ message: string }> {
+    return platformFetchJson(`/admin/apps/${encodeURIComponent(appId)}`, messageSchema, {
+      method: 'DELETE',
+    });
+  },
+
+  adminListWorkspaces(): Promise<z.infer<typeof adminWorkspacesListSchema>> {
+    return platformFetchJson('/admin/workspaces', adminWorkspacesListSchema);
+  },
+
+  adminStopWorkspace(appId: string): Promise<WorkspaceStatus> {
+    return platformFetchJson(
+      `/admin/workspaces/${encodeURIComponent(appId)}/stop`,
+      workspaceStatusSchema,
+      { method: 'POST' },
     );
   },
 };

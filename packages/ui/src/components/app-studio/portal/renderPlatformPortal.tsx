@@ -6,7 +6,7 @@ import { extractStudioAppIdFromHostname } from '@/lib/app-studio/platformApi';
 import { initializeLocale, I18nProvider } from '@/lib/i18n';
 import { PortalShell } from './PortalShell';
 
-const PORTAL_PATH_PATTERN = /^\/(?:(?:login|new|apps|wake\/[^/]+)\/?)?$/;
+const PORTAL_PATH_PATTERN = /^\/(?:(?:login|new|apps|admin|wake\/[^/]+)\/?)?$/;
 
 export function isPlatformPortalPath(
   pathname: string,
