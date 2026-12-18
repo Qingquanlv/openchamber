@@ -22,6 +22,7 @@ import { useGuestPages } from '@/hooks/useGuestSurfaces';
 import { subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { ErrorBoundary } from '../ui/ErrorBoundary';
 import { SessionSidebar } from '@/components/session/SessionSidebar';
+import { extractStudioAppIdFromHostname } from '@/lib/app-studio/platformApi';
 import { SessionDialogs } from '@/components/session/SessionDialogs';
 import { LeadAppearanceHost } from '@/components/session/LeadAppearance';
 import { SpaceActionsSheet, SpaceDeleteDialog } from '@/components/session/spaces/SpaceActions';
@@ -90,6 +91,7 @@ const LeftSidebar = React.memo<{ isMobile: boolean }>(({ isMobile }) => {
     const sidebarEdgePeekEnabled = useUIStore((state) => state.sidebarEdgePeekEnabled);
     const peek = useSidebarPeek({ enabled: sidebarEdgePeekEnabled && !isSidebarOpen && !isMobile, layoutAnimationMs: useLayoutAnimationMs() });
     const [listControlsSlot, setListControlsSlot] = React.useState<HTMLDivElement | null>(null);
+    const isHostedStudio = React.useMemo(() => extractStudioAppIdFromHostname() !== null, []);
     return (
         <Sidebar
             isOpen={isSidebarOpen}
@@ -98,7 +100,11 @@ const LeftSidebar = React.memo<{ isMobile: boolean }>(({ isMobile }) => {
             topBar={<SidebarTopBar actionsSlotRef={setListControlsSlot} />}
             peek={peek}
         >
-            <SessionSidebar isVisible={isSidebarOpen || peek.state !== false} listControlsSlot={listControlsSlot} />
+            <SessionSidebar
+                isVisible={isSidebarOpen || peek.state !== false}
+                hideDirectoryControls={isHostedStudio}
+                listControlsSlot={listControlsSlot}
+            />
         </Sidebar>
     );
 });

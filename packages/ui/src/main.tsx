@@ -22,6 +22,10 @@ import { installRuntimeEndpointReset } from './apps/runtimeEndpointReset'
 import { forgetLayoutForSafeStart, isDesktopSafeStart } from './lib/desktopSafeStart'
 import { prefetchOpenCodeCompatibility } from './components/update/openCodeCompatibilityCheck'
 import { installPenDragRelay } from './lib/penDragRelay'
+import {
+  isPlatformPortalPath,
+  renderPlatformPortal,
+} from './components/app-studio/portal/renderPlatformPortal'
 
 declare global {
   interface Window {
@@ -29,60 +33,71 @@ declare global {
   }
 }
 
-const runtimeAPIs = (typeof window !== 'undefined' && window.__OPENCHAMBER_RUNTIME_APIS__) || (() => {
-  throw new Error('Runtime APIs not provided for legacy UI entrypoint.');
-})();
+function bootApp(): void {
+  const rootElement = document.getElementById('root');
+  if (!rootElement) {
+    throw new Error('Root element not found');
+  }
 
-initializeLocale();
-if (isDesktopSafeStart()) forgetLayoutForSafeStart();
-installRuntimeEndpointReset();
-installPenDragRelay();
-prefetchOpenCodeCompatibility();
+  if (
+    import.meta.env.VITE_PLATFORM_MODE === '1' &&
+    isPlatformPortalPath(window.location.pathname, window.location.hostname)
+  ) {
+    renderPlatformPortal(rootElement);
+    return;
+  }
 
-// Initialize settings asynchronously — the app renders with defaults first
-// and hydrates once persisted preferences are applied. Users with non-default
-// themes may briefly see default appearance on cold start; accepted trade-off
-// for faster time-to-first-paint.
-// Only local preferences load here. Server settings are fetched once, by
-// SessionAuthGate after authentication: a fetch from here duplicated that read
-// on every start, and failed on a password-protected server.
-void initializeAppearancePreferences().then(() => {
-  void applyPersistedDirectoryPreferences().catch((err) => {
-    console.error('[main] settings init failed:', err);
+  const runtimeAPIs = (typeof window !== 'undefined' && window.__OPENCHAMBER_RUNTIME_APIS__) || (() => {
+    throw new Error('Runtime APIs not provided for legacy UI entrypoint.');
+  })();
+
+  initializeLocale();
+  if (isDesktopSafeStart()) forgetLayoutForSafeStart();
+  installRuntimeEndpointReset();
+  installPenDragRelay();
+  prefetchOpenCodeCompatibility();
+
+  // Initialize settings asynchronously — the app renders with defaults first
+  // and hydrates once persisted preferences are applied. Users with non-default
+  // themes may briefly see default appearance on cold start; accepted trade-off
+  // for faster time-to-first-paint.
+  // Only local preferences load here. Server settings are fetched once, by
+  // SessionAuthGate after authentication: a fetch from here duplicated that read
+  // on every start, and failed on a password-protected server.
+  void initializeAppearancePreferences().then(() => {
+    void applyPersistedDirectoryPreferences().catch((err) => {
+      console.error('[main] settings init failed:', err);
+    });
+
+    // Start watchers regardless of whether secondary settings succeed.
+    startAppearanceAutoSave();
+    startModelPrefsAutoSave();
+    startTypographyWatcher();
+  }).catch((err) => {
+    console.error('[main] appearance init failed:', err);
   });
 
-  // Start watchers regardless of whether secondary settings succeed.
-  startAppearanceAutoSave();
-  startModelPrefsAutoSave();
-  startTypographyWatcher();
-}).catch((err) => {
-  console.error('[main] appearance init failed:', err);
-});
+  // The first session opened after load renders its messages through the lazy
+  // markdown chunk; fetching it now, while the app boots, means that open shows
+  // text instead of empty message boxes until the chunk arrives.
+  preloadMarkdownRenderer();
 
+  startConnectionRecoveryWatch();
 
-const rootElement = document.getElementById('root');
-if (!rootElement) {
-  throw new Error('Root element not found');
+  createRoot(rootElement).render(
+    <StrictMode>
+      <I18nProvider>
+        <ThemeSystemProvider>
+          <ThemeProvider>
+            <SessionAuthGate>
+              <App apis={runtimeAPIs} />
+            </SessionAuthGate>
+            <ServerUnavailableScreen apis={runtimeAPIs} />
+          </ThemeProvider>
+        </ThemeSystemProvider>
+      </I18nProvider>
+    </StrictMode>,
+  );
 }
 
-// The first session opened after load renders its messages through the lazy
-// markdown chunk; fetching it now, while the app boots, means that open shows
-// text instead of empty message boxes until the chunk arrives.
-preloadMarkdownRenderer();
-
-startConnectionRecoveryWatch();
-
-createRoot(rootElement).render(
-  <StrictMode>
-    <I18nProvider>
-      <ThemeSystemProvider>
-        <ThemeProvider>
-          <SessionAuthGate>
-            <App apis={runtimeAPIs} />
-          </SessionAuthGate>
-          <ServerUnavailableScreen apis={runtimeAPIs} />
-        </ThemeProvider>
-      </ThemeSystemProvider>
-    </I18nProvider>
-  </StrictMode>,
-);
+bootApp();

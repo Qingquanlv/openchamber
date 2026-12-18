@@ -249,9 +249,27 @@ export function resolvePreviewWorkspaceKey(
   return `${label}-${hash.toString(16)}`;
 }
 
-export function buildPreviewIframeSrc(workspaceKey: string, previewPath: string): string {
-  const cleanKey = /^[A-Za-z0-9._-]{1,128}$/.test(workspaceKey) ? workspaceKey : 'default';
+export interface PreviewIframeSrcOptions {
+  previewOrigin?: string | null;
+  ticket?: string | null;
+}
+
+export function buildPreviewIframeSrc(
+  workspaceKey: string,
+  previewPath: string,
+  options?: PreviewIframeSrcOptions,
+): string {
   const normalizedPath = normalizePathSlashes(previewPath);
+  const rawOrigin = options?.previewOrigin?.trim();
+  if (rawOrigin) {
+    const cleanOrigin = rawOrigin.replace(/\/+$/, '');
+    const ticket = options?.ticket?.trim();
+    if (ticket) {
+      return `${cleanOrigin}/api/v1/gateway/redeem?ticket=${encodeURIComponent(ticket)}&next=${encodeURIComponent(normalizedPath)}`;
+    }
+    return `${cleanOrigin}${normalizedPath}`;
+  }
+  const cleanKey = /^[A-Za-z0-9._-]{1,128}$/.test(workspaceKey) ? workspaceKey : 'default';
   return `/__app_preview/${encodeURIComponent(cleanKey)}${normalizedPath}`;
 }
 

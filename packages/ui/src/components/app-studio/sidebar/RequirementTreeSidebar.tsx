@@ -8,6 +8,7 @@ import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { useAppStudioSync, useProjectRequirementGroups } from '@/hooks/useAppStudioSync';
 import type { RequirementStatus } from '@/lib/app-studio/apiClient';
+import { extractStudioAppIdFromHostname } from '@/lib/app-studio/platformApi';
 import { sessionEvents } from '@/lib/sessionEvents';
 import { cn } from '@/lib/utils';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
@@ -348,6 +349,8 @@ export const RequirementTreeSidebar: React.FC<RequirementTreeSidebarProps> = ({
   showRuntimeButtons = true,
   showUpdateButton = false,
 }) => {
+  const effectiveHideDirectoryControls =
+    hideDirectoryControls || extractStudioAppIdFromHostname() !== null;
   useAppStudioSync({ enabled: isVisible });
   const groups = useProjectRequirementGroups();
   const activeProjectId = useProjectsStore((state) => state.activeProjectId);
@@ -402,7 +405,7 @@ export const RequirementTreeSidebar: React.FC<RequirementTreeSidebarProps> = ({
         </TooltipTrigger>
         <TooltipContent side="bottom">刷新需求树</TooltipContent>
       </Tooltip>
-      {!hideDirectoryControls ? (
+      {!effectiveHideDirectoryControls ? (
         <Tooltip>
           <TooltipTrigger asChild>
             <button
@@ -462,9 +465,13 @@ export const RequirementTreeSidebar: React.FC<RequirementTreeSidebarProps> = ({
           {filteredGroups.length === 0 ? (
             <div className="flex flex-col items-center px-3 py-8 text-center text-muted-foreground">
               <p className="text-xs font-medium">
-                {groups.length === 0 ? '尚未添加项目' : '未找到匹配的需求'}
+                {groups.length === 0
+                  ? effectiveHideDirectoryControls
+                    ? '正在加载工作区…'
+                    : '尚未添加项目'
+                  : '未找到匹配的需求'}
               </p>
-              {groups.length === 0 && !hideDirectoryControls ? (
+              {groups.length === 0 && !effectiveHideDirectoryControls ? (
                 <Button
                   variant="outline"
                   size="sm"

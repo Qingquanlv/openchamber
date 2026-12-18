@@ -11,6 +11,11 @@ import { createFdaDaemonManager, type FdaDaemonManager, type FdaDaemonOptions } 
 import { evaluateGlobalChatEditGuard, globalChatGuardRequestSchema } from './global-chat-guard.js';
 import { PREVIEW_BRIDGE_ROUTE, PREVIEW_BRIDGE_SCRIPT } from './preview-bridge-client.js';
 import {
+  createWorkspaceSyncHandler,
+  resolvePreviewOriginFromEnv,
+  type WorkspaceSyncOptions,
+} from './workspace-sync.js';
+import {
   APP_PREVIEW_PREFIX,
   createPreviewProxy,
   createPreviewTargetRegistry,
@@ -35,6 +40,8 @@ export interface AppStudioRouteDeps {
   tunnelAuthController?: ReturnType<typeof createTunnelAuth> | null | undefined;
   isRequestOriginAllowed?: RequestOriginChecker | undefined;
   rejectWebSocketUpgrade?: ((socket: Duplex, statusCode: number, reason: string) => void) | undefined;
+  workspaceSyncOptions?: WorkspaceSyncOptions | undefined;
+  previewOrigin?: string | null | undefined;
   logger?: Pick<Console, 'warn' | 'error'> | undefined;
 }
 
@@ -184,11 +191,24 @@ export function registerAppStudioRoutes(
 
   app.post('/api/app-studio/global-guard/check', jsonParser, handleGlobalGuardCheck);
   app.post('/api/app-studio/guard-global-edit', jsonParser, handleGlobalGuardCheck);
+  app.post(
+    '/api/app-studio/workspace/sync',
+    createWorkspaceSyncHandler({
+      ...deps.workspaceSyncOptions,
+      logger: deps.workspaceSyncOptions?.logger ?? logger,
+    }),
+  );
+
+  const effectivePreviewOrigin =
+    deps.previewOrigin !== undefined
+      ? deps.previewOrigin
+      : resolvePreviewOriginFromEnv(process.env, logger);
 
   app.get('/api/app-studio/preview/targets', (_req, res) => {
     res.status(200).json({
       targets: previewTargets.list(),
       defaultTarget: validatedDefaultTarget,
+      previewOrigin: effectivePreviewOrigin,
     });
   });
 
