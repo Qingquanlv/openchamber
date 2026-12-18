@@ -306,6 +306,21 @@ export const platformApi = {
     });
   },
 
+  createSiblingApp(
+    currentAppId: string,
+    input: {
+      name?: string;
+      initial_prompt: string;
+      template_repo?: string;
+    },
+  ): Promise<StudioApp> {
+    return platformFetchJson(`/apps/${encodeURIComponent(currentAppId)}/siblings`, studioAppSchema, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+  },
+
   async getApp(appId: string): Promise<StudioApp> {
     const app = await platformFetchJson(`/apps/${encodeURIComponent(appId)}`, studioAppSchema);
     if (app.portal_origin) {
