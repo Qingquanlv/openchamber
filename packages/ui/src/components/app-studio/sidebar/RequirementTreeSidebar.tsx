@@ -2,6 +2,7 @@ import { useI18n } from '@/lib/i18n';
 import React from 'react';
 import { createPortal } from 'react-dom';
 import { Icon } from '@/components/icon/Icon';
+import { HostedAppSwitcher } from '@/components/app-studio/portal/HostedAppSwitcher';
 import { SidebarFooter } from '@/components/session/sidebar/shell/SidebarFooter';
 import { Button } from '@/components/ui/button';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
@@ -126,6 +127,7 @@ function RequirementRowButton({
 function ProjectRequirementSection({
   group,
   isActiveProject,
+  flattenProjectHeader = false,
   isCollapsed,
   isArchivedExpanded,
   isDraftOpen,
@@ -146,6 +148,7 @@ function ProjectRequirementSection({
 }: {
   group: ProjectRequirementGroup;
   isActiveProject: boolean;
+  flattenProjectHeader?: boolean;
   isCollapsed: boolean;
   isArchivedExpanded: boolean;
   isDraftOpen: boolean;
@@ -169,53 +172,55 @@ function ProjectRequirementSection({
 
   return (
     <div data-project-requirement-group={group.projectId} className="space-y-0.5">
-      <div className="group flex items-center gap-1 rounded-md px-1.5 py-1 hover:bg-interactive-hover/60">
-        <button
-          type="button"
-          data-project-collapse-toggle={group.projectId}
-          onClick={onToggleCollapse}
-          aria-expanded={!isCollapsed}
-          className="flex min-w-0 flex-1 items-center gap-1.5 text-start"
-        >
-          <Icon
-            name={isCollapsed ? 'arrow-right-s' : 'arrow-down-s'}
-            className="size-3.5 shrink-0 text-muted-foreground"
-          />
-          <Icon
-            name={isCollapsed ? 'folder' : 'folder-open'}
-            className={cn(
-              'size-3.5 shrink-0',
-              isActiveProject ? 'text-foreground' : 'text-muted-foreground',
-            )}
-          />
-          <span
-            dir="auto"
-            className={cn(
-              'min-w-0 flex-1 truncate text-xs font-medium',
-              isActiveProject ? 'text-foreground' : 'text-foreground/90',
-            )}
+      {!flattenProjectHeader ? (
+        <div className="group flex items-center gap-1 rounded-md px-1.5 py-1 hover:bg-interactive-hover/60">
+          <button
+            type="button"
+            data-project-collapse-toggle={group.projectId}
+            onClick={onToggleCollapse}
+            aria-expanded={!isCollapsed}
+            className="flex min-w-0 flex-1 items-center gap-1.5 text-start"
           >
-            {group.projectName}
-          </span>
-        </button>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <button
-              type="button"
-              data-project-add-requirement={group.projectId}
-              onClick={onOpenNewRequirement}
-              aria-label={`在 ${group.projectName} 中新建需求`}
-              className="inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-interactive-hover hover:text-foreground"
+            <Icon
+              name={isCollapsed ? 'arrow-right-s' : 'arrow-down-s'}
+              className="size-3.5 shrink-0 text-muted-foreground"
+            />
+            <Icon
+              name={isCollapsed ? 'folder' : 'folder-open'}
+              className={cn(
+                'size-3.5 shrink-0',
+                isActiveProject ? 'text-foreground' : 'text-muted-foreground',
+              )}
+            />
+            <span
+              dir="auto"
+              className={cn(
+                'min-w-0 flex-1 truncate text-xs font-medium',
+                isActiveProject ? 'text-foreground' : 'text-foreground/90',
+              )}
             >
-              <Icon name="add" className="size-3.5" />
-            </button>
-          </TooltipTrigger>
-          <TooltipContent side="bottom">新建需求</TooltipContent>
-        </Tooltip>
-      </div>
+              {group.projectName}
+            </span>
+          </button>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                data-project-add-requirement={group.projectId}
+                onClick={onOpenNewRequirement}
+                aria-label={`在 ${group.projectName} 中新建需求`}
+                className="inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-interactive-hover hover:text-foreground"
+              >
+                <Icon name="add" className="size-3.5" />
+              </button>
+            </TooltipTrigger>
+            <TooltipContent side="bottom">新建需求</TooltipContent>
+          </Tooltip>
+        </div>
+      ) : null}
 
-      {!isCollapsed ? (
-        <div className="space-y-0.5 ps-3">
+      {flattenProjectHeader || !isCollapsed ? (
+        <div className={cn('space-y-0.5', !flattenProjectHeader && 'ps-3')}>
           <button
             type="button"
             data-global-chat-project={group.projectId}
@@ -349,8 +354,9 @@ export const RequirementTreeSidebar: React.FC<RequirementTreeSidebarProps> = ({
   showRuntimeButtons = true,
   showUpdateButton = false,
 }) => {
+  const hostedAppId = extractStudioAppIdFromHostname();
   const effectiveHideDirectoryControls =
-    hideDirectoryControls || extractStudioAppIdFromHostname() !== null;
+    hideDirectoryControls || hostedAppId !== null;
   useAppStudioSync({ enabled: isVisible });
   const groups = useProjectRequirementGroups();
   const activeProjectId = useProjectsStore((state) => state.activeProjectId);
@@ -432,6 +438,7 @@ export const RequirementTreeSidebar: React.FC<RequirementTreeSidebarProps> = ({
           mobileVariant ? '' : 'bg-transparent',
         )}
       >
+        {hostedAppId ? <HostedAppSwitcher appId={hostedAppId} /> : null}
         <div className="shrink-0 px-2.5 py-1.5">
           <div className="flex items-center gap-1.5">
             <div className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md border border-border/60 bg-background/60 px-2 py-1">
@@ -440,7 +447,7 @@ export const RequirementTreeSidebar: React.FC<RequirementTreeSidebarProps> = ({
                 type="text"
                 value={searchText}
                 onChange={(event) => setSearchText(event.target.value)}
-                placeholder="搜索项目或需求…"
+                placeholder={hostedAppId ? '搜索需求…' : '搜索项目或需求…'}
                 className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground"
               />
               {searchText ? (
@@ -490,6 +497,7 @@ export const RequirementTreeSidebar: React.FC<RequirementTreeSidebarProps> = ({
                   key={group.projectId}
                   group={group}
                   isActiveProject={activeProjectId === group.projectId}
+                  flattenProjectHeader={hostedAppId !== null}
                   isCollapsed={Boolean(collapsedProjectIds[group.projectId])}
                   isArchivedExpanded={Boolean(archivedExpandedByProject[group.projectId])}
                   isDraftOpen={newRequirementProjectDir === group.directory}
