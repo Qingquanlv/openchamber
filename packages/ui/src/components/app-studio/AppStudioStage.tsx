@@ -9,10 +9,8 @@ import { useElementWidth } from '@/hooks/useAppStudioWorkspaceHooks';
 import { useConsumeHostedInitialPrompt } from '@/hooks/usePlatformPortal';
 import { cn } from '@/lib/utils';
 import {
-  buildPortalNavigationUrl,
   extractStudioAppIdFromHostname,
   getAppDownloadUrl,
-  subscribePortalOrigin,
 } from '@/lib/app-studio/platformApi';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
 import { useAppStudioStageStore } from '@/stores/useAppStudioStageStore';
@@ -100,11 +98,6 @@ export const AppStudioStage: React.FC = () => {
   const [headerRef, headerWidth] = useElementWidth<HTMLElement>();
   const [previewToolbarSlot, setPreviewToolbarSlot] = React.useState<HTMLDivElement | null>(null);
   const hostedAppId = React.useMemo(() => extractStudioAppIdFromHostname(), []);
-  const portalAppsHref = React.useSyncExternalStore(
-    subscribePortalOrigin,
-    () => buildPortalNavigationUrl('/apps'),
-    () => '/apps',
-  );
   useConsumeHostedInitialPrompt(hostedAppId, activeProject);
   const activeReq = findActiveRequirement(activeSliceId, activeTargetDir, requirementsByProject);
   const deepAcceptance = activeSliceId ? deepAcceptanceBySlice[resolvePreviewWorkspaceKey(activeSliceId,activeTargetDir)] : undefined;
@@ -151,12 +144,11 @@ export const AppStudioStage: React.FC = () => {
       ? `/api/fda/studio/prototype?targetDir=${encodeURIComponent(specDirectory)}&sliceId=${encodeURIComponent(activeSliceId)}`
       : null;
   const isPreviewTab = activeStageTab === 'preview';
-  const hostedOffset = hostedAppId ? 260 : 0;
+  const hostedOffset = hostedAppId ? 320 : 0;
   const compactTabs = headerWidth > 0 && headerWidth < 760 + hostedOffset;
   const compactPreviewControls = headerWidth > 0 && headerWidth < 960 + hostedOffset;
   const ultraCompactPreviewControls = headerWidth > 0 && headerWidth < 560 + hostedOffset;
   const compactDrawerLabel = headerWidth > 0 && headerWidth < 720 + hostedOffset;
-  const compactHostedBack = headerWidth > 0 && headerWidth < 1120;
 
   return (
     <section
@@ -171,22 +163,6 @@ export const AppStudioStage: React.FC = () => {
         className="relative z-20 flex h-10 shrink-0 flex-nowrap items-center justify-between gap-2 border-b border-edge-muted bg-background px-2.5"
       >
         <div className="flex shrink-0 flex-nowrap items-center gap-1.5">
-          {hostedAppId ? (
-            <a
-              href={portalAppsHref}
-              title="All apps"
-              aria-label="All apps"
-              data-stage-portal-back="true"
-              className={cn(
-                'inline-flex h-7 shrink-0 items-center justify-center whitespace-nowrap rounded-md text-xs font-medium text-muted-foreground hover:bg-interactive-hover hover:text-foreground',
-                compactHostedBack ? 'w-7 px-0' : 'gap-1 px-2',
-              )}
-            >
-              <Icon name="arrow-left" className="size-3.5 shrink-0" />
-              <span className={cn(compactHostedBack && 'sr-only')}>All apps</span>
-            </a>
-          ) : null}
-
           <div
             role="tablist"
             aria-label="App Studio 视图切换"
