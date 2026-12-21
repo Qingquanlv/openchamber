@@ -83,6 +83,7 @@ export const AppStudioStage: React.FC = () => {
   const activeRequirementStatus = useAppStudioStore((state) => state.activeRequirementStatus);
   const activeChatScopeKind = useAppStudioStore((state) => state.activeChatScopeKind);
   const requirementsByProject = useAppStudioStore((state) => state.requirementsByProject);
+  const loadProjectRequirements = useAppStudioStore((state) => state.loadProjectRequirements);
 
   const openCodeDrawer = useAppStudioStageStore((state) => state.openCodeDrawer);
   const runDeepAcceptance = useAppStudioStageStore((state) => state.runDeepAcceptance);
@@ -115,6 +116,7 @@ export const AppStudioStage: React.FC = () => {
     Boolean(activeReq?.deepAcceptancePassed) &&
     !activeReq?.previewDirty;
   const previewVerified = Boolean(activeReq?.previewReady && !activeReq.previewDirty && (!buildStatus || buildStatus === 'idle' || buildStatus === 'preview_ready'));
+  const previewReloadNonce = useAppStudioStageStore((state) => state.previewReloadByWorkspace[workspaceKey] ?? 0);
   const canRunDeepAcceptance =
     Boolean(activeReq) &&
     !isRequirementFinalized &&
@@ -150,6 +152,22 @@ export const AppStudioStage: React.FC = () => {
       ? `/api/fda/studio/prototype?targetDir=${encodeURIComponent(specDirectory)}&sliceId=${encodeURIComponent(activeSliceId)}`
       : null;
   const isPreviewTab = activeStageTab === 'preview';
+
+  React.useEffect(() => {
+    if (!isPreviewTab || !projectDir || !activeSliceId || showLivePreview || scopeStatus !== 'ready' || !activeReq) {
+      return;
+    }
+    if (previewReloadNonce > 0) {
+      void loadProjectRequirements(projectDir, { force: true });
+    }
+    if (activeReq.prototypeReady) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      void loadProjectRequirements(projectDir, { force: true });
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [activeReq, activeSliceId, isPreviewTab, loadProjectRequirements, previewReloadNonce, projectDir, scopeStatus, showLivePreview]);
   const compactTabs = headerWidth < (isPreviewTab ? 1420 : 920);
   const stackToolbar = isPreviewTab && headerWidth < 950;
   const tabsOwnRow = headerWidth < 510;

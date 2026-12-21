@@ -258,7 +258,13 @@ export const WorkflowTimelineView: React.FC<WorkflowTimelineViewProps> = (props)
   const renderAttempt = (attempt: RunAttemptSummary) => {
     const key = `attempt:${attempt.order}`;
     const isOpen = expandedLogs.has(key);
-    const status = attempt.state === 'completed' ? 'passed' : attempt.state;
+    const parentStep = stepByStage.get(attempt.stage);
+    const isHumanReviewPause =
+      attempt.state === 'failed' &&
+      parentStep?.status === 'waiting' &&
+      (attempt.stage === 'spec-review' || (attempt.error_summary ?? '').includes('needs_human_review'));
+    const status = isHumanReviewPause ? 'waiting' : attempt.state === 'completed' ? 'passed' : attempt.state;
+    const tone = isHumanReviewPause ? 'warning' : attemptTone(attempt.state);
     return (
       <div
         key={`${attempt.order}-${attempt.session_id}`}
@@ -276,7 +282,7 @@ export const WorkflowTimelineView: React.FC<WorkflowTimelineViewProps> = (props)
             </Button>
           )}
           {timeRange(attempt.started_at, attempt.finished_at)}
-          <span className={cn(SDK_BADGE_BASE, sdkBadgeToneClass(attemptTone(attempt.state)))}>
+          <span className={cn(SDK_BADGE_BASE, sdkBadgeToneClass(tone))}>
             {labels[status]}
           </span>
         </div>
