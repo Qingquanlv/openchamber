@@ -392,6 +392,74 @@ describe('PortalShell', () => {
     );
   });
 
+  test('usePreviewIframeNavigation drops consumed ticket on disable/re-enable and mints fresh ticket on reload', async () => {
+    let callCount = 0;
+    const mintSpy = spyOn(platformApi, 'mintTicket').mockImplementation(async () => {
+      callCount += 1;
+      return {
+        ticket: `preview-ticket-${callCount}`,
+        redirect_url: `https://app-2-preview.example.com/api/v1/gateway/redeem?ticket=preview-ticket-${callCount}`,
+      };
+    });
+    spies.push(mintSpy);
+
+    const Probe: React.FC<{ enabled: boolean; reloadNonce: number }> = ({ enabled, reloadNonce }) => {
+      const iframeRef = React.useRef<HTMLIFrameElement | null>(null);
+      const { frameSrc, markIframeLoaded } = usePreviewIframeNavigation({
+        enabled,
+        workspaceKey: 'ws-1',
+        previewReloadNonce: reloadNonce,
+        previewPath: '/orders',
+        iframeRef,
+        previewOrigin: 'https://app-2-preview.example.com',
+        studioAppId: 'app-2',
+      });
+      return (
+        <div>
+          <div data-frame-src={frameSrc} />
+          <button type="button" data-mark-loaded="true" onClick={markIframeLoaded}>
+            loaded
+          </button>
+        </div>
+      );
+    };
+
+    await act(async () => {
+      root?.render(<Probe enabled={true} reloadNonce={0} />);
+    });
+    await flushUi();
+    expect(container?.querySelector('[data-frame-src]')?.getAttribute('data-frame-src')).toBe(
+      'https://app-2-preview.example.com/api/v1/gateway/redeem?ticket=preview-ticket-1&next=%2Forders',
+    );
+
+    await act(async () => {
+      container?.querySelector<HTMLButtonElement>('[data-mark-loaded="true"]')?.click();
+    });
+    await act(async () => {
+      root?.render(<Probe enabled={false} reloadNonce={0} />);
+    });
+    await flushUi();
+    await act(async () => {
+      root?.render(<Probe enabled={true} reloadNonce={0} />);
+    });
+    await flushUi();
+
+    expect(mintSpy).toHaveBeenCalledTimes(1);
+    expect(container?.querySelector('[data-frame-src]')?.getAttribute('data-frame-src')).toBe(
+      'https://app-2-preview.example.com/orders',
+    );
+
+    await act(async () => {
+      root?.render(<Probe enabled={true} reloadNonce={1} />);
+    });
+    await flushUi();
+
+    expect(mintSpy).toHaveBeenCalledTimes(2);
+    expect(container?.querySelector('[data-frame-src]')?.getAttribute('data-frame-src')).toBe(
+      'https://app-2-preview.example.com/api/v1/gateway/redeem?ticket=preview-ticket-2&next=%2Forders',
+    );
+  });
+
   test('transient listApps failure keeps authenticated user signed in and surfaces error', async () => {
     const listSpy = spyOn(platformApi, 'listApps').mockRejectedValue(
       new Error('Control plane temporarily unavailable'),
