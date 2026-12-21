@@ -7,7 +7,11 @@ import { Button } from '@/components/ui/button';
 import { useAppStudioRunInsights } from '@/hooks/useAppStudioRunInsights';
 import { cn } from '@/lib/utils';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
+import { useProjectsStore } from '@/stores/useProjectsStore';
+import { useSessionUIStore } from '@/sync/session-ui-store';
+import { SyncRuntimeContext } from '@/sync/sync-runtime-context';
 import { normalizeStudioDirectory } from '../sidebar/projectRequirementModel';
+import { currentWorkflowStep } from './workflowProgress';
 import { EvalMetricsView } from './EvalMetricsView';
 import {
   INSIGHTS_NAV_ITEMS,
@@ -21,6 +25,30 @@ interface RunInsightsPaneProps {
   initialSection?: InsightsSectionId;
 }
 
+function useOptionalSessionBusy(sessionId: string | null, directory: string | null): boolean {
+  const runtime = React.useContext(SyncRuntimeContext);
+  const store = React.useMemo(() => {
+    if (!runtime || !sessionId) return null;
+    const dir = directory || runtime.currentDirectory.get();
+    return dir ? runtime.childStores.ensureChild(dir, { bootstrap: false }) : null;
+  }, [directory, runtime, sessionId]);
+  const subscribe = React.useCallback(
+    (notify: () => void) => {
+      if (!store || !sessionId) return () => undefined;
+      return store.subscribe((state, previous) => {
+        if (state.session_status?.[sessionId] !== previous.session_status?.[sessionId]) notify();
+      });
+    },
+    [sessionId, store],
+  );
+  const getSnapshot = React.useCallback(
+    () => (store && sessionId ? store.getState().session_status?.[sessionId] : undefined),
+    [sessionId, store],
+  );
+  const status = React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  return status?.type === 'busy' || status?.type === 'retry';
+}
+
 export const RunInsightsPane: React.FC<RunInsightsPaneProps> = ({ initialSection }) => {
   const { t } = useI18n();
   const storeSection = useAppStudioStore((state) => state.activeInsightsSection);
@@ -32,6 +60,15 @@ export const RunInsightsPane: React.FC<RunInsightsPaneProps> = ({ initialSection
   }>();
   const activeTargetDirectory = useAppStudioStore((state) => state.activeTargetDirectory);
   const activeSliceId = useAppStudioStore((state) => state.activeSliceId);
+  const activeProjectId = useAppStudioStore((state) => state.activeProjectId);
+  const loadProjectRequirements = useAppStudioStore((state) => state.loadProjectRequirements);
+  const activeProjectPath = useProjectsStore((state) => {
+    const project = activeProjectId ? state.projects.find((item) => item.id === activeProjectId) : null;
+    return project?.path ? normalizeStudioDirectory(project.path) || project.path : null;
+  });
+  const currentSessionId = useSessionUIStore((state) => state.currentSessionId);
+  const currentSessionDirectory = useSessionUIStore((state) => state.currentSessionDirectory);
+  const sessionBusy = useOptionalSessionBusy(currentSessionId, currentSessionDirectory);
   const normalizedTargetDirectory = activeTargetDirectory
     ? normalizeStudioDirectory(activeTargetDirectory) || activeTargetDirectory
     : null;
@@ -65,7 +102,26 @@ export const RunInsightsPane: React.FC<RunInsightsPaneProps> = ({ initialSection
       enabled: Boolean(normalizedTargetDirectory),
       targetDirectory: normalizedTargetDirectory,
       sliceId: activeSliceId,
+      followWorkflow: sessionBusy || acceptance?.status === 'running' ? 'busy' : 'idle',
     });
+
+  const liveStageSignature = React.useMemo(() => {
+    if (!data) return null;
+    const current = currentWorkflowStep(data.workflowSteps);
+    return `${data.sliceId ?? ''}:${data.lifecycle}:${current?.stage ?? ''}:${current?.status ?? ''}:${data.attempts.length}`;
+  }, [data]);
+  const lastSyncedSignatureRef = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    if (!liveStageSignature || !activeProjectPath) return;
+    if (lastSyncedSignatureRef.current === null) {
+      lastSyncedSignatureRef.current = liveStageSignature;
+      return;
+    }
+    if (lastSyncedSignatureRef.current !== liveStageSignature) {
+      lastSyncedSignatureRef.current = liveStageSignature;
+      void loadProjectRequirements(activeProjectPath, { force: true });
+    }
+  }, [activeProjectPath, liveStageSignature, loadProjectRequirements]);
 
   const scopeKey = normalizedTargetDirectory ? `${normalizedTargetDirectory}::${activeSliceId ?? ''}` : '';
 

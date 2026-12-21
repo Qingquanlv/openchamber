@@ -320,8 +320,10 @@ export function RequirementWorkflowCard({
                         <span className="truncate text-foreground">{stageLabel(entry)}</span>
                       </span>
                       <span className="flex shrink-0 items-center gap-2 tabular-nums">
-                        {durationSeconds !== null ? (
-                          <span className="font-mono text-[0.6875rem]">{formatDurationSeconds(durationSeconds)}</span>
+                        {durationSeconds !== null && durationSeconds > 0 ? (
+                          <span className="font-mono text-[0.6875rem]">
+                            {durationSeconds < 1 ? `${Math.round(durationSeconds * 1000)} ms` : formatDurationSeconds(durationSeconds)}
+                          </span>
                         ) : null}
                         <span>{labels[entry.status]}</span>
                       </span>

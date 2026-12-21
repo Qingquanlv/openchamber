@@ -318,7 +318,7 @@ export const CaseSequenceDiagramView: React.FC<CaseSequenceDiagramViewProps> = (
         backgroundSize: '16px 16px',
       }}
     >
-      <div className="min-w-[540px] space-y-4">
+      <div className="min-w-[360px] space-y-4">
         {/* Editorial Blueprint Header */}
         <div className="flex flex-wrap items-end justify-between gap-2 border-b border-border/70 pb-2.5">
           <div className="min-w-0 space-y-0.5">
@@ -350,7 +350,7 @@ export const CaseSequenceDiagramView: React.FC<CaseSequenceDiagramViewProps> = (
         {/* Participant Lifelines Header */}
         <div
           className="grid gap-3"
-          style={{ gridTemplateColumns: `repeat(${count}, minmax(115px, 1fr))` }}
+          style={{ gridTemplateColumns: `repeat(${count}, minmax(96px, 1fr))` }}
         >
           {participants.map((p) => (
             <button

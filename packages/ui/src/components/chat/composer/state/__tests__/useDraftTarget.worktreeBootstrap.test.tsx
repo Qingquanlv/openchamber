@@ -86,4 +86,66 @@ describe('useDraftTarget while a new worktree attaches', () => {
     await act(async () => root.unmount());
     clearWorktreeBootstrapState(WORKTREE);
   });
+
+  test('keeps preserveDirectoryOverride pinned for FDA external slice worktree drafts across worktree list refreshes', async () => {
+    const { createRoot } = await import('react-dom/client');
+    const { I18nProvider } = await import('@/lib/i18n');
+    const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
+    const { createWebAPIs } = await import('../../../../../../../web/src/api/index');
+    const { useProjectsStore } = await import('@/stores/useProjectsStore');
+    const { useSessionUIStore } = await import('@/sync/session-ui-store');
+    const { useDraftTarget } = await import('../useDraftTarget');
+
+    const sliceWorktree = '/workspace/.worktrees/shop/admin-seller-logout';
+    const shopProject = { id: 'proj-shop', path: '/workspace/shop' };
+    useProjectsStore.setState({ projects: [shopProject], activeProjectId: shopProject.id });
+    useSessionUIStore.setState({
+      availableWorktreesByProject: new Map([[shopProject.path, [{
+        path: sliceWorktree,
+        projectDirectory: shopProject.path,
+        branch: 'slice/admin-seller-logout',
+        label: '增加管理员注销卖家操作',
+        name: 'admin-seller-logout',
+        worktreeStatus: 'ready',
+      }]]]),
+      newSessionDraft: {
+        draftId: 2,
+        open: true,
+        selectedProjectId: shopProject.id,
+        directoryOverride: sliceWorktree,
+        preserveDirectoryOverride: true,
+        parentID: null,
+        target: 'project',
+        beforeFirstPrompt: async () => undefined,
+      },
+    });
+
+    const Probe = () => {
+      useDraftTarget(false);
+      return null;
+    };
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <I18nProvider>
+          <RuntimeAPIContext.Provider value={createWebAPIs()}>
+            <Probe />
+          </RuntimeAPIContext.Provider>
+        </I18nProvider>,
+      );
+    });
+
+    expect(useSessionUIStore.getState().newSessionDraft.preserveDirectoryOverride).toBe(true);
+    expect(useSessionUIStore.getState().newSessionDraft.directoryOverride).toBe(sliceWorktree);
+
+    await act(async () => {
+      useSessionUIStore.setState({ availableWorktreesByProject: new Map([[shopProject.path, []]]) });
+    });
+    expect(useSessionUIStore.getState().newSessionDraft.preserveDirectoryOverride).toBe(true);
+    expect(useSessionUIStore.getState().newSessionDraft.directoryOverride).toBe(sliceWorktree);
+
+    await act(async () => root.unmount());
+  });
 });
