@@ -1,6 +1,7 @@
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
-import type { RunAttemptSummary, WorkflowStepView } from '@/hooks/useAppStudioRunInsights';
+import { Button } from '@/components/ui/button';
+import type { QualityReportSummary, ParsedRunInsights, RunAttemptSummary, WorkflowStepView } from '@/hooks/useAppStudioRunInsights';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { currentWorkflowStep, stepReason, useWorkflowLabels } from './workflowProgress';
@@ -17,6 +18,8 @@ interface WorkflowTimelineViewProps {
   steps: WorkflowStepView[];
   qualityProgress?: Record<string, string>;
   attempts: RunAttemptSummary[];
+  summary: QualityReportSummary | null;
+  performance?: NonNullable<ParsedRunInsights['quality']>['report']['performance'];
 }
 
 type BadgeTone = 'success' | 'error' | 'info' | 'warning' | 'neutral';
@@ -90,11 +93,91 @@ function formatClockTime(
   };
 }
 
-export const WorkflowTimelineView: React.FC<WorkflowTimelineViewProps> = ({
-  lifecycle,
-  steps,
-  attempts,
-}) => {
+type TestRun = QualityReportSummary['test_runs'][number];
+type TestFamily = TestRun['family'];
+type TestRow = {
+  family: TestFamily;
+  status: TestRun['status'] | 'running' | 'pending' | 'missing';
+  run?: TestRun;
+};
+
+const testNames = {
+  baseline: 'studio.workflow.baseline',
+  exploratory: 'studio.workflow.exploratory',
+  fuzz: 'studio.workflow.fuzz',
+  performance: 'studio.workflow.performance',
+} as const;
+
+function testRow(family: TestFamily, { summary, performance, qualityProgress }: WorkflowTimelineViewProps): TestRow {
+  const run = summary?.test_runs.find((row) => row.family === family);
+  if (run) return { family, status: run.status, run };
+  const progress = qualityProgress?.[family];
+  if (qualityProgress) {
+    if (progress === 'running' || progress === 'passed' || progress === 'failed' || progress === 'skipped') {
+      return { family, status: progress };
+    }
+    return { family, status: 'pending' };
+  }
+
+  const counts = summary?.families.find((item) => item.family === family);
+  const empty = { family, passed: 0, failed: 0, skipped: 0, skipped_routes: 0 };
+  if (counts) {
+    const status = counts.failed ? 'failed' : counts.passed ? 'passed' : counts.skipped ? 'skipped' : 'unavailable';
+    return { family, status, run: { ...empty, ...counts, family, status } };
+  }
+  if (family === 'performance' && performance) {
+    const metrics = performance.rows.flatMap((row) => row.candidate ? [row.candidate] : []);
+    const failed = metrics.reduce((n, m) => n + Math.round(m.error_rate * m.total), 0);
+    const status = failed || metrics.some((m) => m.breaches.length) ? 'failed'
+      : performance.status === 'skipped' ? 'skipped'
+      : performance.status === 'measured' && metrics.length ? 'passed' : 'unavailable';
+    const passed = metrics.reduce((n, m) => n + m.total, 0) - failed;
+    return { family, status, run: { ...empty, status, passed, failed, p95_ms: metrics.length === 1 ? metrics[0].p95_ms : null } };
+  }
+  return { family, status: 'missing' };
+}
+
+function TestExecution({ family, status, run }: TestRow) {
+  const { t } = useI18n();
+  const { labels } = useWorkflowLabels();
+  const tone = status === 'unavailable' || status === 'missing' ? 'neutral' : stepTone(status);
+  const result = status === 'unavailable' ? t('common.unavailable')
+    : status === 'missing' ? t('studio.workflow.noRecord') : labels[status];
+  const duration = run?.duration_ms;
+  return (
+    <div data-test-run={family} data-result={status} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1 text-xs">
+      <span className="font-medium">
+        {run?.included_in && <bdi>{run.included_in.toUpperCase()} · </bdi>}{t(testNames[family])}
+      </span>
+      <div className="flex flex-wrap items-center gap-x-2 text-muted-foreground tabular-nums">
+        {run && (run.passed + run.failed > 0) && <span>{labels.passed} <bdi>{run.passed}/{run.passed + run.failed}</bdi></span>}
+        {run && run.failed > 0 && <span className="text-[var(--status-error-text)]">{labels.failed} {run.failed}</span>}
+        {run && run.skipped > 0 && <span>{labels.skipped} {run.skipped}</span>}
+        {run?.routes != null && <span>{t('studio.workflow.routes')} {run.routes}</span>}
+        {run && run.skipped_routes > 0 && <span>{t('studio.workflow.skippedRoutes')} {run.skipped_routes}</span>}
+        {run?.p95_ms != null && <bdi>P95 {run.p95_ms} ms</bdi>}
+      </div>
+      <span className="ms-auto text-muted-foreground tabular-nums">
+        {duration != null ? <>{t('studio.workflow.testTime')} <bdi>{duration < 1000 ? `${duration} ms` : formatDurationSeconds(duration / 1000)}</bdi></>
+          : (status === 'passed' || status === 'failed') && t('studio.workflow.durationMissing')}
+      </span>
+      <span className={cn(SDK_BADGE_BASE, sdkBadgeToneClass(tone))}>{result}</span>
+    </div>
+  );
+}
+
+export const WorkflowTimelineView: React.FC<WorkflowTimelineViewProps> = (props) => {
+  const { lifecycle, steps, summary } = props;
+  const attempts = React.useMemo(() => {
+    const stages = new Map<number, string>();
+    for (const step of steps) {
+      for (const order of step.attempt_orders ?? []) stages.set(order, step.stage);
+    }
+    return props.attempts.map((attempt) => {
+      const stage = stages.get(attempt.order);
+      return stage && stage !== attempt.stage ? { ...attempt, stage } : attempt;
+    });
+  }, [steps, props.attempts]);
   const { t, locale } = useI18n();
   const { labels, stageLabel } = useWorkflowLabels();
   const [expandedLogs, setExpandedLogs] = React.useState<Set<string>>(() => new Set());
@@ -150,6 +233,69 @@ export const WorkflowTimelineView: React.FC<WorkflowTimelineViewProps> = ({
     [locale],
   );
 
+  const byStage = new Map<string, RunAttemptSummary[]>();
+  for (const { attempt } of orderedAttempts) {
+    const entries = byStage.get(attempt.stage) ?? [];
+    entries.push(attempt);
+    byStage.set(attempt.stage, entries);
+  }
+
+  const timeRange = (start?: string | null, end?: string | null, showDuration = true) => {
+    const from = formatClockTime(start, clock, fullTime);
+    const to = formatClockTime(end, clock, fullTime);
+    const seconds = computeIsoDurationSeconds(start, end);
+    return (
+      <span dir="ltr" className="ms-auto inline-flex items-center gap-1 text-xs text-muted-foreground tabular-nums">
+        {from.dateTime && <time dateTime={from.dateTime} title={from.title}>{from.text}</time>}
+        {to.dateTime && to.dateTime !== from.dateTime && (
+          <>{from.dateTime && '–'}<time dateTime={to.dateTime} title={to.title}>{to.text}</time></>
+        )}
+        {showDuration && seconds != null && seconds > 0 && <> · {seconds < 1 ? `${Math.round(seconds * 1000)} ms` : formatDurationSeconds(seconds)}</>}
+      </span>
+    );
+  };
+
+  const renderAttempt = (attempt: RunAttemptSummary) => {
+    const key = `attempt:${attempt.order}`;
+    const isOpen = expandedLogs.has(key);
+    const parentStep = stepByStage.get(attempt.stage);
+    const isHumanReviewPause =
+      attempt.state === 'failed' &&
+      parentStep?.status === 'waiting' &&
+      (attempt.stage === 'spec-review' || (attempt.error_summary ?? '').includes('needs_human_review'));
+    const status = isHumanReviewPause ? 'waiting' : attempt.state === 'completed' ? 'passed' : attempt.state;
+    const tone = isHumanReviewPause ? 'warning' : attemptTone(attempt.state);
+    return (
+      <div
+        key={`${attempt.order}-${attempt.session_id}`}
+        data-workflow-attempt={String(attempt.order)}
+        data-workflow-attempt-state={attempt.state}
+        className="ps-4 text-xs"
+      >
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1">
+          <bdi className="text-muted-foreground">{attempt.order}. {!stepByStage.has(attempt.stage) && attempt.stage + ' · '}{attempt.role}</bdi>
+          {attempt.error_summary && (
+            <Button variant="ghost" size="xs" data-workflow-log-toggle={String(attempt.order)}
+              aria-expanded={isOpen} onClick={() => toggleLog(key)}>
+              <Icon name={isOpen ? 'arrow-down-s' : 'arrow-right-s'} className="size-3.5" />
+              {t('studio.workflow.failureLog')}
+            </Button>
+          )}
+          {timeRange(attempt.started_at, attempt.finished_at)}
+          <span className={cn(SDK_BADGE_BASE, sdkBadgeToneClass(tone))}>
+            {labels[status]}
+          </span>
+        </div>
+        {attempt.error_summary && isOpen && (
+          <div data-workflow-log-box={String(attempt.order)} dir="auto"
+            className="oc-tile-inset max-h-48 overflow-y-auto rounded-md px-2.5 py-2 font-mono text-xs whitespace-pre-wrap select-text [overflow-wrap:anywhere]">
+            {attempt.error_summary}
+          </div>
+        )}
+      </div>
+    );
+  };
+
   const completedPhases = steps.filter((step) => step.status === 'passed').length;
   const phaseProgress = steps.length > 0 ? `${completedPhases} / ${steps.length}` : null;
 
@@ -160,9 +306,9 @@ export const WorkflowTimelineView: React.FC<WorkflowTimelineViewProps> = ({
     >
       <section
         data-workflow-execution-log="true"
-        className="rounded-lg border border-border/70 bg-card"
+        className="oc-tile rounded-lg"
       >
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 px-3.5 py-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-edge-muted px-3.5 py-2.5">
           <h2 className="text-[0.8125rem] font-semibold text-foreground">
             {t('studio.workflow.executionLog')}
           </h2>
@@ -170,7 +316,7 @@ export const WorkflowTimelineView: React.FC<WorkflowTimelineViewProps> = ({
           <div className="flex shrink-0 items-center gap-2">
             {phaseProgress ? (
               <span className="font-mono text-xs text-muted-foreground tabular-nums">
-                {phaseProgress}
+                {t('studio.workflow.stagesPassed')} {phaseProgress}
               </span>
             ) : null}
             {showStage && current ? (
@@ -194,7 +340,7 @@ export const WorkflowTimelineView: React.FC<WorkflowTimelineViewProps> = ({
         {activeIssueStep && (activeIssueStep.route_decision || reason) ? (
           <div
             data-workflow-gate-notice="true"
-            className="space-y-1.5 border-b border-border/60 px-3.5 py-2.5 text-xs"
+            className="space-y-1.5 border-b border-edge-muted px-3.5 py-2.5 text-xs"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
@@ -227,7 +373,7 @@ export const WorkflowTimelineView: React.FC<WorkflowTimelineViewProps> = ({
               <div
                 data-workflow-log-box="gate"
                 dir="auto"
-                className="max-h-48 overflow-y-auto rounded-md border border-border/70 bg-background px-2.5 py-2 font-mono text-[0.6875rem] leading-relaxed text-foreground/90 whitespace-pre-wrap select-text [overflow-wrap:anywhere]"
+                className="max-h-48 overflow-y-auto rounded-md border border-border/70 bg-background px-2.5 py-2 font-mono text-[0.6875rem] leading-relaxed text-foreground whitespace-pre-wrap select-text [overflow-wrap:anywhere]"
               >
                 {reason}
               </div>
@@ -235,108 +381,77 @@ export const WorkflowTimelineView: React.FC<WorkflowTimelineViewProps> = ({
           </div>
         ) : null}
 
-        {orderedAttempts.length === 0 ? (
+        {steps.length === 0 && orderedAttempts.length === 0 && !summary?.test_runs.length ? (
           <p className="px-3.5 py-4 text-xs text-muted-foreground">
             {t('studio.workflow.executionLogEmpty')}
           </p>
         ) : (
-          <div className="divide-y divide-border/50">
-            {orderedAttempts.map(({ attempt }) => {
-              const step = stepByStage.get(attempt.stage);
-              const stageName = step ? stageLabel(step) : attempt.stage;
-              const startTime = formatClockTime(attempt.started_at, clock, fullTime);
-              const endTime = formatClockTime(attempt.finished_at, clock, fullTime);
-              const durationSeconds = computeIsoDurationSeconds(
-                attempt.started_at,
-                attempt.finished_at,
-              );
-              const statusLabel =
-                attempt.state === 'completed'
-                  ? labels.passed
-                  : attempt.state === 'failed'
-                    ? labels.failed
-                    : labels.running;
-
-              return (
-                <div
-                  key={`${attempt.order}-${attempt.session_id}`}
-                  data-workflow-attempt={String(attempt.order)}
-                  data-workflow-attempt-state={attempt.state}
-                  className="space-y-1.5 px-3.5 py-2.5"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-                    <span
-                      title={`${attempt.order}. ${stageName} · ${attempt.role}`}
-                      className="min-w-0 truncate text-[0.8125rem] font-medium text-foreground"
-                    >
-                      {attempt.order}. {stageName}
-                    </span>
-
-                    <div className="flex shrink-0 items-center gap-2">
-                      <span className="inline-flex items-center gap-1.5 font-mono text-xs text-muted-foreground tabular-nums">
-                        {startTime.dateTime ? (
-                          <time dateTime={startTime.dateTime} title={startTime.title}>
-                            {startTime.text}
-                          </time>
-                        ) : (
-                          <span>{startTime.text}</span>
-                        )}
-                        {endTime.dateTime ? (
-                          <>
-                            <span>–</span>
-                            <time dateTime={endTime.dateTime} title={endTime.title}>
-                              {endTime.text}
-                            </time>
-                          </>
-                        ) : null}
-                        {durationSeconds !== null ? (
-                          <>
-                            <span>·</span>
-                            <span>{formatDurationSeconds(durationSeconds)}</span>
-                          </>
-                        ) : null}
-                      </span>
-
-                      <span className={cn(SDK_BADGE_BASE, sdkBadgeToneClass(attemptTone(attempt.state)))}>
-                        {statusLabel}
-                      </span>
-                    </div>
+          <div className="divide-y divide-edge-muted">
+            {steps.map((step) => (
+              <div key={step.step_number} data-workflow-stage={step.stage} className="px-3.5 py-2">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <h3 className="min-w-0 text-[0.8125rem] font-semibold">
+                    <bdi>{step.step_number}.</bdi> {stageLabel(step)}
+                  </h3>
+                  {step.attempt_count > 1 && !step.command_runs?.length && (
+                    <span className="text-xs text-muted-foreground">{t('studio.workflow.runs')} {step.attempt_count}</span>
+                  )}
+                  {timeRange(step.started_at, step.ended_at, step.attempt_count <= 1)}
+                  <span className={cn(SDK_BADGE_BASE, sdkBadgeToneClass(stepTone(step.status)))}>
+                    {labels[step.status]}
+                  </span>
+                </div>
+                {step.command_runs && step.command_runs.length > 0 && (
+                  <details className="ps-4 text-xs">
+                    <summary className="cursor-pointer py-1 text-muted-foreground hover:text-foreground">
+                      {t('studio.workflow.runs')} {step.command_runs.length}
+                      {' · '}{labels.passed} {step.command_runs.filter((item) => item.passed).length}
+                      {' · '}{labels.failed} {step.command_runs.filter((item) => !item.passed).length}
+                    </summary>
+                    {step.command_runs.map((command, index) => (
+                      <div key={command.ended_at} className="flex flex-wrap items-center gap-3 py-1" data-workflow-command={index + 1}>
+                        <bdi>#{index + 1}</bdi>
+                        {timeRange(command.started_at, command.ended_at)}
+                        <span className={cn(SDK_BADGE_BASE, sdkBadgeToneClass(command.passed ? 'success' : 'error'))}>
+                          {command.passed ? labels.passed : labels.failed}
+                        </span>
+                      </div>
+                    ))}
+                  </details>
+                )}
+                {step.stage === 'verify' && (
+                  <div className="ps-4">
+                    {summary?.families.filter((item) => item.family === 'api' || item.family === 'e2e').map((item) => (
+                      <div key={item.family} className="flex flex-wrap gap-x-3 py-1 text-xs tabular-nums">
+                        <span>{item.family.toUpperCase()}</span>
+                        <span className="text-muted-foreground">{labels.passed} <bdi>{item.passed}/{item.collected}</bdi></span>
+                        {item.failed > 0 && <span className="text-[var(--status-error-text)]">{labels.failed} {item.failed}</span>}
+                        {item.skipped > 0 && <span className="text-muted-foreground">{labels.skipped} {item.skipped}</span>}
+                      </div>
+                    ))}
+                    {(['baseline', 'fuzz', 'performance'] as const).map((family) => (
+                      <TestExecution key={family} {...testRow(family, props)} />
+                    ))}
                   </div>
-
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="min-w-0 truncate font-mono text-xs text-muted-foreground">
-                      {attempt.role}
-                    </div>
-
-                    {attempt.error_summary ? (
-                      <button
-                        type="button"
-                        data-workflow-log-toggle={String(attempt.order)}
-                        aria-expanded={expandedLogs.has(`attempt:${attempt.order}`)}
-                        onClick={() => toggleLog(`attempt:${attempt.order}`)}
-                        className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[0.6875rem] font-medium text-muted-foreground transition-colors hover:bg-interactive-hover hover:text-foreground"
-                      >
-                        <Icon
-                          name={expandedLogs.has(`attempt:${attempt.order}`) ? 'arrow-down-s' : 'arrow-right-s'}
-                          className="size-3.5"
-                        />
-                        <span>{t('studio.workflow.failureLog')}</span>
-                      </button>
-                    ) : null}
+                )}
+                {step.stage === 'exploratory' && (
+                  <div className="ps-4">
+                    <TestExecution {...testRow('exploratory', props)} />
                   </div>
-
-                  {attempt.error_summary && expandedLogs.has(`attempt:${attempt.order}`) ? (
-                    <div
-                      data-workflow-log-box={String(attempt.order)}
-                      dir="auto"
-                      className="max-h-48 overflow-y-auto rounded-md border border-border/70 bg-background px-2.5 py-2 font-mono text-[0.6875rem] leading-relaxed text-foreground/90 whitespace-pre-wrap select-text [overflow-wrap:anywhere]"
-                    >
-                      {attempt.error_summary}
-                    </div>
-                  ) : null}
+                )}
+                {byStage.get(step.stage)?.map(renderAttempt)}
+              </div>
+            ))}
+            {summary?.test_runs.map((run) => {
+              const stage = run.family === 'exploratory' ? 'exploratory' : 'verify';
+              return stepByStage.has(stage) ? null : (
+                <div key={run.family} className="px-3.5 py-1">
+                  <TestExecution family={run.family} run={run} status={run.status} />
                 </div>
               );
             })}
+            {orderedAttempts.filter(({ attempt }) => !stepByStage.has(attempt.stage))
+              .map(({ attempt }) => renderAttempt(attempt))}
           </div>
         )}
       </section>

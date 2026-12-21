@@ -342,13 +342,14 @@ export const appStudioApi = {
 
   getDiagrams: (
     targetDir: string,
-    options?: { sliceId?: string; featureId?: string; signal?: AbortSignal },
+    options?: { sliceId?: string; featureId?: string; featureIds?: string; signal?: AbortSignal },
   ) =>
     requestJson('/api/fda/studio/diagrams', featureDiagramHubSchema, {
       query: {
         targetDir,
         sliceId: options?.sliceId,
         featureId: options?.featureId,
+        featureIds: options?.featureIds,
       },
       signal: options?.signal,
     }),

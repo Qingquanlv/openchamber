@@ -13,6 +13,7 @@ import {
   useSessionMessagesSelector,
 } from '@/sync/session-message-hooks';
 import { useSessionStatus } from '@/sync/sync-context';
+import { SyncRuntimeContext } from '@/sync/sync-runtime-context';
 import { subscribeAppStudioComposerSubmitted } from './host/composerSubmitHooks';
 import { HostedNewView } from './portal/HostedNewView';
 import { useHostedNewViewStore } from './portal/hostedNewViewState';
@@ -24,22 +25,34 @@ interface AppStudioMainSplitProps {
   hideStage?: boolean;
 }
 
+interface AppStudioMainSplitSyncState {
+  hasSyncRuntime: boolean;
+  hasSessionMessages: boolean;
+  sessionMessagesResolved: boolean;
+  isSessionActive: boolean;
+}
+
 const selectHasSessionMessages = (messages: Message[]): boolean => messages.length > 0;
 
-export const AppStudioMainSplit: React.FC<AppStudioMainSplitProps> = ({
-  children,
-  hideStage = false,
-}) => {
-  const chatPanelRatio = useAppStudioStageStore((state) => state.chatPanelRatio);
-  const setChatPanelRatio = useAppStudioStageStore((state) => state.setChatPanelRatio);
-  const activeSliceId = useAppStudioStore((state) => state.activeSliceId);
-  const hostedAppId = React.useMemo(() => extractStudioAppIdFromHostname(), []);
-  const hostedNewOpen = useHostedNewViewStore((state) => state.hostedNewOpen);
-  const showHostedNew = Boolean(hostedAppId && hostedNewOpen && !hideStage);
+export const AppStudioMainSplit: React.FC<AppStudioMainSplitProps> = (props) => {
+  const syncRuntime = React.useContext(SyncRuntimeContext);
+  if (syncRuntime) {
+    return <AppStudioMainSplitWithSync {...props} />;
+  }
+  return (
+    <AppStudioMainSplitInner
+      {...props}
+      hasSyncRuntime={false}
+      hasSessionMessages={true}
+      sessionMessagesResolved={true}
+      isSessionActive={false}
+    />
+  );
+};
+
+const AppStudioMainSplitWithSync: React.FC<AppStudioMainSplitProps> = (props) => {
   const currentSessionId = useSessionUIStore((state) => state.currentSessionId);
   const currentSessionDirectory = useSessionUIStore((state) => state.currentSessionDirectory);
-  const newSessionDraftOpen = useSessionUIStore((state) => Boolean(state.newSessionDraft?.open));
-
   const effectiveDirectory = currentSessionDirectory ?? undefined;
   const hasSessionMessages = useSessionMessagesSelector(
     currentSessionId ?? '',
@@ -52,6 +65,34 @@ export const AppStudioMainSplit: React.FC<AppStudioMainSplitProps> = ({
   );
   const sessionStatus = useSessionStatus(currentSessionId ?? '', effectiveDirectory);
   const isSessionActive = sessionStatus?.type === 'busy' || sessionStatus?.type === 'retry';
+
+  return (
+    <AppStudioMainSplitInner
+      {...props}
+      hasSyncRuntime={true}
+      hasSessionMessages={hasSessionMessages}
+      sessionMessagesResolved={sessionMessagesResolved}
+      isSessionActive={isSessionActive}
+    />
+  );
+};
+
+const AppStudioMainSplitInner: React.FC<AppStudioMainSplitProps & AppStudioMainSplitSyncState> = ({
+  children,
+  hideStage = false,
+  hasSyncRuntime,
+  hasSessionMessages,
+  sessionMessagesResolved,
+  isSessionActive,
+}) => {
+  const chatPanelRatio = useAppStudioStageStore((state) => state.chatPanelRatio);
+  const setChatPanelRatio = useAppStudioStageStore((state) => state.setChatPanelRatio);
+  const activeSliceId = useAppStudioStore((state) => state.activeSliceId);
+  const hostedAppId = React.useMemo(() => extractStudioAppIdFromHostname(), []);
+  const hostedNewOpen = useHostedNewViewStore((state) => state.hostedNewOpen);
+  const showHostedNew = Boolean(hostedAppId && hostedNewOpen && !hideStage);
+  const currentSessionId = useSessionUIStore((state) => state.currentSessionId);
+  const newSessionDraftOpen = useSessionUIStore((state) => Boolean(state.newSessionDraft?.open));
 
   const [justSubmitted, setJustSubmitted] = React.useState(false);
   const prevDraftOpenRef = React.useRef(newSessionDraftOpen);
@@ -69,6 +110,7 @@ export const AppStudioMainSplit: React.FC<AppStudioMainSplitProps> = ({
   }, [currentSessionId, newSessionDraftOpen]);
 
   const isEmptyWelcomeState = React.useMemo(() => {
+    if (!hasSyncRuntime) return false;
     if (activeSliceId) return false;
     if (justSubmitted) return false;
     if (isSessionActive) return false;
@@ -76,6 +118,7 @@ export const AppStudioMainSplit: React.FC<AppStudioMainSplitProps> = ({
     if (!currentSessionId) return true;
     return !hasSessionMessages;
   }, [
+    hasSyncRuntime,
     activeSliceId,
     justSubmitted,
     isSessionActive,

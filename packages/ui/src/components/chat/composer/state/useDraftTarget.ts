@@ -23,6 +23,7 @@ import { useI18n } from '@/lib/i18n';
 import { getGitStatus } from '@/lib/gitApi';
 import { machinePathOf, nodeIdOfLocation, spaceIdOfLocation } from '@/lib/locations/location';
 import { traitsOf } from '@/lib/locations/traits';
+import { isExternalWorktreePath } from '@/components/app-studio/sidebar/projectRequirementModel';
 import { draftSpaceTarget, isSpaceCreationRequest, spaceOfCreationRequest } from '@/lib/spaces/space-creation-requests';
 import { spacesOfProject, useSpacesStore } from '@/lib/spaces/spaces-store';
 import { noteMachineWorktrees, useNodesStore, type NodeMark } from '@/lib/locations/nodes-store';
@@ -456,11 +457,23 @@ export function useDraftTarget(enabled: boolean) {
         if (!newSessionDraft?.open || !newSessionDraft?.preserveDirectoryOverride) {
             return;
         }
-        if (!selectedDraftDirectory || !selectedDraftBranchIsKnown || traitsOf(selectedDraftDirectory).isolated) {
+        if (
+            !selectedDraftDirectory
+            || !selectedDraftBranchIsKnown
+            || traitsOf(selectedDraftDirectory).isolated
+            || isExternalWorktreePath(selectedDraftDirectory)
+            || Boolean(newSessionDraft.beforeFirstPrompt)
+        ) {
             return;
         }
         useSessionUIStore.getState().setDraftPreserveDirectoryOverride(false);
-    }, [newSessionDraft?.open, newSessionDraft?.preserveDirectoryOverride, selectedDraftBranchIsKnown, selectedDraftDirectory]);
+    }, [
+        newSessionDraft?.beforeFirstPrompt,
+        newSessionDraft?.open,
+        newSessionDraft?.preserveDirectoryOverride,
+        selectedDraftBranchIsKnown,
+        selectedDraftDirectory,
+    ]);
 
     const shouldShowDraftBranchSelector = React.useMemo(() => {
         if (selectedMachineId !== null) {

@@ -13,6 +13,7 @@ describe('useAppStudioStore', () => {
     useAppStudioStore.getState().resetStudioStateForTests();
     env.storage.clear();
     env.respond(async (url) => {
+      if (url.pathname === '/api/git/toplevel') return Response.json({ root: '/workspace/shop-app', prefix: '' });
       if (url.pathname === '/api/fs/home') {
         return Response.json({ home: '/workspace', chatsRoot: '/workspace/chats' });
       }
@@ -136,6 +137,32 @@ describe('useAppStudioStore', () => {
     expect(useProjectsStore.getState().projects.map((p) => p.id)).toEqual(['proj-shop']);
   });
 
+  test('restores the selected worktree when one host conversation drives two FDA requirements', async () => {
+    const project = { id: 'proj-shop', path: '/workspace/shop-app', label: 'shop-app' };
+    useProjectsStore.setState({ projects: [project], activeProjectId: project.id });
+    const store = useAppStudioStore.getState();
+    await store.loadProjectRequirements(project.path);
+    const groups = buildProjectRequirementTree([project], [], useAppStudioStore.getState().requirementsByProject);
+    const current = groups[0].activeRequirements[0];
+    const old = { ...current, sliceId: 'previous', worktreeDir: '/workspace/.worktrees/shop-app/previous' };
+    const shared = [{ ...groups[0], activeRequirements: [old, current] }];
+    store.selectRequirement(current);
+    store.setPreviewPath('/catalog');
+    useAppStudioStore.setState({ activeSliceId: null, activeTargetDirectory: null });
+    store.syncScopeFromDirectory(old.worktreeDir, shared, { currentSessionId: current.sessionId });
+    expect(useAppStudioStore.getState().activeSliceId).toBe(current.sliceId);
+    expect(useAppStudioStore.getState().activeTargetDirectory).toBe(current.worktreeDir);
+    expect(useAppStudioStore.getState().previewPath).toBe('/catalog');
+    const archived = [{ ...groups[0], activeRequirements: [old], archivedRequirements: [{ ...current, archived: true }] }];
+    store.syncScopeFromDirectory(old.worktreeDir, archived, { currentSessionId: current.sessionId });
+    expect(useAppStudioStore.getState().activeSliceId).toBe(current.sliceId);
+    store.syncScopeFromDirectory(project.path, shared, { currentSessionId: 'ses-unrelated' });
+    expect(useAppStudioStore.getState().activeSliceId).toBeNull();
+    store.selectGlobalChat({ projectId: project.id, projectDirectory: project.path, sessionId: current.sessionId });
+    store.syncScopeFromDirectory(project.path, shared, { currentSessionId: current.sessionId });
+    expect(useAppStudioStore.getState().activeSliceId).toBeNull();
+  });
+
   test('loadProjectRequirements keeps external worktrees out of top-level projects and syncScopeFromDirectory follows host switches', async () => {
     useProjectsStore.setState({
       projects: [{ id: 'proj-shop', path: '/workspace/shop-app', label: 'shop-app' }],
@@ -184,6 +211,7 @@ describe('useAppStudioStore', () => {
     );
     let bound = false;
     env.respond(async (url) => {
+      if (url.pathname === '/api/git/toplevel') return Response.json({ root: '/workspace/shop-app', prefix: '' });
       expect(url.pathname).toBe('/api/fda/studio/slices/wishlist/main-session');
       bound = true;
       return Response.json({ slice_id: 'wishlist', worktree_dir: '/workspace/.worktrees/shop-app/wishlist', main_session_id: 'new-session' });
@@ -278,6 +306,7 @@ describe('useAppStudioStore', () => {
               worktree_dir: '/workspace/non-git-app',
               branch: 'slice/notes-ui',
               main_session_id: 'ses-notes-main',
+              prototype_ready: false,
               preview_ready: true,
               preview_dirty: false,
               fast_verify_passed: true,

@@ -24,10 +24,12 @@ declare module "bun:test" {
     toHaveLength(expected: number): void;
     toHaveBeenCalled(): void;
     toHaveBeenCalledTimes(expected: number): void;
+    toHaveBeenCalledWith(...args: unknown[]): void;
     toBeInstanceOf(expected: unknown): void;
     toHaveProperty(path: string): void;
     not: {
       toHaveBeenCalled(): void;
+      toHaveBeenCalledWith(...args: unknown[]): void;
       toEqual(expected: unknown): void;
       toBe(expected: unknown): void;
       toContain(expected: unknown): void;

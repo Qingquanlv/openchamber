@@ -562,6 +562,7 @@ function setupStudioContext(targetDir = '/workspace/.worktrees/shop-app/cart-cou
             worktree_dir: '/workspace/.worktrees/shop-app/cart-coupon',
             branch: 'slice/cart-coupon',
             main_session_id: 'ses-cart-main',
+            prototype_ready: false,
             preview_ready: true,
             preview_dirty: false,
             fast_verify_passed: true,

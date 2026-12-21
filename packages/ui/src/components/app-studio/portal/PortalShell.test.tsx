@@ -68,6 +68,8 @@ const SAMPLE_USER = {
   full_name: 'Ada Lovelace',
   is_active: true,
   is_superuser: false,
+  monthly_budget_usd: 25,
+  daily_limit_usd: 5,
 };
 
 const SAMPLE_CREDITS = {
@@ -91,6 +93,8 @@ const SAMPLE_APPS = [
     gitlab_http_url: 'http://gitlab.local/apps/crm-app.git',
     status: 'active',
     owner_id: 'user-1',
+    owner_is_superuser: false,
+    switcher_apps: [],
     created_at: '2026-05-01T10:00:00Z',
     updated_at: '2026-05-02T10:00:00Z',
   },
@@ -106,6 +110,8 @@ const SAMPLE_APPS = [
     gitlab_http_url: 'http://gitlab.local/apps/invoice-tracker.git',
     status: 'active',
     owner_id: 'user-1',
+    owner_is_superuser: false,
+    switcher_apps: [],
     created_at: '2026-05-03T10:00:00Z',
     updated_at: '2026-05-04T10:00:00Z',
   },
@@ -130,8 +136,8 @@ function setTextareaValue(el: HTMLTextAreaElement, value: string): void {
     'value',
   )?.set;
   setter?.call(el, value);
-  el.dispatchEvent(new dom.Event('input', { bubbles: true }));
-  el.dispatchEvent(new dom.Event('change', { bubbles: true }));
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+  el.dispatchEvent(new Event('change', { bubbles: true }));
 }
 
 beforeEach(() => {
@@ -268,7 +274,7 @@ describe('PortalShell', () => {
       }
     });
     await act(async () => {
-      form?.dispatchEvent(new dom.Event('submit', { bubbles: true, cancelable: true }));
+      form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
     await flushUi();
 
@@ -706,7 +712,7 @@ describe('PortalShell', () => {
       if (promptInput) setTextareaValue(promptInput, 'Add CSV export');
     });
     await act(async () => {
-      promptInput?.closest('form')?.dispatchEvent(new dom.Event('submit', { bubbles: true, cancelable: true }));
+      promptInput?.closest('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
     await flushUi();
 
@@ -732,7 +738,7 @@ describe('PortalShell', () => {
       if (promptInput) setTextareaValue(promptInput, 'Build a landing page');
     });
     await act(async () => {
-      promptInput?.closest('form')?.dispatchEvent(new dom.Event('submit', { bubbles: true, cancelable: true }));
+      promptInput?.closest('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
     await flushUi();
 
@@ -759,7 +765,7 @@ describe('PortalShell', () => {
       runtimeKey,
       sdk,
       messageLoader: new SessionMessageLoader(childStores, {
-        sdk: { getSessionMessages: async () => [] },
+        sdk: { getSessionMessages: async () => ({ items: [], cursor: {} }) },
         runtimeKey,
       }),
       currentDirectory: { get: () => '/workspace/app', subscribe: () => () => {} },
@@ -770,7 +776,14 @@ describe('PortalShell', () => {
     useSessionUIStore.setState({
       currentSessionId: null,
       currentSessionDirectory: '/workspace/app',
-      newSessionDraft: { open: true, directoryOverride: null, parentID: null, initialPrompt: '' },
+      newSessionDraft: {
+        draftId: 1,
+        open: true,
+        directoryOverride: null,
+        parentID: null,
+        initialPrompt: '',
+        target: 'project',
+      },
     });
 
     await act(async () => {

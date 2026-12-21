@@ -1,5 +1,6 @@
 import { captureRuntimeInstance, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { create } from 'zustand';
+import { findSelectedRequirement, normalizePreviewPath, scopeKeyFor, type StudioRequirementSelection } from './appStudioScope';
 import { devtools, persist } from 'zustand/middleware';
 import { z } from 'zod';
 import {
@@ -68,6 +69,7 @@ interface AppStudioState {
   activeChatScopeKind: 'global-chat' | 'requirement' | null;
   previewPath: string;
   previewPathByScope: { [scopeKey: string]: string };
+  selectedRequirement: StudioRequirementSelection | null;
   requirementsByProject: { [projectDir: string]: ProjectRequirementTreeV1 };
   requirementsLoadingByProject: { [projectDir: string]: boolean };
   requirementsErrorByProject: { [projectDir: string]: string | null };
@@ -138,20 +140,6 @@ const inFlightRequirements = new Map<string, Promise<ProjectRequirementTreeV1 | 
 const lastLoadedRequirementsAt = new Map<string, number>();
 const inFlightWarmups = new Map<string, Promise<void>>();
 const inFlightProbes = new Map<string, Promise<ProjectLayoutSignals>>();
-
-function scopeKeyFor(targetDirectory: string | null, sliceId: string | null): string {
-  const normalizedDir = targetDirectory ? normalizeStudioDirectory(targetDirectory) || targetDirectory : '';
-  if (sliceId) {
-    return normalizedDir ? `${normalizedDir}::slice:${sliceId}` : `slice:${sliceId}`;
-  }
-  return normalizedDir ? `dir:${normalizedDir}` : 'global';
-}
-
-function normalizePreviewPath(rawPath: string): string {
-  const trimmed = rawPath.trim();
-  if (!trimmed) return '/';
-  return trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
-}
 
 async function defaultListDirectory(dirPath: string): Promise<DirectoryProbeResult> {
   const response = await runtimeFetch('/api/fs/list', {
@@ -249,6 +237,7 @@ export const useAppStudioStore = create<AppStudioState>()(
         activeRequirementTitle: null,
         activeRequirementStatus: null,
         activeChatScopeKind: null,
+        selectedRequirement: null,
         previewPath: '/',
         previewPathByScope: {},
         requirementsByProject: {},
@@ -515,6 +504,7 @@ export const useAppStudioStore = create<AppStudioState>()(
             activeRequirementTitle: '全局对话（快速微调）',
             activeRequirementStatus: null,
             activeChatScopeKind: 'global-chat',
+            selectedRequirement: null,
             previewPath: state.previewPathByScope[key] ?? '/',
           }));
           syncHostNavigation(projectId, dir, dir, sessionId);
@@ -530,6 +520,7 @@ export const useAppStudioStore = create<AppStudioState>()(
             activeRequirementTitle: req.title,
             activeRequirementStatus: req.status,
             activeChatScopeKind: 'requirement',
+            selectedRequirement: req.sessionId ? { projectId: req.projectId, sessionId: req.sessionId, scope: key } : null,
             previewPath: state.previewPathByScope[key] ?? '/',
           }));
           syncHostNavigation(
@@ -594,6 +585,12 @@ export const useAppStudioStore = create<AppStudioState>()(
               previewPath: state.previewPathByScope[key] ?? '/',
             }));
           };
+
+          const selected = findSelectedRequirement(current.selectedRequirement, currentSessionId, groups);
+          if (selected) {
+            applyRequirementScope(selected, normalizeStudioDirectory(selected.worktreeDir));
+            return;
+          }
 
           for (const group of groups) {
             const groupDir = normalizeStudioDirectory(group.directory);
@@ -754,6 +751,7 @@ export const useAppStudioStore = create<AppStudioState>()(
             activeRequirementTitle: null,
             activeRequirementStatus: null,
             activeChatScopeKind: null,
+            selectedRequirement: null,
             previewPath: '/',
             previewPathByScope: {},
             requirementsByProject: {},
@@ -787,6 +785,7 @@ export const useAppStudioStore = create<AppStudioState>()(
           layoutModeByProject: state.layoutModeByProject,
           activeStageTab: state.activeStageTab,
           previewPathByScope: state.previewPathByScope,
+          selectedRequirement: state.selectedRequirement,
           collapsedProjectIds: state.collapsedProjectIds,
           archivedExpandedByProject: state.archivedExpandedByProject,
         }),

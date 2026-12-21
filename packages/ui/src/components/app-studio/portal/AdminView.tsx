@@ -309,14 +309,14 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUserId }) => {
           </form>
 
           <div className="oc-tile overflow-x-auto rounded-xl">
-            <table className="w-full text-left text-xs">
+            <table className="w-full text-start text-xs">
               <thead className="border-b border-edge-muted text-muted-foreground">
                 <tr>
                   <th className="px-3 py-2 font-medium">User</th>
                   <th className="px-3 py-2 font-medium">Role / Status</th>
                   <th className="px-3 py-2 font-medium">Monthly ($)</th>
                   <th className="px-3 py-2 font-medium">Daily ($)</th>
-                  <th className="px-3 py-2 font-medium text-right">Actions</th>
+                  <th className="px-3 py-2 font-medium text-end">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-edge-muted">
@@ -367,7 +367,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUserId }) => {
                           className="oc-raised oc-field h-7 w-20 rounded px-2 font-mono text-xs text-foreground focus:outline-none"
                         />
                       </td>
-                      <td className="px-3 py-2 text-right">
+                      <td className="px-3 py-2 text-end">
                         <div className="inline-flex items-center gap-1.5">
                           <Button
                             type="button"
@@ -410,14 +410,14 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUserId }) => {
 
       {tab === 'apps' ? (
         <div className="oc-tile overflow-x-auto rounded-xl">
-          <table className="w-full text-left text-xs">
+          <table className="w-full text-start text-xs">
             <thead className="border-b border-edge-muted text-muted-foreground">
               <tr>
                 <th className="px-3 py-2 font-medium">App</th>
                 <th className="px-3 py-2 font-medium">Owner</th>
                 <th className="px-3 py-2 font-medium">Repo</th>
                 <th className="px-3 py-2 font-medium">Status</th>
-                <th className="px-3 py-2 font-medium text-right">Actions</th>
+                <th className="px-3 py-2 font-medium text-end">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-edge-muted">
@@ -431,7 +431,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUserId }) => {
                   <td className="px-3 py-2 text-muted-foreground">
                     {item.status} · {item.workspace_status ?? 'none'}
                   </td>
-                  <td className="px-3 py-2 text-right">
+                  <td className="px-3 py-2 text-end">
                     <Button
                       type="button"
                       size="xs"
@@ -459,14 +459,14 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUserId }) => {
 
       {tab === 'workspaces' ? (
         <div className="oc-tile overflow-x-auto rounded-xl">
-          <table className="w-full text-left text-xs">
+          <table className="w-full text-start text-xs">
             <thead className="border-b border-edge-muted text-muted-foreground">
               <tr>
                 <th className="px-3 py-2 font-medium">App</th>
                 <th className="px-3 py-2 font-medium">Owner</th>
                 <th className="px-3 py-2 font-medium">Container</th>
                 <th className="px-3 py-2 font-medium">Status</th>
-                <th className="px-3 py-2 font-medium text-right">Actions</th>
+                <th className="px-3 py-2 font-medium text-end">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-edge-muted">
@@ -478,7 +478,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentUserId }) => {
                     {ws.container_name}
                   </td>
                   <td className="px-3 py-2 text-muted-foreground">{ws.status}</td>
-                  <td className="px-3 py-2 text-right">
+                  <td className="px-3 py-2 text-end">
                     <Button
                       type="button"
                       size="xs"

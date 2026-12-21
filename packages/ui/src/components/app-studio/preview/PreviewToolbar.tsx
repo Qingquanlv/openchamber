@@ -2,6 +2,7 @@ import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
 import { useDismissOnOutsideOrEscape } from '@/hooks/useAppStudioPreviewBridge';
+import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import type { PreviewViewportMode } from '@/stores/appStudioStageHelpers';
 import { DESIGN_THEME_PRESETS } from './designThemePresets';
@@ -18,6 +19,7 @@ interface PreviewActorItem {
   actor_id: string;
   label: string;
   role: string;
+  available: boolean;
 }
 
 interface PreviewToolbarProps {
@@ -101,6 +103,7 @@ export const PreviewToolbar: React.FC<PreviewToolbarProps> = ({
   onPortInputChange,
   onConnectPort,
 }) => {
+  const { t } = useI18n();
   const [roleMenuOpen, setRoleMenuOpen] = React.useState(false);
   const [themeMenuOpen, setThemeMenuOpen] = React.useState(false);
   const [portPopoverOpen, setPortPopoverOpen] = React.useState(false);
@@ -122,6 +125,29 @@ export const PreviewToolbar: React.FC<PreviewToolbarProps> = ({
     setPortPopoverOpen(false);
     setMoreMenuOpen(false);
   };
+
+  const roleOptions = actors.map((actor) => (
+    <button
+      key={actor.actor_id}
+      type="button"
+      role="menuitem"
+      data-preview-role-option={actor.actor_id}
+      disabled={!actor.available}
+      onClick={() => {
+        closeAllMenus();
+        onSelectActor(actor.actor_id);
+      }}
+      className={cn(
+        'flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-start text-xs transition-colors enabled:hover:bg-interactive-hover disabled:opacity-60',
+        selectedActorId === actor.actor_id && 'bg-interactive-selection font-medium',
+      )}
+    >
+      <span className="truncate">{actor.label}</span>
+      <span className="max-w-1/2 truncate text-[0.625rem] text-muted-foreground">
+        {actor.available ? actor.role : t('common.unavailable')}
+      </span>
+    </button>
+  ));
 
   return (
     <div
@@ -331,15 +357,16 @@ export const PreviewToolbar: React.FC<PreviewToolbarProps> = ({
               setPortPopoverOpen(false);
               setMoreMenuOpen((prev) => !prev);
             }}
-            className="h-7 w-7 shrink-0"
+            className="h-7 w-7 shrink-0 @min-[32rem]/preview:w-auto @min-[32rem]/preview:gap-1 @min-[32rem]/preview:px-2"
           >
+            <span className="hidden max-w-24 truncate text-xs @min-[32rem]/preview:inline">{activeActorLabel}</span>
             <Icon name="more-fill" className="size-3.5" />
           </Button>
           {moreMenuOpen ? (
             <div
               role="menu"
               data-preview-more-menu="true"
-              className="oc-glass-popover oc-glass-floating absolute inset-e-0 top-full z-40 mt-1 flex w-64 max-w-[calc(100vw-2rem)] flex-col gap-2 rounded-lg p-2.5"
+              className="oc-glass-popover oc-glass-floating absolute inset-e-0 top-full z-40 mt-1 flex max-h-[65dvh] w-64 max-w-[calc(100vw-2rem)] flex-col gap-2 overflow-y-auto rounded-lg p-2.5"
             >
               {ultraCompactToolbar ? (
                 <div className="flex flex-col gap-2 border-b border-edge-muted pb-2">
@@ -461,25 +488,7 @@ export const PreviewToolbar: React.FC<PreviewToolbarProps> = ({
               <div>
                 <div className="mb-1 text-[0.6875rem] font-medium text-muted-foreground">预览角色</div>
                 <div className="flex flex-col gap-0.5">
-                  {actors.map((actor) => (
-                    <button
-                      key={actor.actor_id}
-                      type="button"
-                      role="menuitem"
-                      data-preview-role-option={actor.actor_id}
-                      onClick={() => {
-                        setMoreMenuOpen(false);
-                        onSelectActor(actor.actor_id);
-                      }}
-                      className={cn(
-                        'flex w-full items-center justify-between gap-2 rounded px-2 py-1 text-start text-xs transition-colors hover:bg-interactive-hover',
-                        selectedActorId === actor.actor_id && 'bg-interactive-selection font-medium',
-                      )}
-                    >
-                      <span className="truncate">{actor.label}</span>
-                      <span className="shrink-0 text-[0.625rem] text-muted-foreground">{actor.role}</span>
-                    </button>
-                  ))}
+                  {roleOptions}
                 </div>
               </div>
 
@@ -585,25 +594,7 @@ export const PreviewToolbar: React.FC<PreviewToolbarProps> = ({
                 data-preview-role-menu="true"
                 className="oc-glass-popover oc-glass-floating absolute inset-e-0 top-full z-40 mt-1 w-52 rounded-lg p-1"
               >
-                {actors.map((actor) => (
-                  <button
-                    key={actor.actor_id}
-                    type="button"
-                    role="menuitem"
-                    data-preview-role-option={actor.actor_id}
-                    onClick={() => {
-                      setRoleMenuOpen(false);
-                      onSelectActor(actor.actor_id);
-                    }}
-                    className={cn(
-                      'flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-start text-xs transition-colors hover:bg-interactive-hover',
-                      selectedActorId === actor.actor_id && 'bg-interactive-selection font-medium',
-                    )}
-                  >
-                    <span className="truncate">{actor.label}</span>
-                    <span className="shrink-0 text-[0.625rem] text-muted-foreground">{actor.role}</span>
-                  </button>
-                ))}
+                {roleOptions}
               </div>
             ) : null}
           </div>

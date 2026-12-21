@@ -4,7 +4,9 @@ import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import type { IconName } from '@/components/icon/icons';
 import { Button } from '@/components/ui/button';
-import { useActiveProjectLayoutMode } from '@/hooks/useAppStudioSync';
+import { useRestoredPreview } from '@/hooks/useAppStudioPreviewBridge';
+import { Spinner } from '@/components/ui/spinner';
+import { useActiveProjectLayoutMode, usePreviewScope } from '@/hooks/useAppStudioSync';
 import { useElementWidth } from '@/hooks/useAppStudioWorkspaceHooks';
 import { useConsumeHostedInitialPrompt } from '@/hooks/usePlatformPortal';
 import { cn } from '@/lib/utils';
@@ -86,6 +88,7 @@ export const AppStudioStage: React.FC = () => {
   const activeRequirementStatus = useAppStudioStore((state) => state.activeRequirementStatus);
   const activeChatScopeKind = useAppStudioStore((state) => state.activeChatScopeKind);
   const requirementsByProject = useAppStudioStore((state) => state.requirementsByProject);
+  const loadProjectRequirements = useAppStudioStore((state) => state.loadProjectRequirements);
 
   const openCodeDrawer = useAppStudioStageStore((state) => state.openCodeDrawer);
   const runDeepAcceptance = useAppStudioStageStore((state) => state.runDeepAcceptance);
@@ -99,7 +102,13 @@ export const AppStudioStage: React.FC = () => {
   const [previewToolbarSlot, setPreviewToolbarSlot] = React.useState<HTMLDivElement | null>(null);
   const hostedAppId = React.useMemo(() => extractStudioAppIdFromHostname(), []);
   useConsumeHostedInitialPrompt(hostedAppId, activeProject);
+  const [measureToolbar, toolbarWidth] = useElementWidth<HTMLDivElement>();
+  const toolbarRef = React.useCallback((slot: HTMLDivElement | null) => {
+    setPreviewToolbarSlot(slot);
+    return measureToolbar(slot);
+  }, [measureToolbar]);
   const activeReq = findActiveRequirement(activeSliceId, activeTargetDir, requirementsByProject);
+  const workspaceKey = resolvePreviewWorkspaceKey(activeSliceId, activeTargetDir);
   const deepAcceptance = activeSliceId ? deepAcceptanceBySlice[resolvePreviewWorkspaceKey(activeSliceId,activeTargetDir)] : undefined;
   const finalizePending = activeSliceId ? Boolean(finalizePendingBySlice[resolvePreviewWorkspaceKey(activeSliceId,activeTargetDir)]) : false;
   const finalizeError = activeSliceId ? finalizeErrorBySlice[resolvePreviewWorkspaceKey(activeSliceId,activeTargetDir)] : null;
@@ -114,6 +123,7 @@ export const AppStudioStage: React.FC = () => {
     Boolean(activeReq?.deepAcceptancePassed) &&
     !activeReq?.previewDirty;
   const previewVerified = Boolean(activeReq?.previewReady && !activeReq.previewDirty && (!buildStatus || buildStatus === 'idle' || buildStatus === 'preview_ready'));
+  const previewReloadNonce = useAppStudioStageStore((state) => state.previewReloadByWorkspace[workspaceKey] ?? 0);
   const canRunDeepAcceptance =
     Boolean(activeReq) &&
     !isRequirementFinalized &&
@@ -121,7 +131,7 @@ export const AppStudioStage: React.FC = () => {
     previewVerified;
 
   const isBuildingOrVerifying =
-    isDeepAcceptanceRunning || buildStatus === 'building' || buildStatus === 'verifying';
+    isDeepAcceptanceRunning || buildStatus === 'building';
   const canGenerateArchitectureFromPreview =
     Boolean(activeReq) &&
     !isRequirementFinalized &&
@@ -139,16 +149,38 @@ export const AppStudioStage: React.FC = () => {
 
   const projectDir = activeReq?.projectDirectory ?? activeProject?.path ?? null;
   const specDirectory = normalizeStudioDirectory(activeTargetDir ?? projectDir);
+  const restoredPreview = useRestoredPreview(workspaceKey, specDirectory, previewVerified);
+  const { status: scopeStatus, retry: retryScope } = usePreviewScope();
+  const reloadTargets = useAppStudioStageStore((state) => state.loadPreviewTargets);
+  const previewStatus = scopeStatus === 'ready' && activeSliceId ? restoredPreview : scopeStatus;
+  const showLivePreview = previewStatus === 'ready';
   const draftPrototypeUrl =
-    !previewVerified && activeReq?.prototypeReady && activeSliceId && specDirectory
+    previewStatus === 'inactive' && activeReq?.prototypeReady && activeSliceId && specDirectory
       ? `/api/fda/studio/prototype?targetDir=${encodeURIComponent(specDirectory)}&sliceId=${encodeURIComponent(activeSliceId)}`
       : null;
   const isPreviewTab = activeStageTab === 'preview';
+  React.useEffect(() => {
+    if (!isPreviewTab || !projectDir || !activeSliceId || showLivePreview || scopeStatus !== 'ready' || !activeReq) {
+      return;
+    }
+    if (previewReloadNonce > 0) {
+      void loadProjectRequirements(projectDir, { force: true });
+    }
+    if (activeReq.prototypeReady) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      void loadProjectRequirements(projectDir, { force: true });
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [activeReq, activeSliceId, isPreviewTab, loadProjectRequirements, previewReloadNonce, projectDir, scopeStatus, showLivePreview]);
   const hostedOffset = hostedAppId ? 320 : 0;
-  const compactTabs = headerWidth > 0 && headerWidth < 760 + hostedOffset;
-  const compactPreviewControls = headerWidth > 0 && headerWidth < 960 + hostedOffset;
-  const ultraCompactPreviewControls = headerWidth > 0 && headerWidth < 560 + hostedOffset;
-  const compactDrawerLabel = headerWidth > 0 && headerWidth < 720 + hostedOffset;
+  const compactTabs = headerWidth < (isPreviewTab ? 1420 : 920) + hostedOffset;
+  const stackToolbar = isPreviewTab && headerWidth < 950 + hostedOffset;
+  const tabsOwnRow = headerWidth < 510;
+  const compactPreviewControls = toolbarWidth < 700;
+  const ultraCompactPreviewControls = toolbarWidth < 410;
+  const compactDrawerLabel = headerWidth < 720 + hostedOffset;
 
   return (
     <section
@@ -160,14 +192,16 @@ export const AppStudioStage: React.FC = () => {
         ref={headerRef}
         data-stage-topbar="true"
         data-stage-compact={compactTabs ? 'true' : undefined}
-        className="relative z-20 flex h-10 shrink-0 flex-nowrap items-center justify-between gap-2 border-b border-edge-muted bg-background px-2.5"
+        className="relative z-20 flex min-h-10 shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-edge-muted bg-background px-2.5 py-1"
       >
-        <div className="flex shrink-0 flex-nowrap items-center gap-1.5">
-          <div
-            role="tablist"
-            aria-label="App Studio 视图切换"
-            className="inline-flex shrink-0 flex-nowrap items-center gap-0.5 rounded-lg bg-muted/50 p-0.5"
-          >
+        <div
+          role="tablist"
+          aria-label="App Studio 视图切换"
+          className={cn(
+            'inline-flex max-w-full shrink-0 flex-nowrap items-center gap-0.5 overflow-x-auto rounded-lg bg-muted/50 p-0.5',
+            tabsOwnRow && 'basis-full justify-between',
+          )}
+        >
           {STAGE_TABS.map((tab) => {
             const active = activeStageTab === tab.id;
             const showLabel = active || !compactTabs;
@@ -196,18 +230,21 @@ export const AppStudioStage: React.FC = () => {
               </button>
             );
           })}
-          </div>
         </div>
 
         {isPreviewTab ? (
           <div
-            ref={setPreviewToolbarSlot}
+            ref={toolbarRef}
             data-stage-preview-toolbar-slot="true"
-            className="flex min-w-0 flex-1 items-center"
+            className={cn(
+              '@container/preview flex min-w-7 flex-1 items-center',
+              stackToolbar && 'order-last',
+              stackToolbar && !tabsOwnRow && 'basis-full',
+            )}
           />
         ) : null}
 
-        <div className="flex shrink-0 flex-nowrap items-center gap-1.5">
+        <div className="ms-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-1.5">
           {activeReq?.previewDirty && !isRequirementFinalized ? (
             <span
               data-stage-dirty-badge="true"
@@ -440,7 +477,8 @@ export const AppStudioStage: React.FC = () => {
           )
         ) : activeStageTab === 'preview' ? (
           <LivePreviewPane
-            enabled={!activeSliceId || previewVerified}
+            enabled={showLivePreview}
+            onRetry={scopeStatus === 'failed' ? retryScope : previewStatus === 'failed' ? reloadTargets : undefined}
             draftPrototypeUrl={draftPrototypeUrl}
             toolbarContainer={previewToolbarSlot}
             compactToolbar={compactPreviewControls}
@@ -455,6 +493,17 @@ export const AppStudioStage: React.FC = () => {
         ) : (
           <CodeWorkspacePane />
         )}
+        {isPreviewTab && previewStatus === 'pending' ? (
+          <div role="status" data-preview-restoring="true" className="absolute inset-0 flex items-center justify-center gap-2 bg-background text-xs text-muted-foreground">
+            <Spinner aria-hidden="true" />
+            {t('common.loading')}
+          </div>
+        ) : null}
+        {isPreviewTab && previewStatus === 'failed' ? (
+          <div role="alert" data-preview-unavailable="true" className="absolute inset-0 flex items-center justify-center bg-background text-xs text-muted-foreground">
+            {t('common.unavailable')}
+          </div>
+        ) : null}
       </div>
     </section>
   );

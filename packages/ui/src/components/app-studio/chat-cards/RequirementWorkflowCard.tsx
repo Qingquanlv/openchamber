@@ -3,6 +3,7 @@ import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { useAppStudioRunInsights, type WorkflowStepStatus } from '@/hooks/useAppStudioRunInsights';
+import { useVerifiedStudioPreview } from '@/hooks/useAppStudioPreviewBridge';
 import type { RequirementStatus } from '@/lib/app-studio/apiSchemas';
 import { useI18n } from '@/lib/i18n';
 import { WorkflowReason } from '../insights/WorkflowReason';
@@ -70,7 +71,7 @@ export function RequirementWorkflowCard({
   const { t } = useI18n();
   const { labels, stageLabel } = useWorkflowLabels();
   const buildStatus = build?.status;
-  const building = buildStatus === 'building' || buildStatus === 'verifying';
+  const building = buildStatus === 'building';
   const hasBuildProgress = Boolean(
     build && build.status !== 'idle' && build.status !== 'awaiting_agent_stage',
   );
@@ -83,10 +84,18 @@ export function RequirementWorkflowCard({
     followWorkflow: sessionBusy || build?.pendingRepair ? 'busy' : 'idle',
   });
 
+  useVerifiedStudioPreview(sliceId, targetDirectory, status === 'loaded' && data?.sliceId === sliceId ? data.previewPort ?? null : null);
   const loading = status === 'loading' || status === 'idle';
   const steps = data?.sliceId === sliceId && status !== 'error' ? data.workflowSteps : [];
   const step = currentWorkflowStep(steps);
   const qualityChecks = Object.entries(data?.qualityProgress ?? {});
+  const fuzz = data?.qualityReportSummary?.test_runs.find((run) => run.family === 'fuzz');
+  const baseline = qualityChecks.find(([key]) => key === 'openapi_fuzz');
+  if (baseline) {
+    baseline[0] = 'openapi_fuzz_baseline';
+    if (baseline[1] === 'pending' && fuzz?.baseline_status) baseline[1] = fuzz.baseline_status;
+  }
+  if (fuzz) qualityChecks.push(['openapi_fuzz', fuzz.status]);
 
   const refreshButton = !building ? (
     <Button
@@ -311,8 +320,10 @@ export function RequirementWorkflowCard({
                         <span className="truncate text-foreground">{stageLabel(entry)}</span>
                       </span>
                       <span className="flex shrink-0 items-center gap-2 tabular-nums">
-                        {durationSeconds !== null ? (
-                          <span className="font-mono text-[0.6875rem]">{formatDurationSeconds(durationSeconds)}</span>
+                        {durationSeconds !== null && durationSeconds > 0 ? (
+                          <span className="font-mono text-[0.6875rem]">
+                            {durationSeconds < 1 ? `${Math.round(durationSeconds * 1000)} ms` : formatDurationSeconds(durationSeconds)}
+                          </span>
                         ) : null}
                         <span>{labels[entry.status]}</span>
                       </span>

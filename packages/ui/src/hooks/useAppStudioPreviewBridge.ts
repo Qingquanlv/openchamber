@@ -11,7 +11,10 @@ import {
   extractStudioAppIdFromHostname,
   platformApi,
 } from '@/lib/app-studio/platformApi';
-import { subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
+import { captureRuntimeInstance, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
+import { fetchDevServers, type DevServerDiscovery } from '@/lib/browser/devServers';
+import { isLoopbackHttpUrl } from '@/lib/url';
+import { resolvePreviewWorkspaceKey, type PreviewTargetEntry } from '@/stores/appStudioStageHelpers';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
 import {
   buildPreviewIframeSrc,
@@ -257,9 +260,27 @@ export function usePreviewIframeNavigation(options: {
   } = options;
   const storePreviewOrigin = useAppStudioStageStore((state) => state.previewOrigin);
   const previewOrigin = previewOriginOverride !== undefined ? previewOriginOverride : storePreviewOrigin;
-  const [frameSrc, setFrameSrc] = React.useState(() =>
-    previewOrigin ? 'about:blank' : buildPreviewIframeSrc(workspaceKey, previewPath),
-  );
+  const [navigation, setNavigation] = React.useState<{
+    workspaceKey: string;
+    previewReloadNonce: number;
+    previewOrigin: string | null | undefined;
+    path: string;
+    ticket?: string;
+  }>({ workspaceKey, previewReloadNonce, previewOrigin, path: previewPath });
+  const [bootstrappedOrigin, setBootstrappedOrigin] = React.useState<string | null>(null);
+  const isCurrentNav =
+    navigation.workspaceKey === workspaceKey &&
+    navigation.previewReloadNonce === previewReloadNonce &&
+    navigation.previewOrigin === previewOrigin;
+  const effectivePath = isCurrentNav ? navigation.path : previewPath;
+  const frameSrc = previewOrigin
+    ? bootstrappedOrigin === previewOrigin
+      ? buildPreviewIframeSrc(workspaceKey, effectivePath, {
+          previewOrigin,
+          ...(isCurrentNav && navigation.ticket ? { ticket: navigation.ticket } : {}),
+        })
+      : 'about:blank'
+    : buildPreviewIframeSrc(workspaceKey, effectivePath);
   const [routeDraft, setRouteDraft] = React.useState(previewPath);
 
   const hasIframeLoadedRef = React.useRef(false);
@@ -283,7 +304,8 @@ export function usePreviewIframeNavigation(options: {
     const appId = studioAppIdOverride ?? extractStudioAppIdFromHostname();
     if (!appId) {
       completedOriginRef.current = previewOrigin;
-      setFrameSrc(buildPreviewIframeSrc(workspaceKey, previewPath, { previewOrigin }));
+      setBootstrappedOrigin(previewOrigin);
+      setNavigation({ workspaceKey, previewReloadNonce, previewOrigin, path: previewPath });
       return;
     }
 
@@ -297,18 +319,21 @@ export function usePreviewIframeNavigation(options: {
         inFlightOriginRef.current = null;
         hasIframeLoadedRef.current = false;
         iframeReportedRouteRef.current = false;
-        setFrameSrc(
-          buildPreviewIframeSrc(workspaceKey, previewPath, {
-            previewOrigin,
-            ticket: res.ticket,
-          }),
-        );
+        setBootstrappedOrigin(previewOrigin);
+        setNavigation({
+          workspaceKey,
+          previewReloadNonce,
+          previewOrigin,
+          path: previewPath,
+          ticket: res.ticket,
+        });
       })
       .catch(() => {
         if (cancelled) return;
         completedOriginRef.current = previewOrigin;
         inFlightOriginRef.current = null;
-        setFrameSrc(buildPreviewIframeSrc(workspaceKey, previewPath, { previewOrigin }));
+        setBootstrappedOrigin(previewOrigin);
+        setNavigation({ workspaceKey, previewReloadNonce, previewOrigin, path: previewPath });
       });
 
     return () => {
@@ -317,7 +342,7 @@ export function usePreviewIframeNavigation(options: {
         inFlightOriginRef.current = null;
       }
     };
-  }, [enabled, previewOrigin, previewPath, studioAppIdOverride, workspaceKey]);
+  }, [enabled, previewOrigin, previewPath, previewReloadNonce, studioAppIdOverride, workspaceKey]);
 
   React.useEffect(() => {
     if (!enabled) return;
@@ -337,7 +362,7 @@ export function usePreviewIframeNavigation(options: {
       lastBridgeReportedPathRef.current = null;
       setRouteDraft(previewPath);
       if (!waitingForCrossOriginBootstrap) {
-        setFrameSrc(buildPreviewIframeSrc(workspaceKey, previewPath, { previewOrigin }));
+        setNavigation({ workspaceKey, previewReloadNonce, previewOrigin, path: previewPath });
       }
       return;
     }
@@ -366,7 +391,7 @@ export function usePreviewIframeNavigation(options: {
           previewOrigin,
         );
       } else {
-        setFrameSrc(buildPreviewIframeSrc(workspaceKey, previewPath, { previewOrigin }));
+        setNavigation({ workspaceKey, previewReloadNonce, previewOrigin, path: previewPath });
       }
     }
   }, [enabled, iframeRef, previewOrigin, previewPath, previewReloadNonce, workspaceKey]);
@@ -397,10 +422,10 @@ export function usePreviewIframeNavigation(options: {
         previewOrigin,
       );
       if (!posted) {
-        setFrameSrc(buildPreviewIframeSrc(workspaceKey, normalizedPath, { previewOrigin }));
+        setNavigation({ workspaceKey, previewReloadNonce, previewOrigin, path: normalizedPath });
       }
     },
-    [iframeRef, previewOrigin, workspaceKey],
+    [iframeRef, previewOrigin, previewReloadNonce, workspaceKey],
   );
 
   return {
@@ -565,6 +590,63 @@ export function usePreviewPostMessageBridge(options: {
   }, [enabled, iframeRef]);
 }
 
+function ownsPreviewPort(result: DevServerDiscovery, directory: string, port: number) {
+  return result.kind === 'ready' && result.servers.some((server) =>
+    server.port === port && isLoopbackHttpUrl(server.url) &&
+    server.directory && isPathWithinRoot(server.directory, directory),
+  );
+}
+
+export function useRestoredPreview(workspaceKey: string, directory: string, previewVerified: boolean) {
+  const registry = useAppStudioStageStore((state) => state.previewTargetsStatus);
+  const target = useAppStudioStageStore((state) =>
+    state.previewTargets.find((entry) => entry.workspaceKey === workspaceKey),
+  );
+  const registered = useAppStudioStageStore((state) => state.lastRegisteredTarget);
+  const [checked, setChecked] = React.useState<{ target: PreviewTargetEntry; owned: boolean } | null>(null);
+  React.useEffect(() => {
+    if (registry !== 'ready' || !target || target === registered || !isAbsolutePath(directory)) return;
+    const current = captureRuntimeInstance();
+    const controller = new AbortController();
+    void fetchDevServers(controller.signal, directory).then((result) => {
+      if (!current() || controller.signal.aborted) return;
+      setChecked({ target, owned: ownsPreviewPort(result, directory, target.port) });
+    });
+    return () => controller.abort();
+  }, [directory, registry, registered, target]);
+  if (registry !== 'ready') return registry;
+  if (!target) return previewVerified ? 'ready' : 'inactive';
+  if (target === registered) return 'ready';
+  if (!isAbsolutePath(directory)) return 'failed';
+  if (target !== checked?.target) return 'pending';
+  return checked.owned ? 'ready' : 'failed';
+}
+
+export function useVerifiedStudioPreview(sliceId: string, directory: string, port: number | null) {
+  const workspaceKey = resolvePreviewWorkspaceKey(sliceId, directory);
+  const loaded = useAppStudioStageStore((state) => state.previewTargetsStatus === 'ready');
+  const boundPort = useAppStudioStageStore((state) =>
+    state.previewTargets.find((target) => target.workspaceKey === workspaceKey)?.port,
+  );
+
+  React.useEffect(() => {
+    if (!loaded || !port || port === boundPort || !isAbsolutePath(directory)) return;
+    const current = captureRuntimeInstance();
+    const controller = new AbortController();
+    void fetchDevServers(controller.signal, directory).then((result) => {
+      if (!current() || controller.signal.aborted || result.kind !== 'ready') return;
+      const active = useAppStudioStore.getState();
+      if (resolvePreviewWorkspaceKey(active.activeSliceId, active.activeTargetDirectory) !== workspaceKey) return;
+      const studio = useAppStudioStageStore.getState();
+      if (studio.previewTargetRegistration ||
+        studio.previewTargets.find((target) => target.workspaceKey === workspaceKey)?.port !== boundPort) return;
+      if (boundPort && ownsPreviewPort(result, directory, boundPort)) return;
+      if (ownsPreviewPort(result, directory, port)) void studio.registerPreviewTarget({ workspaceKey, port });
+    });
+    return () => controller.abort();
+  }, [boundPort, directory, loaded, port, workspaceKey]);
+}
+
 export function useAppStudioRuntimeBootstrap(options: {
   enabled: boolean;
   targetDirectory: string | null;
@@ -593,7 +675,7 @@ type ScopedFileResolution =
   | { ok: true; rootDirectory: string; resolvedPath: string; relativePath: string }
   | { ok: false; rootDirectory: string; reason: string };
 
-function resolveFilePathWithinDirectory(
+export function resolveFilePathWithinDirectory(
   targetDirectory: string | null,
   filePath: string | null,
 ): ScopedFileResolution {

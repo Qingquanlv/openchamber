@@ -608,6 +608,7 @@ interface MockInsightsState {
   decideCalls: Array<{ candidateId: string; body: z.infer<typeof retroDecideBodySchema> }>;
   candidates: MockRetroCandidate[];
   qualityReport: MockQualityReport | null;
+  testRuns?: unknown[];
   qualityBaselineProgress: Record<string, string>;
   retroRecord: MockRetroRecord | null;
   retroPatterns: MockRetroPattern[];
@@ -646,6 +647,7 @@ function resetMockState(): void {
   mockState.decideCalls = [];
   mockState.candidates = defaultRetroCandidates();
   mockState.qualityReport = null;
+  mockState.testRuns = undefined;
   mockState.qualityBaselineProgress = {};
   mockState.retroRecord = null;
   mockState.retroPatterns = [];
@@ -817,6 +819,10 @@ function buildInsightsResponse(sliceId: string | null, targetDir: string | null)
         label_en: 'Independent verification',
         execution_kind: 'command',
         status: 'failed',
+        command_runs: [
+          { started_at: '2026-12-14T09:53:00Z', ended_at: '2026-12-14T09:53:04Z', passed: false },
+          { started_at: '2026-12-14T09:54:00Z', ended_at: '2026-12-14T09:54:25Z', passed: false },
+        ],
         attempt_count: 1,
         started_at: '2026-12-14T09:54:00Z',
         ended_at: '2026-12-14T09:54:25Z',
@@ -916,6 +922,7 @@ function buildInsightsResponse(sliceId: string | null, targetDir: string | null)
     retro_items: mockState.candidates,
     retro_counts_by_layer: counts,
     quality_report: mockState.qualityReport,
+    quality_report_summary: mockState.testRuns ? { test_runs: mockState.testRuns } : null,
     retro_record: mockState.retroRecord,
     retro_patterns: mockState.retroPatterns,
     retro_hotspots: mockState.retroHotspots,
@@ -1268,6 +1275,7 @@ function setupStudioContext(overrides?: {
             worktree_dir: '/workspace/.worktrees/shop-app/cart-coupon',
             branch: `slice/${sliceId}`,
             main_session_id: mainSessionId,
+            prototype_ready: false,
             preview_ready: false,
             preview_dirty: false,
             fast_verify_passed: false,
@@ -1587,6 +1595,12 @@ describe('RunInsightsPane (Tab 4 运行洞察)', () => {
   });
 
   test('Row 1 WorkflowTimelineView renders execution log with collapsed failure logs in textbox on expand', async () => {
+    mockState.testRuns = [
+      { family: 'baseline', included_in: 'e2e', status: 'passed', passed: 4, duration_ms: 2450 },
+      { family: 'fuzz', status: 'failed', passed: 20, failed: 1, duration_ms: null },
+      { family: 'performance', status: 'failed', passed: 10, duration_ms: 3100, p95_ms: 87.5 },
+      { family: 'exploratory', status: 'skipped', skipped: 3 },
+    ];
     mount(<RunInsightsPane initialSection="workflow" />);
     await flushMicrotasks();
 
@@ -1607,6 +1621,17 @@ describe('RunInsightsPane (Tab 4 运行洞察)', () => {
     );
 
     expect(timeline?.querySelector('[data-workflow-execution-log="true"]')).not.toBeNull();
+    expect(timeline?.querySelectorAll('[data-workflow-stage]').length).toBe(7);
+    const commands = timeline?.querySelectorAll('[data-workflow-command]');
+    expect(commands?.length).toBe(2);
+    expect(commands?.[0]?.textContent).toContain('4.0s');
+    expect(commands?.[1]?.textContent).toContain('25.0s');
+    expect(timeline?.querySelector('[data-workflow-stage="verify"] [data-test-run="baseline"]')?.textContent).toContain('2.5s');
+    expect(timeline?.querySelector('[data-test-run="baseline"]')?.textContent).toContain('E2E');
+    expect(timeline?.querySelector('[data-test-run="performance"]')?.textContent).toContain('87.5');
+    expect(timeline?.querySelector('[data-test-run="performance"]')?.getAttribute('data-result')).toBe('failed');
+    expect(timeline?.querySelector('[data-test-run="fuzz"]')?.textContent).not.toContain('0.0s');
+    expect(timeline?.querySelector('[data-test-run="exploratory"]')?.getAttribute('data-result')).toBe('skipped');
 
     const attempts = Array.from(timeline?.querySelectorAll('[data-workflow-attempt]') ?? []);
     expect(attempts.length).toBe(2);
@@ -1627,6 +1652,54 @@ describe('RunInsightsPane (Tab 4 运行洞察)', () => {
 
     expect(attempts[1]?.textContent).toContain('2.');
     expect(attempts[1]?.querySelectorAll('time').length).toBe(2);
+  });
+
+  test('repair attempts follow FDA stage membership even when dispatched as verification', async () => {
+    const { appStudioApi } = await import('@/lib/app-studio/apiClient');
+    const { runInsightsSchema } = await import('@/lib/app-studio/apiSchemas');
+    const getInsights = spyOn(appStudioApi, 'getInsights').mockImplementation(async (target, slice) =>
+      runInsightsSchema.parse({
+        ...buildInsightsResponse(slice ?? null, target),
+        workflow_steps: [
+          { step_number: 7, stage: 'verify', status: 'failed' },
+          { step_number: 8, stage: 'issue-analysis', status: 'passed', attempt_orders: [1] },
+        ],
+        attempts: [{ order: 1, role: 'troubleshooter', stage: 'verify', session_id: 'repair',
+          state: 'completed', started_at: '2026-12-14T09:53:00Z', finished_at: '2026-12-14T09:54:00Z' }],
+      }));
+    try {
+      mount(<RunInsightsPane initialSection="workflow" />);
+      await waitForCondition(() => Boolean(container?.querySelector('[data-workflow-attempt]')));
+      expect(container?.querySelector('[data-workflow-stage="issue-analysis"]')?.textContent).toContain('troubleshooter');
+      expect(container?.querySelectorAll('[data-workflow-attempt]').length).toBe(1);
+    } finally {
+      getInsights.mockRestore();
+    }
+  });
+
+  test('live checks supersede the last report only for the workspace being verified', async () => {
+    const { resolvePreviewWorkspaceKey } = await import('@/stores/appStudioStageHelpers');
+    const { activeSliceId, activeTargetDirectory } = useAppStudioStore.getState();
+    const workspace = resolvePreviewWorkspaceKey(activeSliceId, activeTargetDirectory);
+    mockState.testRuns = [{ family: 'fuzz', status: 'passed', passed: 21, duration_ms: 500 }];
+    mount(<RunInsightsPane initialSection="workflow" />);
+    const fuzz = () => container?.querySelector('[data-test-run="fuzz"]');
+    await waitForCondition(() => fuzz()?.getAttribute('data-result') === 'passed');
+    const start = async (key: string) => {
+      await act(async () => {
+        useAppStudioStageStore.setState({
+          deepAcceptanceBySlice: {
+            [key]: { status: 'running', stages: [{ stage: 'fuzz', status: 'running' }], summary: '', errors: [] },
+          },
+        });
+      });
+    };
+    await start('other-workspace');
+    expect(fuzz()?.textContent).toContain('21/21');
+    await start(workspace);
+    expect(fuzz()?.getAttribute('data-result')).toBe('running');
+    expect(fuzz()?.textContent).not.toContain('500 ms');
+    expect(fuzz()?.textContent).not.toContain('21/21');
   });
 
   test('Row 2 EvalMetricsView renders 25 tri-state metrics without faking unavailable as 0% and surfaces live session telemetry with — fallback', async () => {
@@ -1927,6 +2000,7 @@ describe('RunInsightsPane (Tab 4 运行洞察)', () => {
                 worktree_dir: '/workspace/.worktrees/shop-app/cart-coupon',
                 branch: 'slice/cart-coupon',
                 main_session_id: 'ses-shop-main',
+                prototype_ready: false,
                 preview_ready: false,
                 preview_dirty: false,
                 fast_verify_passed: false,
@@ -1953,6 +2027,7 @@ describe('RunInsightsPane (Tab 4 运行洞察)', () => {
                 worktree_dir: otherDir,
                 branch: 'slice/cart-coupon',
                 main_session_id: 'ses-billing-main',
+                prototype_ready: false,
                 preview_ready: false,
                 preview_dirty: false,
                 fast_verify_passed: false,
@@ -2245,6 +2320,27 @@ describe('RunInsightsPane (Tab 4 运行洞察)', () => {
     expect(patternEl?.textContent).toContain('1/2');
   });
 
+  test('shows the signed fuzz result separately from a missing historical comparison', async () => {
+    mockState.qualityBaselineProgress = { openapi_fuzz: 'pending' };
+    mockState.testRuns = [{ family: 'fuzz', status: 'passed', passed: 2, baseline_status: 'unavailable' }];
+    mount(
+      <RequirementWorkflowCard
+        sliceId="cart-coupon"
+        targetDirectory="/workspace/.worktrees/shop-app/cart-coupon"
+        title="Cart coupon flow"
+        requirementStatus="preview_ready"
+        build={undefined}
+        sessionBusy={false}
+        driftReasons={[]}
+        onConfirm={() => {}}
+      />,
+    );
+    await waitForCondition(() => Boolean(container?.querySelector('[data-app-studio-workflow="verify"]')));
+    const rows = Array.from(container?.querySelectorAll('details li') ?? []).map((row) => row.textContent);
+    expect(rows).toContain('openapi_fuzz_baselineunavailable');
+    expect(rows).toContain('openapi_fuzzpassed');
+  });
+
   test('RequirementWorkflowCard merges build progress, hides step numbers, and folds qualityProgress and internal steps', async () => {
     mockState.qualityBaselineProgress = {
       python_ruff: 'completed',
@@ -2259,6 +2355,7 @@ describe('RunInsightsPane (Tab 4 运行洞察)', () => {
         requirementStatus="building"
         build={{
           status: 'preview_ready',
+          blockingStep: null,
           stages: [
             { stage: 'ignite', status: 'passed', detail: 'ok' },
             { stage: 'smoke', status: 'passed', detail: 'ok' },
