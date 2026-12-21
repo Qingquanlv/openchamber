@@ -83,6 +83,19 @@ const unregisterDevelopmentServiceWorkers = (): void => {
 };
 
 const start = async (): Promise<void> => {
+  if (import.meta.env.VITE_PLATFORM_MODE === '1') {
+    const { isPlatformPortalPath, renderPlatformPortal } = await importAtStartup(
+      () => import('@openchamber/ui/components/app-studio/portal/renderPlatformPortal'),
+    );
+    if (isPlatformPortalPath(window.location.pathname, window.location.hostname)) {
+      const rootElement = document.getElementById('root');
+      if (rootElement) {
+        renderPlatformPortal(rootElement);
+        return;
+      }
+    }
+  }
+
   window.__OPENCHAMBER_RUNTIME_APIS__ = createConfiguredWebAPIs();
 
 

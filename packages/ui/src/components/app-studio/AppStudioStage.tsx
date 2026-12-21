@@ -8,7 +8,12 @@ import { useRestoredPreview } from '@/hooks/useAppStudioPreviewBridge';
 import { Spinner } from '@/components/ui/spinner';
 import { useActiveProjectLayoutMode, usePreviewScope } from '@/hooks/useAppStudioSync';
 import { useElementWidth } from '@/hooks/useAppStudioWorkspaceHooks';
+import { useConsumeHostedInitialPrompt } from '@/hooks/usePlatformPortal';
 import { cn } from '@/lib/utils';
+import {
+  extractStudioAppIdFromHostname,
+  getAppDownloadUrl,
+} from '@/lib/app-studio/platformApi';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
 import { useAppStudioStageStore } from '@/stores/useAppStudioStageStore';
 import { useInputStore } from '@/sync/input-store';
@@ -95,6 +100,8 @@ export const AppStudioStage: React.FC = () => {
   const buildStatus = useAppStudioStageStore((state) => activeSliceId ? state.buildStreamByWorkspace[resolvePreviewWorkspaceKey(activeSliceId, activeTargetDir)]?.status : undefined);
   const [headerRef, headerWidth] = useElementWidth<HTMLElement>();
   const [previewToolbarSlot, setPreviewToolbarSlot] = React.useState<HTMLDivElement | null>(null);
+  const hostedAppId = React.useMemo(() => extractStudioAppIdFromHostname(), []);
+  useConsumeHostedInitialPrompt(hostedAppId, activeProject);
   const [measureToolbar, toolbarWidth] = useElementWidth<HTMLDivElement>();
   const toolbarRef = React.useCallback((slot: HTMLDivElement | null) => {
     setPreviewToolbarSlot(slot);
@@ -152,7 +159,6 @@ export const AppStudioStage: React.FC = () => {
       ? `/api/fda/studio/prototype?targetDir=${encodeURIComponent(specDirectory)}&sliceId=${encodeURIComponent(activeSliceId)}`
       : null;
   const isPreviewTab = activeStageTab === 'preview';
-
   React.useEffect(() => {
     if (!isPreviewTab || !projectDir || !activeSliceId || showLivePreview || scopeStatus !== 'ready' || !activeReq) {
       return;
@@ -168,12 +174,13 @@ export const AppStudioStage: React.FC = () => {
     }, 5000);
     return () => window.clearInterval(timer);
   }, [activeReq, activeSliceId, isPreviewTab, loadProjectRequirements, previewReloadNonce, projectDir, scopeStatus, showLivePreview]);
-  const compactTabs = headerWidth < (isPreviewTab ? 1420 : 920);
-  const stackToolbar = isPreviewTab && headerWidth < 950;
+  const hostedOffset = hostedAppId ? 320 : 0;
+  const compactTabs = headerWidth < (isPreviewTab ? 1420 : 920) + hostedOffset;
+  const stackToolbar = isPreviewTab && headerWidth < 950 + hostedOffset;
   const tabsOwnRow = headerWidth < 510;
   const compactPreviewControls = toolbarWidth < 700;
   const ultraCompactPreviewControls = toolbarWidth < 410;
-  const compactDrawerLabel = headerWidth < 720;
+  const compactDrawerLabel = headerWidth < 720 + hostedOffset;
 
   return (
     <section
@@ -249,6 +256,26 @@ export const AppStudioStage: React.FC = () => {
                 已修改 · 需重新验证预览
               </span>
             </span>
+          ) : null}
+
+          {hostedAppId ? (
+            <Button
+              type="button"
+              size={compactDrawerLabel ? 'icon' : 'sm'}
+              variant="outline"
+              title="Download Code (.zip)"
+              data-stage-download-zip="true"
+              onClick={() => {
+                window.location.assign(getAppDownloadUrl(hostedAppId));
+              }}
+              className={cn(
+                'h-7 shrink-0 whitespace-nowrap text-xs',
+                compactDrawerLabel ? 'w-7 px-0' : 'gap-1.5 px-2',
+              )}
+            >
+              <Icon name="download" className="size-3.5 shrink-0" />
+              <span className={cn(compactDrawerLabel && 'sr-only')}>.zip</span>
+            </Button>
           ) : null}
 
           <Button

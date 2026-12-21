@@ -2,19 +2,31 @@ import { useI18n } from '@/lib/i18n';
 import React from 'react';
 import { createPortal } from 'react-dom';
 import { Icon } from '@/components/icon/Icon';
+import {
+  HostedAppSwitcher,
+  HostedSidebarFooterNav,
+} from '@/components/app-studio/portal/HostedAppSwitcher';
+import { useHostedNewViewStore } from '@/components/app-studio/portal/hostedNewViewState';
 import { SidebarFooter } from '@/components/session/sidebar/shell/SidebarFooter';
 import { Button } from '@/components/ui/button';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { useAppStudioSync, useProjectRequirementGroups } from '@/hooks/useAppStudioSync';
 import type { RequirementStatus } from '@/lib/app-studio/apiClient';
+import { extractStudioAppIdFromHostname } from '@/lib/app-studio/platformApi';
 import { sessionEvents } from '@/lib/sessionEvents';
 import { cn } from '@/lib/utils';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
+import {
+  resolveGlobalSessionDirectory,
+  useGlobalSessionsStore,
+} from '@/stores/useGlobalSessionsStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useUIStore } from '@/stores/useUIStore';
+import { useSessionUIStore } from '@/sync/session-ui-store';
 import {
   filterProjectRequirementTree,
+  normalizeStudioDirectory,
   type ProjectRequirementGroup,
   type RequirementRowNode,
 } from './projectRequirementModel';
@@ -85,27 +97,29 @@ function RequirementRowButton({
       data-requirement-status={item.status}
       onClick={() => onSelect(item)}
       className={cn(
-        'group flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-start text-xs transition-colors',
+        'group flex h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-start text-[13px] transition-colors',
         isSelected
           ? 'bg-interactive-selection text-interactive-selection-foreground font-medium'
           : item.archived
             ? 'text-muted-foreground hover:bg-interactive-hover/70 hover:text-foreground'
-            : 'text-foreground hover:bg-interactive-hover',
+            : 'text-foreground/85 hover:bg-interactive-hover hover:text-foreground',
       )}
     >
-      {item.archived ? (
-        <Icon name="check" className="size-3.5 shrink-0 text-muted-foreground" />
-      ) : (
-        <span
-          title={merging?badge:meta.title}
-          className={cn(
-            'size-1.5 shrink-0 rounded-full',
-            meta.dotClass,
-            item.previewDirty && 'ring-2 ring-amber-400/70',
-          )}
-        />
-      )}
-      <span dir="auto" className="min-w-0 flex-1 truncate">
+      <span className="flex size-4 shrink-0 items-center justify-center">
+        {item.archived ? (
+          <Icon name="check" className="size-3.5 text-muted-foreground" />
+        ) : (
+          <span
+            title={merging?badge:meta.title}
+            className={cn(
+              'size-2 rounded-full',
+              meta.dotClass,
+              item.previewDirty && 'ring-2 ring-amber-400/70',
+            )}
+          />
+        )}
+      </span>
+      <span dir="auto" className="min-w-0 flex-1 truncate leading-none">
         {item.title}
       </span>
       <span
@@ -125,6 +139,8 @@ function RequirementRowButton({
 function ProjectRequirementSection({
   group,
   isActiveProject,
+  flattenProjectHeader = false,
+  suppressSelectionHighlight = false,
   isCollapsed,
   isArchivedExpanded,
   isDraftOpen,
@@ -145,6 +161,8 @@ function ProjectRequirementSection({
 }: {
   group: ProjectRequirementGroup;
   isActiveProject: boolean;
+  flattenProjectHeader?: boolean;
+  suppressSelectionHighlight?: boolean;
   isCollapsed: boolean;
   isArchivedExpanded: boolean;
   isDraftOpen: boolean;
@@ -164,127 +182,139 @@ function ProjectRequirementSection({
   activeChatScopeKind: 'global-chat' | 'requirement' | null;
 }): React.ReactElement {
   const isGlobalSelected =
-    activeChatScopeKind === 'global-chat' && activeTargetDirectory === group.directory;
+    !suppressSelectionHighlight &&
+    activeChatScopeKind === 'global-chat' &&
+    activeTargetDirectory === group.directory;
 
   return (
     <div data-project-requirement-group={group.projectId} className="space-y-0.5">
-      <div className="group flex items-center gap-1 rounded-md px-1.5 py-1 hover:bg-interactive-hover/60">
-        <button
-          type="button"
-          data-project-collapse-toggle={group.projectId}
-          onClick={onToggleCollapse}
-          aria-expanded={!isCollapsed}
-          className="flex min-w-0 flex-1 items-center gap-1.5 text-start"
-        >
-          <Icon
-            name={isCollapsed ? 'arrow-right-s' : 'arrow-down-s'}
-            className="size-3.5 shrink-0 text-muted-foreground"
-          />
-          <Icon
-            name={isCollapsed ? 'folder' : 'folder-open'}
-            className={cn(
-              'size-3.5 shrink-0',
-              isActiveProject ? 'text-foreground' : 'text-muted-foreground',
-            )}
-          />
-          <span
-            dir="auto"
-            className={cn(
-              'min-w-0 flex-1 truncate text-xs font-medium',
-              isActiveProject ? 'text-foreground' : 'text-foreground/90',
-            )}
+      {!flattenProjectHeader ? (
+        <div className="group flex items-center gap-1 rounded-md px-1.5 py-1 hover:bg-interactive-hover/60">
+          <button
+            type="button"
+            data-project-collapse-toggle={group.projectId}
+            onClick={onToggleCollapse}
+            aria-expanded={!isCollapsed}
+            className="flex min-w-0 flex-1 items-center gap-1.5 text-start"
           >
-            {group.projectName}
-          </span>
-        </button>
-        <Tooltip>
-          <TooltipTrigger asChild>
+            <Icon
+              name={isCollapsed ? 'arrow-right-s' : 'arrow-down-s'}
+              className="size-3.5 shrink-0 text-muted-foreground"
+            />
+            <Icon
+              name={isCollapsed ? 'folder' : 'folder-open'}
+              className={cn(
+                'size-3.5 shrink-0',
+                isActiveProject ? 'text-foreground' : 'text-muted-foreground',
+              )}
+            />
+            <span
+              dir="auto"
+              className={cn(
+                'min-w-0 flex-1 truncate text-xs font-medium',
+                isActiveProject ? 'text-foreground' : 'text-foreground/90',
+              )}
+            >
+              {group.projectName}
+            </span>
+          </button>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                data-project-add-requirement={group.projectId}
+                onClick={onOpenNewRequirement}
+                aria-label={`在 ${group.projectName} 中新建需求`}
+                className="inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-interactive-hover hover:text-foreground"
+              >
+                <Icon name="add" className="size-3.5" />
+              </button>
+            </TooltipTrigger>
+            <TooltipContent side="bottom">新建需求</TooltipContent>
+          </Tooltip>
+        </div>
+      ) : null}
+
+      {flattenProjectHeader || !isCollapsed ? (
+        <div className={cn('space-y-1', !flattenProjectHeader && 'ps-3')}>
+          {!flattenProjectHeader ? (
             <button
               type="button"
-              data-project-add-requirement={group.projectId}
-              onClick={onOpenNewRequirement}
-              aria-label={`在 ${group.projectName} 中新建需求`}
-              className="inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-interactive-hover hover:text-foreground"
+              data-global-chat-project={group.projectId}
+              onClick={onSelectGlobalChat}
+              className={cn(
+                'flex h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-start text-[13px] transition-colors',
+                isGlobalSelected
+                  ? 'bg-interactive-selection text-interactive-selection-foreground font-medium'
+                  : 'text-foreground/85 hover:bg-interactive-hover hover:text-foreground',
+              )}
             >
-              <Icon name="add" className="size-3.5" />
+              <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground">
+                <Icon name="chat-3" className="size-4" />
+              </span>
+              <span className="min-w-0 flex-1 truncate leading-none">{group.globalChat.label}</span>
             </button>
-          </TooltipTrigger>
-          <TooltipContent side="bottom">新建需求</TooltipContent>
-        </Tooltip>
-      </div>
+          ) : null}
 
-      {!isCollapsed ? (
-        <div className="space-y-0.5 ps-3">
-          <button
-            type="button"
-            data-global-chat-project={group.projectId}
-            onClick={onSelectGlobalChat}
-            className={cn(
-              'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-start text-xs transition-colors',
-              isGlobalSelected
-                ? 'bg-interactive-selection text-interactive-selection-foreground font-medium'
-                : 'text-foreground hover:bg-interactive-hover',
-            )}
-          >
-            <Icon name="chat-3" className="size-3.5 shrink-0 text-muted-foreground" />
-            <span className="min-w-0 flex-1 truncate">{group.globalChat.label}</span>
-          </button>
+          {!flattenProjectHeader ? (
+            <>
+              <button
+                type="button"
+                data-new-requirement-trigger={group.projectId}
+                onClick={onOpenNewRequirement}
+                className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-start text-xs text-muted-foreground transition-colors hover:bg-interactive-hover hover:text-foreground"
+              >
+                <Icon name="add-circle" className="size-3.5 shrink-0" />
+                <span>+ 新需求</span>
+              </button>
 
-          <button
-            type="button"
-            data-new-requirement-trigger={group.projectId}
-            onClick={onOpenNewRequirement}
-            className="flex w-full items-center gap-2 rounded-md px-2 py-1 text-start text-xs text-muted-foreground transition-colors hover:bg-interactive-hover hover:text-foreground"
-          >
-            <Icon name="add-circle" className="size-3.5 shrink-0" />
-            <span>+ 新需求</span>
-          </button>
-
-          {isDraftOpen ? (
-            <form
-              onSubmit={(event) => {
-                event.preventDefault();
-                onSubmitNewRequirement();
-              }}
-              className="space-y-1.5 rounded-md border border-border bg-muted/30 p-2"
-            >
-              <input
-                type="text"
-                autoFocus
-                disabled={creatingRequirement}
-                value={draftInputText}
-                onChange={(event) => onDraftInputChange(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Escape') {
+              {isDraftOpen ? (
+                <form
+                  onSubmit={(event) => {
                     event.preventDefault();
-                    onCancelNewRequirement();
-                  }
-                }}
-                placeholder="一句话描述新需求，回车创建…"
-                className="w-full rounded border border-border/70 bg-background px-2 py-1 text-xs text-foreground outline-none focus:border-ring"
-              />
-              {createRequirementError ? (
-                <p className="text-[0.6875rem] text-destructive">{createRequirementError}</p>
+                    onSubmitNewRequirement();
+                  }}
+                  className="space-y-1.5 rounded-md border border-border bg-muted/30 p-2"
+                >
+                  <input
+                    type="text"
+                    autoFocus
+                    disabled={creatingRequirement}
+                    value={draftInputText}
+                    onChange={(event) => onDraftInputChange(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Escape') {
+                        event.preventDefault();
+                        onCancelNewRequirement();
+                      }
+                    }}
+                    placeholder="一句话描述新需求，回车创建…"
+                    className="w-full rounded border border-border/70 bg-background px-2 py-1 text-xs text-foreground outline-none focus:border-ring"
+                  />
+                  {createRequirementError ? (
+                    <p className="text-[0.6875rem] text-destructive">{createRequirementError}</p>
+                  ) : null}
+                  <div className="flex items-center justify-end gap-1.5">
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="ghost"
+                      disabled={creatingRequirement}
+                      onClick={onCancelNewRequirement}
+                    >
+                      取消
+                    </Button>
+                    <Button
+                      type="submit"
+                      size="xs"
+                      disabled={creatingRequirement || !draftInputText.trim()}
+                    >
+                      {creatingRequirement ? '创建中…' : '创建'}
+                    </Button>
+                  </div>
+                </form>
               ) : null}
-              <div className="flex items-center justify-end gap-1.5">
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="ghost"
-                  disabled={creatingRequirement}
-                  onClick={onCancelNewRequirement}
-                >
-                  取消
-                </Button>
-                <Button
-                  type="submit"
-                  size="xs"
-                  disabled={creatingRequirement || !draftInputText.trim()}
-                >
-                  {creatingRequirement ? '创建中…' : '创建'}
-                </Button>
-              </div>
-            </form>
+            </>
           ) : null}
 
           {group.activeRequirements.map((req) => (
@@ -292,6 +322,7 @@ function ProjectRequirementSection({
               key={`${req.projectId}:${req.sliceId}`}
               item={req}
               isSelected={
+                !suppressSelectionHighlight &&
                 activeSliceId === req.sliceId &&
                 (activeTargetDirectory === req.worktreeDir || activeTargetDirectory === null)
               }
@@ -348,6 +379,11 @@ export const RequirementTreeSidebar: React.FC<RequirementTreeSidebarProps> = ({
   showRuntimeButtons = true,
   showUpdateButton = false,
 }) => {
+  const hostedAppId = extractStudioAppIdFromHostname();
+  const hostedNewOpen = useHostedNewViewStore((state) => state.hostedNewOpen);
+  const closeHostedNewView = useHostedNewViewStore((state) => state.closeHostedNewView);
+  const effectiveHideDirectoryControls =
+    hideDirectoryControls || hostedAppId !== null;
   useAppStudioSync({ enabled: isVisible });
   const groups = useProjectRequirementGroups();
   const activeProjectId = useProjectsStore((state) => state.activeProjectId);
@@ -376,10 +412,37 @@ export const RequirementTreeSidebar: React.FC<RequirementTreeSidebarProps> = ({
   const [searchText, setSearchText] = React.useState('');
   const [draftInputText, setDraftInputText] = React.useState('');
 
+  const activeSessions = useGlobalSessionsStore((state) => state.activeSessions);
+  const currentSessionId = useSessionUIStore((state) => state.currentSessionId);
+
   const filteredGroups = React.useMemo(
     () => filterProjectRequirementTree(groups, searchText),
     [groups, searchText],
   );
+
+  const hostedSessions = React.useMemo(() => {
+    if (!hostedAppId) return [];
+    const reqSessionIds = new Set<string>();
+    const projectDirs = new Set<string>();
+    for (const group of groups) {
+      if (group.directory) projectDirs.add(normalizeStudioDirectory(group.directory));
+      for (const req of [...group.activeRequirements, ...group.archivedRequirements]) {
+        if (req.sessionId) reqSessionIds.add(req.sessionId);
+      }
+    }
+    const query = searchText.trim().toLowerCase();
+    return activeSessions
+      .filter((session) => {
+        if (!session.id || reqSessionIds.has(session.id)) return false;
+        const record = session as typeof session & { parentID?: string; parentId?: string };
+        if (record.parentID || record.parentId) return false;
+        const sessionDir = normalizeStudioDirectory(resolveGlobalSessionDirectory(session) ?? '');
+        if (projectDirs.size > 0 && sessionDir && !projectDirs.has(sessionDir)) return false;
+        if (!query) return true;
+        return (session.title || 'Untitled Session').toLowerCase().includes(query);
+      })
+      .sort((a, b) => (b.time?.updated ?? b.time?.created ?? 0) - (a.time?.updated ?? a.time?.created ?? 0));
+  }, [activeSessions, groups, hostedAppId, searchText]);
 
   const handleRefreshAll = React.useCallback(() => {
     for (const group of groups) {
@@ -402,7 +465,7 @@ export const RequirementTreeSidebar: React.FC<RequirementTreeSidebarProps> = ({
         </TooltipTrigger>
         <TooltipContent side="bottom">刷新需求树</TooltipContent>
       </Tooltip>
-      {!hideDirectoryControls ? (
+      {!effectiveHideDirectoryControls ? (
         <Tooltip>
           <TooltipTrigger asChild>
             <button
@@ -429,16 +492,24 @@ export const RequirementTreeSidebar: React.FC<RequirementTreeSidebarProps> = ({
           mobileVariant ? '' : 'bg-transparent',
         )}
       >
+        {hostedAppId ? (
+          <>
+            <HostedAppSwitcher appId={hostedAppId} />
+            <div className="mx-2.5 my-1 h-px shrink-0 bg-border/50" />
+          </>
+        ) : null}
         <div className="shrink-0 px-2.5 py-1.5">
           <div className="flex items-center gap-1.5">
-            <div className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md border border-border/60 bg-background/60 px-2 py-1">
-              <Icon name="search" className="size-3.5 shrink-0 text-muted-foreground" />
+            <div className="oc-recessed flex h-8 min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2.5 transition-colors focus-within:bg-background/85 focus-within:ring-1 focus-within:ring-ring/40">
+              <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground">
+                <Icon name="search" className="size-4" />
+              </span>
               <input
                 type="text"
                 value={searchText}
                 onChange={(event) => setSearchText(event.target.value)}
-                placeholder="搜索项目或需求…"
-                className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground"
+                placeholder={hostedAppId ? '搜索需求…' : '搜索项目或需求…'}
+                className="min-w-0 flex-1 bg-transparent text-[13px] leading-none text-foreground outline-none placeholder:text-muted-foreground"
               />
               {searchText ? (
                 <button
@@ -447,7 +518,7 @@ export const RequirementTreeSidebar: React.FC<RequirementTreeSidebarProps> = ({
                   aria-label="清空搜索"
                   className="shrink-0 text-muted-foreground hover:text-foreground"
                 >
-                  <Icon name="close" className="size-3" />
+                  <Icon name="close" className="size-3.5" />
                 </button>
               ) : null}
             </div>
@@ -458,13 +529,17 @@ export const RequirementTreeSidebar: React.FC<RequirementTreeSidebarProps> = ({
             : null}
         </div>
 
-        <ScrollableOverlay outerClassName="min-h-0 flex-1 px-2 py-1" disableHorizontal>
-          {filteredGroups.length === 0 ? (
+        <ScrollableOverlay outerClassName="min-h-0 flex-1 py-1" disableHorizontal>
+          {filteredGroups.length === 0 && hostedSessions.length === 0 ? (
             <div className="flex flex-col items-center px-3 py-8 text-center text-muted-foreground">
               <p className="text-xs font-medium">
-                {groups.length === 0 ? '尚未添加项目' : '未找到匹配的需求'}
+                {groups.length === 0
+                  ? effectiveHideDirectoryControls
+                    ? '正在加载工作区…'
+                    : '尚未添加项目'
+                  : '未找到匹配的会话'}
               </p>
-              {groups.length === 0 && !hideDirectoryControls ? (
+              {groups.length === 0 && !effectiveHideDirectoryControls ? (
                 <Button
                   variant="outline"
                   size="sm"
@@ -477,12 +552,51 @@ export const RequirementTreeSidebar: React.FC<RequirementTreeSidebarProps> = ({
               ) : null}
             </div>
           ) : (
-            <div className="space-y-2 pb-3">
+            <div className="space-y-1 px-2.5 pb-3">
+              {hostedAppId && hostedSessions.length > 0 ? (
+                <div className="space-y-1" data-hosted-session-list="true">
+                  {hostedSessions.map((session) => {
+                    const isSelected = !hostedNewOpen && currentSessionId === session.id;
+                    const sessionDir =
+                      resolveGlobalSessionDirectory(session) ?? filteredGroups[0]?.directory ?? undefined;
+                    return (
+                      <button
+                        key={session.id}
+                        type="button"
+                        data-hosted-session-item={session.id}
+                        onClick={() => {
+                          closeHostedNewView();
+                          void useSessionUIStore
+                            .getState()
+                            .setCurrentSession(session.id, sessionDir);
+                          if (mobileVariant) setSessionSwitcherOpen(false);
+                          onSessionSelected?.(session.id);
+                        }}
+                        className={cn(
+                          'flex h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-start text-[13px] transition-colors',
+                          isSelected
+                            ? 'bg-interactive-selection text-interactive-selection-foreground font-medium'
+                            : 'text-foreground/85 hover:bg-interactive-hover hover:text-foreground',
+                        )}
+                      >
+                        <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground">
+                          <Icon name="chat-3" className="size-4" />
+                        </span>
+                        <span dir="auto" className="min-w-0 flex-1 truncate leading-none">
+                          {session.title?.trim() || 'Untitled Session'}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : null}
               {filteredGroups.map((group) => (
                 <ProjectRequirementSection
                   key={group.projectId}
                   group={group}
                   isActiveProject={activeProjectId === group.projectId}
+                  flattenProjectHeader={hostedAppId !== null}
+                  suppressSelectionHighlight={hostedAppId !== null && hostedNewOpen}
                   isCollapsed={Boolean(collapsedProjectIds[group.projectId])}
                   isArchivedExpanded={Boolean(archivedExpandedByProject[group.projectId])}
                   isDraftOpen={newRequirementProjectDir === group.directory}
@@ -516,6 +630,7 @@ export const RequirementTreeSidebar: React.FC<RequirementTreeSidebarProps> = ({
                     });
                   }}
                   onSelectGlobalChat={() => {
+                    closeHostedNewView();
                     selectGlobalChat({
                       projectId: group.projectId,
                       projectDirectory: group.directory,
@@ -527,6 +642,7 @@ export const RequirementTreeSidebar: React.FC<RequirementTreeSidebarProps> = ({
                     }
                   }}
                   onSelectRequirement={(req) => {
+                    closeHostedNewView();
                     selectRequirement(req);
                     if (mobileVariant) setSessionSwitcherOpen(false);
                     if (req.sessionId) onSessionSelected?.(req.sessionId);
@@ -540,7 +656,9 @@ export const RequirementTreeSidebar: React.FC<RequirementTreeSidebarProps> = ({
           )}
         </ScrollableOverlay>
 
-        {onOpenSettings && onOpenUpdate ? (
+        {hostedAppId ? <HostedSidebarFooterNav /> : null}
+
+        {!hostedAppId && onOpenSettings && onOpenUpdate ? (
           <SidebarFooter
             onOpenSettings={onOpenSettings}
             onOpenUpdate={onOpenUpdate}

@@ -116,9 +116,14 @@ const buildInitialPreferences = (defaultThemeId?: string): ThemePreferences => {
 interface ThemeSystemProviderProps {
   children: React.ReactNode;
   defaultThemeId?: string;
+  disableServerSync?: boolean;
 }
 
-export function ThemeSystemProvider({ children, defaultThemeId }: ThemeSystemProviderProps) {
+export function ThemeSystemProvider({
+  children,
+  defaultThemeId,
+  disableServerSync = false,
+}: ThemeSystemProviderProps) {
   const cssGenerator = useMemo(() => new CSSVariableGenerator(), []);
   const [preferences, setPreferences] = useState<ThemePreferences>(() => buildInitialPreferences(defaultThemeId));
   const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(() => getInitialSystemPreference());
@@ -223,7 +228,7 @@ export function ThemeSystemProvider({ children, defaultThemeId }: ThemeSystemPro
   ), [translucentWindow, selectedTheme]);
 
   const reloadCustomThemes = useCallback(async () => {
-    if (typeof window === 'undefined' || isVSCode) {
+    if (typeof window === 'undefined' || isVSCode || disableServerSync) {
       return;
     }
 
@@ -259,21 +264,21 @@ export function ThemeSystemProvider({ children, defaultThemeId }: ThemeSystemPro
         setCustomThemesLoading(false);
       }
     }
-  }, [isVSCode]);
+  }, [disableServerSync, isVSCode]);
 
   useEffect(() => {
     void reloadCustomThemes();
   }, [reloadCustomThemes]);
 
   useEffect(() => {
-    if (isVSCode) return;
+    if (isVSCode || disableServerSync) return;
     return subscribeOpenchamberEvents((event) => {
       if (event.type === 'themes-changed' || event.type === 'event-stream-ready') void reloadCustomThemes();
     });
-  }, [isVSCode, reloadCustomThemes]);
+  }, [disableServerSync, isVSCode, reloadCustomThemes]);
 
   useEffect(() => {
-    if (isVSCode || customThemesLoading) return;
+    if (isVSCode || disableServerSync || customThemesLoading) return;
     const missing = [preferences.lightThemeId, preferences.darkThemeId]
       .filter((id) => !availableThemes.some((theme) => theme.metadata.id === id));
     if (!missing.length) {
@@ -452,7 +457,8 @@ export function ThemeSystemProvider({ children, defaultThemeId }: ThemeSystemPro
   }, []);
 
   useEffect(() => {
-    if (!themeWriteIntentRef.current) {
+    if (!themeWriteIntentRef.current || disableServerSync) {
+      themeWriteIntentRef.current = false;
       return;
     }
     themeWriteIntentRef.current = false;
@@ -464,7 +470,7 @@ export function ThemeSystemProvider({ children, defaultThemeId }: ThemeSystemPro
       lightThemeId: preferences.lightThemeId,
       darkThemeId: preferences.darkThemeId,
     });
-  }, [currentTheme.metadata.id, currentTheme.metadata.variant, preferences.themeMode, preferences.lightThemeId, preferences.darkThemeId]);
+  }, [currentTheme.metadata.id, currentTheme.metadata.variant, disableServerSync, preferences.themeMode, preferences.lightThemeId, preferences.darkThemeId]);
 
   useEffect(() => {
     if (!isDesktopShell) {

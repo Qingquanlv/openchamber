@@ -785,6 +785,7 @@ const previewTargetSchema = defaultPreviewTargetSchema.extend({
 export const previewTargetListSchema = z.object({
   targets: z.array(previewTargetSchema),
   defaultTarget: defaultPreviewTargetSchema.nullable().optional(),
+  previewOrigin: z.string().nullable().optional(),
 });
 
 export const previewTargetRegisterSchema = z.object({

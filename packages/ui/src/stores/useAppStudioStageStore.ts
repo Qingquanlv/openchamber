@@ -70,6 +70,7 @@ export interface AppStudioStageState {
   previewTargets: PreviewTargetEntry[];
   lastRegisteredTarget: PreviewTargetEntry | null;
   defaultPreviewTarget: DefaultPreviewTarget | null;
+  previewOrigin: string | null;
   previewTargetsStatus: 'pending' | 'ready' | 'failed';
   previewPortInput: string;
   previewTargetRegistration: (() => boolean) | null;
@@ -166,6 +167,7 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
   previewTargets: [],
   lastRegisteredTarget: null,
   defaultPreviewTarget: null,
+  previewOrigin: null,
   previewTargetsStatus: 'pending',
   previewPortInput: '5173',
   previewTargetRegistration: null,
@@ -253,6 +255,7 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
       set((state) => ({
         previewTargets: response.targets,
         defaultPreviewTarget: defaultTarget,
+        previewOrigin: response.previewOrigin ?? null,
         previewTargetsStatus: 'ready',
         previewPortInput:
           state.previewTargetsStatus !== 'ready' && defaultTarget && state.previewPortInput === '5173'
@@ -682,6 +685,7 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
       previewTargets: [],
       lastRegisteredTarget: null,
       defaultPreviewTarget: null,
+      previewOrigin: null,
       previewTargetsStatus: 'pending',
       previewPortInput: '5173',
       previewTargetRegistration: null,
@@ -763,6 +767,7 @@ subscribeRuntimeEndpointChanged(() => {
     previewTargets: [],
     lastRegisteredTarget: null,
     defaultPreviewTarget: null,
+    previewOrigin: null,
     previewTargetsStatus: 'pending',
     previewPortInput: '5173',
     deepAcceptanceBySlice: {},

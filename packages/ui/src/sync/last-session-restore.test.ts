@@ -314,4 +314,31 @@ describe('beginLastSessionRestore', () => {
             list.restore();
         }
     });
+
+    test('skips auto-restoring the last session on hosted Studio subdomains so fresh entry stays on welcome composer', async () => {
+        persistLastActiveSession(getRuntimeKey(), { sessionId: 'ses_prev', directory: '/repo' });
+        const prevWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+        Object.defineProperty(globalThis, 'window', {
+            configurable: true,
+            writable: true,
+            value: {
+                location: {
+                    hostname: '29515d0b-936c-4189-a8f7-823a44acc20d-studio.43.133.109.79.nip.io',
+                },
+            },
+        });
+        try {
+            const attempt = beginLastSessionRestore({ selectNow: true, refresh: false });
+            expect(useSessionUIStore.getState().currentSessionId).toBeNull();
+            expect(await attempt()).toBe('none');
+            expect(await restoreLastActiveSession({ refresh: false })).toBe('none');
+            expect(useSessionUIStore.getState().currentSessionId).toBeNull();
+        } finally {
+            if (prevWindow) {
+                Object.defineProperty(globalThis, 'window', prevWindow);
+            } else {
+                Reflect.deleteProperty(globalThis, 'window');
+            }
+        }
+    });
 });
