@@ -178,8 +178,9 @@ export const AppStudioStage: React.FC = () => {
   }, [activeReq, activeSliceId, isPreviewTab, loadProjectRequirements, previewReloadNonce, projectDir, scopeStatus, showLivePreview]);
   const hostedOffset = hostedAppId ? 48 : 0;
   const compactTabs = headerWidth < (isPreviewTab ? 1420 : 920) + hostedOffset;
+  const denseHeader = headerWidth > 0 && headerWidth < 460;
   const stackToolbar = isPreviewTab && headerWidth < 950 + hostedOffset;
-  const tabsOwnRow = headerWidth > 0 && headerWidth < 340;
+  const tabsOwnRow = headerWidth > 0 && headerWidth < 330;
   const compactPreviewControls = toolbarWidth < 700;
   const ultraCompactPreviewControls = toolbarWidth < 410;
   const compactDrawerLabel = headerWidth < 720 + hostedOffset;
@@ -194,7 +195,10 @@ export const AppStudioStage: React.FC = () => {
         ref={headerRef}
         data-stage-topbar="true"
         data-stage-compact={compactTabs ? 'true' : undefined}
-        className="relative z-20 flex min-h-10 min-w-0 max-w-full shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-edge-muted bg-background px-2.5 py-1"
+        className={cn(
+          'relative z-20 flex min-h-10 min-w-0 max-w-full shrink-0 flex-wrap items-center justify-between gap-y-1 border-b border-edge-muted bg-background py-1',
+          denseHeader ? 'gap-x-1.5 px-2' : 'gap-x-2 px-2.5',
+        )}
       >
         <div
           role="tablist"
@@ -217,8 +221,14 @@ export const AppStudioStage: React.FC = () => {
                 data-stage-tab={tab.id}
                 onClick={() => setActiveStageTab(tab.id)}
                 className={cn(
-                  'inline-flex h-7 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md text-xs font-medium transition-colors',
-                  showLabel ? 'px-2.5' : 'w-7 px-0',
+                  'inline-flex h-7 shrink-0 items-center justify-center whitespace-nowrap rounded-md text-xs font-medium transition-colors',
+                  showLabel
+                    ? denseHeader
+                      ? 'gap-1 px-2'
+                      : 'gap-1.5 px-2.5'
+                    : denseHeader
+                      ? 'w-6 px-0'
+                      : 'w-7 px-0',
                   active
                     ? 'bg-background text-foreground shadow-2xs'
                     : 'text-muted-foreground hover:text-foreground',
@@ -305,7 +315,10 @@ export const AppStudioStage: React.FC = () => {
             isRequirementFinalized ? (
               <span
                 data-stage-finalized-badge="true"
-                className="inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md bg-muted/60 px-2.5 text-xs font-medium text-foreground"
+                className={cn(
+                  'inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md bg-muted/60 font-medium text-foreground',
+                  denseHeader ? 'px-2 text-[0.6875rem]' : 'px-2.5 text-xs',
+                )}
               >
                 <span className="size-1.5 shrink-0 rounded-full bg-[var(--status-success)]" />
                 <span>{activeReq?.archived ? '已归档' : t('studio.quality.merge')}</span>

@@ -144,24 +144,42 @@ function TestExecution({ family, status, run }: TestRow) {
   const result = status === 'unavailable' ? t('common.unavailable')
     : status === 'missing' ? t('studio.workflow.noRecord') : labels[status];
   const duration = run?.duration_ms;
+  const hasCounts = Boolean(
+    run && (
+      run.passed + run.failed > 0 ||
+      run.skipped > 0 ||
+      run.routes != null ||
+      run.skipped_routes > 0 ||
+      run.p95_ms != null
+    ),
+  );
+  const hasDuration = duration != null || status === 'passed' || status === 'failed';
   return (
-    <div data-test-run={family} data-result={status} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1 text-xs">
-      <span className="font-medium">
-        {run?.included_in && <bdi>{run.included_in.toUpperCase()} · </bdi>}{t(testNames[family])}
-      </span>
-      <div className="flex flex-wrap items-center gap-x-2 text-muted-foreground tabular-nums">
-        {run && (run.passed + run.failed > 0) && <span>{labels.passed} <bdi>{run.passed}/{run.passed + run.failed}</bdi></span>}
-        {run && run.failed > 0 && <span className="text-[var(--status-error-text)]">{labels.failed} {run.failed}</span>}
-        {run && run.skipped > 0 && <span>{labels.skipped} {run.skipped}</span>}
-        {run?.routes != null && <span>{t('studio.workflow.routes')} {run.routes}</span>}
-        {run && run.skipped_routes > 0 && <span>{t('studio.workflow.skippedRoutes')} {run.skipped_routes}</span>}
-        {run?.p95_ms != null && <bdi>P95 {run.p95_ms} ms</bdi>}
+    <div data-test-run={family} data-result={status} className="py-1.5 text-xs">
+      <div className="flex items-center justify-between gap-2">
+        <span className="min-w-0 font-medium text-foreground">
+          {run?.included_in && <bdi>{run.included_in.toUpperCase()} · </bdi>}{t(testNames[family])}
+        </span>
+        <span className={cn(SDK_BADGE_BASE, sdkBadgeToneClass(tone), 'shrink-0')}>{result}</span>
       </div>
-      <span className="ms-auto text-muted-foreground tabular-nums">
-        {duration != null ? <>{t('studio.workflow.testTime')} <bdi>{duration < 1000 ? `${duration} ms` : formatDurationSeconds(duration / 1000)}</bdi></>
-          : (status === 'passed' || status === 'failed') && t('studio.workflow.durationMissing')}
-      </span>
-      <span className={cn(SDK_BADGE_BASE, sdkBadgeToneClass(tone))}>{result}</span>
+      {(hasCounts || hasDuration) && (
+        <div className="mt-0.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-[0.6875rem] text-muted-foreground tabular-nums">
+          <div className="flex flex-wrap items-center gap-x-2">
+            {run && (run.passed + run.failed > 0) && <span>{labels.passed} <bdi>{run.passed}/{run.passed + run.failed}</bdi></span>}
+            {run && run.failed > 0 && <span className="text-[var(--status-error-text)]">{labels.failed} {run.failed}</span>}
+            {run && run.skipped > 0 && <span>{labels.skipped} {run.skipped}</span>}
+            {run?.routes != null && <span>{t('studio.workflow.routes')} {run.routes}</span>}
+            {run && run.skipped_routes > 0 && <span>{t('studio.workflow.skippedRoutes')} {run.skipped_routes}</span>}
+            {run?.p95_ms != null && <bdi>P95 {run.p95_ms} ms</bdi>}
+          </div>
+          {hasDuration && (
+            <span className="shrink-0">
+              {duration != null ? <>{t('studio.workflow.testTime')} <bdi>{duration < 1000 ? `${duration} ms` : formatDurationSeconds(duration / 1000)}</bdi></>
+                : (status === 'passed' || status === 'failed') && t('studio.workflow.durationMissing')}
+            </span>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -244,8 +262,11 @@ export const WorkflowTimelineView: React.FC<WorkflowTimelineViewProps> = (props)
     const from = formatClockTime(start, clock, fullTime);
     const to = formatClockTime(end, clock, fullTime);
     const seconds = computeIsoDurationSeconds(start, end);
+    if (!from.dateTime && !to.dateTime && !(showDuration && seconds != null && seconds > 0)) {
+      return null;
+    }
     return (
-      <span dir="ltr" className="ms-auto inline-flex min-w-0 flex-wrap items-center gap-1 text-xs text-muted-foreground tabular-nums">
+      <span dir="ltr" className="inline-flex min-w-0 flex-wrap items-center gap-1 text-[0.6875rem] text-muted-foreground tabular-nums">
         {from.dateTime && <time dateTime={from.dateTime} title={from.title}>{from.text}</time>}
         {to.dateTime && to.dateTime !== from.dateTime && (
           <>{from.dateTime && '–'}<time dateTime={to.dateTime} title={to.title}>{to.text}</time></>
@@ -265,30 +286,35 @@ export const WorkflowTimelineView: React.FC<WorkflowTimelineViewProps> = (props)
       (attempt.stage === 'spec-review' || (attempt.error_summary ?? '').includes('needs_human_review'));
     const status = isHumanReviewPause ? 'waiting' : attempt.state === 'completed' ? 'passed' : attempt.state;
     const tone = isHumanReviewPause ? 'warning' : attemptTone(attempt.state);
+    const attemptTime = timeRange(attempt.started_at, attempt.finished_at);
     return (
       <div
         key={`${attempt.order}-${attempt.session_id}`}
         data-workflow-attempt={String(attempt.order)}
         data-workflow-attempt-state={attempt.state}
-        className="ps-4 text-xs"
+        className="ps-3 py-1.5 text-xs"
       >
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1">
-          <bdi className="text-muted-foreground">{attempt.order}. {!stepByStage.has(attempt.stage) && attempt.stage + ' · '}{attempt.role}</bdi>
-          {attempt.error_summary && (
-            <Button variant="ghost" size="xs" data-workflow-log-toggle={String(attempt.order)}
-              aria-expanded={isOpen} onClick={() => toggleLog(key)}>
-              <Icon name={isOpen ? 'arrow-down-s' : 'arrow-right-s'} className="size-3.5" />
-              {t('studio.workflow.failureLog')}
-            </Button>
-          )}
-          {timeRange(attempt.started_at, attempt.finished_at)}
-          <span className={cn(SDK_BADGE_BASE, sdkBadgeToneClass(tone))}>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+            <bdi className="text-muted-foreground">{attempt.order}. {!stepByStage.has(attempt.stage) && attempt.stage + ' · '}{attempt.role}</bdi>
+            {attempt.error_summary && (
+              <Button variant="ghost" size="xs" data-workflow-log-toggle={String(attempt.order)}
+                aria-expanded={isOpen} onClick={() => toggleLog(key)}>
+                <Icon name={isOpen ? 'arrow-down-s' : 'arrow-right-s'} className="size-3.5" />
+                {t('studio.workflow.failureLog')}
+              </Button>
+            )}
+          </div>
+          <span className={cn(SDK_BADGE_BASE, sdkBadgeToneClass(tone), 'shrink-0')}>
             {labels[status]}
           </span>
         </div>
+        {attemptTime && (
+          <div className="mt-0.5">{attemptTime}</div>
+        )}
         {attempt.error_summary && isOpen && (
           <div data-workflow-log-box={String(attempt.order)} dir="auto"
-            className="oc-tile-inset max-h-48 overflow-y-auto rounded-md px-2.5 py-2 font-mono text-xs whitespace-pre-wrap select-text [overflow-wrap:anywhere]">
+            className="oc-tile-inset mt-1.5 max-h-48 overflow-y-auto rounded-md px-2.5 py-2 font-mono text-xs whitespace-pre-wrap select-text [overflow-wrap:anywhere]">
             {attempt.error_summary}
           </div>
         )}
@@ -302,7 +328,7 @@ export const WorkflowTimelineView: React.FC<WorkflowTimelineViewProps> = (props)
   return (
     <div
       data-workflow-timeline="true"
-      className="flex h-full min-h-0 flex-col overflow-y-auto px-4 py-3.5"
+      className="flex h-full min-h-0 min-w-0 flex-col overflow-y-auto px-3 py-3 @[520px]/insights:px-4 @[520px]/insights:py-3.5"
     >
       <section
         data-workflow-execution-log="true"
@@ -387,32 +413,40 @@ export const WorkflowTimelineView: React.FC<WorkflowTimelineViewProps> = (props)
           </p>
         ) : (
           <div className="divide-y divide-edge-muted">
-            {steps.map((step) => (
-              <div key={step.step_number} data-workflow-stage={step.stage} className="px-3.5 py-2">
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                  <h3 className="min-w-0 text-[0.8125rem] font-semibold">
-                    <bdi>{step.step_number}.</bdi> {stageLabel(step)}
-                  </h3>
-                  {step.attempt_count > 1 && !step.command_runs?.length && (
-                    <span className="text-xs text-muted-foreground">{t('studio.workflow.runs')} {step.attempt_count}</span>
-                  )}
-                  {timeRange(step.started_at, step.ended_at, step.attempt_count <= 1)}
-                  <span className={cn(SDK_BADGE_BASE, sdkBadgeToneClass(stepTone(step.status)))}>
+            {steps.map((step) => {
+              const stepTime = timeRange(step.started_at, step.ended_at, step.attempt_count <= 1);
+              return (
+              <div key={step.step_number} data-workflow-stage={step.stage} className="px-3 py-2.5 @[520px]/insights:px-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                    <h3 className="min-w-0 text-[0.8125rem] font-semibold text-foreground">
+                      <bdi>{step.step_number}.</bdi> {stageLabel(step)}
+                    </h3>
+                    {step.attempt_count > 1 && !step.command_runs?.length && (
+                      <span className="text-[0.6875rem] text-muted-foreground">{t('studio.workflow.runs')} {step.attempt_count}</span>
+                    )}
+                  </div>
+                  <span className={cn(SDK_BADGE_BASE, sdkBadgeToneClass(stepTone(step.status)), 'shrink-0')}>
                     {labels[step.status]}
                   </span>
                 </div>
+                {stepTime && (
+                  <div className="mt-0.5">{stepTime}</div>
+                )}
                 {step.command_runs && step.command_runs.length > 0 && (
-                  <details className="ps-4 text-xs">
+                  <details className="mt-1 ps-3 text-xs">
                     <summary className="cursor-pointer py-1 text-muted-foreground hover:text-foreground">
                       {t('studio.workflow.runs')} {step.command_runs.length}
                       {' · '}{labels.passed} {step.command_runs.filter((item) => item.passed).length}
                       {' · '}{labels.failed} {step.command_runs.filter((item) => !item.passed).length}
                     </summary>
                     {step.command_runs.map((command, index) => (
-                      <div key={command.ended_at} className="flex flex-wrap items-center gap-3 py-1" data-workflow-command={index + 1}>
-                        <bdi>#{index + 1}</bdi>
-                        {timeRange(command.started_at, command.ended_at)}
-                        <span className={cn(SDK_BADGE_BASE, sdkBadgeToneClass(command.passed ? 'success' : 'error'))}>
+                      <div key={command.ended_at} className="flex items-center justify-between gap-2 py-1" data-workflow-command={index + 1}>
+                        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+                          <bdi className="text-muted-foreground">#{index + 1}</bdi>
+                          {timeRange(command.started_at, command.ended_at)}
+                        </div>
+                        <span className={cn(SDK_BADGE_BASE, sdkBadgeToneClass(command.passed ? 'success' : 'error'), 'shrink-0')}>
                           {command.passed ? labels.passed : labels.failed}
                         </span>
                       </div>
@@ -420,13 +454,15 @@ export const WorkflowTimelineView: React.FC<WorkflowTimelineViewProps> = (props)
                   </details>
                 )}
                 {step.stage === 'verify' && (
-                  <div className="ps-4">
+                  <div className="mt-1 divide-y divide-border/40 ps-3">
                     {summary?.families.filter((item) => item.family === 'api' || item.family === 'e2e').map((item) => (
-                      <div key={item.family} className="flex flex-wrap gap-x-3 py-1 text-xs tabular-nums">
-                        <span>{item.family.toUpperCase()}</span>
-                        <span className="text-muted-foreground">{labels.passed} <bdi>{item.passed}/{item.collected}</bdi></span>
-                        {item.failed > 0 && <span className="text-[var(--status-error-text)]">{labels.failed} {item.failed}</span>}
-                        {item.skipped > 0 && <span className="text-muted-foreground">{labels.skipped} {item.skipped}</span>}
+                      <div key={item.family} className="flex items-center justify-between gap-2 py-1.5 text-xs tabular-nums">
+                        <span className="font-medium text-foreground">{item.family.toUpperCase()}</span>
+                        <div className="flex flex-wrap items-center gap-x-2 text-[0.6875rem] text-muted-foreground">
+                          <span>{labels.passed} <bdi>{item.passed}/{item.collected}</bdi></span>
+                          {item.failed > 0 && <span className="text-[var(--status-error-text)]">{labels.failed} {item.failed}</span>}
+                          {item.skipped > 0 && <span>{labels.skipped} {item.skipped}</span>}
+                        </div>
                       </div>
                     ))}
                     {(['baseline', 'fuzz', 'performance'] as const).map((family) => (
@@ -435,13 +471,14 @@ export const WorkflowTimelineView: React.FC<WorkflowTimelineViewProps> = (props)
                   </div>
                 )}
                 {step.stage === 'exploratory' && (
-                  <div className="ps-4">
+                  <div className="mt-1 ps-3">
                     <TestExecution {...testRow('exploratory', props)} />
                   </div>
                 )}
                 {byStage.get(step.stage)?.map(renderAttempt)}
               </div>
-            ))}
+              );
+            })}
             {summary?.test_runs.map((run) => {
               const stage = run.family === 'exploratory' ? 'exploratory' : 'verify';
               return stepByStage.has(stage) ? null : (
