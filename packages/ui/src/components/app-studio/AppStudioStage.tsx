@@ -177,7 +177,7 @@ export const AppStudioStage: React.FC = () => {
   const hostedOffset = hostedAppId ? 320 : 0;
   const compactTabs = headerWidth < (isPreviewTab ? 1420 : 920) + hostedOffset;
   const stackToolbar = isPreviewTab && headerWidth < 950 + hostedOffset;
-  const tabsOwnRow = headerWidth < 510;
+  const tabsOwnRow = headerWidth > 0 && headerWidth < 340;
   const compactPreviewControls = toolbarWidth < 700;
   const ultraCompactPreviewControls = toolbarWidth < 410;
   const compactDrawerLabel = headerWidth < 720 + hostedOffset;
@@ -192,13 +192,13 @@ export const AppStudioStage: React.FC = () => {
         ref={headerRef}
         data-stage-topbar="true"
         data-stage-compact={compactTabs ? 'true' : undefined}
-        className="relative z-20 flex min-h-10 shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-edge-muted bg-background px-2.5 py-1"
+        className="relative z-20 flex min-h-10 min-w-0 max-w-full shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-edge-muted bg-background px-2.5 py-1"
       >
         <div
           role="tablist"
           aria-label="App Studio 视图切换"
           className={cn(
-            'inline-flex max-w-full shrink-0 flex-nowrap items-center gap-0.5 overflow-x-auto rounded-lg bg-muted/50 p-0.5',
+            'inline-flex min-w-0 max-w-full shrink-0 flex-nowrap items-center gap-0.5 overflow-x-auto rounded-lg bg-muted/50 p-0.5',
             tabsOwnRow && 'basis-full justify-between',
           )}
         >
@@ -309,8 +309,26 @@ export const AppStudioStage: React.FC = () => {
                 <span>{activeReq?.archived ? '已归档' : t('studio.quality.merge')}</span>
               </span>
             ) : activeReq?.deliveryGate==='approval' ? (
-              <Button size="sm" onClick={()=>openQuality(resolvePreviewWorkspaceKey(activeSliceId,activeTargetDir))}>
+              <Button
+                type="button"
+                size="sm"
+                onClick={()=>openQuality(resolvePreviewWorkspaceKey(activeSliceId,activeTargetDir))}
+                className="h-7 shrink-0 whitespace-nowrap px-2.5 text-xs"
+              >
                 {t('studio.quality.approve')}
+              </Button>
+            ) : activeReq?.deliveryGate === 'blocked' ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                data-stage-quality-blocked="true"
+                title={`${t('studio.quality.report')} · ${activeReq.deliveryGate}`}
+                onClick={() => openQuality(resolvePreviewWorkspaceKey(activeSliceId, activeTargetDir))}
+                className="h-7 shrink-0 gap-1.5 whitespace-nowrap px-2 text-xs"
+              >
+                <span className="size-1.5 shrink-0 rounded-full bg-[var(--status-error)]" />
+                <span>{t('studio.quality.report')}</span>
               </Button>
             ) : canFinalize ? (
               <div className="flex shrink-0 items-center gap-1">
@@ -418,10 +436,6 @@ export const AppStudioStage: React.FC = () => {
         </div>
       </header>
 
-      {!isRequirementFinalized && activeReq?.deliveryGate==='blocked' && <Button size="sm" variant="ghost"
-        onClick={()=>openQuality(resolvePreviewWorkspaceKey(activeSliceId,activeTargetDir))}>
-        {t('studio.quality.report')} · {activeReq.deliveryGate}
-      </Button>}
       {deepAcceptance && deepAcceptance.status !== 'idle' ? (
         <div
           data-stage-deep-acceptance-bar="true"
@@ -465,7 +479,7 @@ export const AppStudioStage: React.FC = () => {
         </div>
       ) : null}
 
-      <div className="relative min-h-0 flex-1 overflow-hidden">
+      <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
         {activeStageTab === 'spec' ? (
           specDirectory ? (
             <FeatureDiagramHubView targetDirectory={specDirectory} sliceId={activeSliceId} />
