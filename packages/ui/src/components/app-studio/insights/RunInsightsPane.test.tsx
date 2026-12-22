@@ -1249,7 +1249,6 @@ function setupStudioContext(overrides?: {
     activeProjectId: resolvedProjectId,
   });
   useAppStudioStore.setState({
-    layoutModeByProject: { [resolvedProjectId]: 'app-studio' },
     activeStageTab: 'insights',
     activeProjectId: resolvedProjectId,
     activeTargetDirectory: targetDir,

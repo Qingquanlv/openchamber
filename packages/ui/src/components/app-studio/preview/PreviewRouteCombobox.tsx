@@ -1,7 +1,7 @@
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { handleDropdownNavigationKey, shouldDismissDropdown } from '@/components/ui/dropdown-navigation';
-import { useDismissOnOutsideOrEscape } from '@/hooks/useAppStudioPreviewBridge';
+import { useDismissOnOutsideOrEscape } from '@/hooks/useAppStudioUiUtils';
 import { isIMECompositionEvent } from '@/lib/ime';
 import { cn } from '@/lib/utils';
 import { normalizeRoutePath, type PreviewRouteOption } from './previewRoutes';

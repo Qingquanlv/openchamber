@@ -22,10 +22,6 @@ import { installRuntimeEndpointReset } from './apps/runtimeEndpointReset'
 import { forgetLayoutForSafeStart, isDesktopSafeStart } from './lib/desktopSafeStart'
 import { prefetchOpenCodeCompatibility } from './components/update/openCodeCompatibilityCheck'
 import { installPenDragRelay } from './lib/penDragRelay'
-import {
-  isPlatformPortalPath,
-  renderPlatformPortal,
-} from './components/app-studio/portal/renderPlatformPortal'
 
 declare global {
   interface Window {
@@ -37,14 +33,6 @@ function bootApp(): void {
   const rootElement = document.getElementById('root');
   if (!rootElement) {
     throw new Error('Root element not found');
-  }
-
-  if (
-    import.meta.env.VITE_PLATFORM_MODE === '1' &&
-    isPlatformPortalPath(window.location.pathname, window.location.hostname)
-  ) {
-    renderPlatformPortal(rootElement);
-    return;
   }
 
   const runtimeAPIs = (typeof window !== 'undefined' && window.__OPENCHAMBER_RUNTIME_APIS__) || (() => {

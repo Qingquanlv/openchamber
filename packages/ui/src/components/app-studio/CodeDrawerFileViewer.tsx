@@ -1,6 +1,6 @@
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
-import { useReadOnlyScopedFileContent } from '@/hooks/useAppStudioPreviewBridge';
+import { useReadOnlyScopedFileContent } from '@/hooks/useAppStudioUiUtils';
 import type { FilesAPI } from '@/lib/api/files-api';
 
 interface CodeDrawerFileViewerProps {

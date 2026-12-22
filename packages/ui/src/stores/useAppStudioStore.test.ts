@@ -64,31 +64,6 @@ describe('useAppStudioStore', () => {
     });
   });
 
-  test('detects layout mode from frontend package.json or .fda metadata and preserves user toggle override', async () => {
-    const store = useAppStudioStore.getState();
-
-    await store.probeProjectLayoutSignals('proj-web', '/workspace/shop-app', async (dir) => {
-      if (dir === '/workspace/shop-app') {
-        return { entries: [{ name: 'frontend', isDirectory: true }, { name: 'backend', isDirectory: true }] };
-      }
-      if (dir === '/workspace/shop-app/frontend') {
-        return { entries: [{ name: 'package.json', isFile: true }] };
-      }
-      return { entries: [] };
-    });
-    expect(useAppStudioStore.getState().getProjectLayoutMode('proj-web')).toBe('app-studio');
-
-    await store.probeProjectLayoutSignals('proj-cli', '/workspace/cli-tool', async () => ({
-      entries: [{ name: 'pyproject.toml', isFile: true }],
-    }));
-    expect(useAppStudioStore.getState().getProjectLayoutMode('proj-cli')).toBe('app-studio');
-
-    store.toggleProjectLayoutMode('proj-web');
-    expect(useAppStudioStore.getState().getProjectLayoutMode('proj-web')).toBe('app-studio');
-    store.toggleProjectLayoutMode('proj-cli');
-    expect(useAppStudioStore.getState().getProjectLayoutMode('proj-cli')).toBe('app-studio');
-  });
-
   test('selecting a requirement atomically updates activeTargetDirectory, activeSliceId, and currentSessionId', async () => {
     useProjectsStore.setState({
       projects: [{ id: 'proj-shop', path: '/workspace/shop-app', label: 'shop-app' }],
@@ -173,7 +148,6 @@ describe('useAppStudioStore', () => {
     const tree = await store.loadProjectRequirements('/workspace/shop-app');
     expect(tree?.active).toHaveLength(1);
     expect(useProjectsStore.getState().projects.map((p) => p.id)).toEqual(['proj-shop']);
-    expect(useAppStudioStore.getState().getProjectLayoutMode('proj-shop')).toBe('app-studio');
 
     const groups = buildProjectRequirementTree(
       useProjectsStore.getState().projects,
@@ -219,57 +193,6 @@ describe('useAppStudioStore', () => {
     await useSessionUIStore.getState().newSessionDraft.beforeFirstPrompt?.('new-session', '/workspace/.worktrees/shop-app/wishlist');
     expect(bound).toBe(true);
     await env.settle();
-  });
-
-  test('preserves hasFdaMetadata across concurrent probing and still probes package.json after partial signals', async () => {
-    useProjectsStore.setState({
-      projects: [{ id: 'proj-shop', path: '/workspace/shop-app', label: 'shop-app' }],
-      activeProjectId: 'proj-shop',
-    });
-
-    const store = useAppStudioStore.getState();
-    await store.loadProjectRequirements('/workspace/shop-app');
-    expect(useAppStudioStore.getState().detectedSignalsByProject['proj-shop']?.hasFdaMetadata).toBe(true);
-
-    const probedDirs: string[] = [];
-    await store.probeProjectLayoutSignals('proj-shop', '/workspace/shop-app', async (dir) => {
-      probedDirs.push(dir);
-      if (dir === '/workspace/shop-app') {
-        return { entries: [{ name: 'frontend', isDirectory: true }] };
-      }
-      if (dir === '/workspace/shop-app/frontend') {
-        return { entries: [{ name: 'package.json', isFile: true }] };
-      }
-      return { entries: [] };
-    });
-
-    expect(probedDirs).toEqual(['/workspace/shop-app', '/workspace/shop-app/frontend']);
-    expect(useAppStudioStore.getState().detectedSignalsByProject['proj-shop']).toEqual({
-      hasFdaMetadata: true,
-      hasPackageJson: false,
-      hasFrontendPackageJson: true,
-    });
-
-    useAppStudioStore.getState().resetStudioStateForTests();
-    useProjectsStore.setState({
-      projects: [{ id: 'proj-shop', path: '/workspace/shop-app', label: 'shop-app' }],
-      activeProjectId: 'proj-shop',
-    });
-    let resolveProbe: (value: { entries: Array<{ name: string; isFile?: boolean }> }) => void = () => undefined;
-    const deferredProbe = new Promise<{ entries: Array<{ name: string; isFile?: boolean }> }>((resolve) => {
-      resolveProbe = resolve;
-    });
-    const probePromise = useAppStudioStore.getState().probeProjectLayoutSignals(
-      'proj-shop',
-      '/workspace/shop-app',
-      async () => deferredProbe,
-    );
-    await useAppStudioStore.getState().loadProjectRequirements('/workspace/shop-app');
-    resolveProbe({ entries: [{ name: 'README.md', isFile: true }] });
-    await probePromise;
-
-    expect(useAppStudioStore.getState().detectedSignalsByProject['proj-shop']?.hasFdaMetadata).toBe(true);
-    expect(useAppStudioStore.getState().getProjectLayoutMode('proj-shop')).toBe('app-studio');
   });
 
   test('syncScopeFromDirectory keeps global-chat on non-git wt_dir collision and clears stale slice on scratch chats', () => {

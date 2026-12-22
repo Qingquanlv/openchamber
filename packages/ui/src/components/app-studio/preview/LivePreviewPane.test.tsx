@@ -594,7 +594,6 @@ function setupStudioContext(): void {
     activeProjectId: testProjectId,
   });
   useAppStudioStore.setState({
-    layoutModeByProject: { [testProjectId]: 'app-studio' },
     activeStageTab: 'preview',
     activeProjectId: testProjectId,
     activeTargetDirectory: '/workspace/.worktrees/shop-app/cart-coupon',

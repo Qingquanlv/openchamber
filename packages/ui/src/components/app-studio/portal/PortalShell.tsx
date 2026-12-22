@@ -1,7 +1,7 @@
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { OpenChamberLogo } from '@/components/ui/OpenChamberLogo';
-import { useDismissOnOutsideOrEscape } from '@/hooks/useAppStudioPreviewBridge';
+import { useDismissOnOutsideOrEscape } from '@/hooks/useAppStudioUiUtils';
 import {
   usePortalPopstateSync,
   usePortalWorkspaceData,

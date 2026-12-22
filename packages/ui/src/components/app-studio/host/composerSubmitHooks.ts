@@ -31,7 +31,7 @@ export async function beforeAppStudioComposerSubmit(input: {
 export function afterAppStudioComposerSubmit(directory: string | null | undefined): void {
   useAppStudioStageStore.getState().clearPickedElementsForDirectory(directory ?? null);
   const studio = useAppStudioStore.getState();
-  if (studio.activeProjectId && studio.getProjectLayoutMode(studio.activeProjectId) === 'app-studio') {
+  if (studio.activeProjectId) {
     notifyAppStudioComposerSubmitted();
   }
 }

@@ -8,14 +8,7 @@ import type {
 import type { Metadata } from '@/lib/opencode/model';
 import { normalizePath } from '@/lib/pathNormalization';
 
-export type WorkspaceLayoutMode = 'app-studio' | 'standard-ide';
 export type ActiveStageTab = 'preview' | 'spec' | 'insights' | 'data-backend' | 'tests' | 'code';
-
-export interface ProjectLayoutSignals {
-  hasFrontendPackageJson?: boolean;
-  hasPackageJson?: boolean;
-  hasFdaMetadata?: boolean;
-}
 
 export interface ProjectInput {
   id: string;
@@ -125,20 +118,6 @@ function pathDirname(dirPath: string): string {
   const idx = normalized.lastIndexOf('/');
   if (idx <= 0) return idx === 0 ? '/' : '';
   return normalized.slice(0, idx);
-}
-
-export function resolveDefaultWorkspaceLayoutMode(
-  _signals?: ProjectLayoutSignals,
-): WorkspaceLayoutMode {
-  return 'app-studio';
-}
-
-export function resolveEffectiveWorkspaceLayoutMode(
-  _projectId: string,
-  _signals: ProjectLayoutSignals | undefined,
-  _overrides: { [projectId: string]: WorkspaceLayoutMode | undefined },
-): WorkspaceLayoutMode {
-  return 'app-studio';
 }
 
 export function isExternalWorktreePath(

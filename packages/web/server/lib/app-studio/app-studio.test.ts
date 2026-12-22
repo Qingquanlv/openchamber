@@ -571,7 +571,7 @@ describe('App Studio server routes and proxies', () => {
 
     expect(isAppStudioRawBodyPath('/api/fda/studio/tests')).toBe(true);
     expect(isAppStudioRawBodyPath('/__app_preview/ws-demo/form')).toBe(true);
-    expect(isAppStudioRawBodyPath('/api/app-studio/global-guard/check')).toBe(false);
+    expect(isAppStudioRawBodyPath('/api/app-studio/guard-global-edit')).toBe(false);
 
     const missingWorkspace = await requestRaw(`${proxy.baseUrl}/__app_preview/missing-ws/`);
     expect(missingWorkspace.status).toBe(404);
@@ -873,29 +873,27 @@ describe('App Studio server routes and proxies', () => {
     const running = await listenLoopback(httpServer);
     cleanups.push(running.close);
 
-    const badPayload = await requestRaw(`${running.baseUrl}/api/app-studio/global-guard/check`, {
+    const badPayload = await requestRaw(`${running.baseUrl}/api/app-studio/guard-global-edit`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ mode: 'global-chat' }),
     });
     expect(badPayload.status).toBe(400);
 
-    for (const endpoint of ['/api/app-studio/global-guard/check', '/api/app-studio/guard-global-edit']) {
-      const resp = await requestRaw(`${running.baseUrl}${endpoint}`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          paths: ['backend/models.py', 'frontend/src/App.tsx'],
-          mode: 'global-chat',
-        }),
-      });
-      expect(resp.status).toBe(200);
-      const json = guardResponseSchema.parse(JSON.parse(resp.body.toString('utf8')));
-      expect(json.allowed).toBe(false);
-      expect(json.reason).toBe('schema_or_route_change');
-      expect(json.blockedPaths).toEqual(['backend/models.py']);
-      expect(json.suggestedSliceTitle).toBeTruthy();
-    }
+    const resp = await requestRaw(`${running.baseUrl}/api/app-studio/guard-global-edit`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        paths: ['backend/models.py', 'frontend/src/App.tsx'],
+        mode: 'global-chat',
+      }),
+    });
+    expect(resp.status).toBe(200);
+    const json = guardResponseSchema.parse(JSON.parse(resp.body.toString('utf8')));
+    expect(json.allowed).toBe(false);
+    expect(json.reason).toBe('schema_or_route_change');
+    expect(json.blockedPaths).toEqual(['backend/models.py']);
+    expect(json.suggestedSliceTitle).toBeTruthy();
   });
 
   it('enforces tunnel session/hub bearer and relay client auth on /__app_preview HTTP and WS upgrades', async () => {
