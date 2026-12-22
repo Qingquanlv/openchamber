@@ -208,7 +208,7 @@ export const RunInsightsPane: React.FC<RunInsightsPaneProps> = ({ initialSection
                 className="flex min-w-0 flex-1 items-center gap-2 text-xs text-muted-foreground"
                 title={effectiveTargetDirectory}
               >
-                <span className="shrink-0 truncate font-mono text-[0.6875rem] text-foreground/80">
+                <span className="min-w-0 truncate font-mono text-[0.6875rem] text-foreground/80">
                   {data?.sliceId ?? effectiveSliceId ?? '当前项目'}
                 </span>
                 <span className="hidden min-w-0 truncate font-mono text-[0.6875rem] @[520px]/insights:inline">
@@ -238,13 +238,13 @@ export const RunInsightsPane: React.FC<RunInsightsPaneProps> = ({ initialSection
               <div
                 role="alert"
                 data-run-insights-error="true"
-                className="m-4 flex items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive"
+                className="m-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive"
               >
-                <div className="flex items-center gap-2">
-                  <Icon name="error-warning" className="size-4 shrink-0" />
-                  <span>{error}</span>
+                <div className="flex min-w-0 flex-1 items-start gap-2">
+                  <Icon name="error-warning" className="mt-0.5 size-4 shrink-0" />
+                  <span className="min-w-0 [overflow-wrap:anywhere]">{error}</span>
                 </div>
-                <Button type="button" size="sm" variant="outline" onClick={refresh}>
+                <Button type="button" size="sm" variant="outline" className="shrink-0" onClick={refresh}>
                   重试
                 </Button>
               </div>
