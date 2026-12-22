@@ -536,7 +536,6 @@ function setupStudioContext(targetDir = '/workspace/.worktrees/shop-app/cart-cou
     activeProjectId: testProjectId,
   });
   useAppStudioStore.setState({
-    layoutModeByProject: { [testProjectId]: 'app-studio' },
     activeStageTab: 'tests',
     activeProjectId: testProjectId,
     activeTargetDirectory: targetDir,

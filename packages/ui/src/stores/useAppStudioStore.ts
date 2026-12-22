@@ -2,7 +2,6 @@ import { captureRuntimeInstance, subscribeRuntimeEndpointChanged } from '@/lib/r
 import { create } from 'zustand';
 import { findSelectedRequirement, normalizePreviewPath, scopeKeyFor, type StudioRequirementSelection } from './appStudioScope';
 import { devtools, persist } from 'zustand/middleware';
-import { z } from 'zod';
 import {
   appStudioApi,
   type ProjectRequirementTreeV1,
@@ -10,15 +9,11 @@ import {
 } from '@/lib/app-studio/apiClient';
 import {
   normalizeStudioDirectory,
-  resolveEffectiveWorkspaceLayoutMode,
   type ActiveStageTab,
-  type ProjectLayoutSignals,
   type ProjectRequirementGroup,
   type RequirementRowNode,
-  type WorkspaceLayoutMode,
 } from '@/components/app-studio/sidebar/projectRequirementModel';
 import { opencodeClient } from '@/lib/opencode/client';
-import { runtimeFetch } from '@/lib/runtime-fetch';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useUIStore } from '@/stores/useUIStore';
@@ -44,21 +39,7 @@ function parseStageTab(value: unknown, fallback: ActiveStageTab): ActiveStageTab
   return fallback;
 }
 
-interface DirectoryProbeEntry {
-  name: string;
-  isDirectory?: boolean;
-  isFile?: boolean;
-}
-
-interface DirectoryProbeResult {
-  entries: DirectoryProbeEntry[];
-}
-
-type DirectoryProbeFn = (path: string) => Promise<DirectoryProbeResult>;
-
 interface AppStudioState {
-  layoutModeByProject: { [projectId: string]: WorkspaceLayoutMode };
-  detectedSignalsByProject: { [projectId: string]: ProjectLayoutSignals };
   activeStageTab: ActiveStageTab;
   activeInsightsSection: 'workflow' | 'report' | 'eval' | 'retro';
   activeProjectId: string | null;
@@ -80,19 +61,10 @@ interface AppStudioState {
   creatingRequirement: boolean;
   createRequirementError: string | null;
 
-  getProjectLayoutMode: (projectId: string) => WorkspaceLayoutMode;
-  setProjectLayoutMode: (projectId: string, mode: WorkspaceLayoutMode) => void;
-  toggleProjectLayoutMode: (projectId: string) => void;
-  setProjectLayoutSignals: (projectId: string, signals: ProjectLayoutSignals) => void;
   setActiveStageTab: (tab: ActiveStageTab) => void;
   setActiveInsightsSection: (section: 'workflow' | 'report' | 'eval' | 'retro') => void;
   openTestsHub: () => void;
   setPreviewPath: (path: string) => void;
-  probeProjectLayoutSignals: (
-    projectId: string,
-    projectDir: string,
-    listDirectory?: DirectoryProbeFn,
-  ) => Promise<ProjectLayoutSignals>;
   loadProjectRequirements: (
     projectDir: string,
     options?: { force?: boolean },
@@ -123,33 +95,10 @@ interface AppStudioState {
   resetStudioStateForTests: () => void;
 }
 
-const fsListSchema = z.object({
-  entries: z
-    .array(
-      z.object({
-        name: z.string(),
-        isDirectory: z.boolean().optional(),
-        isFile: z.boolean().optional(),
-      }),
-    )
-    .default([]),
-});
-
 const AUTO_REQUIREMENTS_TTL_MS = 15_000;
 const inFlightRequirements = new Map<string, Promise<ProjectRequirementTreeV1 | null>>();
 const lastLoadedRequirementsAt = new Map<string, number>();
 const inFlightWarmups = new Map<string, Promise<void>>();
-const inFlightProbes = new Map<string, Promise<ProjectLayoutSignals>>();
-
-async function defaultListDirectory(dirPath: string): Promise<DirectoryProbeResult> {
-  const response = await runtimeFetch('/api/fs/list', {
-    query: { path: dirPath },
-  });
-  if (!response.ok) {
-    return { entries: [] };
-  }
-  return fsListSchema.parse(await response.json());
-}
 
 function registerFdaWorktreeInSessionUI(
   projectDir: string,
@@ -227,8 +176,6 @@ export const useAppStudioStore = create<AppStudioState>()(
   devtools(
     persist(
       (set, get) => ({
-        layoutModeByProject: {},
-        detectedSignalsByProject: {},
         activeStageTab: 'preview',
         activeInsightsSection: 'workflow',
         activeProjectId: null,
@@ -249,62 +196,6 @@ export const useAppStudioStore = create<AppStudioState>()(
         newRequirementProjectDir: null,
         creatingRequirement: false,
         createRequirementError: null,
-
-        getProjectLayoutMode: (projectId) => {
-          const state = get();
-          return resolveEffectiveWorkspaceLayoutMode(
-            projectId,
-            state.detectedSignalsByProject[projectId],
-            state.layoutModeByProject,
-          );
-        },
-
-        setProjectLayoutMode: (projectId, mode) => {
-          if (!projectId) return;
-          set((state) => ({
-            layoutModeByProject: {
-              ...state.layoutModeByProject,
-              [projectId]: mode,
-            },
-          }));
-        },
-
-        toggleProjectLayoutMode: (projectId) => {
-          if (!projectId) return;
-          const current = get().getProjectLayoutMode(projectId);
-          const next: WorkspaceLayoutMode = current === 'app-studio' ? 'standard-ide' : 'app-studio';
-          get().setProjectLayoutMode(projectId, next);
-        },
-
-        setProjectLayoutSignals: (projectId, signals) => {
-          if (!projectId) return;
-          set((state) => {
-            const prev = state.detectedSignalsByProject[projectId];
-            const hasFdaMetadata =
-              prev?.hasFdaMetadata === true || signals.hasFdaMetadata === true
-                ? true
-                : (signals.hasFdaMetadata ?? prev?.hasFdaMetadata);
-            const next: ProjectLayoutSignals = {
-              hasFrontendPackageJson: signals.hasFrontendPackageJson ?? prev?.hasFrontendPackageJson,
-              hasPackageJson: signals.hasPackageJson ?? prev?.hasPackageJson,
-              hasFdaMetadata,
-            };
-            if (
-              prev &&
-              prev.hasFrontendPackageJson === next.hasFrontendPackageJson &&
-              prev.hasPackageJson === next.hasPackageJson &&
-              prev.hasFdaMetadata === next.hasFdaMetadata
-            ) {
-              return state;
-            }
-            return {
-              detectedSignalsByProject: {
-                ...state.detectedSignalsByProject,
-                [projectId]: next,
-              },
-            };
-          });
-        },
 
         setActiveStageTab: (tab) => {
           set({ activeStageTab: parseStageTab(tab, 'preview') });
@@ -330,64 +221,6 @@ export const useAppStudioStore = create<AppStudioState>()(
               },
             };
           });
-        },
-
-        probeProjectLayoutSignals: async (projectId, projectDir, listDirectory = defaultListDirectory) => {
-          const dir = normalizeStudioDirectory(projectDir);
-          if (!projectId || !dir) return {};
-          const existing = get().detectedSignalsByProject[projectId];
-          if (existing && existing.hasFrontendPackageJson !== undefined) return existing;
-
-          const pending = inFlightProbes.get(projectId);
-          if (pending) return pending;
-
-          const task = (async (): Promise<ProjectLayoutSignals> => {
-            try {
-              const listing = await listDirectory(dir);
-              const hasFdaFromFs = listing.entries.some(
-                (entry) => entry.name === '.fda' && entry.isDirectory !== false,
-              );
-              const hasPackageJson = listing.entries.some(
-                (entry) => entry.name === 'package.json' && entry.isFile !== false,
-              );
-              let hasFrontendPackageJson = false;
-              const hasFrontendDir = listing.entries.some(
-                (entry) => entry.name === 'frontend' && entry.isDirectory !== false,
-              );
-              if (hasFrontendDir) {
-                try {
-                  const feListing = await listDirectory(`${dir}/frontend`);
-                  hasFrontendPackageJson = feListing.entries.some(
-                    (entry) => entry.name === 'package.json' && entry.isFile !== false,
-                  );
-                } catch {
-                  hasFrontendPackageJson = false;
-                }
-              }
-              const prev = get().detectedSignalsByProject[projectId];
-              const signals: ProjectLayoutSignals = {
-                hasFdaMetadata: Boolean(prev?.hasFdaMetadata || hasFdaFromFs),
-                hasPackageJson,
-                hasFrontendPackageJson,
-              };
-              get().setProjectLayoutSignals(projectId, signals);
-              return get().detectedSignalsByProject[projectId] ?? signals;
-            } catch {
-              const prev = get().detectedSignalsByProject[projectId];
-              const fallback: ProjectLayoutSignals = {
-                hasFdaMetadata: prev?.hasFdaMetadata ?? false,
-                hasPackageJson: prev?.hasPackageJson ?? false,
-                hasFrontendPackageJson: prev?.hasFrontendPackageJson ?? false,
-              };
-              get().setProjectLayoutSignals(projectId, fallback);
-              return get().detectedSignalsByProject[projectId] ?? fallback;
-            } finally {
-              inFlightProbes.delete(projectId);
-            }
-          })();
-
-          inFlightProbes.set(projectId, task);
-          return task;
         },
 
         loadProjectRequirements: async (projectDir, options) => {
@@ -435,14 +268,6 @@ export const useAppStudioStore = create<AppStudioState>()(
                 requirementsLoadingByProject: { ...state.requirementsLoadingByProject, [dir]: false },
                 requirementsErrorByProject: { ...state.requirementsErrorByProject, [dir]: null },
               }));
-              if (tree.active.length > 0 || tree.archived.length > 0) {
-                const matchedProject = useProjectsStore
-                  .getState()
-                  .projects.find((proj) => normalizeStudioDirectory(proj.path) === dir);
-                if (matchedProject) {
-                  get().setProjectLayoutSignals(matchedProject.id, { hasFdaMetadata: true });
-                }
-              }
               return tree;
             } catch (error) {
               if (!current()) return null;
@@ -683,7 +508,6 @@ export const useAppStudioStore = create<AppStudioState>()(
               terminalAt: null,
               archived: false,
             };
-            get().setProjectLayoutSignals(projectId, { hasFdaMetadata: true });
             set({ creatingRequirement: false, newRequirementProjectDir: null });
             get().selectRequirement(node, { initialPrompt: trimmed });
             return node;
@@ -739,10 +563,7 @@ export const useAppStudioStore = create<AppStudioState>()(
           inFlightRequirements.clear();
           lastLoadedRequirementsAt.clear();
           inFlightWarmups.clear();
-          inFlightProbes.clear();
           set({
-            layoutModeByProject: {},
-            detectedSignalsByProject: {},
             activeStageTab: 'preview',
             activeInsightsSection: 'workflow',
             activeProjectId: null,
@@ -773,16 +594,18 @@ export const useAppStudioStore = create<AppStudioState>()(
           if (!persistedState || typeof persistedState !== 'object') {
             return currentState;
           }
-          const rawTab = 'activeStageTab' in persistedState ? persistedState.activeStageTab : undefined;
+          const sanitized = { ...(persistedState as Record<string, unknown>) };
+          delete sanitized.layoutModeByProject;
+          delete sanitized.detectedSignalsByProject;
+          const rawTab = 'activeStageTab' in sanitized ? sanitized.activeStageTab : undefined;
           const migratedTab = parseStageTab(rawTab, currentState.activeStageTab);
           return {
             ...currentState,
-            ...persistedState,
+            ...sanitized,
             activeStageTab: migratedTab,
           };
         },
         partialize: (state) => ({
-          layoutModeByProject: state.layoutModeByProject,
           activeStageTab: state.activeStageTab,
           previewPathByScope: state.previewPathByScope,
           selectedRequirement: state.selectedRequirement,

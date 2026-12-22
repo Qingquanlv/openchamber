@@ -2,7 +2,7 @@ import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
 import { useFeatureDiagramHub, type FlatCaseFlowItem } from '@/hooks/useAppStudioDataBackend';
-import { resolveFilePathWithinDirectory } from '@/hooks/useAppStudioPreviewBridge';
+import { resolveFilePathWithinDirectory } from '@/hooks/useAppStudioUiUtils';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { useAppStudioStageStore } from '@/stores/useAppStudioStageStore';

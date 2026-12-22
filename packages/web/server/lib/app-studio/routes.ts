@@ -189,7 +189,6 @@ export function registerAppStudioRoutes(
     res.status(200).json(decision);
   };
 
-  app.post('/api/app-studio/global-guard/check', jsonParser, handleGlobalGuardCheck);
   app.post('/api/app-studio/guard-global-edit', jsonParser, handleGlobalGuardCheck);
   app.post(
     '/api/app-studio/workspace/sync',

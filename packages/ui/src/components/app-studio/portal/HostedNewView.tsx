@@ -3,7 +3,7 @@ import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
 import { OpenChamberLogo } from '@/components/ui/OpenChamberLogo';
 import { notifyAppStudioComposerSubmitted } from '@/components/app-studio/host/composerSubmitHooks';
-import { useDismissOnOutsideOrEscape } from '@/hooks/useAppStudioPreviewBridge';
+import { useDismissOnOutsideOrEscape } from '@/hooks/useAppStudioUiUtils';
 import { useActiveProjectLayoutMode } from '@/hooks/useAppStudioSync';
 import {
   buildPortalNavigationUrl,

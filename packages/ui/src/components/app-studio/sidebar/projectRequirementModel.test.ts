@@ -5,10 +5,7 @@ import {
   filterProjectRequirementTree,
   isExternalWorktreePath,
   isHiddenChildOrSpecialistSession,
-  resolveDefaultWorkspaceLayoutMode,
-  resolveEffectiveWorkspaceLayoutMode,
   type RequirementSessionInput,
-  type WorkspaceLayoutMode,
 } from './projectRequirementModel';
 
 describe('projectRequirementModel', () => {
@@ -215,55 +212,6 @@ describe('projectRequirementModel', () => {
       archived: true,
       sessionId: 'ses-auth-main',
     });
-  });
-
-  test('test_default_layout_mode_always_uses_app_studio', () => {
-    expect(
-      resolveDefaultWorkspaceLayoutMode({
-        hasFrontendPackageJson: true,
-        hasPackageJson: false,
-        hasFdaMetadata: false,
-      }),
-    ).toBe('app-studio');
-
-    expect(
-      resolveDefaultWorkspaceLayoutMode({
-        hasFrontendPackageJson: false,
-        hasPackageJson: false,
-        hasFdaMetadata: false,
-      }),
-    ).toBe('app-studio');
-
-    expect(resolveDefaultWorkspaceLayoutMode(undefined)).toBe('app-studio');
-
-    const overrides = {
-      'proj-web': 'standard-ide',
-      'proj-cli': 'app-studio',
-    } satisfies Record<string, WorkspaceLayoutMode>;
-
-    expect(
-      resolveEffectiveWorkspaceLayoutMode(
-        'proj-web',
-        { hasFrontendPackageJson: true, hasFdaMetadata: true },
-        overrides,
-      ),
-    ).toBe('app-studio');
-
-    expect(
-      resolveEffectiveWorkspaceLayoutMode(
-        'proj-cli',
-        { hasFrontendPackageJson: false, hasPackageJson: false, hasFdaMetadata: false },
-        overrides,
-      ),
-    ).toBe('app-studio');
-
-    expect(
-      resolveEffectiveWorkspaceLayoutMode(
-        'proj-new-web',
-        { hasFrontendPackageJson: true },
-        overrides,
-      ),
-    ).toBe('app-studio');
   });
 
   test('filters requirement tree groups by query matching project, title, or slice id', () => {

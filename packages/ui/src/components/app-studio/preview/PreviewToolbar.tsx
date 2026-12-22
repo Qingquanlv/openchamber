@@ -1,7 +1,7 @@
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
-import { useDismissOnOutsideOrEscape } from '@/hooks/useAppStudioPreviewBridge';
+import { useDismissOnOutsideOrEscape } from '@/hooks/useAppStudioUiUtils';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import type { PreviewViewportMode } from '@/stores/appStudioStageHelpers';

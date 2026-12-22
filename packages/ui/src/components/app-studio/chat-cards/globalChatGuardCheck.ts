@@ -13,9 +13,6 @@ export async function checkGlobalChatEditBeforeSend(input: {
   if (!studio.activeProjectId || studio.activeChatScopeKind !== 'global-chat') {
     return true;
   }
-  if (studio.getProjectLayoutMode(studio.activeProjectId) !== 'app-studio') {
-    return true;
-  }
 
   const candidatePaths = new Set<string>();
   for (const attachment of input.attachments) {

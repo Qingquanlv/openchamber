@@ -4,9 +4,7 @@ import {
   isExternalWorktreePath,
   normalizeStudioDirectory,
   type ProjectRequirementGroup,
-  type WorkspaceLayoutMode,
 } from '@/components/app-studio/sidebar/projectRequirementModel';
-import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
 import type { ProjectEntry } from '@/lib/api/types';
 import { scopeKeyFor } from '@/stores/appStudioScope';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
@@ -32,7 +30,6 @@ function useResolvedActiveProject(): ProjectEntry | null {
 
 export interface ActiveProjectLayoutState {
   activeProject: ProjectEntry | null;
-  layoutMode: WorkspaceLayoutMode;
   isAppStudioMode: boolean;
 }
 
@@ -41,7 +38,6 @@ export function useActiveProjectLayoutMode(): ActiveProjectLayoutState {
 
   return {
     activeProject,
-    layoutMode: 'app-studio',
     isAppStudioMode: true,
   };
 }
@@ -96,9 +92,6 @@ export function useAppStudioSync(options?: { enabled?: boolean; hostManaged?: bo
   const activeProject = useResolvedActiveProject();
   const { isAppStudioMode } = useActiveProjectLayoutMode();
   const groups = useProjectRequirementGroups();
-  const runtimeApis = React.useContext(RuntimeAPIContext);
-  const files = runtimeApis?.files;
-  const probeProjectLayoutSignals = useAppStudioStore((state) => state.probeProjectLayoutSignals);
   const loadProjectRequirements = useAppStudioStore((state) => state.loadProjectRequirements);
   const warmupProjectSilent = useAppStudioStore((state) => state.warmupProjectSilent);
   const syncScopeFromDirectory = useAppStudioStore((state) => state.syncScopeFromDirectory);
@@ -130,19 +123,14 @@ export function useAppStudioSync(options?: { enabled?: boolean; hostManaged?: bo
   );
   const projectEntriesRef = React.useRef(projectEntries);
   projectEntriesRef.current = projectEntries;
-  const listDirectoryRef = React.useRef(files?.listDirectory);
-  listDirectoryRef.current = files?.listDirectory;
 
   React.useEffect(() => {
     if (!enabled || !projectsSignature) return;
-    const rawListDir = listDirectoryRef.current;
-    const listDirectory = rawListDir ? (dirPath: string) => rawListDir(dirPath) : undefined;
 
     for (const entry of projectEntriesRef.current) {
-      void probeProjectLayoutSignals(entry.id, entry.dir, listDirectory);
       void loadProjectRequirements(entry.dir);
     }
-  }, [enabled, loadProjectRequirements, probeProjectLayoutSignals, projectsSignature]);
+  }, [enabled, loadProjectRequirements, projectsSignature]);
 
   const activeProjectDir = normalizeStudioDirectory(activeProject?.path);
   React.useEffect(() => {

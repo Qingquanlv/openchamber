@@ -74,7 +74,7 @@ test('native assistant footer disables App Studio revert while pending, prevents
         projects: [{ id: 'proj-native', path: '/project', label: 'project' }],
         activeProjectId: 'proj-native',
     });
-    useAppStudioStore.setState({ layoutModeByProject: { 'proj-native': 'app-studio' }, activeSliceId: 'slice-a' });
+    useAppStudioStore.setState({ activeSliceId: 'slice-a' });
     useAppStudioStageStore.getState().resetStageStateForTests();
 
     const harness = new ParityHarness('native-footer-sess', '/project');
