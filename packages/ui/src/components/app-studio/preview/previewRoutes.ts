@@ -1,4 +1,5 @@
 import type { FilesAPI } from '@/lib/api/files-api';
+import { normalizeStudioRoutePath } from '@/lib/app-studio/appStudioUtils';
 
 export type PreviewRouteSource = 'home' | 'detected' | 'live' | 'visited';
 
@@ -66,16 +67,7 @@ const ROUTER_CONFIG_CANDIDATES = [
   'frontend/src/router/index.ts',
 ];
 
-export function normalizeRoutePath(rawPath: string): string {
-  const trimmed = rawPath.trim();
-  if (!trimmed) return '/';
-  const withoutOrigin = trimmed.replace(/^https?:\/\/[^/]+/i, '');
-  const withLeadingSlash = withoutOrigin.startsWith('/') ? withoutOrigin : `/${withoutOrigin}`;
-  if (withLeadingSlash.length > 1 && withLeadingSlash.endsWith('/')) {
-    return withLeadingSlash.slice(0, -1);
-  }
-  return withLeadingSlash;
-}
+export const normalizeRoutePath = normalizeStudioRoutePath;
 
 function camelOrPascalToKebab(value: string): string {
   return value

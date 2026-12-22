@@ -1,3 +1,4 @@
+import { normalizeStudioRoutePath } from '@/lib/app-studio/appStudioUtils';
 import { normalizeStudioDirectory, type ProjectRequirementGroup } from '@/components/app-studio/sidebar/projectRequirementModel';
 
 export type StudioRequirementSelection = { projectId: string; sessionId: string; scope: string };
@@ -13,7 +14,7 @@ export function scopeKeyFor(targetDirectory: string | null, sliceId: string | nu
 export function normalizePreviewPath(rawPath: string): string {
   const trimmed = rawPath.trim();
   if (!trimmed) return '/';
-  return trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+  return trimmed.startsWith('/') ? trimmed : normalizeStudioRoutePath(trimmed);
 }
 
 export function findSelectedRequirement(

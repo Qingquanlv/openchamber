@@ -3,6 +3,7 @@ import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
 import { useFeatureDiagramHub, type FlatCaseFlowItem } from '@/hooks/useAppStudioDataBackend';
 import { resolveFilePathWithinDirectory } from '@/hooks/useAppStudioUiUtils';
+import { stripSourceLineSuffix } from '@/lib/app-studio/appStudioUtils';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
@@ -33,10 +34,6 @@ const CASE_CHANGE_BADGE_MAP = new Map<
 const EMPTY_FEATURES: NonNullable<ReturnType<typeof useFeatureDiagramHub>['data']>['features'] = [];
 const EMPTY_ACTORS: NonNullable<ReturnType<typeof useFeatureDiagramHub>['data']>['actors'] = [];
 const EMPTY_ROLE_EDGES: NonNullable<ReturnType<typeof useFeatureDiagramHub>['data']>['role_module_edges'] = [];
-
-function sourceFilePath(path: string): string {
-  return path.trim().replace(/(?::\d+)+$/, '');
-}
 
 function basenameOf(path: string): string {
   const parts = path.split('/');
@@ -208,7 +205,7 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps> = ({
     return actorLabelMap.get(actorId) ?? actorId;
   }, [activeCase, actorLabelMap]);
 
-  const caseSource = resolveFilePathWithinDirectory(targetDirectory, sourceFilePath(activeCase?.source_path ?? ''));
+  const caseSource = resolveFilePathWithinDirectory(targetDirectory, stripSourceLineSuffix(activeCase?.source_path ?? ''));
 
   const handleAttachSpecToChat = React.useCallback(
     (label: string, codeLines: string[]) => {

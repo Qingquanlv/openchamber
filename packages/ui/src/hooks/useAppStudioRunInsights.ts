@@ -2,11 +2,11 @@ import type { QualityReport, QualitySummary } from '@/lib/app-studio/apiSchemas'
 export type { QualityReport, QualitySummary };
 export type QualityReportSummary = QualitySummary;
 import { captureRuntimeInstance, getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
-import { delay } from '@/lib/timing/delay';
+import { formatCaughtError, isAbortCause } from '@/lib/app-studio/appStudioUtils';
 import React from 'react';
 import { z } from 'zod';
 import { normalizeStudioDirectory } from '@/components/app-studio/sidebar/projectRequirementModel';
-import { appStudioApi, AppStudioApiError } from '@/lib/app-studio/apiClient';
+import { appStudioApi } from '@/lib/app-studio/apiClient';
 
 const stepOutputRefSchema = z.object({
   output_id: z.string(),
@@ -282,20 +282,6 @@ export interface ParsedRunInsights {
   retroHotspots: RetroHotspot[];
 }
 
-const stringCauseSchema = z.string();
-
-function formatCaughtError(cause: unknown, fallback: string): string {
-  if (cause instanceof AppStudioApiError || cause instanceof Error) {
-    return cause.message || fallback;
-  }
-  const parsed = stringCauseSchema.safeParse(cause);
-  return parsed.success && parsed.data.trim() ? parsed.data : fallback;
-}
-
-function isAbortCause(cause: unknown): boolean {
-  return cause instanceof Error && cause.name === 'AbortError';
-}
-
 function parseRunInsightsPayload(raw: RawRunInsightsData): ParsedRunInsights {
   const workflowSteps: WorkflowStepView[] = [];
   for (const item of raw.workflow_steps) {
@@ -403,6 +389,207 @@ function parseRunInsightsPayload(raw: RawRunInsightsData): ParsedRunInsights {
   };
 }
 
+interface InsightsSnapshot {
+  scopeKey: string;
+  status: 'idle' | 'loading' | 'loaded' | 'error';
+  data: ParsedRunInsights | null;
+  error: string | null;
+}
+
+interface SubscriberMeta {
+  followWorkflow: 'busy' | 'idle' | undefined;
+}
+
+interface SharedInsightsEntry {
+  scopeKey: string;
+  targetDir: string;
+  sliceId: string | null;
+  snapshot: InsightsSnapshot;
+  listeners: Set<() => void>;
+  subscribers: Map<symbol, SubscriberMeta>;
+  inFlight: AbortController | null;
+  pollTimer: ReturnType<typeof setTimeout> | null;
+  lastQualityRunning: boolean;
+  lastWorkflowRunning: boolean;
+  visibilityBound: boolean;
+  onVisibilityOrFocus: () => void;
+}
+
+const IDLE_INSIGHTS_SNAPSHOT: InsightsSnapshot = Object.freeze({
+  scopeKey: '',
+  status: 'idle',
+  data: null,
+  error: null,
+});
+
+const sharedInsightsRegistry = new Map<string, SharedInsightsEntry>();
+
+function notifyEntry(entry: SharedInsightsEntry): void {
+  for (const listener of entry.listeners) {
+    listener();
+  }
+}
+
+function clearEntryPollTimer(entry: SharedInsightsEntry): void {
+  if (entry.pollTimer !== null) {
+    clearTimeout(entry.pollTimer);
+    entry.pollTimer = null;
+  }
+}
+
+function hasFollowSubscriber(entry: SharedInsightsEntry): boolean {
+  for (const meta of entry.subscribers.values()) {
+    if (meta.followWorkflow !== undefined) return true;
+  }
+  return false;
+}
+
+function hasBusySubscriber(entry: SharedInsightsEntry): boolean {
+  for (const meta of entry.subscribers.values()) {
+    if (meta.followWorkflow === 'busy') return true;
+  }
+  return false;
+}
+
+function syncVisibilityBinding(entry: SharedInsightsEntry): void {
+  const needsBinding = hasFollowSubscriber(entry);
+  if (needsBinding && !entry.visibilityBound) {
+    entry.visibilityBound = true;
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', entry.onVisibilityOrFocus);
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('focus', entry.onVisibilityOrFocus);
+    }
+  } else if (!needsBinding && entry.visibilityBound) {
+    entry.visibilityBound = false;
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', entry.onVisibilityOrFocus);
+    }
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('focus', entry.onVisibilityOrFocus);
+    }
+  }
+}
+
+function scheduleEntryPoll(entry: SharedInsightsEntry): void {
+  clearEntryPollTimer(entry);
+  if (entry.listeners.size === 0 || entry.inFlight) return;
+  const follow = hasFollowSubscriber(entry);
+  const hidden = typeof document !== 'undefined' && document.hidden;
+  const workflowRunning = hasBusySubscriber(entry) || entry.lastWorkflowRunning;
+  const shouldPoll = entry.lastQualityRunning || (follow && workflowRunning && !hidden);
+  if (!shouldPoll) return;
+  const intervalMs = entry.lastQualityRunning ? 2500 : 5000;
+  entry.pollTimer = setTimeout(() => {
+    entry.pollTimer = null;
+    if (entry.listeners.size === 0) return;
+    if (follow && !entry.lastQualityRunning && typeof document !== 'undefined' && document.hidden) {
+      return;
+    }
+    triggerEntryFetch(entry, true);
+  }, intervalMs);
+}
+
+function triggerEntryFetch(entry: SharedInsightsEntry, force: boolean): void {
+  if (entry.listeners.size === 0) return;
+  if (entry.inFlight) {
+    if (!force) return;
+    entry.inFlight.abort();
+    entry.inFlight = null;
+  }
+  clearEntryPollTimer(entry);
+  const current = captureRuntimeInstance();
+  const controller = new AbortController();
+  entry.inFlight = controller;
+  entry.snapshot = {
+    scopeKey: entry.scopeKey,
+    status: 'loading',
+    data: entry.snapshot.scopeKey === entry.scopeKey ? entry.snapshot.data : null,
+    error: null,
+  };
+  notifyEntry(entry);
+
+  void appStudioApi
+    .getInsights(entry.targetDir, entry.sliceId ?? undefined, controller.signal)
+    .then((raw) => {
+      if (controller.signal.aborted || !current() || entry.inFlight !== controller) return;
+      entry.inFlight = null;
+      if (entry.sliceId && raw.slice_id && raw.slice_id !== entry.sliceId) {
+        throw new Error('FDA slice mismatch');
+      }
+      const parsed = parseRunInsightsPayload(raw);
+      entry.lastQualityRunning = Object.values(raw.quality_baseline_progress).some((status) =>
+        ['running', 'queued'].includes(status),
+      );
+      entry.lastWorkflowRunning = parsed.workflowSteps.some((step) => step.status === 'running');
+      entry.snapshot = {
+        scopeKey: entry.scopeKey,
+        status: 'loaded',
+        data: parsed,
+        error: null,
+      };
+      notifyEntry(entry);
+      scheduleEntryPoll(entry);
+    })
+    .catch((cause: unknown) => {
+      if (controller.signal.aborted || !current() || isAbortCause(cause)) return;
+      if (entry.inFlight === controller) {
+        entry.inFlight = null;
+      }
+      entry.snapshot = {
+        scopeKey: entry.scopeKey,
+        status: 'error',
+        data: entry.snapshot.scopeKey === entry.scopeKey ? entry.snapshot.data : null,
+        error: formatCaughtError(cause, '加载运行洞察失败'),
+      };
+      notifyEntry(entry);
+    });
+}
+
+function getOrCreateInsightsEntry(
+  scopeKey: string,
+  targetDir: string,
+  sliceId: string | null,
+): SharedInsightsEntry {
+  const existing = sharedInsightsRegistry.get(scopeKey);
+  if (existing) return existing;
+  const entry: SharedInsightsEntry = {
+    scopeKey,
+    targetDir,
+    sliceId,
+    snapshot: { scopeKey, status: 'loading', data: null, error: null },
+    listeners: new Set(),
+    subscribers: new Map(),
+    inFlight: null,
+    pollTimer: null,
+    lastQualityRunning: false,
+    lastWorkflowRunning: false,
+    visibilityBound: false,
+    onVisibilityOrFocus: () => {
+      if (typeof document === 'undefined' || !document.hidden) {
+        triggerEntryFetch(entry, true);
+      }
+    },
+  };
+  sharedInsightsRegistry.set(scopeKey, entry);
+  return entry;
+}
+
+function releaseInsightsEntry(entry: SharedInsightsEntry): void {
+  if (entry.listeners.size > 0 || entry.subscribers.size > 0) {
+    syncVisibilityBinding(entry);
+    return;
+  }
+  clearEntryPollTimer(entry);
+  if (entry.inFlight) {
+    entry.inFlight.abort();
+    entry.inFlight = null;
+  }
+  syncVisibilityBinding(entry);
+  sharedInsightsRegistry.delete(entry.scopeKey);
+}
+
 export function useAppStudioRunInsights(options: {
   revision?: number | string;
   followWorkflow?: 'busy' | 'idle';
@@ -410,21 +597,83 @@ export function useAppStudioRunInsights(options: {
   targetDirectory: string | null;
   sliceId: string | null;
 }) {
-  const { enabled, targetDirectory, sliceId } = options;
+  const { enabled, targetDirectory, sliceId, revision, followWorkflow } = options;
   const normalizedTargetDir = targetDirectory
     ? normalizeStudioDirectory(targetDirectory) || targetDirectory
     : null;
-  const runtimeKey = React.useSyncExternalStore(subscribeRuntimeEndpointChanged, getRuntimeKey, getRuntimeKey);
+  const runtimeKey = React.useSyncExternalStore(
+    subscribeRuntimeEndpointChanged,
+    getRuntimeKey,
+    getRuntimeKey,
+  );
   const scopeKey =
     enabled && normalizedTargetDir ? `${runtimeKey}::${normalizedTargetDir}::${sliceId ?? ''}` : '';
 
-  const [nonce, setNonce] = React.useState(0);
-  const [state, setState] = React.useState<{
-    scopeKey: string;
-    status: 'idle' | 'loading' | 'loaded' | 'error';
-    data: ParsedRunInsights | null;
-    error: string | null;
-  }>({ scopeKey: '', status: 'idle', data: null, error: null });
+  const subscriberIdRef = React.useRef<symbol | null>(null);
+  if (!subscriberIdRef.current) {
+    subscriberIdRef.current = Symbol('insights-subscriber');
+  }
+  const lastRevisionRef = React.useRef<{ scopeKey: string; revision: number | string | undefined }>({
+    scopeKey: '',
+    revision: undefined,
+  });
+
+  const subscribe = React.useCallback(
+    (onStoreChange: () => void) => {
+      if (!scopeKey || !normalizedTargetDir) {
+        return () => {};
+      }
+      const entry = getOrCreateInsightsEntry(scopeKey, normalizedTargetDir, sliceId);
+      const subId = subscriberIdRef.current!;
+      const isFirstSubscriber = entry.listeners.size === 0;
+      entry.listeners.add(onStoreChange);
+      entry.subscribers.set(subId, { followWorkflow });
+      syncVisibilityBinding(entry);
+      if (isFirstSubscriber || (!entry.inFlight && entry.snapshot.status === 'idle')) {
+        triggerEntryFetch(entry, false);
+      } else {
+        scheduleEntryPoll(entry);
+      }
+      return () => {
+        entry.listeners.delete(onStoreChange);
+        entry.subscribers.delete(subId);
+        releaseInsightsEntry(entry);
+      };
+    },
+    // followWorkflow is synced separately below so switching busy/idle does not tear down the subscription
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [normalizedTargetDir, scopeKey, sliceId],
+  );
+
+  const getSnapshot = React.useCallback((): InsightsSnapshot => {
+    if (!scopeKey) return IDLE_INSIGHTS_SNAPSHOT;
+    const entry = sharedInsightsRegistry.get(scopeKey);
+    if (entry) return entry.snapshot;
+    return IDLE_INSIGHTS_SNAPSHOT;
+  }, [scopeKey]);
+
+  const snapshot = React.useSyncExternalStore(subscribe, getSnapshot, () => IDLE_INSIGHTS_SNAPSHOT);
+
+  React.useEffect(() => {
+    if (!scopeKey) return;
+    const entry = sharedInsightsRegistry.get(scopeKey);
+    if (!entry) return;
+    const subId = subscriberIdRef.current!;
+    const prevMeta = entry.subscribers.get(subId);
+    entry.subscribers.set(subId, { followWorkflow });
+    syncVisibilityBinding(entry);
+    const prevRev = lastRevisionRef.current;
+    const revisionChanged = prevRev.scopeKey === scopeKey && prevRev.revision !== revision;
+    lastRevisionRef.current = { scopeKey, revision };
+    if (revisionChanged) {
+      triggerEntryFetch(entry, true);
+    } else if (prevMeta && prevMeta.followWorkflow !== followWorkflow) {
+      if (followWorkflow === 'busy') {
+        triggerEntryFetch(entry, false);
+      }
+      scheduleEntryPoll(entry);
+    }
+  }, [followWorkflow, revision, scopeKey]);
 
   const [pendingById, setPendingById] = React.useState<Map<string, boolean>>(() => new Map());
   const [decisionErrorById, setDecisionErrorById] = React.useState<Map<string, string>>(
@@ -449,68 +698,11 @@ export function useAppStudioRunInsights(options: {
     setDecisionErrorById(new Map());
   }, [scopeKey]);
 
-  React.useEffect(() => {
-    if (!enabled || !normalizedTargetDir || !scopeKey) {
-      setState({ scopeKey: '', status: 'idle', data: null, error: null });
-      return;
-    }
-
-    const current = captureRuntimeInstance();
-    const controller = new AbortController();
-    setState((prev) => ({
-      scopeKey,
-      status: 'loading',
-      data: prev.scopeKey === scopeKey ? prev.data : null,
-      error: null,
-    }));
-
-    void appStudioApi
-      .getInsights(normalizedTargetDir, sliceId ?? undefined, controller.signal)
-      .then((raw) => {
-        if (controller.signal.aborted || !current()) return;
-        if (sliceId && raw.slice_id && raw.slice_id !== sliceId) throw new Error('FDA slice mismatch');
-        const parsed = parseRunInsightsPayload(raw);
-        const qualityRunning = Object.values(raw.quality_baseline_progress).some((status) => ['running', 'queued'].includes(status));
-        const follow = options.followWorkflow !== undefined;
-        const workflowRunning = options.followWorkflow === 'busy' || parsed.workflowSteps.some((step) => step.status === 'running');
-        if (qualityRunning || (follow && workflowRunning && !document.hidden)) {
-          void delay(qualityRunning ? 2500 : 5000).then(() => {
-            if (!controller.signal.aborted && current() && (!follow || !document.hidden)) setNonce((value) => value + 1);
-          });
-        }
-        setState({ scopeKey, status: 'loaded', data: parsed, error: null });
-      })
-      .catch((cause: unknown) => {
-        if (controller.signal.aborted || !current() || isAbortCause(cause)) return;
-        setState((prev) => ({
-          scopeKey,
-          status: 'error',
-          data: prev.scopeKey === scopeKey ? prev.data : null,
-          error: formatCaughtError(cause, '加载运行洞察失败'),
-        }));
-      });
-
-    return () => {
-      controller.abort();
-    };
-  }, [options.revision, options.followWorkflow, enabled, nonce, normalizedTargetDir, scopeKey, sliceId]);
-
   const refresh = React.useCallback(() => {
-    setNonce((prev) => prev + 1);
-  }, []);
-
-  React.useEffect(() => {
-    if (!enabled || options.followWorkflow === undefined) return;
-    const onVisible = () => {
-      if (!document.hidden) refresh();
-    };
-    document.addEventListener('visibilitychange', onVisible);
-    window.addEventListener('focus', onVisible);
-    return () => {
-      document.removeEventListener('visibilitychange', onVisible);
-      window.removeEventListener('focus', onVisible);
-    };
-  }, [enabled, options.followWorkflow, refresh]);
+    if (!scopeKey || !normalizedTargetDir) return;
+    const entry = getOrCreateInsightsEntry(scopeKey, normalizedTargetDir, sliceId);
+    triggerEntryFetch(entry, true);
+  }, [normalizedTargetDir, scopeKey, sliceId]);
 
   const decideRetro = React.useCallback(
     async (candidateId: string, action: 'apply' | 'reject', note?: string): Promise<boolean> => {
@@ -543,7 +735,10 @@ export function useAppStudioRunInsights(options: {
         if (!mountedRef.current || activeScopeKeyRef.current !== requestScopeKey) {
           return false;
         }
-        setNonce((prev) => prev + 1);
+        const entry = sharedInsightsRegistry.get(requestScopeKey);
+        if (entry) {
+          triggerEntryFetch(entry, true);
+        }
         return true;
       } catch (cause: unknown) {
         if (!mountedRef.current || activeScopeKeyRef.current !== requestScopeKey) {
@@ -574,14 +769,14 @@ export function useAppStudioRunInsights(options: {
     [normalizedTargetDir, scopeKey, sliceId],
   );
 
-  const scopedData = state.scopeKey === scopeKey ? state.data : null;
+  const scopedData = snapshot.scopeKey === scopeKey ? snapshot.data : null;
   const scopedStatus =
-    state.scopeKey === scopeKey
-      ? state.status
+    snapshot.scopeKey === scopeKey
+      ? snapshot.status
       : enabled && normalizedTargetDir
         ? 'loading'
         : 'idle';
-  const scopedError = state.scopeKey === scopeKey ? state.error : null;
+  const scopedError = snapshot.scopeKey === scopeKey ? snapshot.error : null;
 
   return {
     status: scopedStatus,
