@@ -105,32 +105,36 @@ function RequirementRowButton({
             : 'text-foreground/85 hover:bg-interactive-hover hover:text-foreground',
       )}
     >
-      <span className="flex size-4 shrink-0 items-center justify-center">
-        {item.archived ? (
-          <Icon name="check" className="size-3.5 text-muted-foreground" />
-        ) : (
-          <span
-            title={merging?badge:meta.title}
-            className={cn(
-              'size-2 rounded-full',
-              meta.dotClass,
-              item.previewDirty && 'ring-2 ring-amber-400/70',
-            )}
-          />
+      <span
+        className={cn(
+          'flex size-4 shrink-0 items-center justify-center',
+          isSelected ? 'text-interactive-selection-foreground' : 'text-muted-foreground',
         )}
+      >
+        <Icon name={item.archived ? 'check' : 'chat-3'} className="size-4" />
       </span>
       <span dir="auto" className="min-w-0 flex-1 truncate leading-none">
         {item.title}
       </span>
       <span
+        title={merging ? badge : meta.title}
         className={cn(
-          'shrink-0 rounded-md px-1.5 py-0.5 text-[0.625rem] leading-none',
+          'inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[0.625rem] font-medium leading-none',
           isSelected
             ? 'bg-background/25 text-interactive-selection-foreground'
-            : 'bg-muted/60 text-muted-foreground',
+            : 'border border-border/50 bg-muted/60 text-muted-foreground',
         )}
       >
-        {item.previewDirty && !item.archived ? '待重验' : badge}
+        {!item.archived ? (
+          <span
+            className={cn(
+              'size-1.5 shrink-0 rounded-full',
+              meta.dotClass,
+              item.previewDirty && 'ring-1 ring-amber-400/70',
+            )}
+          />
+        ) : null}
+        <span>{item.previewDirty && !item.archived ? '待重验' : badge}</span>
       </span>
     </button>
   );
@@ -249,7 +253,12 @@ function ProjectRequirementSection({
                   : 'text-foreground/85 hover:bg-interactive-hover hover:text-foreground',
               )}
             >
-              <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground">
+              <span
+                className={cn(
+                  'flex size-4 shrink-0 items-center justify-center',
+                  isGlobalSelected ? 'text-interactive-selection-foreground' : 'text-muted-foreground',
+                )}
+              >
                 <Icon name="chat-3" className="size-4" />
               </span>
               <span className="min-w-0 flex-1 truncate leading-none">{group.globalChat.label}</span>
@@ -331,23 +340,23 @@ function ProjectRequirementSection({
           ))}
 
           {group.archivedRequirements.length > 0 ? (
-            <div className="pt-1">
+            <div className="mt-1.5 border-t border-border/40 pt-1.5">
               <button
                 type="button"
                 data-archived-toggle={group.projectId}
                 onClick={onToggleArchived}
                 aria-expanded={isArchivedExpanded}
-                className="flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-start text-[0.6875rem] text-muted-foreground hover:bg-interactive-hover/60 hover:text-foreground"
+                className="flex w-full items-center gap-1.5 rounded-lg px-2.5 py-1 text-start text-[0.6875rem] text-muted-foreground transition-colors hover:bg-interactive-hover/60 hover:text-foreground"
               >
                 <Icon
                   name={isArchivedExpanded ? 'arrow-down-s' : 'arrow-right-s'}
-                  className="size-3 shrink-0"
+                  className="size-3.5 shrink-0"
                 />
-                <Icon name="archive" className="size-3 shrink-0" />
+                <Icon name="archive" className="size-3.5 shrink-0" />
                 <span>已完成归档 ({group.archivedRequirements.length})</span>
               </button>
               {isArchivedExpanded ? (
-                <div className="mt-0.5 space-y-0.5 ps-2">
+                <div className="mt-1 space-y-1">
                   {group.archivedRequirements.map((req) => (
                     <RequirementRowButton
                       key={`${req.projectId}:archived:${req.sliceId}`}
@@ -579,7 +588,12 @@ export const RequirementTreeSidebar: React.FC<RequirementTreeSidebarProps> = ({
                             : 'text-foreground/85 hover:bg-interactive-hover hover:text-foreground',
                         )}
                       >
-                        <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground">
+                        <span
+                          className={cn(
+                            'flex size-4 shrink-0 items-center justify-center',
+                            isSelected ? 'text-interactive-selection-foreground' : 'text-muted-foreground',
+                          )}
+                        >
                           <Icon name="chat-3" className="size-4" />
                         </span>
                         <span dir="auto" className="min-w-0 flex-1 truncate leading-none">
