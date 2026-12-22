@@ -166,14 +166,15 @@ export const RunInsightsPane: React.FC<RunInsightsPaneProps> = ({ initialSection
   return (
     <div
       data-run-insights-pane="true"
-      className="@container/insights flex h-full min-h-0 min-w-0 w-full flex-col overflow-hidden bg-background @[640px]/insights:flex-row"
+      className="@container/insights flex h-full min-h-0 min-w-0 w-full overflow-hidden bg-background"
     >
+      <div className="flex h-full min-h-0 min-w-0 w-full flex-col overflow-hidden @[720px]/insights:flex-row">
       <nav
         aria-label="生成与评估子视图导航"
         data-run-insights-nav="true"
         role="tablist"
         aria-orientation="vertical"
-        className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-border/60 bg-background px-2.5 py-1.5 @[640px]/insights:w-44 @[640px]/insights:flex-col @[640px]/insights:items-stretch @[640px]/insights:gap-0.5 @[640px]/insights:overflow-x-visible @[640px]/insights:border-b-0 @[640px]/insights:border-e @[640px]/insights:p-2"
+        className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-border/60 bg-background px-2.5 py-1.5 @[720px]/insights:w-44 @[720px]/insights:flex-col @[720px]/insights:items-stretch @[720px]/insights:gap-0.5 @[720px]/insights:overflow-x-visible @[720px]/insights:border-b-0 @[720px]/insights:border-e @[720px]/insights:p-2"
       >
         {INSIGHTS_NAV_ITEMS.map((item) => {
           const active = activeSection === item.id;
@@ -186,7 +187,7 @@ export const RunInsightsPane: React.FC<RunInsightsPaneProps> = ({ initialSection
               data-run-insights-nav-item={item.id}
               onClick={() => handleSelectSection(item.id)}
               className={cn(
-                'flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1.5 text-start text-xs transition-colors @[640px]/insights:gap-2',
+                'flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1.5 text-start text-xs transition-colors @[720px]/insights:gap-2',
                 active
                   ? 'bg-interactive-selection font-medium text-foreground'
                   : 'text-muted-foreground hover:bg-interactive-hover hover:text-foreground',
@@ -343,6 +344,7 @@ export const RunInsightsPane: React.FC<RunInsightsPaneProps> = ({ initialSection
             )}
           </>
         )}
+      </div>
       </div>
     </div>
   );
