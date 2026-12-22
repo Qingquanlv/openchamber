@@ -106,7 +106,7 @@ const NextStepSuggestionsBar: React.FC<NextStepSuggestionsBarProps> = ({
     <div
       data-app-studio-next-steps="true"
       aria-label="下一步快捷建议"
-      className="no-scrollbar flex w-full items-center gap-1.5 overflow-x-auto pb-0.5"
+      className="flex w-full flex-wrap items-center gap-1.5 pb-0.5"
     >
       {suggestions.map((suggestion) => (
         <button

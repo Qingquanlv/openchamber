@@ -7,8 +7,9 @@ import {
   type TestCategoryTab,
   type TestOutcomeFilter,
 } from '@/hooks/useAppStudioTestsHub';
-import { useEffectiveStudioScope } from '@/hooks/useEffectiveStudioScope';
 import { cn } from '@/lib/utils';
+import { useAppStudioStore } from '@/stores/useAppStudioStore';
+import { normalizeStudioDirectory } from '../sidebar/projectRequirementModel';
 import { TestsHubDetailPanel } from './TestsHubDetailPanel';
 import {
   getFamilyBadgeStyle,
@@ -348,9 +349,13 @@ const TestsHubContent: React.FC<TestsHubContentProps> = ({
 };
 
 export const TestsHubPane: React.FC = () => {
-  const { effectiveTargetDirectory, effectiveSliceId } = useEffectiveStudioScope();
+  const activeTargetDirectory = useAppStudioStore((state) => state.activeTargetDirectory);
+  const activeSliceId = useAppStudioStore((state) => state.activeSliceId);
+  const normalizedTargetDirectory = activeTargetDirectory
+    ? normalizeStudioDirectory(activeTargetDirectory) || activeTargetDirectory
+    : null;
 
-  if (!effectiveTargetDirectory) {
+  if (!normalizedTargetDirectory) {
     return (
       <div
         data-tests-hub-pane="true"
@@ -362,12 +367,12 @@ export const TestsHubPane: React.FC = () => {
     );
   }
 
-  const scopeKey = `${effectiveTargetDirectory}::${effectiveSliceId ?? ''}`;
+  const scopeKey = `${normalizedTargetDirectory}::${activeSliceId ?? ''}`;
   return (
     <TestsHubContent
       key={scopeKey}
-      targetDirectory={effectiveTargetDirectory}
-      sliceId={effectiveSliceId}
+      targetDirectory={normalizedTargetDirectory}
+      sliceId={activeSliceId}
     />
   );
 };

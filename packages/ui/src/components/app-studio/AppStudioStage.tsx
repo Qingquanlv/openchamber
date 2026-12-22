@@ -8,7 +8,6 @@ import { useRestoredPreview } from '@/hooks/useAppStudioPreviewBridge';
 import { Spinner } from '@/components/ui/spinner';
 import { useActiveProjectLayoutMode, usePreviewScope } from '@/hooks/useAppStudioSync';
 import { useElementWidth } from '@/hooks/useAppStudioWorkspaceHooks';
-import { useEffectiveStudioScope } from '@/hooks/useEffectiveStudioScope';
 import { useConsumeHostedInitialPrompt } from '@/hooks/usePlatformPortal';
 import { cn } from '@/lib/utils';
 import {
@@ -149,16 +148,15 @@ export const AppStudioStage: React.FC = () => {
     activeStageTab === 'spec';
 
   const projectDir = activeReq?.projectDirectory ?? activeProject?.path ?? null;
-  const { effectiveTargetDirectory, effectiveSliceId } = useEffectiveStudioScope(null, projectDir);
-  const previewTargetDirectory = normalizeStudioDirectory(activeTargetDir ?? projectDir);
-  const restoredPreview = useRestoredPreview(workspaceKey, previewTargetDirectory, previewVerified);
+  const specDirectory = normalizeStudioDirectory(activeTargetDir ?? projectDir);
+  const restoredPreview = useRestoredPreview(workspaceKey, specDirectory, previewVerified);
   const { status: scopeStatus, retry: retryScope } = usePreviewScope();
   const reloadTargets = useAppStudioStageStore((state) => state.loadPreviewTargets);
   const previewStatus = scopeStatus === 'ready' && activeSliceId ? restoredPreview : scopeStatus;
   const showLivePreview = previewStatus === 'ready';
   const draftPrototypeUrl =
-    previewStatus === 'inactive' && activeReq?.prototypeReady && activeSliceId && previewTargetDirectory
-      ? `/api/fda/studio/prototype?targetDir=${encodeURIComponent(previewTargetDirectory)}&sliceId=${encodeURIComponent(activeSliceId)}`
+    previewStatus === 'inactive' && activeReq?.prototypeReady && activeSliceId && specDirectory
+      ? `/api/fda/studio/prototype?targetDir=${encodeURIComponent(specDirectory)}&sliceId=${encodeURIComponent(activeSliceId)}`
       : null;
   const isPreviewTab = activeStageTab === 'preview';
   React.useEffect(() => {
@@ -256,7 +254,7 @@ export const AppStudioStage: React.FC = () => {
           />
         ) : null}
 
-        <div className="ms-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-1.5">
+        <div className={cn('ms-auto flex max-w-full shrink-0 flex-wrap items-center justify-end', denseHeader ? 'gap-1' : 'gap-1.5')}>
           {activeReq?.previewDirty && !isRequirementFinalized ? (
             <span
               data-stage-dirty-badge="true"
@@ -282,7 +280,7 @@ export const AppStudioStage: React.FC = () => {
               }}
               className={cn(
                 'h-7 shrink-0 whitespace-nowrap text-xs',
-                compactDrawerLabel ? 'w-7 px-0' : 'gap-1.5 px-2',
+                compactDrawerLabel ? (denseHeader ? 'w-6 px-0' : 'w-7 px-0') : 'gap-1.5 px-2',
               )}
             >
               <Icon name="download" className="size-3.5 shrink-0" />
@@ -299,12 +297,12 @@ export const AppStudioStage: React.FC = () => {
             onClick={() =>
               openCodeDrawer({
                 mode: 'walkthrough',
-                targetDirectory: effectiveTargetDirectory ?? projectDir,
+                targetDirectory: activeTargetDir ?? projectDir,
               })
             }
             className={cn(
               'h-7 shrink-0 whitespace-nowrap text-xs text-muted-foreground hover:text-foreground',
-              compactDrawerLabel ? 'w-7 px-0' : 'gap-1.5 px-2',
+              compactDrawerLabel ? (denseHeader ? 'w-6 px-0' : 'w-7 px-0') : 'gap-1.5 px-2',
             )}
           >
             <Icon name="git-branch" className="size-3.5 shrink-0" />
@@ -340,7 +338,10 @@ export const AppStudioStage: React.FC = () => {
                 data-stage-quality-blocked="true"
                 title={`${t('studio.quality.report')} · ${activeReq.deliveryGate}`}
                 onClick={() => openQuality(resolvePreviewWorkspaceKey(activeSliceId, activeTargetDir))}
-                className="h-7 shrink-0 gap-1.5 whitespace-nowrap px-2 text-xs"
+                className={cn(
+                  'h-7 shrink-0 whitespace-nowrap',
+                  denseHeader ? 'gap-1 px-1.5 text-[0.6875rem]' : 'gap-1.5 px-2 text-xs',
+                )}
               >
                 <span className="size-1.5 shrink-0 rounded-full bg-[var(--status-error)]" />
                 <span>{t('studio.quality.report')}</span>
@@ -496,8 +497,8 @@ export const AppStudioStage: React.FC = () => {
 
       <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
         {activeStageTab === 'spec' ? (
-          effectiveTargetDirectory ? (
-            <FeatureDiagramHubView targetDirectory={effectiveTargetDirectory} sliceId={effectiveSliceId} />
+          specDirectory ? (
+            <FeatureDiagramHubView targetDirectory={specDirectory} sliceId={activeSliceId} />
           ) : (
             <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-muted-foreground">
               <Icon name="flow-chart" className="size-7 text-muted-foreground/50" />

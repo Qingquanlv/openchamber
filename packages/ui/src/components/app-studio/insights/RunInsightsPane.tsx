@@ -5,11 +5,12 @@ import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
 import { useAppStudioRunInsights } from '@/hooks/useAppStudioRunInsights';
-import { useEffectiveStudioScope } from '@/hooks/useEffectiveStudioScope';
 import { cn } from '@/lib/utils';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
+import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { SyncRuntimeContext } from '@/sync/sync-runtime-context';
+import { normalizeStudioDirectory } from '../sidebar/projectRequirementModel';
 import { currentWorkflowStep } from './workflowProgress';
 import { EvalMetricsView } from './EvalMetricsView';
 import {
@@ -57,18 +58,22 @@ export const RunInsightsPane: React.FC<RunInsightsPaneProps> = ({ initialSection
     revision: number;
     section: InsightsSectionId;
   }>();
+  const activeTargetDirectory = useAppStudioStore((state) => state.activeTargetDirectory);
+  const activeSliceId = useAppStudioStore((state) => state.activeSliceId);
+  const activeProjectId = useAppStudioStore((state) => state.activeProjectId);
   const loadProjectRequirements = useAppStudioStore((state) => state.loadProjectRequirements);
+  const activeProjectPath = useProjectsStore((state) => {
+    const project = activeProjectId ? state.projects.find((item) => item.id === activeProjectId) : null;
+    return project?.path ? normalizeStudioDirectory(project.path) || project.path : null;
+  });
   const currentSessionId = useSessionUIStore((state) => state.currentSessionId);
   const currentSessionDirectory = useSessionUIStore((state) => state.currentSessionDirectory);
   const sessionBusy = useOptionalSessionBusy(currentSessionId, currentSessionDirectory);
-  const [selectedFallbackSliceId, setSelectedFallbackSliceId] = React.useState<string | null>(null);
-  const {
-    activeProjectPath,
-    activeSliceId,
-    projectActiveSlices,
-    effectiveSliceId,
-    effectiveTargetDirectory,
-  } = useEffectiveStudioScope(selectedFallbackSliceId);
+  const normalizedTargetDirectory = activeTargetDirectory
+    ? normalizeStudioDirectory(activeTargetDirectory) || activeTargetDirectory
+    : null;
+  const effectiveSliceId = activeSliceId;
+  const effectiveTargetDirectory = normalizedTargetDirectory;
 
   const finalized = useAppStudioStore((state) => state.activeRequirementStatus === 'finalized');
   const workspace = resolvePreviewWorkspaceKey(effectiveSliceId, effectiveTargetDirectory);
@@ -203,25 +208,9 @@ export const RunInsightsPane: React.FC<RunInsightsPaneProps> = ({ initialSection
                 className="flex min-w-0 flex-1 items-center gap-2 text-xs text-muted-foreground"
                 title={effectiveTargetDirectory}
               >
-                {!activeSliceId && projectActiveSlices.length > 1 ? (
-                  <select
-                    aria-label="选择切片运行洞察"
-                    data-run-insights-slice-select="true"
-                    value={effectiveSliceId ?? ''}
-                    onChange={(event) => setSelectedFallbackSliceId(event.target.value || null)}
-                    className="h-6 max-w-44 truncate rounded border border-border/70 bg-background px-1.5 font-mono text-[0.6875rem] text-foreground focus:outline-none"
-                  >
-                    {projectActiveSlices.map((item) => (
-                      <option key={item.slice_id} value={item.slice_id}>
-                        {item.slice_id}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <span className="shrink-0 truncate font-mono text-[0.6875rem] text-foreground/80">
-                    {data?.sliceId ?? effectiveSliceId ?? '当前项目'}
-                  </span>
-                )}
+                <span className="shrink-0 truncate font-mono text-[0.6875rem] text-foreground/80">
+                  {data?.sliceId ?? effectiveSliceId ?? '当前项目'}
+                </span>
                 <span className="hidden min-w-0 truncate font-mono text-[0.6875rem] @[520px]/insights:inline">
                   {effectiveTargetDirectory}
                 </span>

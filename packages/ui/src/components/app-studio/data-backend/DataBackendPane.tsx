@@ -2,9 +2,10 @@ import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import type { IconName } from '@/components/icon/icons';
 import { useStudioComponents } from '@/hooks/useAppStudioDataBackend';
-import { useEffectiveStudioScope } from '@/hooks/useEffectiveStudioScope';
 import type { StudioComponentKind } from '@/lib/app-studio/apiSchemas';
 import { cn } from '@/lib/utils';
+import { useAppStudioStore } from '@/stores/useAppStudioStore';
+import { normalizeStudioDirectory } from '../sidebar/projectRequirementModel';
 import { AppSettingsView } from './AppSettingsView';
 import {
   COMPONENT_KIND_NAV_META,
@@ -73,7 +74,12 @@ export const DataBackendPane: React.FC<DataBackendPaneProps> = ({
   initialSection = 'openapi',
 }) => {
   const [activeSection, setActiveSection] = React.useState<DataBackendSectionId>(initialSection);
-  const { effectiveTargetDirectory, effectiveSliceId } = useEffectiveStudioScope();
+  const activeTargetDirectory = useAppStudioStore((state) => state.activeTargetDirectory);
+  const activeSliceId = useAppStudioStore((state) => state.activeSliceId);
+  const effectiveTargetDirectory = activeTargetDirectory
+    ? normalizeStudioDirectory(activeTargetDirectory) || activeTargetDirectory
+    : null;
+  const effectiveSliceId = activeSliceId;
 
   const componentsQuery = useStudioComponents({
     enabled: Boolean(effectiveTargetDirectory),

@@ -1,6 +1,7 @@
 import React from 'react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { Icon } from '@/components/icon/Icon';
+import { extractStudioAppIdFromHostname } from '@/lib/app-studio/platformApi';
 import { cn } from '@/lib/utils';
 import { isChatCoveredByPage, useUIStore } from '@/stores/useUIStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
@@ -28,6 +29,7 @@ export const TitlebarLeftControls: React.FC = () => {
     useSessionUIStore.getState().openNewSessionDraft();
   }, []);
   const tabsShown = useUIStore((state) => state.sessionTabsEnabled && !isChatCoveredByPage(state));
+  const isHostedStudio = React.useMemo(() => extractStudioAppIdFromHostname() !== null, []);
   const { usesFramelessChrome, side: windowControlsSide } = useDesktopWindowControlsLayout();
 
   const handleOpenWindowsAppMenu = React.useCallback((event: React.MouseEvent<HTMLButtonElement>) => {
@@ -118,7 +120,7 @@ export const TitlebarLeftControls: React.FC = () => {
           </TooltipContent>
         </Tooltip>
 
-        {tabsShown ? null : (
+        {tabsShown || isHostedStudio ? null : (
           <Tooltip>
             <TooltipTrigger asChild>
               <button

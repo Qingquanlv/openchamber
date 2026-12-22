@@ -7,10 +7,10 @@ import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
 import { normalizePath } from '@/components/views/files/view/fileViewPaths';
 import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
 import { useActiveProjectLayoutMode } from '@/hooks/useAppStudioSync';
-import { useEffectiveStudioScope } from '@/hooks/useEffectiveStudioScope';
 import { closeFilesKeepingDrafts, fileDraftKey, useFileDraftsStore } from '@/lib/fileDrafts';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
+import { useAppStudioStore } from '@/stores/useAppStudioStore';
 import { useFilesViewTabsStore } from '@/stores/useFilesViewTabsStore';
 import { useUIStore } from '@/stores/useUIStore';
 
@@ -49,11 +49,11 @@ function extensionOf(filePath: string): string | undefined {
 export const CodeWorkspacePane: React.FC = () => {
   const { t } = useI18n();
   const { activeProject } = useActiveProjectLayoutMode();
-  const { effectiveTargetDirectory } = useEffectiveStudioScope(null, activeProject?.path);
+  const activeTargetDir = useAppStudioStore((state) => state.activeTargetDirectory);
   const runtimeApis = React.useContext(RuntimeAPIContext);
   const fileTreeSide = useUIStore((state) => state.fileTreeSide);
 
-  const rootDirectory = normalizePath((effectiveTargetDirectory || activeProject?.path || '').trim());
+  const rootDirectory = normalizePath((activeTargetDir || activeProject?.path || '').trim());
   const openPaths = useFilesViewTabsStore((state) =>
     rootDirectory ? (state.byRoot[rootDirectory]?.openPaths ?? EMPTY_PATHS) : EMPTY_PATHS,
   );

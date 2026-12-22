@@ -139,47 +139,44 @@ export const HostedNewView: React.FC<HostedNewViewProps> = ({
         return;
       }
 
-      // Target is the current project: enter split chat + preview mode and start generating
+      // Target is the current project: create an isolated requirement worktree & bound session
+      if (!activeProject?.id || !activeProject.path) {
+        setErrorMessage('工作区尚未就绪，请稍后重试。');
+        return;
+      }
+
+      const studio = useAppStudioStore.getState();
+      const createdReq = await studio.createRequirementFromMessage({
+        projectId: activeProject.id,
+        projectDirectory: activeProject.path,
+        firstMessage: trimmed,
+      });
+
+      if (!createdReq) {
+        setErrorMessage(
+          useAppStudioStore.getState().createRequirementError || '创建需求工作区失败，请稍后重试。',
+        );
+        return;
+      }
+
       closeHostedNewView();
       notifyAppStudioComposerSubmitted();
       useUIStore.getState().setSidebarOpen(false);
 
-      const studio = useAppStudioStore.getState();
-      let handledByRequirement = false;
-      if (activeProject?.id && activeProject.path) {
-        const createdReq = await studio.createRequirementFromMessage({
-          projectId: activeProject.id,
-          projectDirectory: activeProject.path,
-          firstMessage: trimmed,
-        });
-        handledByRequirement = Boolean(createdReq);
-      }
-
-      if (!handledByRequirement) {
-        const config = useConfigStore.getState();
-        const sessionUi = useSessionUIStore.getState();
-        const providerId = config.currentProviderId;
-        const modelId = config.currentModelId;
-        if (providerId && modelId) {
-          sessionUi.openNewSessionDraft({
-            directoryOverride: activeProject?.path ?? null,
-          });
-          void sessionUi.sendMessage(
-            trimmed,
-            providerId,
-            modelId,
-            config.currentAgentName || undefined,
-            undefined,
-            undefined,
-            undefined,
-            config.currentVariant || undefined,
-          );
-        } else {
-          sessionUi.openNewSessionDraft({
-            directoryOverride: activeProject?.path ?? null,
-            initialPrompt: trimmed,
-          });
-        }
+      const config = useConfigStore.getState();
+      const providerId = config.currentProviderId;
+      const modelId = config.currentModelId;
+      if (providerId && modelId) {
+        void useSessionUIStore.getState().sendMessage(
+          trimmed,
+          providerId,
+          modelId,
+          config.currentAgentName || undefined,
+          undefined,
+          undefined,
+          undefined,
+          config.currentVariant || undefined,
+        );
       }
       setPrompt('');
     } catch (error) {

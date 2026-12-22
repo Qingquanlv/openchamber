@@ -260,12 +260,10 @@ export function useConsumeHostedInitialPrompt(
           projectDirectory: activeProject.path,
           firstMessage: promptText,
         });
-        if (!createdReq) {
+        if (createdReq) {
           const config = useConfigStore.getState();
-          const sessionUi = useSessionUIStore.getState();
           if (config.currentProviderId && config.currentModelId) {
-            sessionUi.openNewSessionDraft({ directoryOverride: activeProject.path });
-            void sessionUi.sendMessage(
+            void useSessionUIStore.getState().sendMessage(
               promptText,
               config.currentProviderId,
               config.currentModelId,
@@ -275,11 +273,6 @@ export function useConsumeHostedInitialPrompt(
               undefined,
               config.currentVariant || undefined,
             );
-          } else {
-            sessionUi.openNewSessionDraft({
-              directoryOverride: activeProject.path,
-              initialPrompt: promptText,
-            });
           }
         }
       })

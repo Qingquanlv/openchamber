@@ -90,7 +90,6 @@ const AppStudioMainSplitInner: React.FC<AppStudioMainSplitProps & AppStudioMainS
   const activeSliceId = useAppStudioStore((state) => state.activeSliceId);
   const hostedAppId = React.useMemo(() => extractStudioAppIdFromHostname(), []);
   const hostedNewOpen = useHostedNewViewStore((state) => state.hostedNewOpen);
-  const showHostedNew = Boolean(hostedAppId && hostedNewOpen && !hideStage);
   const currentSessionId = useSessionUIStore((state) => state.currentSessionId);
   const newSessionDraftOpen = useSessionUIStore((state) => Boolean(state.newSessionDraft?.open));
 
@@ -127,6 +126,7 @@ const AppStudioMainSplitInner: React.FC<AppStudioMainSplitProps & AppStudioMainS
     hasSessionMessages,
   ]);
 
+  const showHostedNew = Boolean(hostedAppId && (hostedNewOpen || isEmptyWelcomeState) && !hideStage);
   const effectiveHideStage = hideStage || showHostedNew || isEmptyWelcomeState;
   const isEmptyWelcomeRef = React.useRef(isEmptyWelcomeState || showHostedNew);
   isEmptyWelcomeRef.current = isEmptyWelcomeState || showHostedNew;

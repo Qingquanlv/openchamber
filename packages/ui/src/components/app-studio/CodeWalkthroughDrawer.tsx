@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button';
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
 import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
 import { cn } from '@/lib/utils';
-import { useEffectiveStudioScope } from '@/hooks/useEffectiveStudioScope';
+import { useAppStudioStore } from '@/stores/useAppStudioStore';
 import { useAppStudioStageStore, type CodeDrawerMode } from '@/stores/useAppStudioStageStore';
 import { CodeDrawerFileViewer } from './CodeDrawerFileViewer';
 
@@ -32,10 +32,10 @@ export const CodeWalkthroughDrawer: React.FC = () => {
   const drawerTargetDir = useAppStudioStageStore((state) => state.codeDrawerTargetDirectory);
   const openCodeDrawer = useAppStudioStageStore((state) => state.openCodeDrawer);
   const closeCodeDrawer = useAppStudioStageStore((state) => state.closeCodeDrawer);
-  const { effectiveTargetDirectory } = useEffectiveStudioScope();
+  const activeTargetDir = useAppStudioStore((state) => state.activeTargetDirectory);
   const runtimeApis = React.useContext(RuntimeAPIContext);
 
-  const targetDirectory = drawerTargetDir ?? effectiveTargetDirectory ?? '';
+  const targetDirectory = drawerTargetDir ?? activeTargetDir ?? '';
 
   if (!open) {
     return null;
