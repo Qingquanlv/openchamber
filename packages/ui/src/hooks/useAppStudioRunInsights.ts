@@ -1,4 +1,6 @@
-import { qualityReport as roundReportSchema, qualitySummary as roundSummarySchema, type QualityReport as RoundReport, type QualitySummary } from '@/lib/app-studio/apiSchemas';
+import type { QualityReport, QualitySummary } from '@/lib/app-studio/apiSchemas';
+export type { QualityReport, QualitySummary };
+export type QualityReportSummary = QualitySummary;
 import { captureRuntimeInstance, getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { delay } from '@/lib/timing/delay';
 import React from 'react';
@@ -131,46 +133,6 @@ const evalSummarySchema = z.object({
 
 export type EvalSummary = z.infer<typeof evalSummarySchema>;
 
-const qualityReportIssueSchema = z.object({
-  issue_id: z.string(),
-  origin: z.string().default('step7_formal_verify'),
-  category: z.string().default('unknown'),
-  status: z.enum(['resolved', 'open', 'dismissed']).default('open'),
-  title: z.string().default(''),
-  first_seen_cycle: z.number().default(0),
-  first_seen_anchor: z.string().default(''),
-  route: z.string().nullable().optional(),
-  resolved_in_cycle: z.number().nullable().optional(),
-  open_reason: z.string().nullable().optional(),
-  dismissal_reason: z.string().nullable().optional(),
-  blocking: z.boolean().nullable().optional(),
-  evidence_refs: z.array(z.string()).default([]),
-});
-
-const qualityReportSchema = z.object({
-  schema_version: z.string().default('1'),
-  slice_id: z.string(),
-  track: z.string().default('feature'),
-  verified_commit_sha: z.string().nullable().optional(),
-  release_recommendation: z.enum(['ready', 'conditional', 'block']).default('conditional'),
-  verdict_summary: z.string().default(''),
-  verify_fix_cycles_used: z.number().default(0),
-  max_verify_fix_cycles: z.number().default(5),
-  exploration_executed: z.boolean().default(false),
-  exploration_stop_reason: z.string().default(''),
-  promoted_cases: z.array(z.string()).default([]),
-  coverage_promoted_cases: z.array(z.string()).default([]),
-  review_candidates: z.array(z.string()).default([]),
-  issues: z.array(qualityReportIssueSchema).default([]),
-  resolved_issue_count: z.number().default(0),
-  open_issue_count: z.number().default(0),
-  dismissed_issue_count: z.number().default(0),
-  eval_metrics_path: z.string().default('qa/.fda-run/eval-metrics.json'),
-  recorded_at: z.string().default(''),
-});
-
-export type QualityReport = z.infer<typeof qualityReportSchema>;
-
 const retroLayerSchema = z.enum([
   'sut_knowledge',
   'agent_skill',
@@ -301,77 +263,9 @@ export type RetroRecord = z.infer<typeof retroRecordSchema>;
 type RawRunInsightsData = Awaited<ReturnType<typeof appStudioApi.getInsights>>;
 export type RunAttemptSummary = RawRunInsightsData['attempts'][number];
 
-const qualityFamilyMetricSchema = z.object({
-  family: z.enum(['api', 'e2e', 'fuzz', 'exploratory']),
-  collected: z.number().default(0),
-  passed: z.number().default(0),
-  failed: z.number().default(0),
-  skipped: z.number().default(0),
-});
-
-const qualityCoverageBoundarySchema = z.object({
-  kind: z.enum(['not_executed', 'scope_excluded', 'env_degraded']),
-  summary: z.string(),
-});
-
-const qualityRiskItemSchema = z.object({
-  priority: z.enum(['critical', 'high', 'medium', 'low']),
-  category: z.string(),
-  summary: z.string(),
-  impact: z.string().default(''),
-  related_issue_ids: z.array(z.string()).default([]),
-});
-
-const qualityRecommendationItemSchema = z.object({
-  horizon: z.enum(['before_release', 'after_release']),
-  action: z.string(),
-  related_issue_ids: z.array(z.string()).default([]),
-});
-
-const testRunSchema = z.object({
-  family: z.enum(['baseline', 'exploratory', 'fuzz', 'performance']),
-  included_in: z.enum(['api', 'e2e']).nullish(),
-  status: z.enum(['passed', 'failed', 'skipped', 'unavailable']),
-  passed: z.number().int().nonnegative().default(0),
-  failed: z.number().int().nonnegative().default(0),
-  skipped: z.number().int().nonnegative().default(0),
-  duration_ms: z.number().nonnegative().nullish(),
-  routes: z.number().int().nonnegative().nullish(),
-  skipped_routes: z.number().int().nonnegative().default(0),
-  baseline_status: z.enum(['available', 'incomparable', 'unavailable', 'failed']).nullish(),
-  p95_ms: z.number().nonnegative().nullish(),
-});
-
-const qualityReportSummarySchema = z.object({
-  test_runs: z.array(z.unknown()).catch([]).transform((rows) =>
-    rows.flatMap((row) => {
-      const parsed = testRunSchema.safeParse(row);
-      return parsed.success ? [parsed.data] : [];
-    }),
-  ),
-  report_path: z.string().nullable().default(null),
-  report_sha256: z.string().nullable().default(null),
-  verify_report_path: z.string().nullable().default(null),
-  closure_state: z.string().default('uninitialized'),
-  verify_mode: z.string().nullable().default(null),
-  collected_tests: z.number().default(0),
-  passed_tests: z.number().default(0),
-  failed_tests: z.number().default(0),
-  skipped_tests: z.number().default(0),
-  exploratory_anomalies: z.number().default(0),
-  families: z.array(qualityFamilyMetricSchema).default([]),
-  verified_highlights: z.array(z.string()).default([]),
-  coverage_boundaries: z.array(qualityCoverageBoundarySchema).default([]),
-  risks: z.array(qualityRiskItemSchema).default([]),
-  recommendations: z.array(qualityRecommendationItemSchema).default([]),
-});
-
-export type QualityReportSummary = z.infer<typeof qualityReportSummarySchema>;
-
 export interface ParsedRunInsights {
   sliceId: string | null;
   lifecycle: string;
-  quality?: {report:RoundReport; summary:QualitySummary};
   qualityProgress?: Record<string, string>;
   previewPort?: number | null;
   workflowSteps: WorkflowStepView[];
@@ -417,14 +311,17 @@ function parseRunInsightsPayload(raw: RawRunInsightsData): ParsedRunInsights {
   const evalParsed = raw.eval_summary ? evalSummarySchema.safeParse(raw.eval_summary) : null;
   const evalSummary = evalParsed && evalParsed.success ? evalParsed.data : null;
 
-  const reportParsed = raw.quality_report ? qualityReportSchema.safeParse(raw.quality_report) : null;
-  const qualityReport = reportParsed && reportParsed.success ? reportParsed.data : null;
-
-  const reportSummaryParsed = raw.quality_report_summary
-    ? qualityReportSummarySchema.safeParse(raw.quality_report_summary)
-    : null;
-  const qualityReportSummary =
-    reportSummaryParsed && reportSummaryParsed.success ? reportSummaryParsed.data : null;
+  const qualityReport = raw.quality_report ?? null;
+  const qualityReportSummary = raw.quality_report_summary ?? null;
+  if (
+    qualityReport &&
+    qualityReportSummary &&
+    qualityReportSummary.round_number > 0 &&
+    (qualityReport.slice_id !== raw.slice_id ||
+      qualityReport.round_number !== qualityReportSummary.round_number)
+  ) {
+    throw new Error('FDA report mismatch');
+  }
 
   const ledgerParsed = retroLedgerSchema.safeParse(raw.retro_ledger);
   const retroLedger: RetroLedger = ledgerParsed.success
@@ -463,11 +360,6 @@ function parseRunInsightsPayload(raw: RawRunInsightsData): ParsedRunInsights {
     }
   }
 
-  const report = roundReportSchema.safeParse(raw.quality_report).data;
-  const summary = roundSummarySchema.safeParse(raw.quality_report_summary).data;
-  if (report && summary && (report.slice_id !== raw.slice_id || report.round_number !== summary.round_number)) {
-    throw new Error('FDA report mismatch');
-  }
   const retroRecordParsed = raw.retro_record ? retroRecordSchema.safeParse(raw.retro_record) : null;
   const retroRecord = retroRecordParsed && retroRecordParsed.success ? retroRecordParsed.data : null;
 
@@ -492,7 +384,6 @@ function parseRunInsightsPayload(raw: RawRunInsightsData): ParsedRunInsights {
     parsedHotspots.length > 0 ? parsedHotspots : (retroRecord?.episodic?.hotspots ?? []);
 
   return {
-    quality: report && summary && summary.round_number > 0 ? { report, summary } : undefined,
     sliceId: raw.slice_id,
     lifecycle: raw.lifecycle,
     qualityProgress: { ...raw.quality_baseline_progress, ...raw.preview_checks },

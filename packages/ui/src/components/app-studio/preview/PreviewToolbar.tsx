@@ -5,11 +5,11 @@ import { useDismissOnOutsideOrEscape } from '@/hooks/useAppStudioUiUtils';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import type { PreviewViewportMode } from '@/stores/appStudioStageHelpers';
-import { DESIGN_THEME_PRESETS } from './designThemePresets';
 import { PreviewRouteCombobox } from './PreviewRouteCombobox';
 import { PreviewThemePopover } from './PreviewThemePopover';
 import { normalizeRoutePath, type PreviewRouteOption } from './previewRoutes';
 import type {
+  StudioThemePresetSummary,
   ThemeColorMode,
   ThemeCustomizerDraft,
   ThemeFontPresetId,
@@ -36,6 +36,7 @@ interface PreviewToolbarProps {
   actors: readonly PreviewActorItem[];
   activeActorLabel: string;
   selectedActorId: string | null;
+  themePresets: readonly StudioThemePresetSummary[];
   themeDraft: ThemeCustomizerDraft;
   themeSaving: boolean;
   themeSaveStatus: { ok: boolean; message: string } | null;
@@ -77,6 +78,7 @@ export const PreviewToolbar: React.FC<PreviewToolbarProps> = ({
   actors,
   activeActorLabel,
   selectedActorId,
+  themePresets,
   themeDraft,
   themeSaving,
   themeSaveStatus,
@@ -325,6 +327,7 @@ export const PreviewToolbar: React.FC<PreviewToolbarProps> = ({
           </Button>
           {themeMenuOpen ? (
             <PreviewThemePopover
+              presets={themePresets}
               draft={themeDraft}
               saving={themeSaving}
               saveStatus={themeSaveStatus}
@@ -495,7 +498,7 @@ export const PreviewToolbar: React.FC<PreviewToolbarProps> = ({
               <div className="border-t border-edge-muted pt-2">
                 <div className="mb-1 text-[0.6875rem] font-medium text-muted-foreground">设计主题</div>
                 <div className="max-h-36 overflow-y-auto">
-                  {DESIGN_THEME_PRESETS.map((preset) => (
+                  {themePresets.map((preset) => (
                     <button
                       key={preset.id}
                       type="button"
@@ -512,7 +515,7 @@ export const PreviewToolbar: React.FC<PreviewToolbarProps> = ({
                     >
                       <span
                         className="size-3 shrink-0 rounded-full border border-border/70"
-                        style={{ backgroundColor: preset.tokens['--accent'] ?? 'var(--primary)' }}
+                        style={{ backgroundColor: preset.accent || 'var(--primary)' }}
                       />
                       <span className="min-w-0 flex-1 truncate">{preset.name}</span>
                     </button>

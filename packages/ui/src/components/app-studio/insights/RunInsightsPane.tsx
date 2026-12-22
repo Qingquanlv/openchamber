@@ -1,5 +1,4 @@
 import { useI18n } from '@/lib/i18n';
-import { QualityRoundReview } from './QualityRoundReview';
 import { useAppStudioStageStore, resolvePreviewWorkspaceKey } from '@/stores/useAppStudioStageStore';
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
@@ -276,39 +275,34 @@ export const RunInsightsPane: React.FC<RunInsightsPaneProps> = ({ initialSection
                 lifecycle={data.lifecycle}
                 qualityProgress={liveChecks}
                 summary={liveChecks ? null : data.qualityReportSummary}
-                performance={liveChecks ? undefined : data.quality?.report.performance}
+                performance={liveChecks ? undefined : data.qualityReport?.performance}
                 steps={data.workflowSteps}
                 attempts={data.attempts}
               />
             ) : activeSection === 'report' ? (
               <QualityReportView
-                key={scopeKey}
+                key={`${scopeKey}:${data.qualityReportSummary?.report_sha256 ?? ''}`}
                 targetDirectory={effectiveTargetDirectory}
                 report={data.qualityReport}
                 summary={data.qualityReportSummary}
-              >
-              {data.quality ? (
-                <QualityRoundReview
-                  key={scopeKey + data.quality.summary.report_sha256}
-                  report={data.quality.report}
-                  summary={data.quality.summary}
-                  readOnly={
-                    finalized ||
-                    data.lifecycle === 'finalized' ||
-                    data.quality.summary.closure_state === 'finalized' ||
-                    !effectiveSliceId
-                  }
-                  targetDir={effectiveTargetDirectory}
-                  refresh={refresh}
-                />
-              ) : null}
-              </QualityReportView>
+                readOnly={
+                  finalized ||
+                  data.lifecycle === 'finalized' ||
+                  data.qualityReportSummary?.closure_state === 'finalized' ||
+                  !effectiveSliceId
+                }
+                onRefresh={refresh}
+              />
             ) : activeSection === 'eval' ? (
               <EvalMetricsView
                 key={scopeKey}
                 targetDirectory={effectiveTargetDirectory}
                 sliceId={data.sliceId ?? effectiveSliceId}
-                quality={data.quality?.summary}
+                quality={
+                  data.qualityReportSummary && data.qualityReportSummary.round_number > 0
+                    ? data.qualityReportSummary
+                    : undefined
+                }
                 evalSummary={data.evalSummary}
                 attemptSessionIds={attemptSessionIds}
               />

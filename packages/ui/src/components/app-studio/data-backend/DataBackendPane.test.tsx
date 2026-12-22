@@ -1088,7 +1088,6 @@ const { ProjectActionsRunnerContext } = await import('@/components/layout/projec
 testProjectId = createProjectIdFromPath('/workspace/shop-app') ?? 'proj-shop';
 const { DataBackendPane } = await import('./DataBackendPane');
 const { AppStudioStage } = await import('../AppStudioStage');
-const { buildComponentC4Layout, sanitizeInlineSvg } = await import('./componentC4Parser');
 
 let mountedRoot: Root | null = null;
 let container: HTMLDivElement | null = null;
@@ -1788,125 +1787,7 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
     expect(runnerCalls).toContain('run');
   });
 
-  test('sanitizeInlineSvg uses DOM allowlist to block XSS bypasses while preserving valid vertical SVG', () => {
-    expect(sanitizeInlineSvg('<svg/onload=alert(1)>')).toBe('');
-    expect(sanitizeInlineSvg('</script ><svg onload="alert(1)"><rect width="10" height="10"/></svg>')).toBe('');
-
-    const hostileSvg = [
-      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100" onload="alert(1)">',
-      '<script>alert(2)</script>',
-      '<foreignObject width="100" height="50"><div>injected</div></foreignObject>',
-      '<style>@import url("https://evil.test/x.css");</style>',
-      '<animate attributeName="href" values="javascript:alert(3)"/>',
-      '<set attributeName="href" to="javascript:alert(4)"/>',
-      '<use href="data:image/svg+xml;base64,PHN2Zy8+"/>',
-      '<rect x="10" y="10" width="40" height="20" fill="x"onload="alert(5)"/>',
-      '<a xlink:href="&#x6a;avascript:alert(6)"><text x="12" y="24">blocked</text></a>',
-      '<a href="https://docs.example.com/trace"><text x="12" y="44">safe</text></a>',
-      '</svg>',
-    ].join('');
-
-    const cleaned = sanitizeInlineSvg(hostileSvg);
-    expect(cleaned).not.toBe('');
-    expect(cleaned.toLowerCase()).not.toContain('javascript:');
-    expect(cleaned.toLowerCase()).not.toContain('onload');
-
-    const parsedClean = new DOMParser().parseFromString(cleaned, 'image/svg+xml');
-    expect(parsedClean.querySelector('script, foreignObject, style, animate, set, use')).toBeNull();
-    expect(parsedClean.documentElement?.hasAttribute('onload')).toBe(false);
-    expect(parsedClean.querySelector('rect')?.hasAttribute('onload')).toBe(false);
-    const anchors = Array.from(parsedClean.querySelectorAll('a'));
-    expect(anchors.length).toBe(2);
-    expect(anchors[0]?.hasAttribute('href')).toBe(false);
-    expect(anchors[0]?.hasAttribute('xlink:href')).toBe(false);
-    expect(anchors[1]?.getAttribute('href')).toBe('https://docs.example.com/trace');
-
-    const validVerticalSvg = [
-      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 260" width="680" height="260" role="img" aria-label="Vertical trace scenario sc-1">',
-      '<defs>',
-      '<pattern id="fda-grid-4" width="4" height="4" patternUnits="userSpaceOnUse"><path d="M 4 0 L 0 0 0 4" fill="none" stroke="#e5e5e5" stroke-width="0.5"/></pattern>',
-      '<marker id="fda-arrow-down" viewBox="0 0 10 10" refX="5" refY="8" markerWidth="7" markerHeight="7" orient="auto"><path d="M 1 1 L 5 8 L 9 1" fill="none" stroke="#737373" stroke-width="1.6"/></marker>',
-      '</defs>',
-      '<rect x="0" y="0" width="680" height="260" fill="url(#fda-grid-4)"/>',
-      '<line x1="340" y1="96" x2="340" y2="126" stroke="#737373" stroke-width="1.5" marker-end="url(#fda-arrow-down)"/>',
-      '<g data-step-id="s1" data-step-kind="api"><rect x="64" y="64" width="552" height="96" rx="6" fill="#ffffff" stroke="#16a34a" stroke-width="1.2"/><text x="80" y="90">POST /api/v1/orders</text></g>',
-      '</svg>',
-    ].join('');
-
-    const sanitizedValid = sanitizeInlineSvg(validVerticalSvg);
-    const parsedValid = new DOMParser().parseFromString(sanitizedValid, 'image/svg+xml');
-    expect(parsedValid.querySelector('defs')).not.toBeNull();
-    expect(parsedValid.querySelector('pattern#fda-grid-4')).not.toBeNull();
-    expect(parsedValid.querySelector('marker#fda-arrow-down')).not.toBeNull();
-    expect(parsedValid.querySelector('rect[fill="url(#fda-grid-4)"]')).not.toBeNull();
-    expect(parsedValid.querySelector('line[marker-end="url(#fda-arrow-down)"]')).not.toBeNull();
-    expect(parsedValid.querySelector('g[data-step-id="s1"]')).not.toBeNull();
-  });
-
-  test('buildComponentC4Layout keeps included c4_levels.py containers as group boxes rather than leaf nodes', () => {
-    const realStyleDsl = `specification {
-  element actor { style { shape person } }
-  element system
-  element container
-  element datastore { style { shape storage } }
-  element component
-}
-model {
-  app = system "shop-app" { #existing
-    web = container "React Web" { #existing
-      ui_orders = component "/orders" { #modified
-        metadata {
-          fda_id "ui-route:/orders"
-          source "frontend/src/pages/OrdersPage.tsx"
-        }
-      }
-    }
-    api = container "FastAPI" { #existing
-      orders = component "Orders" { #modified
-        metadata {
-          fda_id "domain:orders"
-          source "backend/app/routes/orders.py"
-        }
-      }
-    }
-    db = datastore "PostgreSQL" { #existing }
-  }
-  stripe_pay = system "http:stripe" { #added
-    metadata {
-      fda_id "outbound:http:stripe"
-      source "backend/app/outbounds.py:24"
-    }
-  }
-  app.web -> app.api.orders "Calls HTTP API"
-  app.web.ui_orders -> app.api.orders "Calls HTTP API"
-  app.api.orders -> app.db "Accesses data"
-  app.api.orders -> stripe_pay "Calls external"
-}
-views {
-  view component {
-    title "shop-app · Components"
-    include app.web
-    include app.web.ui_orders
-    include app.api
-    include app.api.orders
-    include app.db
-    include stripe_pay
-  }
-}`;
-
-    const layout = buildComponentC4Layout(realStyleDsl);
-    expect(layout.nodes.map((node) => node.id)).toEqual([
-      'app.web.ui_orders',
-      'app.api.orders',
-      'app.db',
-      'stripe_pay',
-    ]);
-    expect(layout.groups.map((group) => group.id)).toEqual(['app.web', 'app.api']);
-    expect(layout.edges.some((edge) => edge.id === 'app.web->app.api.orders')).toBe(true);
-    expect(layout.edges.some((edge) => edge.id === 'app.web.ui_orders->app.api.orders')).toBe(true);
-  });
-
-  test('OpenAPI Try-It blocks empty effectiveBaseUrl with inline error and component node strips file:line before openCodeDrawer', async () => {
+  test('OpenAPI Try-It blocks empty effectiveBaseUrl with inline error and structured C4 diagram renders and drills into flow', async () => {
     mockState.emptyPreviewTargets = true;
     mount(<DataBackendPane />);
     await flushMicrotasks();
@@ -1929,14 +1810,13 @@ views {
 
     useAppStudioStore.setState({ activeStageTab: 'spec' });
     mount(<AppStudioStage />);
-    await waitForCondition(() => Boolean(container?.querySelector('[data-c4-component-node="stripe_pay"]')));
+    await waitForCondition(() => Boolean(container?.querySelector('[data-c4-component-node="mod:orders"]')));
 
     await act(async () => {
-      container?.querySelector('[data-c4-component-node="stripe_pay"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      container?.querySelector('[data-c4-component-node="mod:orders"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
-    const drawerState = useAppStudioStageStore.getState();
-    expect(drawerState.codeDrawerOpen).toBe(true);
-    expect(drawerState.codeDrawerFilePath).toBe('backend/app/outbounds.py');
+    await waitForCondition(() => Boolean(container?.querySelector('[data-case-tree="true"]')));
+    expect(container?.querySelector('[data-case-tree="true"]')).not.toBeNull();
   });
 
   test('seed0 reset resets pagination offset to 0, stale component diagrams do not flash, and workspace switch resets local state', async () => {
@@ -2022,7 +1902,7 @@ views {
       activeStageTab: 'spec',
     });
     mount(<AppStudioStage />);
-    await waitForCondition(() => Boolean(container?.querySelector('[data-c4-component-node="app.api.orders"]')));
+    await waitForCondition(() => Boolean(container?.querySelector('[data-c4-component-node="mod:orders"]')));
 
     // Switching workspace resets diagram hub state cleanly without flashing stale nodes
     await act(async () => {
@@ -2032,7 +1912,7 @@ views {
       });
     });
     await flushMicrotasks();
-    expect(container?.querySelector('[data-c4-component-node="app.api.orders"]')).toBeNull();
+    expect(container?.querySelector('[data-c4-component-node="mod:orders"]')).toBeNull();
 
     await act(async () => {
       useAppStudioStore.setState({

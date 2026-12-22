@@ -339,7 +339,26 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
       theme_tokens: { '--accent': '#5e6ad2', '--bg': '#08090a', '--fg': '#f7f8f8' },
       design_md: '# Design System',
       tokens_css: ':root { --accent: #5e6ad2; --bg: #08090a; --fg: #f7f8f8; }',
-      available_presets: [],
+      available_presets: [
+        {
+          id: 'linear-app',
+          name: 'Linear App',
+          category: 'dark',
+          description: 'Precision dark UI',
+          accent: '#5e6ad2',
+          bg: '#08090a',
+          fg: '#f7f8f8',
+        },
+        {
+          id: 'vercel-clean',
+          name: 'Vercel Clean',
+          category: 'light',
+          description: 'High-contrast monochrome',
+          accent: '#111827',
+          bg: '#ffffff',
+          fg: '#111827',
+        },
+      ],
     });
   }
 
@@ -499,7 +518,6 @@ const { useProjectsStore } = await import('@/stores/useProjectsStore');
 const { createProjectIdFromPath } = await import('@/lib/projectId');
 testProjectId = createProjectIdFromPath('/workspace/shop-app') ?? 'proj-shop';
 const { LivePreviewPane } = await import('./LivePreviewPane');
-const { DESIGN_THEME_PRESETS } = await import('./designThemePresets');
 const { AppStudioMainSplit } = await import('../AppStudioMainSplit');
 const { CodeWalkthroughDrawer } = await import('../CodeWalkthroughDrawer');
 const { AppStudioChatCards } = await import('../chat-cards/AppStudioChatCards');
@@ -1324,9 +1342,7 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     }
   });
 
-  test('LivePreviewPane switches preview roles, vendors all 22 themes, and shows runtime-error overlay with AI fix button', async () => {
-    expect(DESIGN_THEME_PRESETS.length).toBe(22);
-
+  test('LivePreviewPane switches preview roles, renders server-sourced theme presets, and shows runtime-error overlay with AI fix button', async () => {
     mount(<LivePreviewPane />);
     await flushMicrotasks();
 
@@ -1367,7 +1383,7 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
       themeTrigger?.click();
     });
     const themeOptions = container?.querySelectorAll('[data-preview-theme-option]');
-    expect(themeOptions?.length).toBe(22);
+    expect(themeOptions?.length).toBe(2);
 
     const linearOption = queryButton(container, '[data-preview-theme-option="linear-app"]');
     await act(async () => {
@@ -2262,18 +2278,21 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     expect(queryButton(container, '[data-preview-port-trigger="true"]')?.textContent).toContain(':8080');
   });
 
-  test('Unified theme customizer emits standard shadcn/Tailwind tokens, toggles Light/Dark, and persists directly to project CSS without FDA', async () => {
+  test('Unified theme customizer emits standard shadcn/Tailwind tokens, toggles Light/Dark, and persists via FDA studio settings', async () => {
     const {
       buildDraftFromPreset,
-      detectCssTokenFormat,
       renderUnifiedThemeCss,
-      upsertManagedThemeBlock,
     } = await import('./themeTokenBridge');
 
-    expect(detectCssTokenFormat(':root { --primary: 222.2 47.4% 11.2%; }')).toBe('hsl-triplet');
-    expect(detectCssTokenFormat(':root { --primary: #2563eb; }')).toBe('color');
-
-    const linearPreset = DESIGN_THEME_PRESETS.find((p) => p.id === 'linear-app');
+    const linearPreset = {
+      id: 'linear-app',
+      name: 'Linear App',
+      category: 'dark',
+      description: 'Precision dark UI',
+      accent: '#5e6ad2',
+      bg: '#08090a',
+      fg: '#f7f8f8',
+    };
     const draft = buildDraftFromPreset(linearPreset);
     expect(draft.mode).toBe('dark');
     const unifiedCss = renderUnifiedThemeCss(draft, linearPreset);
@@ -2282,49 +2301,7 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     expect(unifiedCss).toContain('--radius:');
     expect(unifiedCss).toContain('--bg:');
 
-    const firstUpsert = upsertManagedThemeBlock('body { margin: 0; }', ':root { --primary: #111111; }');
-    expect(firstUpsert).toContain('body { margin: 0; }');
-    expect(firstUpsert).toContain('/* openchamber:theme:start */');
-    const secondUpsert = upsertManagedThemeBlock(firstUpsert, ':root { --primary: #222222; }');
-    expect(secondUpsert.match(/openchamber:theme:start/g)?.length).toBe(1);
-    expect(secondUpsert).toContain('--primary: #222222;');
-
-    const writtenFiles = new Map<string, string>();
-    const existingCssPath = '/workspace/.worktrees/shop-app/cart-coupon/frontend/src/index.css';
-    writtenFiles.set(existingCssPath, '@tailwind base;\n:root { --primary: 221 83% 53%; }\n');
-    const unavailable = (): never => {
-      throw new Error('Unexpected runtime call');
-    };
-    const mockFiles: RuntimeAPIs['files'] = {
-      listDirectory: async (dir) => ({ directory: dir, entries: [] }),
-      search: async () => [],
-      createDirectory: async (p) => ({ success: true, path: p }),
-      readFile: async (p) => {
-        const hit = writtenFiles.get(p);
-        if (hit === undefined) throw new Error('ENOENT');
-        return { path: p, content: hit };
-      },
-      writeFile: async (p, content) => {
-        writtenFiles.set(p, content);
-        return { success: true, path: p };
-      },
-    };
-    const mockRuntime: RuntimeAPIs = {
-      runtime: { platform: 'web', isDesktop: false, isVSCode: false },
-      get terminal() { return unavailable(); },
-      get git() { return unavailable(); },
-      files: mockFiles,
-      get settings() { return unavailable(); },
-      get permissions() { return unavailable(); },
-      get notifications() { return unavailable(); },
-      get sourceControl() { return unavailable(); },
-    };
-
-    mount(
-      <RuntimeAPIContext.Provider value={mockRuntime}>
-        <LivePreviewPane />
-      </RuntimeAPIContext.Provider>,
-    );
+    mount(<LivePreviewPane />);
     await flushMicrotasks();
 
     const iframe = queryIframe(container, 'iframe[data-app-preview-iframe="true"]');
@@ -2337,6 +2314,12 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
       themeTrigger?.click();
     });
     expect(container?.querySelector('[data-preview-theme-menu="true"]')).not.toBeNull();
+
+    const linearOption = queryButton(container, '[data-preview-theme-option="linear-app"]');
+    await act(async () => {
+      linearOption?.click();
+    });
+    await flushMicrotasks();
 
     const darkBtn = queryButton(container, '[data-theme-mode="dark"]');
     await act(async () => {
@@ -2357,34 +2340,9 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
       persistBtn?.click();
     });
     await waitForCondition(() =>
-      Boolean(container?.querySelector('[data-theme-save-status="true"]')?.textContent?.includes('frontend/src/index.css')),
+      Boolean(container?.querySelector('[data-theme-save-status="true"]')?.textContent?.includes('tokens.css')),
     );
-    const savedCss = writtenFiles.get(existingCssPath) ?? '';
-    expect(savedCss).toContain('@tailwind base;');
-    expect(savedCss).toContain('/* openchamber:theme:start */');
-    expect(savedCss).toContain('--radius: 12px;');
-
-    // Verify optional readFile returning empty string on ENOENT does not create a bogus frontend/src/index.css
-    const { persistThemeToProjectCss } = await import('./themeTokenBridge');
-    const secondFiles = new Map<string, string>([['/repo/src/index.css', ':root { --primary: #111111; }\n']]);
-    const persistRes = await persistThemeToProjectCss({
-      targetDirectory: '/repo',
-      draft,
-      preset: linearPreset,
-      filesApi: {
-        listDirectory: async (dir) => ({ directory: dir, entries: [] }),
-        search: async () => [],
-        createDirectory: async (p) => ({ success: true, path: p }),
-        statFile: async (p) => ({ path: p, isFile: secondFiles.has(p), size: secondFiles.get(p)?.length ?? 0 }),
-        readFile: async (p) => ({ path: p, content: secondFiles.get(p) ?? '' }),
-        writeFile: async (p, c) => {
-          secondFiles.set(p, c);
-          return { success: true, path: p };
-        },
-      },
-    });
-    expect(persistRes).toEqual({ ok: true, relativePath: 'src/index.css' });
-    expect(secondFiles.has('/repo/frontend/src/index.css')).toBe(false);
+    expect(stateRecord.settingsUpdates.some((u) => u.theme_preset === 'linear-app')).toBe(true);
   });
 
   test('Visual Inspector navigates ancestor breadcrumbs, live-previews text/styles, patches file:line text directly, and batches styles to AI', async () => {
