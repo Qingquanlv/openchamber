@@ -330,8 +330,9 @@ const ComponentKindExplorerContent: React.FC<ComponentKindExplorerViewProps> = (
         </div>
       ) : null}
 
-      <div className="flex min-h-0 flex-1 overflow-hidden">
-        <aside className="w-72 shrink-0 space-y-1 overflow-y-auto border-e border-border/60 bg-muted/10 p-2">
+      <div className="@container/components flex min-h-0 min-w-0 flex-1 overflow-hidden">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden @[560px]/components:flex-row">
+          <aside className="max-h-52 w-full shrink-0 space-y-1 overflow-y-auto border-b border-border/60 bg-muted/10 p-2 @[560px]/components:max-h-none @[560px]/components:w-60 @[560px]/components:border-b-0 @[560px]/components:border-e">
           {status === 'loading' && filteredItems.length === 0 ? (
             <div className="flex items-center justify-center gap-2 py-8 text-xs text-muted-foreground">
               <Icon name="loader-4" className="size-4 animate-spin" />
@@ -536,7 +537,7 @@ const ComponentKindExplorerContent: React.FC<ComponentKindExplorerViewProps> = (
                                 Mock 响应字段（点击行可引用到对话）
                               </span>
                             </div>
-                            <div className="overflow-hidden rounded-md border border-border/70">
+                            <div className="min-w-0 overflow-x-auto rounded-md border border-border/70">
                               <table className="w-full border-collapse text-start text-xs">
                                 <thead className="bg-muted/40 text-[0.6875rem] text-muted-foreground">
                                   <tr>
@@ -697,7 +698,7 @@ const ComponentKindExplorerContent: React.FC<ComponentKindExplorerViewProps> = (
                           : '未声明 Payload 模型'}
                       </p>
                     ) : (
-                      <div className="overflow-hidden rounded-md border border-border/70">
+                      <div className="min-w-0 overflow-x-auto rounded-md border border-border/70">
                         <table className="w-full border-collapse text-start text-xs">
                           <thead className="bg-muted/40 text-[0.6875rem] text-muted-foreground">
                             <tr>
@@ -856,6 +857,7 @@ const ComponentKindExplorerContent: React.FC<ComponentKindExplorerViewProps> = (
               ) : null}
             </>
           )}
+        </div>
         </div>
       </div>
     </div>

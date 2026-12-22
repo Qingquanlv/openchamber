@@ -51,7 +51,7 @@ function renderSchemaFields(
   }
   const requiredSet = new Set(resolved?.required ?? []);
   return (
-    <div className="overflow-hidden rounded-md border border-border/70">
+    <div className="min-w-0 overflow-x-auto rounded-md border border-border/70">
       <table className="w-full border-collapse text-start text-xs">
         <thead className="bg-muted/40 text-[0.6875rem] text-muted-foreground">
           <tr>
@@ -406,8 +406,9 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
         </div>
       ) : null}
 
-      <div className="flex min-h-0 flex-1 overflow-hidden">
-        <aside className="flex w-72 shrink-0 flex-col overflow-y-auto border-e border-border/60 bg-muted/10 p-2">
+      <div className="@container/openapi flex min-h-0 min-w-0 flex-1 overflow-hidden">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden @[560px]/openapi:flex-row">
+          <aside className="flex max-h-52 w-full shrink-0 flex-col overflow-y-auto border-b border-border/60 bg-muted/10 p-2 @[560px]/openapi:max-h-none @[560px]/openapi:w-60 @[560px]/openapi:border-b-0 @[560px]/openapi:border-e">
           {status === 'loading' && filteredEndpoints.length === 0 ? (
             <div className="flex items-center justify-center gap-2 py-8 text-xs text-muted-foreground">
               <Icon name="loader-4" className="size-4 animate-spin" />
@@ -470,7 +471,7 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
           )}
         </aside>
 
-        <div className="min-h-0 flex-1 overflow-y-auto p-4">
+        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto p-4">
           {!activeEndpoint ? (
             <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
               从左侧选择一个接口以查看契约与离线调试。
@@ -488,7 +489,7 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
                     >
                       {activeEndpoint.method}
                     </span>
-                    <code className="font-mono text-sm font-semibold text-foreground">
+                    <code className="break-all font-mono text-sm font-semibold text-foreground">
                       {activeEndpoint.path}
                     </code>
                     {activeEndpoint.changed ? (
@@ -691,7 +692,7 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
                 {activeEndpoint.parameters.length === 0 ? (
                   <p className="text-xs text-muted-foreground">无路径或查询参数。</p>
                 ) : (
-                  <div className="overflow-hidden rounded-md border border-border/70">
+                  <div className="min-w-0 overflow-x-auto rounded-md border border-border/70">
                     <table className="w-full border-collapse text-start text-xs">
                       <thead className="bg-muted/40 text-[0.6875rem] text-muted-foreground">
                         <tr>
@@ -755,6 +756,7 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
               </div>
             </div>
           )}
+        </div>
         </div>
       </div>
     </div>

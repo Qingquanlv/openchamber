@@ -521,7 +521,7 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
           ) : page ? (
             <>
               <div className="min-h-0 flex-1 overflow-auto p-3">
-                <div className="overflow-hidden rounded-lg border border-border/80">
+                <div className="min-w-0 overflow-x-auto rounded-lg border border-border/80">
                   <table className="w-full border-collapse text-start text-xs">
                     <thead className="bg-muted/40 text-[0.6875rem] text-muted-foreground">
                       <tr>
@@ -686,23 +686,23 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
                 </div>
               </div>
 
-              <div className="flex shrink-0 items-center justify-between border-t border-border/70 bg-muted/10 px-3 py-1.5 text-[0.6875rem] text-muted-foreground">
-                <span className="tabular-nums">
+              <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border/70 bg-muted/10 px-3 py-1.5 text-[0.6875rem] text-muted-foreground">
+                <span className="min-w-0 truncate tabular-nums">
                   共 {page.total_count} 行 · 双击单元格可直接编辑（校验失败自动回滚）
                 </span>
-                <div className="flex items-center gap-1.5">
+                <div className="flex shrink-0 items-center gap-1.5">
                   <Button
                     type="button"
                     size="sm"
                     variant="outline"
                     disabled={!canPrev}
                     onClick={() => setOffset((prev) => Math.max(0, prev - limit))}
-                    className="h-6 px-2 text-[0.6875rem]"
+                    className="h-6 shrink-0 whitespace-nowrap px-2 text-[0.6875rem]"
                   >
                     <Icon name="arrow-left-s" className="size-3.5" />
                     <span>上一页</span>
                   </Button>
-                  <span className="px-1 font-mono tabular-nums">
+                  <span className="shrink-0 whitespace-nowrap px-1 font-mono tabular-nums">
                     {page.total_count === 0 ? 0 : offset + 1}-
                     {Math.min(offset + page.rows.length, page.total_count)} / {page.total_count}
                   </span>
@@ -712,7 +712,7 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
                     variant="outline"
                     disabled={!canNext}
                     onClick={() => setOffset((prev) => prev + limit)}
-                    className="h-6 px-2 text-[0.6875rem]"
+                    className="h-6 shrink-0 whitespace-nowrap px-2 text-[0.6875rem]"
                   >
                     <span>下一页</span>
                     <Icon name="arrow-right-s" className="size-3.5" />

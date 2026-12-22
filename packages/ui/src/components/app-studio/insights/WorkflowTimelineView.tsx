@@ -245,7 +245,7 @@ export const WorkflowTimelineView: React.FC<WorkflowTimelineViewProps> = (props)
     const to = formatClockTime(end, clock, fullTime);
     const seconds = computeIsoDurationSeconds(start, end);
     return (
-      <span dir="ltr" className="ms-auto inline-flex items-center gap-1 text-xs text-muted-foreground tabular-nums">
+      <span dir="ltr" className="ms-auto inline-flex min-w-0 flex-wrap items-center gap-1 text-xs text-muted-foreground tabular-nums">
         {from.dateTime && <time dateTime={from.dateTime} title={from.title}>{from.text}</time>}
         {to.dateTime && to.dateTime !== from.dateTime && (
           <>{from.dateTime && '–'}<time dateTime={to.dateTime} title={to.title}>{to.text}</time></>

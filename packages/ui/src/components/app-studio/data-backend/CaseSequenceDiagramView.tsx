@@ -311,7 +311,8 @@ export const CaseSequenceDiagramView: React.FC<CaseSequenceDiagramViewProps> = (
   return (
     <div
       data-case-sequence-diagram="true"
-      className="overflow-x-auto rounded-lg border border-border/70 bg-muted/15 p-4"
+      dir="ltr"
+      className="min-w-0 overflow-x-auto rounded-lg border border-border/70 bg-muted/15 p-4"
       style={{
         backgroundImage:
           'linear-gradient(to right, color-mix(in srgb, var(--border) 42%, transparent) 1px, transparent 1px), linear-gradient(to bottom, color-mix(in srgb, var(--border) 42%, transparent) 1px, transparent 1px)',

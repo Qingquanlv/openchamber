@@ -465,7 +465,7 @@ export const FeatureComponentC4Canvas: React.FC<FeatureComponentC4CanvasProps> =
       <div
         data-component-c4-panel="true"
         data-c4-multirole="true"
-        className="flex min-h-0 flex-1 flex-col overflow-hidden"
+        className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
       >
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-muted/10 px-3 py-1.5 text-[0.6875rem] text-muted-foreground">
           <span>
@@ -484,7 +484,7 @@ export const FeatureComponentC4Canvas: React.FC<FeatureComponentC4CanvasProps> =
           </div>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-auto bg-muted/15 p-4">
+        <div className="min-h-0 min-w-0 flex-1 overflow-auto bg-muted/15 p-4">
           {multiRoleGraph.cards.length === 0 ? (
             <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
               当前筛选条件下暂无可展示的架构节点。
@@ -497,7 +497,7 @@ export const FeatureComponentC4Canvas: React.FC<FeatureComponentC4CanvasProps> =
               viewBox={`0 0 ${multiRoleGraph.width} ${multiRoleGraph.height}`}
               width={multiRoleGraph.width}
               height={multiRoleGraph.height}
-              className="rounded-md border border-border/70 bg-background text-foreground"
+              className="block h-auto max-w-full rounded-md border border-border/70 bg-background text-foreground"
             >
               <defs>
                 <pattern
@@ -754,7 +754,7 @@ export const FeatureComponentC4Canvas: React.FC<FeatureComponentC4CanvasProps> =
   }
 
   return (
-    <div data-component-c4-panel="true" className="flex min-h-0 flex-1 flex-col overflow-hidden">
+    <div data-component-c4-panel="true" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-muted/10 px-3 py-1.5 text-[0.6875rem] text-muted-foreground">
         <span>{architectureTitle} · {t('studio.architecture.attach')}</span>
         <div className="flex items-center gap-3">
@@ -793,7 +793,7 @@ export const FeatureComponentC4Canvas: React.FC<FeatureComponentC4CanvasProps> =
         </div>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-auto bg-muted/20 p-4">
+      <div className="min-h-0 min-w-0 flex-1 overflow-auto bg-muted/20 p-4">
         {layout && layout.nodes.length > 0 ? (
           <svg
             data-component-c4-diagram="true"
@@ -802,7 +802,7 @@ export const FeatureComponentC4Canvas: React.FC<FeatureComponentC4CanvasProps> =
             viewBox={`0 0 ${layout.width} ${layout.height}`}
             width={layout.width}
             height={layout.height}
-            className="rounded-lg border border-border/60 bg-background"
+            className="block h-auto max-w-full rounded-lg border border-border/60 bg-background"
           >
             <defs>
               <marker

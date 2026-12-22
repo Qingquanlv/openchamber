@@ -86,7 +86,7 @@ export const EvalMetricsView: React.FC<EvalMetricsViewProps> = ({
           </span>
         </div>
 
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(130px,1fr))] gap-2">
           <div className="rounded-md border border-border/70 bg-background px-2.5 py-2">
             <div className="text-[0.6875rem] text-muted-foreground">总 Token 消耗</div>
             <div className="mt-0.5 font-mono text-sm font-semibold text-foreground tabular-nums">
@@ -131,30 +131,32 @@ export const EvalMetricsView: React.FC<EvalMetricsViewProps> = ({
           </dl>
           {!quality.history.length && <p>{t('studio.quality.recent')} · —</p>}
           {quality.history.map((group) => (
-            <table key={JSON.stringify([group.role, group.model])} className="w-full text-start">
-              <thead>
-                <tr>
-                  <th className="text-start">
-                    {group.role || t('studio.quality.project')} {group.model}
-                  </th>
-                  <th>{t('studio.quality.all')}</th>
-                  <th>{t('studio.quality.recent')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {Object.keys(group.lifetime).map((metric) => (
-                  <tr key={metric} className="border-t border-border">
-                    <td className="py-1 [overflow-wrap:anywhere]">{metric}</td>
-                    {[group.lifetime[metric], group.recent[metric]].map((rate, index) => (
-                      <td key={index} className="text-center">
-                        {rate?.samples && rate.value !== null ? (rate.value * 100).toFixed(1) + '%' : '—'} (n=
-                        {rate?.samples ?? 0})
-                      </td>
-                    ))}
+            <div key={JSON.stringify([group.role, group.model])} className="min-w-0 overflow-x-auto">
+              <table className="w-full text-start">
+                <thead>
+                  <tr>
+                    <th className="text-start">
+                      {group.role || t('studio.quality.project')} {group.model}
+                    </th>
+                    <th>{t('studio.quality.all')}</th>
+                    <th>{t('studio.quality.recent')}</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {Object.keys(group.lifetime).map((metric) => (
+                    <tr key={metric} className="border-t border-border">
+                      <td className="py-1 [overflow-wrap:anywhere]">{metric}</td>
+                      {[group.lifetime[metric], group.recent[metric]].map((rate, index) => (
+                        <td key={index} className="text-center">
+                          {rate?.samples && rate.value !== null ? (rate.value * 100).toFixed(1) + '%' : '—'} (n=
+                          {rate?.samples ?? 0})
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           ))}
         </section>
       )}
@@ -187,7 +189,7 @@ export const EvalMetricsView: React.FC<EvalMetricsViewProps> = ({
               </span>
             </div>
 
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(130px,1fr))] gap-2">
               <div className="rounded-md border border-border/60 bg-muted/15 px-2.5 py-2">
                 <div className="flex items-center gap-1.5 text-[0.6875rem] text-muted-foreground">
                   <span className="size-1.5 rounded-full bg-emerald-500" />
