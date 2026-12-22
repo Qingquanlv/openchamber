@@ -103,7 +103,7 @@ export const DiagramFilterDropdowns: React.FC<DiagramFilterDropdownsProps> = ({
           {openMenu === 'role' ? (
             <div
               data-diagram-role-menu="true"
-              className="absolute start-0 z-40 mt-1.5 w-60 rounded-lg border border-border bg-popover p-2 text-popover-foreground"
+              className="absolute start-0 z-40 mt-1.5 w-60 max-w-[calc(100vw-2rem)] rounded-lg border border-border bg-popover p-2 text-popover-foreground"
             >
               <div className="mb-1.5 flex items-center justify-between border-b border-border/60 px-1.5 pb-1.5 text-xs">
                 <span className="font-semibold text-foreground">多选角色</span>
@@ -162,7 +162,7 @@ export const DiagramFilterDropdowns: React.FC<DiagramFilterDropdownsProps> = ({
         {openMenu === 'module' ? (
           <div
             data-diagram-module-menu="true"
-            className="absolute start-0 z-40 mt-1.5 w-72 rounded-lg border border-border bg-popover p-2 text-popover-foreground"
+            className="absolute start-0 z-40 mt-1.5 w-72 max-w-[calc(100vw-2rem)] rounded-lg border border-border bg-popover p-2 text-popover-foreground"
           >
             <div className="mb-1.5">
               <input

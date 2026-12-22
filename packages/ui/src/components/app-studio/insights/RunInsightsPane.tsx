@@ -5,12 +5,11 @@ import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
 import { useAppStudioRunInsights } from '@/hooks/useAppStudioRunInsights';
+import { useEffectiveStudioScope } from '@/hooks/useEffectiveStudioScope';
 import { cn } from '@/lib/utils';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
-import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { SyncRuntimeContext } from '@/sync/sync-runtime-context';
-import { normalizeStudioDirectory } from '../sidebar/projectRequirementModel';
 import { currentWorkflowStep } from './workflowProgress';
 import { EvalMetricsView } from './EvalMetricsView';
 import {
@@ -58,46 +57,18 @@ export const RunInsightsPane: React.FC<RunInsightsPaneProps> = ({ initialSection
     revision: number;
     section: InsightsSectionId;
   }>();
-  const activeTargetDirectory = useAppStudioStore((state) => state.activeTargetDirectory);
-  const activeSliceId = useAppStudioStore((state) => state.activeSliceId);
-  const activeProjectId = useAppStudioStore((state) => state.activeProjectId);
-  const requirementsByProject = useAppStudioStore((state) => state.requirementsByProject);
   const loadProjectRequirements = useAppStudioStore((state) => state.loadProjectRequirements);
-  const activeProjectPath = useProjectsStore((state) => {
-    const project = activeProjectId ? state.projects.find((item) => item.id === activeProjectId) : null;
-    return project?.path ? normalizeStudioDirectory(project.path) || project.path : null;
-  });
   const currentSessionId = useSessionUIStore((state) => state.currentSessionId);
   const currentSessionDirectory = useSessionUIStore((state) => state.currentSessionDirectory);
   const sessionBusy = useOptionalSessionBusy(currentSessionId, currentSessionDirectory);
-  const normalizedTargetDirectory = activeTargetDirectory
-    ? normalizeStudioDirectory(activeTargetDirectory) || activeTargetDirectory
-    : null;
-
-  // When viewing a project-root chat session (activeSliceId === null) while the
-  // project has active FDA slice(s), automatically target the active slice so
-  // Execution Log and Quality Report stay live instead of showing "未初始化".
-  const projectActiveSlices = React.useMemo(() => {
-    if (!activeProjectPath) return [];
-    const tree = requirementsByProject[activeProjectPath];
-    return tree?.active ?? [];
-  }, [activeProjectPath, requirementsByProject]);
   const [selectedFallbackSliceId, setSelectedFallbackSliceId] = React.useState<string | null>(null);
-  const fallbackSlice = React.useMemo(() => {
-    if (activeSliceId || projectActiveSlices.length === 0) return null;
-    if (selectedFallbackSliceId) {
-      const matched = projectActiveSlices.find((item) => item.slice_id === selectedFallbackSliceId);
-      if (matched) return matched;
-    }
-    return projectActiveSlices[0] ?? null;
-  }, [activeSliceId, projectActiveSlices, selectedFallbackSliceId]);
-
-  const effectiveSliceId = activeSliceId ?? fallbackSlice?.slice_id ?? null;
-  const effectiveTargetDirectory = activeSliceId
-    ? normalizedTargetDirectory
-    : fallbackSlice
-      ? normalizeStudioDirectory(fallbackSlice.worktree_dir) || fallbackSlice.worktree_dir
-      : normalizedTargetDirectory;
+  const {
+    activeProjectPath,
+    activeSliceId,
+    projectActiveSlices,
+    effectiveSliceId,
+    effectiveTargetDirectory,
+  } = useEffectiveStudioScope(selectedFallbackSliceId);
 
   const finalized = useAppStudioStore((state) => state.activeRequirementStatus === 'finalized');
   const workspace = resolvePreviewWorkspaceKey(effectiveSliceId, effectiveTargetDirectory);
@@ -174,7 +145,7 @@ export const RunInsightsPane: React.FC<RunInsightsPaneProps> = ({ initialSection
         data-run-insights-nav="true"
         role="tablist"
         aria-orientation="vertical"
-        className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-border/60 bg-background px-2.5 py-1.5 @[720px]/insights:w-44 @[720px]/insights:flex-col @[720px]/insights:items-stretch @[720px]/insights:gap-0.5 @[720px]/insights:overflow-x-visible @[720px]/insights:border-b-0 @[720px]/insights:border-e @[720px]/insights:p-2"
+        className="flex shrink-0 flex-wrap items-center gap-1 border-b border-border/60 bg-background px-2.5 py-1.5 @[720px]/insights:w-44 @[720px]/insights:flex-col @[720px]/insights:flex-nowrap @[720px]/insights:items-stretch @[720px]/insights:gap-0.5 @[720px]/insights:border-b-0 @[720px]/insights:border-e @[720px]/insights:p-2"
       >
         {INSIGHTS_NAV_ITEMS.map((item) => {
           const active = activeSection === item.id;

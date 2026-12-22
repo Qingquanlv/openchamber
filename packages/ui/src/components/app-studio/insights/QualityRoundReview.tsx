@@ -101,30 +101,32 @@ export function QualityRoundReview({
           </div>
         ))}
       </dl>
-      <table className="w-full text-end tabular-nums">
-        <thead>
-          <tr>
-            <th>Σ</th>
-            <th>{t('studio.quality.passed')}</th>
-            <th>{t('studio.quality.failed')}</th>
-            <th>{t('studio.quality.skipped')}</th>
-            <th>{t('studio.quality.warnings')}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {summary.families.map((f) => (
-            <tr key={f.family} className="border-t border-border">
-              <td className="py-2 text-start">
-                {f.family} · {f.collected}
-              </td>
-              <td>{f.passed}</td>
-              <td>{f.failed}</td>
-              <td>{f.skipped}</td>
-              <td>{f.warnings}</td>
+      <div className="min-w-0 overflow-x-auto">
+        <table className="w-full text-end tabular-nums">
+          <thead>
+            <tr>
+              <th>Σ</th>
+              <th>{t('studio.quality.passed')}</th>
+              <th>{t('studio.quality.failed')}</th>
+              <th>{t('studio.quality.skipped')}</th>
+              <th>{t('studio.quality.warnings')}</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {summary.families.map((f) => (
+              <tr key={f.family} className="border-t border-border">
+                <td className="py-2 text-start">
+                  {f.family} · {f.collected}
+                </td>
+                <td>{f.passed}</td>
+                <td>{f.failed}</td>
+                <td>{f.skipped}</td>
+                <td>{f.warnings}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
       <div>
         {Object.entries(summary.skipped_reasons).map(([key, value]) => (
           <p key={key}>
@@ -189,11 +191,22 @@ export function QualityRoundReview({
             <p>
               {issue.first_seen_anchor} {issue.sample_ids.join(', ')}
             </p>
-            {issue.evidence_refs.map((ref) => (
-              <Button variant="ghost" size="sm" key={ref} onClick={() => open({mode: 'file', targetDirectory: targetDir, filePath: ref})}>
-                {ref}
-              </Button>
-            ))}
+            {issue.evidence_refs.length > 0 && (
+              <div className="flex min-w-0 flex-wrap gap-1.5">
+                {issue.evidence_refs.map((ref) => (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    key={ref}
+                    title={ref}
+                    className="h-auto max-w-full justify-start px-2 py-1 text-start"
+                    onClick={() => open({mode: 'file', targetDirectory: targetDir, filePath: ref})}
+                  >
+                    <span className="truncate font-mono">{ref}</span>
+                  </Button>
+                ))}
+              </div>
+            )}
             {known?.confirmed_root_cause && <p>{known.confirmed_root_cause}</p>}
             {known && projectDir && issue.decision === 'known_issue' && /^[\w-]+$/.test(known.module) && (
               <p>

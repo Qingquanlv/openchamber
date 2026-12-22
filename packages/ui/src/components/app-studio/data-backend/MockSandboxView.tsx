@@ -788,7 +788,7 @@ const MockSandboxContent: React.FC<MockSandboxViewProps> = ({ targetDirectory })
               />
               <span className="whitespace-nowrap">启用受控外呼 Mock 沙盒</span>
             </label>
-            <label className="flex max-w-full items-center gap-1.5 text-xs">
+            <label className="flex max-w-full flex-wrap items-center gap-1.5 text-xs">
               <span className="shrink-0 whitespace-nowrap text-muted-foreground">
                 外呼守卫 (Egress Guard)
               </span>
@@ -799,7 +799,7 @@ const MockSandboxContent: React.FC<MockSandboxViewProps> = ({ targetDirectory })
                   const parsed = egressGuardModeSchema.safeParse(event.target.value);
                   if (parsed.success) setEgressGuardDraft(parsed.data);
                 }}
-                className="h-7 rounded border border-border bg-background px-2 text-xs"
+                className="h-7 min-w-40 max-w-full rounded border border-border bg-background px-2 text-xs"
               >
                 <option value="block_unmocked">阻断未声明外呼 [默认]</option>
                 <option value="warn">仅告警</option>

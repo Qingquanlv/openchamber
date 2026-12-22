@@ -102,7 +102,7 @@ export const AppStudioChatCards: React.FC<{ sessionBusy?: boolean }> = ({ sessio
               onClick={() =>
                 void promoteBlockedEditToRequirement(activeProject.id, activeProject.path)
               }
-              className="h-7 gap-1 whitespace-nowrap px-2.5 text-xs"
+              className="h-auto min-h-7 max-w-full gap-1 whitespace-normal px-2.5 py-1 text-start text-xs"
             >
               <Icon name="sparkling-2" className="size-3.5 shrink-0" />
               <span>该改动涉及接口/数据表，一键转为独立需求继续</span>
@@ -123,8 +123,8 @@ export const AppStudioChatCards: React.FC<{ sessionBusy?: boolean }> = ({ sessio
           </div>
           <div className="mt-2 flex flex-col gap-2">
             {missingEnvKeys.map((envKey) => (
-              <label key={envKey} className="flex items-center gap-2">
-                <span className="w-40 shrink-0 truncate font-mono text-[0.6875rem] text-muted-foreground">
+              <label key={envKey} className="flex flex-wrap items-center gap-2">
+                <span className="min-w-28 max-w-full shrink-0 truncate font-mono text-[0.6875rem] text-muted-foreground">
                   {envKey}
                 </span>
                 <input

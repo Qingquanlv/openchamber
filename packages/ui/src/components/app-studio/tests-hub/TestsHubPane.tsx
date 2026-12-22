@@ -7,9 +7,8 @@ import {
   type TestCategoryTab,
   type TestOutcomeFilter,
 } from '@/hooks/useAppStudioTestsHub';
+import { useEffectiveStudioScope } from '@/hooks/useEffectiveStudioScope';
 import { cn } from '@/lib/utils';
-import { useAppStudioStore } from '@/stores/useAppStudioStore';
-import { normalizeStudioDirectory } from '../sidebar/projectRequirementModel';
 import { TestsHubDetailPanel } from './TestsHubDetailPanel';
 import {
   getFamilyBadgeStyle,
@@ -79,7 +78,7 @@ const TestsHubContent: React.FC<TestsHubContentProps> = ({
   return (
     <div
       data-tests-hub-pane="true"
-      className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-background"
+      className="@container/tests flex h-full min-h-0 min-w-0 w-full flex-col overflow-hidden bg-background"
     >
       <div className="shrink-0 overflow-x-auto border-b border-border/60 bg-background px-3 py-1.5">
         <div
@@ -240,15 +239,15 @@ const TestsHubContent: React.FC<TestsHubContentProps> = ({
       <div
         data-tests-split={detailOpen ? 'open' : 'closed'}
         className={cn(
-          'grid min-h-0 flex-1 overflow-hidden',
-          detailOpen ? 'grid-cols-1 md:grid-cols-2' : 'grid-cols-1',
+          'grid min-h-0 min-w-0 flex-1 overflow-hidden',
+          detailOpen ? 'grid-cols-1 @[580px]/tests:grid-cols-2' : 'grid-cols-1',
         )}
       >
         <div
           data-tests-list-pane="true"
           className={cn(
-            'min-h-0 overflow-y-auto p-3',
-            detailOpen && 'hidden md:block md:border-e md:border-border/80',
+            'min-h-0 min-w-0 overflow-y-auto p-3',
+            detailOpen && 'hidden @[580px]/tests:block @[580px]/tests:border-e @[580px]/tests:border-border/80',
           )}
         >
           {loadStatus === 'loading' && items.length === 0 ? (
@@ -349,13 +348,9 @@ const TestsHubContent: React.FC<TestsHubContentProps> = ({
 };
 
 export const TestsHubPane: React.FC = () => {
-  const activeTargetDirectory = useAppStudioStore((state) => state.activeTargetDirectory);
-  const activeSliceId = useAppStudioStore((state) => state.activeSliceId);
-  const normalizedTargetDirectory = activeTargetDirectory
-    ? normalizeStudioDirectory(activeTargetDirectory) || activeTargetDirectory
-    : null;
+  const { effectiveTargetDirectory, effectiveSliceId } = useEffectiveStudioScope();
 
-  if (!normalizedTargetDirectory) {
+  if (!effectiveTargetDirectory) {
     return (
       <div
         data-tests-hub-pane="true"
@@ -367,12 +362,12 @@ export const TestsHubPane: React.FC = () => {
     );
   }
 
-  const scopeKey = `${normalizedTargetDirectory}::${activeSliceId ?? ''}`;
+  const scopeKey = `${effectiveTargetDirectory}::${effectiveSliceId ?? ''}`;
   return (
     <TestsHubContent
       key={scopeKey}
-      targetDirectory={normalizedTargetDirectory}
-      sliceId={activeSliceId}
+      targetDirectory={effectiveTargetDirectory}
+      sliceId={effectiveSliceId}
     />
   );
 };

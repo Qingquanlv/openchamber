@@ -411,7 +411,7 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps> = ({
         </div>
       ) : null}
 
-      <div className="flex min-h-0 flex-1 overflow-hidden">
+      <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
         {diagramMode === 'component' ? (
           <FeatureComponentC4Canvas
             layout={componentLayout}
@@ -444,13 +444,14 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps> = ({
             onJumpToPreviewRoute={handleJumpToPreviewRoute}
           />
         ) : (
-          <div className="flex min-h-0 flex-1 overflow-hidden">
-            {/* Left Verdict-Free Case Tree */}
-            <aside
-              data-case-tree="true"
-              aria-label="用例列表"
-              className="flex w-52 shrink-0 flex-col overflow-y-auto border-e border-border/60 bg-muted/10 p-2 lg:w-64"
-            >
+          <div className="@container/diagram flex min-h-0 min-w-0 flex-1 overflow-hidden">
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden @[640px]/diagram:flex-row">
+              {/* Left Verdict-Free Case Tree */}
+              <aside
+                data-case-tree="true"
+                aria-label="用例列表"
+                className="flex max-h-44 w-full shrink-0 flex-col overflow-y-auto border-b border-border/60 bg-muted/10 p-2 @[640px]/diagram:max-h-none @[640px]/diagram:w-56 @[640px]/diagram:border-b-0 @[640px]/diagram:border-e"
+              >
               <div className="mb-1.5 flex items-center justify-between px-2 text-[0.6875rem] font-semibold text-muted-foreground">
                 <span>用例列表 ({flatCases.length})</span>
               </div>
@@ -536,7 +537,7 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps> = ({
             </aside>
 
             {/* Right Single-Case Canvas: Sequence Diagram or AA Text Steps */}
-            <div className="min-h-0 flex-1 overflow-y-auto p-4">
+            <div className="min-h-0 min-w-0 flex-1 overflow-y-auto p-4">
               {!activeCase ? (
                 <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
                   请在左侧选择一个用例查看时序图与步骤说明。
@@ -690,6 +691,7 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps> = ({
                   )}
                 </div>
               )}
+            </div>
             </div>
           </div>
         )}

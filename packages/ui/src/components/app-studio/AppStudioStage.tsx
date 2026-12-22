@@ -8,6 +8,7 @@ import { useRestoredPreview } from '@/hooks/useAppStudioPreviewBridge';
 import { Spinner } from '@/components/ui/spinner';
 import { useActiveProjectLayoutMode, usePreviewScope } from '@/hooks/useAppStudioSync';
 import { useElementWidth } from '@/hooks/useAppStudioWorkspaceHooks';
+import { useEffectiveStudioScope } from '@/hooks/useEffectiveStudioScope';
 import { useConsumeHostedInitialPrompt } from '@/hooks/usePlatformPortal';
 import { cn } from '@/lib/utils';
 import {
@@ -148,15 +149,16 @@ export const AppStudioStage: React.FC = () => {
     activeStageTab === 'spec';
 
   const projectDir = activeReq?.projectDirectory ?? activeProject?.path ?? null;
-  const specDirectory = normalizeStudioDirectory(activeTargetDir ?? projectDir);
-  const restoredPreview = useRestoredPreview(workspaceKey, specDirectory, previewVerified);
+  const { effectiveTargetDirectory, effectiveSliceId } = useEffectiveStudioScope(null, projectDir);
+  const previewTargetDirectory = normalizeStudioDirectory(activeTargetDir ?? projectDir);
+  const restoredPreview = useRestoredPreview(workspaceKey, previewTargetDirectory, previewVerified);
   const { status: scopeStatus, retry: retryScope } = usePreviewScope();
   const reloadTargets = useAppStudioStageStore((state) => state.loadPreviewTargets);
   const previewStatus = scopeStatus === 'ready' && activeSliceId ? restoredPreview : scopeStatus;
   const showLivePreview = previewStatus === 'ready';
   const draftPrototypeUrl =
-    previewStatus === 'inactive' && activeReq?.prototypeReady && activeSliceId && specDirectory
-      ? `/api/fda/studio/prototype?targetDir=${encodeURIComponent(specDirectory)}&sliceId=${encodeURIComponent(activeSliceId)}`
+    previewStatus === 'inactive' && activeReq?.prototypeReady && activeSliceId && previewTargetDirectory
+      ? `/api/fda/studio/prototype?targetDir=${encodeURIComponent(previewTargetDirectory)}&sliceId=${encodeURIComponent(activeSliceId)}`
       : null;
   const isPreviewTab = activeStageTab === 'preview';
   React.useEffect(() => {
@@ -174,7 +176,7 @@ export const AppStudioStage: React.FC = () => {
     }, 5000);
     return () => window.clearInterval(timer);
   }, [activeReq, activeSliceId, isPreviewTab, loadProjectRequirements, previewReloadNonce, projectDir, scopeStatus, showLivePreview]);
-  const hostedOffset = hostedAppId ? 320 : 0;
+  const hostedOffset = hostedAppId ? 48 : 0;
   const compactTabs = headerWidth < (isPreviewTab ? 1420 : 920) + hostedOffset;
   const stackToolbar = isPreviewTab && headerWidth < 950 + hostedOffset;
   const tabsOwnRow = headerWidth > 0 && headerWidth < 340;
@@ -287,7 +289,7 @@ export const AppStudioStage: React.FC = () => {
             onClick={() =>
               openCodeDrawer({
                 mode: 'walkthrough',
-                targetDirectory: activeTargetDir ?? projectDir,
+                targetDirectory: effectiveTargetDirectory ?? projectDir,
               })
             }
             className={cn(
@@ -481,8 +483,8 @@ export const AppStudioStage: React.FC = () => {
 
       <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
         {activeStageTab === 'spec' ? (
-          specDirectory ? (
-            <FeatureDiagramHubView targetDirectory={specDirectory} sliceId={activeSliceId} />
+          effectiveTargetDirectory ? (
+            <FeatureDiagramHubView targetDirectory={effectiveTargetDirectory} sliceId={effectiveSliceId} />
           ) : (
             <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-muted-foreground">
               <Icon name="flow-chart" className="size-7 text-muted-foreground/50" />
