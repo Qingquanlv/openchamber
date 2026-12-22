@@ -1,7 +1,7 @@
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
-import type { QualityReportSummary, ParsedRunInsights, RunAttemptSummary, WorkflowStepView } from '@/hooks/useAppStudioRunInsights';
+import type { QualityReport, QualityReportSummary, RunAttemptSummary, WorkflowStepView } from '@/hooks/useAppStudioRunInsights';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { currentWorkflowStep, stepReason, useWorkflowLabels } from './workflowProgress';
@@ -19,7 +19,7 @@ interface WorkflowTimelineViewProps {
   qualityProgress?: Record<string, string>;
   attempts: RunAttemptSummary[];
   summary: QualityReportSummary | null;
-  performance?: NonNullable<ParsedRunInsights['quality']>['report']['performance'];
+  performance?: QualityReport['performance'];
 }
 
 type BadgeTone = 'success' | 'error' | 'info' | 'warning' | 'neutral';

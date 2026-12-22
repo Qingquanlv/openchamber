@@ -36,6 +36,7 @@ const requirementSliceItemSchema = z.object({
   started_at: z.string().nullable().optional(),
   terminal_at: z.string().nullable().optional(),
   delivery_gate: z.enum(['approval','blocked','ready']).nullish(),
+  primary_cta: z.string().nullable().optional(),
   archived: z.boolean().default(false),
 });
 
@@ -649,11 +650,49 @@ const latency = z
     breaches: z.array(z.string()).default([]),
   })
   .nullable();
+const qualityReportIssueSchema = z.object({
+  issue_id: z.string(),
+  origin: z.string().default('step7_formal_verify'),
+  category: z.string().default('unknown'),
+  status: z.string().default('open'),
+  title: z.string().default(''),
+  expected: z.string().default(''),
+  actual: z.string().default(''),
+  first_seen_cycle: z.number().default(0),
+  first_seen_anchor: z.string().default(''),
+  route: z.string().nullish(),
+  resolved_in_cycle: z.number().nullable().optional(),
+  open_reason: z.string().nullish(),
+  dismissal_reason: z.string().nullish(),
+  blocking: z.boolean().nullable().optional(),
+  decision: choice.nullish(),
+  retest: z.string().nullish(),
+  evidence_refs: z.array(z.string()).default([]),
+  sample_ids: z.array(z.string()).default([]),
+  known_issue_confirmation: z
+    .object({
+      module: z.string(),
+      confirmed_root_cause: z.string().nullish(),
+      fingerprint: z.string(),
+    })
+    .nullish(),
+});
+
 export const qualityReport = z.object({
+  schema_version: z.string().default('1'),
   slice_id: z.string(),
   round_number: z.number().default(0),
-  verdict_summary: z.string(),
-  release_recommendation: z.enum(['block', 'conditional', 'ready']),
+  track: z.string().default('feature'),
+  verified_commit_sha: z.string().nullable().optional(),
+  release_recommendation: z.enum(['block', 'conditional', 'ready']).default('conditional'),
+  verdict_summary: z.string().default(''),
+  verify_fix_cycles_used: z.number().default(0),
+  max_verify_fix_cycles: z.number().default(5),
+  exploration_executed: z.boolean().default(false),
+  exploration_stop_reason: z.string().default(''),
+  promoted_cases: z.array(z.string()).default([]),
+  coverage_promoted_cases: z.array(z.string()).default([]),
+  review_candidates: z.array(z.string()).default([]),
   performance: z
     .object({
       status: z.string(),
@@ -668,62 +707,106 @@ export const qualityReport = z.object({
       ),
     })
     .nullish(),
-  issues: z.array(
-    z.object({
-      issue_id: z.string(),
-      origin: z.string(),
-      title: z.string(),
-      status: z.string(),
-      expected: z.string().default(''),
-      actual: z.string().default(''),
-      first_seen_anchor: z.string(),
-      category: z.string().optional(),
-      route: z.string().nullish(),
-      dismissal_reason: z.string().nullish(),
-      decision: choice.nullish(),
-      retest: z.string().nullish(),
-      open_reason: z.string().nullish(),
-      evidence_refs: z.array(z.string()).default([]),
-      sample_ids: z.array(z.string()).default([]),
-      known_issue_confirmation: z
-        .object({
-          module: z.string(),
-          confirmed_root_cause: z.string().nullish(),
-          fingerprint: z.string(),
-        })
-        .nullish(),
-    }),
-  ),
+  issues: z.array(qualityReportIssueSchema).default([]),
+  resolved_issue_count: z.number().default(0),
+  open_issue_count: z.number().default(0),
+  dismissed_issue_count: z.number().default(0),
+  eval_metrics_path: z.string().default('qa/.fda-run/eval-metrics.json'),
+  recorded_at: z.string().default(''),
 });
+
 const rates = z.record(z.string(), z.object({ value: z.number().nullable(), samples: z.number() }));
+
+const testRunSchema = z.object({
+  family: z.enum(['baseline', 'exploratory', 'fuzz', 'performance']),
+  included_in: z.enum(['api', 'e2e']).nullish(),
+  status: z.enum(['passed', 'failed', 'skipped', 'unavailable']),
+  passed: z.number().int().nonnegative().default(0),
+  failed: z.number().int().nonnegative().default(0),
+  skipped: z.number().int().nonnegative().default(0),
+  duration_ms: z.number().nonnegative().nullish(),
+  routes: z.number().int().nonnegative().nullish(),
+  skipped_routes: z.number().int().nonnegative().default(0),
+  baseline_status: z.enum(['available', 'incomparable', 'unavailable', 'failed']).nullish(),
+  p95_ms: z.number().nonnegative().nullish(),
+});
+
 export const qualitySummary = z.object({
-  report_sha256: digest.nullish(),
-  closure_state: z.string(),
+  report_path: z.string().nullable().default(null),
+  report_sha256: z.string().nullable().default(null),
+  verify_report_path: z.string().nullable().default(null),
+  closure_state: z.string().default('uninitialized'),
+  verify_mode: z.string().nullable().default(null),
   round_number: z.number().default(0),
   sealed: z.boolean().default(false),
   approved: z.boolean().default(false),
   awaiting_decision: z.boolean().default(false),
   mandatory_passed: z.boolean().default(false),
+  collected_tests: z.number().default(0),
+  passed_tests: z.number().default(0),
+  failed_tests: z.number().default(0),
+  skipped_tests: z.number().default(0),
+  exploratory_anomalies: z.number().default(0),
   skipped_reasons: z.record(z.string(), z.string()).default({}),
   quality_metrics: z.record(z.string(), z.number().nullable()).default({}),
   history: z
     .array(z.object({ role: z.string(), model: z.string(), lifetime: rates, recent: rates }))
     .default([]),
-  families: z.array(
-    z.object({
-      family: z.string(),
-      collected: z.number(),
-      passed: z.number(),
-      failed: z.number(),
-      skipped: z.number(),
-      warnings: z.number().default(0),
-    }),
-  ),
-  coverage_boundaries: z.array(z.object({ summary: z.string() })).default([]),
-  risks: z.array(z.object({ summary: z.string() })).default([]),
+  families: z
+    .array(
+      z.object({
+        family: z.string(),
+        collected: z.number().default(0),
+        passed: z.number().default(0),
+        failed: z.number().default(0),
+        skipped: z.number().default(0),
+        warnings: z.number().default(0),
+      }),
+    )
+    .default([]),
+  test_runs: z
+    .array(z.unknown())
+    .catch([])
+    .transform((rows) =>
+      rows.flatMap((row) => {
+        const parsed = testRunSchema.safeParse(row);
+        return parsed.success ? [parsed.data] : [];
+      }),
+    ),
+  verified_highlights: z.array(z.string()).default([]),
+  coverage_boundaries: z
+    .array(
+      z.object({
+        kind: z.enum(['not_executed', 'scope_excluded', 'env_degraded']).optional(),
+        summary: z.string(),
+      }),
+    )
+    .default([]),
+  risks: z
+    .array(
+      z.object({
+        priority: z.enum(['critical', 'high', 'medium', 'low']).optional(),
+        category: z.string().default(''),
+        summary: z.string(),
+        impact: z.string().default(''),
+        related_issue_ids: z.array(z.string()).default([]),
+      }),
+    )
+    .default([]),
+  recommendations: z
+    .array(
+      z.object({
+        horizon: z.enum(['before_release', 'after_release']),
+        action: z.string(),
+        related_issue_ids: z.array(z.string()).default([]),
+      }),
+    )
+    .default([]),
 });
 export type QualityReport = z.infer<typeof qualityReport>;
 export type QualitySummary = z.infer<typeof qualitySummary>;
+export const isQualityDigest = (value: string | null | undefined): value is string =>
+  typeof value === 'string' && digest.safeParse(value).success;
 
 export const runInsightsSchema = z.object({
   implementation_round: z.number().int().default(0),
@@ -747,8 +830,8 @@ export const runInsightsSchema = z.object({
     }),
   ),
   eval_summary: z.record(z.string(), jsonValueSchema).nullable(),
-  quality_report: z.record(z.string(), jsonValueSchema).nullable().optional(),
-  quality_report_summary: z.record(z.string(), jsonValueSchema).nullable().optional(),
+  quality_report: qualityReport.nullable().optional().catch(null),
+  quality_report_summary: qualitySummary.nullable().optional().catch(null),
   retro_ledger: z.record(z.string(), jsonValueSchema),
   retro_items: z.array(z.record(z.string(), jsonValueSchema)),
   retro_counts_by_layer: z.record(z.string(), z.number()),

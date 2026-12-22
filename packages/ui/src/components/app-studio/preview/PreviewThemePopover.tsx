@@ -2,18 +2,19 @@ import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
-import { DESIGN_THEME_PRESETS } from './designThemePresets';
 import {
   getPresetPreviewSwatches,
   THEME_FONT_PRESETS,
   THEME_QUICK_ACCENTS,
   THEME_RADIUS_OPTIONS,
+  type StudioThemePresetSummary,
   type ThemeColorMode,
   type ThemeCustomizerDraft,
   type ThemeFontPresetId,
 } from './themeTokenBridge';
 
 interface PreviewThemePopoverProps {
+  presets: readonly StudioThemePresetSummary[];
   draft: ThemeCustomizerDraft;
   saving: boolean;
   saveStatus: { ok: boolean; message: string } | null;
@@ -28,6 +29,7 @@ interface PreviewThemePopoverProps {
 }
 
 export const PreviewThemePopover: React.FC<PreviewThemePopoverProps> = ({
+  presets,
   draft,
   saving,
   saveStatus,
@@ -96,43 +98,51 @@ export const PreviewThemePopover: React.FC<PreviewThemePopoverProps> = ({
       </div>
 
       <div>
-        <div className="mb-1.5 text-[0.6875rem] font-medium text-muted-foreground">风格预设（22 套）</div>
-        <div className="grid max-h-40 grid-cols-2 gap-1.5 overflow-y-auto pe-0.5">
-          {DESIGN_THEME_PRESETS.map((preset) => {
-            const swatches = getPresetPreviewSwatches(preset);
-            const active = draft.presetId === preset.id;
-            return (
-              <button
-                key={preset.id}
-                type="button"
-                data-preview-theme-option={preset.id}
-                onClick={() => onSelectPreset(preset.id)}
-                className={cn(
-                  'flex flex-col gap-1.5 rounded-lg border p-2 text-start transition-colors',
-                  active
-                    ? 'border-primary bg-interactive-selection'
-                    : 'border-border/60 bg-background/60 hover:bg-interactive-hover',
-                )}
-              >
-                <div className="flex h-3 w-full overflow-hidden rounded border border-border/50">
-                  {swatches.map((color, idx) => (
-                    <span
-                      key={`${preset.id}-${idx}`}
-                      className="h-full flex-1"
-                      style={{ backgroundColor: color }}
-                    />
-                  ))}
-                </div>
-                <div className="flex items-center justify-between gap-1">
-                  <span className="truncate text-[0.6875rem] font-medium text-foreground">
-                    {preset.name}
-                  </span>
-                  {active ? <Icon name="check" className="size-3 shrink-0 text-primary" /> : null}
-                </div>
-              </button>
-            );
-          })}
+        <div className="mb-1.5 text-[0.6875rem] font-medium text-muted-foreground">
+          {presets.length > 0 ? `风格预设（${presets.length} 套）` : '风格预设'}
         </div>
+        {presets.length > 0 ? (
+          <div className="grid max-h-40 grid-cols-2 gap-1.5 overflow-y-auto pe-0.5">
+            {presets.map((preset) => {
+              const swatches = getPresetPreviewSwatches(preset);
+              const active = draft.presetId === preset.id;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  data-preview-theme-option={preset.id}
+                  onClick={() => onSelectPreset(preset.id)}
+                  className={cn(
+                    'flex flex-col gap-1.5 rounded-lg border p-2 text-start transition-colors',
+                    active
+                      ? 'border-primary bg-interactive-selection'
+                      : 'border-border/60 bg-background/60 hover:bg-interactive-hover',
+                  )}
+                >
+                  <div className="flex h-3 w-full overflow-hidden rounded border border-border/50">
+                    {swatches.map((color, idx) => (
+                      <span
+                        key={`${preset.id}-${idx}`}
+                        className="h-full flex-1"
+                        style={{ backgroundColor: color }}
+                      />
+                    ))}
+                  </div>
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="truncate text-[0.6875rem] font-medium text-foreground">
+                      {preset.name}
+                    </span>
+                    {active ? <Icon name="check" className="size-3 shrink-0 text-primary" /> : null}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="rounded-lg border border-dashed border-border/60 px-2.5 py-2 text-[0.6875rem] text-muted-foreground">
+            正在从 FDA Studio 加载主题预设...
+          </div>
+        )}
       </div>
 
       <div className="space-y-2.5 border-t border-edge-muted pt-2.5">

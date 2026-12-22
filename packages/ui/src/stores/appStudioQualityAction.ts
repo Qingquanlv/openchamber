@@ -3,7 +3,7 @@ import type { AppStudioStageState } from './useAppStudioStageStore';
 import { waitForRepairCompletion } from '@/lib/app-studio/waitForRepairCompletion';
 import { delay } from '@/lib/timing/delay';
 import { appStudioApi } from '@/lib/app-studio/apiClient';
-import { explorationBriefSchema, qualitySummary, qualityReport, type IssueDecision, type JsonValue } from '@/lib/app-studio/apiSchemas';
+import { explorationBriefSchema, isQualityDigest, type IssueDecision, type JsonValue } from '@/lib/app-studio/apiSchemas';
 import { dispatchBoundStudioRepair } from '@/lib/app-studio/dispatchBoundStudioRepair';
 import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
 import {
@@ -101,7 +101,7 @@ async function dispatchExploration(
       'Resume fda_verify(slice_id, tier="deep_acceptance") in the same worktree with the managed defaults. Dispatch each new next_role_brief once and resume until finished. Never restart the slice, classify, approve or finalize.',
     ].join('\n'),
   });
-  return { attemptId: brief.attempt_id, previousRound: qualitySummary.safeParse(before.quality_report_summary).data?.round_number ?? 0 };
+  return { attemptId: brief.attempt_id, previousRound: before.quality_report_summary?.round_number ?? 0 };
 }
 
 export function createStudioQualityActions(
@@ -215,10 +215,11 @@ export function createStudioQualityActions(
             throw new Error('Step 9 failed. Check the bound main session.');
           if (get().deepAcceptanceBySlice[workspace]?.errors.length) reportReadError('');
           if (!attempt || raw.attempts.some((a) => a.state === 'running')) continue;
-          const summary = qualitySummary.safeParse(raw.quality_report_summary).data;
-          const report = qualityReport.safeParse(raw.quality_report).data;
+          const summary = raw.quality_report_summary ?? undefined;
+          const report = raw.quality_report ?? undefined;
           if (
-            !summary?.report_sha256 ||
+            !isQualityDigest(summary?.report_sha256) ||
+            !summary ||
             summary.round_number <= handoff.previousRound ||
             summary.closure_state === 'repair_required' ||
             report?.slice_id !== sliceId ||

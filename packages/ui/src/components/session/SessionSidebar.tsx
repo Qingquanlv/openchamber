@@ -74,7 +74,7 @@ import { useMachineProjects, useOwnWorktreesByProject } from './sidebar/list/use
 import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
 import { sidebarOpensVSCodeSessionTabs } from '@/lib/vscodeBootstrap';
 import { AppStudioSidebarSlot, useActiveProjectLayoutMode } from '@/components/app-studio/host';
-import { extractStudioAppIdFromHostname } from '@/lib/app-studio/platformApi';
+import { useHostCapabilities } from '@/lib/app-studio/hostCapabilities';
 
 const PROJECT_ACTIVE_SESSION_STORAGE_KEY = 'oc.sessions.activeSessionByProject';
 const activeSessionByProjectSchema = z.record(z.string(), z.string().min(1).catch(''));
@@ -113,7 +113,8 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
   streamPerfCount(`ui.session_sidebar.render.${mobileVariant ? 'mobile' : 'desktop'}`);
   streamPerfCount(`ui.session_sidebar.render.${isVisible ? 'visible' : 'hidden'}`);
   const { t } = useI18n();
-  const effectiveHideDirectoryControls = hideDirectoryControls || extractStudioAppIdFromHostname() !== null;
+  const { allowDirectoryControls } = useHostCapabilities();
+  const effectiveHideDirectoryControls = hideDirectoryControls || !allowDirectoryControls;
   const { isAppStudioMode } = useActiveProjectLayoutMode();
   const { sessionSearchText, sessionSearchScope, setSessionSearchScope, resetSessionSearch, applySessionSearchText } = useSidebarSearchState(phone?.clearSearch);
   const [searchMatchCount, setSearchMatchCount] = React.useState<number | null>(0);

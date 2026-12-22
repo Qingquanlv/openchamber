@@ -1,6 +1,12 @@
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { z } from 'zod';
 import type { appStudioApi, AppStudioSseEvent } from '@/lib/app-studio/apiClient';
+import {
+  hasSseKey,
+  readSseBool,
+  readSseErrors,
+  readSseString,
+} from '@/lib/app-studio/appStudioUtils';
 import { normalizeStudioDirectory } from '@/components/app-studio/sidebar/projectRequirementModel';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
 import type { InlineCommentDraftTarget } from '@/stores/useInlineCommentDraftStore';
@@ -115,9 +121,6 @@ export const DEFAULT_CHAT_PANEL_RATIO = 0.34;
 export const MIN_CHAT_PANEL_RATIO = 0.24;
 export const MAX_CHAT_PANEL_RATIO = 0.56;
 
-const sseStringSchema = z.string();
-const sseBoolSchema = z.boolean();
-const sseStringArraySchema = z.array(z.string());
 const storageLocalEntrySchema = z.object({
   name: z.string(),
   value: z.string(),
@@ -125,32 +128,6 @@ const storageLocalEntrySchema = z.object({
 const storageStateLocalSchema = z.object({
   localStorage: z.array(storageLocalEntrySchema).optional(),
 });
-
-function readSseString(data: AppStudioSseEvent['data'], key: string): string {
-  const parsed = sseStringSchema.safeParse(data[key]);
-  return parsed.success ? parsed.data : '';
-}
-
-function readSseBool(data: AppStudioSseEvent['data'], key: string): boolean {
-  const parsed = sseBoolSchema.safeParse(data[key]);
-  return parsed.success ? parsed.data : false;
-}
-
-function readSseStrings(data: AppStudioSseEvent['data'], key: string): string[] {
-  const parsed = sseStringArraySchema.safeParse(data[key]);
-  return parsed.success ? parsed.data : [];
-}
-
-function hasSseKey(data: AppStudioSseEvent['data'], key: string): boolean {
-  return Object.prototype.hasOwnProperty.call(data, key);
-}
-
-function readSseErrors(data: AppStudioSseEvent['data']): string[] {
-  const list = readSseStrings(data, 'errors');
-  const single = readSseString(data, 'error');
-  const combined = single && !list.includes(single) ? [...list, single] : list;
-  return combined.filter((entry) => entry.trim().length > 0);
-}
 
 function resolveStageFinishedOutcome(data: AppStudioSseEvent['data']): 'passed' | 'failed' {
   const stageStatus = readSseString(data, 'status');

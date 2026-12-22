@@ -30,7 +30,6 @@ import {
 } from '@/stores/useAppStudioStageStore';
 import { useInputStore } from '@/sync/input-store';
 import { useSessionUIStore } from '@/sync/session-ui-store';
-import { getDesignThemePreset } from './designThemePresets';
 import { PreviewDrawOverlay } from './PreviewDrawOverlay';
 import { applyPreviewIdentity } from './previewIdentity';
 import { normalizeRoutePath } from './previewRoutes';
@@ -38,7 +37,6 @@ import { PreviewToolbar } from './PreviewToolbar';
 import { PreviewVisualInspector } from './PreviewVisualInspector';
 import {
   buildDraftFromPreset,
-  persistThemeToProjectCss,
   renderUnifiedThemeCss,
   type ThemeColorMode,
   type ThemeCustomizerDraft,
@@ -176,9 +174,12 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
   const activeSettings = activeTargetDir ? settingsByDir[activeTargetDir] : undefined;
   const activeAuth = activeTargetDir ? previewAuthByDir[activeTargetDir] : undefined;
   const selectedActorId = activeTargetDir ? selectedActorIdByDir[activeTargetDir] : null;
+  const availablePresets = activeSettings?.available_presets ?? [];
+  const findPreset = (id: string | null | undefined) =>
+    id ? availablePresets.find((item) => item.id === id) : undefined;
   const selectedThemeId = activeSettings?.theme_preset ?? null;
   const effectiveThemeDraft: ThemeCustomizerDraft =
-    themeDraftOverride ?? buildDraftFromPreset(getDesignThemePreset(selectedThemeId));
+    themeDraftOverride ?? buildDraftFromPreset(findPreset(selectedThemeId));
   const actors = activeAuth?.actors ?? [
     { actor_id: 'guest', label: '游客（未登录）', role: 'anonymous', available: true, authenticated: false },
   ];
@@ -319,7 +320,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
   };
 
   const pushThemeDraftToIframe = (nextDraft: ThemeCustomizerDraft) => {
-    const preset = getDesignThemePreset(nextDraft.presetId);
+    const preset = findPreset(nextDraft.presetId);
     const cssText = renderUnifiedThemeCss(nextDraft, preset);
     postMessageToPreviewFrame(iframeRef.current, {
       source: 'oc-app-preview-host',
@@ -330,20 +331,33 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
 
   const handleSelectTheme = async (presetId: string) => {
     const requestGen = ++themeRequestGenRef.current;
-    const preset = getDesignThemePreset(presetId);
+    const preset = findPreset(presetId);
     const nextDraft = buildDraftFromPreset(preset);
     setThemeDraftOverride(nextDraft);
     setThemeSaveStatus(null);
     pushThemeDraftToIframe(nextDraft);
     if (!activeTargetDir) return;
-    const updated = await applyThemePreset(activeTargetDir, presetId);
-    if (themeRequestGenRef.current !== requestGen) return;
-    if (!preset && updated?.tokens_css) {
-      postMessageToPreviewFrame(iframeRef.current, {
-        source: 'oc-app-preview-host',
-        type: 'apply-theme-css',
-        payload: { cssText: updated.tokens_css, colorMode: nextDraft.mode },
-      });
+    setThemeSaving(true);
+    try {
+      const updated = await applyThemePreset(activeTargetDir, presetId);
+      if (themeRequestGenRef.current !== requestGen) return;
+      if (updated?.tokens_css) {
+        postMessageToPreviewFrame(iframeRef.current, {
+          source: 'oc-app-preview-host',
+          type: 'apply-theme-css',
+          payload: { cssText: updated.tokens_css, colorMode: nextDraft.mode },
+        });
+      }
+      if (updated) {
+        setThemeSaveStatus({
+          ok: true,
+          message: `已同步 ${updated.tokens_css_path || 'knowledge/ui/tokens.css'}`,
+        });
+      }
+    } finally {
+      if (themeRequestGenRef.current === requestGen) {
+        setThemeSaving(false);
+      }
     }
   };
 
@@ -356,22 +370,34 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
   };
 
   const handlePersistThemeCss = async () => {
-    if (!effectiveTargetDir || !runtimeApis?.files) return;
+    if (!effectiveTargetDir) return;
     setThemeSaving(true);
     setThemeSaveStatus(null);
     try {
-      const preset = getDesignThemePreset(effectiveThemeDraft.presetId);
-      const result = await persistThemeToProjectCss({
-        targetDirectory: effectiveTargetDir,
-        filesApi: runtimeApis.files,
-        draft: effectiveThemeDraft,
-        preset,
-      });
-      if (result.ok) {
-        setThemeSaveStatus({ ok: true, message: `已写入 ${result.relativePath}` });
-      } else {
-        setThemeSaveStatus({ ok: false, message: result.error });
+      if (effectiveThemeDraft.presetId && activeTargetDir) {
+        const updated = await applyThemePreset(activeTargetDir, effectiveThemeDraft.presetId);
+        if (updated) {
+          setThemeSaveStatus({
+            ok: true,
+            message: `已写入 ${updated.tokens_css_path || 'knowledge/ui/tokens.css'}`,
+          });
+          return;
+        }
       }
+      const tokensPath = activeSettings?.tokens_css_path?.trim();
+      if (tokensPath && runtimeApis?.files?.writeFile) {
+        const preset = findPreset(effectiveThemeDraft.presetId);
+        const cssText = renderUnifiedThemeCss(effectiveThemeDraft, preset);
+        await runtimeApis.files.writeFile(tokensPath, cssText);
+        setThemeSaveStatus({ ok: true, message: `已写入 ${tokensPath}` });
+        return;
+      }
+      setThemeSaveStatus({ ok: false, message: '请先选择主题预设或连接 FDA Studio 服务。' });
+    } catch (error) {
+      setThemeSaveStatus({
+        ok: false,
+        message: error instanceof Error ? error.message : String(error),
+      });
     } finally {
       setThemeSaving(false);
     }
@@ -548,10 +574,14 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
       actors={actors}
       activeActorLabel={activeActorLabel}
       selectedActorId={selectedActorId}
+      themePresets={availablePresets}
       themeDraft={effectiveThemeDraft}
       themeSaving={themeSaving}
       themeSaveStatus={themeSaveStatus}
-      canPersistThemeCss={Boolean(effectiveTargetDir && runtimeApis?.files?.writeFile)}
+      canPersistThemeCss={Boolean(
+        (effectiveThemeDraft.presetId && activeTargetDir) ||
+          (activeSettings?.tokens_css_path && runtimeApis?.files?.writeFile),
+      )}
       matchedPort={matchedTarget?.port ?? null}
       previewPortInput={previewPortInput}
       previewTargetRegistering={previewTargetRegistering}

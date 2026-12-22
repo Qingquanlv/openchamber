@@ -1,7 +1,17 @@
 import React from 'react';
-import { z } from 'zod';
 import { normalizeStudioDirectory } from '@/components/app-studio/sidebar/projectRequirementModel';
-import { appStudioApi, AppStudioApiError, type AppStudioSseEvent } from '@/lib/app-studio/apiClient';
+import { appStudioApi, type AppStudioSseEvent } from '@/lib/app-studio/apiClient';
+import {
+  formatCaughtError,
+  isAbortCause,
+  readSseBool,
+  readSseNullableNumber,
+  readSseNullableString,
+  readSseNumber,
+  readSseString,
+  stripSourceLineSuffix,
+} from '@/lib/app-studio/appStudioUtils';
+export { stripSourceLineSuffix };
 import {
   formatPreviewTargetOrigin,
   resolveEffectivePreviewTarget,
@@ -72,67 +82,6 @@ export interface TestAiFixTarget {
   firstDivergence?: string | null;
   evidenceSummary?: string;
   sliceId?: string | null;
-}
-
-const stringSchema = z.string();
-const boolSchema = z.boolean();
-const numberSchema = z.number();
-
-function readSseString(data: AppStudioSseEvent['data'], key: string): string {
-  const parsed = stringSchema.safeParse(data[key]);
-  return parsed.success ? parsed.data : '';
-}
-
-function readSseBool(data: AppStudioSseEvent['data'], key: string): boolean {
-  const parsed = boolSchema.safeParse(data[key]);
-  return parsed.success ? parsed.data : false;
-}
-
-function readSseNumber(data: AppStudioSseEvent['data'], key: string): number {
-  const parsed = numberSchema.safeParse(data[key]);
-  return parsed.success && Number.isFinite(parsed.data) ? parsed.data : 0;
-}
-
-function readSseNullableNumber(data: AppStudioSseEvent['data'], key: string): number | null {
-  if (!Object.prototype.hasOwnProperty.call(data, key)) return null;
-  const parsed = numberSchema.safeParse(data[key]);
-  return parsed.success && Number.isFinite(parsed.data) ? parsed.data : null;
-}
-
-interface SseNullableStringField {
-  present: boolean;
-  value: string | null;
-}
-
-function readSseNullableString(
-  data: AppStudioSseEvent['data'],
-  key: string,
-): SseNullableStringField {
-  if (!Object.prototype.hasOwnProperty.call(data, key)) {
-    return { present: false, value: null };
-  }
-  const raw = data[key];
-  if (raw === null) {
-    return { present: true, value: null };
-  }
-  const parsed = stringSchema.safeParse(raw);
-  return parsed.success ? { present: true, value: parsed.data } : { present: false, value: null };
-}
-
-function formatCaughtError(cause: unknown, fallback: string): string {
-  if (cause instanceof AppStudioApiError || cause instanceof Error) {
-    return cause.message || fallback;
-  }
-  const parsed = stringSchema.safeParse(cause);
-  return parsed.success && parsed.data.trim() ? parsed.data : fallback;
-}
-
-function isAbortCause(cause: unknown): boolean {
-  return cause instanceof Error && cause.name === 'AbortError';
-}
-
-export function stripSourceLineSuffix(sourcePath: string): string {
-  return sourcePath.trim().replace(/(?::\d+)+$/, '');
 }
 
 function buildTestAiFixPrompt(target: TestAiFixTarget): string {

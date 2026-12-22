@@ -67,6 +67,7 @@ export interface RequirementRowNode {
   previewDirty: boolean;
   fastVerifyPassed: boolean;
   deliveryGate?: 'ready'|'approval'|'blocked'|null;
+  primaryCta?: string | null;
   deepAcceptancePassed: boolean;
   startedAt: string | null;
   terminalAt: string | null;
@@ -206,7 +207,7 @@ function pickPrimarySessionId(
   return active?.id ?? sessions[0]?.id ?? null;
 }
 
-function mapSliceToRequirementNode(
+export function mapSliceToRequirementNode(
   slice: RequirementSliceItemV1,
   projectId: string,
   projectDir: string,
@@ -230,15 +231,44 @@ function mapSliceToRequirementNode(
     worktreeDir: wtDir || slice.worktree_dir,
     branch: slice.branch,
     sessionId,
+    prototypeReady: slice.prototype_ready ?? false,
     previewReady: slice.preview_ready,
     previewDirty: slice.preview_dirty,
     fastVerifyPassed: slice.fast_verify_passed,
-    deliveryGate:slice.delivery_gate,
+    deliveryGate: slice.delivery_gate,
+    primaryCta: slice.primary_cta ?? null,
     deepAcceptancePassed: slice.deep_acceptance_passed,
     startedAt: slice.started_at ?? null,
     terminalAt: slice.terminal_at ?? null,
     archived: slice.archived,
   };
+}
+
+const EMPTY_SESSION_LOOKUP: ReadonlyMap<string, RequirementSessionInput[]> = new Map();
+const EMPTY_HIDDEN_SESSION_IDS: ReadonlySet<string> = new Set();
+
+export function findRequirementNode(
+  requirementsByProject: Record<string, ProjectRequirementTreeV1>,
+  activeSliceId: string | null,
+  activeTargetDir: string | null,
+): RequirementRowNode | null {
+  if (!activeSliceId) return null;
+  const normTarget = normalizeStudioDirectory(activeTargetDir);
+  for (const tree of Object.values(requirementsByProject)) {
+    for (const item of [...tree.active, ...tree.archived]) {
+      if (item.slice_id !== activeSliceId) continue;
+      if (!normTarget || normalizeStudioDirectory(item.worktree_dir) === normTarget) {
+        return mapSliceToRequirementNode(
+          item,
+          '',
+          tree.project_dir,
+          EMPTY_SESSION_LOOKUP,
+          EMPTY_HIDDEN_SESSION_IDS,
+        );
+      }
+    }
+  }
+  return null;
 }
 
 export function buildProjectRequirementTree(

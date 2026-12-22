@@ -1,10 +1,12 @@
-import { qualityReport as roundReportSchema, qualitySummary as roundSummarySchema, type QualityReport as RoundReport, type QualitySummary } from '@/lib/app-studio/apiSchemas';
+import type { QualityReport, QualitySummary } from '@/lib/app-studio/apiSchemas';
+export type { QualityReport, QualitySummary };
+export type QualityReportSummary = QualitySummary;
 import { captureRuntimeInstance, getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
-import { delay } from '@/lib/timing/delay';
+import { formatCaughtError, isAbortCause } from '@/lib/app-studio/appStudioUtils';
 import React from 'react';
 import { z } from 'zod';
 import { normalizeStudioDirectory } from '@/components/app-studio/sidebar/projectRequirementModel';
-import { appStudioApi, AppStudioApiError } from '@/lib/app-studio/apiClient';
+import { appStudioApi } from '@/lib/app-studio/apiClient';
 
 const stepOutputRefSchema = z.object({
   output_id: z.string(),
@@ -130,46 +132,6 @@ const evalSummarySchema = z.object({
 });
 
 export type EvalSummary = z.infer<typeof evalSummarySchema>;
-
-const qualityReportIssueSchema = z.object({
-  issue_id: z.string(),
-  origin: z.string().default('step7_formal_verify'),
-  category: z.string().default('unknown'),
-  status: z.enum(['resolved', 'open', 'dismissed']).default('open'),
-  title: z.string().default(''),
-  first_seen_cycle: z.number().default(0),
-  first_seen_anchor: z.string().default(''),
-  route: z.string().nullable().optional(),
-  resolved_in_cycle: z.number().nullable().optional(),
-  open_reason: z.string().nullable().optional(),
-  dismissal_reason: z.string().nullable().optional(),
-  blocking: z.boolean().nullable().optional(),
-  evidence_refs: z.array(z.string()).default([]),
-});
-
-const qualityReportSchema = z.object({
-  schema_version: z.string().default('1'),
-  slice_id: z.string(),
-  track: z.string().default('feature'),
-  verified_commit_sha: z.string().nullable().optional(),
-  release_recommendation: z.enum(['ready', 'conditional', 'block']).default('conditional'),
-  verdict_summary: z.string().default(''),
-  verify_fix_cycles_used: z.number().default(0),
-  max_verify_fix_cycles: z.number().default(5),
-  exploration_executed: z.boolean().default(false),
-  exploration_stop_reason: z.string().default(''),
-  promoted_cases: z.array(z.string()).default([]),
-  coverage_promoted_cases: z.array(z.string()).default([]),
-  review_candidates: z.array(z.string()).default([]),
-  issues: z.array(qualityReportIssueSchema).default([]),
-  resolved_issue_count: z.number().default(0),
-  open_issue_count: z.number().default(0),
-  dismissed_issue_count: z.number().default(0),
-  eval_metrics_path: z.string().default('qa/.fda-run/eval-metrics.json'),
-  recorded_at: z.string().default(''),
-});
-
-export type QualityReport = z.infer<typeof qualityReportSchema>;
 
 const retroLayerSchema = z.enum([
   'sut_knowledge',
@@ -301,77 +263,9 @@ export type RetroRecord = z.infer<typeof retroRecordSchema>;
 type RawRunInsightsData = Awaited<ReturnType<typeof appStudioApi.getInsights>>;
 export type RunAttemptSummary = RawRunInsightsData['attempts'][number];
 
-const qualityFamilyMetricSchema = z.object({
-  family: z.enum(['api', 'e2e', 'fuzz', 'exploratory']),
-  collected: z.number().default(0),
-  passed: z.number().default(0),
-  failed: z.number().default(0),
-  skipped: z.number().default(0),
-});
-
-const qualityCoverageBoundarySchema = z.object({
-  kind: z.enum(['not_executed', 'scope_excluded', 'env_degraded']),
-  summary: z.string(),
-});
-
-const qualityRiskItemSchema = z.object({
-  priority: z.enum(['critical', 'high', 'medium', 'low']),
-  category: z.string(),
-  summary: z.string(),
-  impact: z.string().default(''),
-  related_issue_ids: z.array(z.string()).default([]),
-});
-
-const qualityRecommendationItemSchema = z.object({
-  horizon: z.enum(['before_release', 'after_release']),
-  action: z.string(),
-  related_issue_ids: z.array(z.string()).default([]),
-});
-
-const testRunSchema = z.object({
-  family: z.enum(['baseline', 'exploratory', 'fuzz', 'performance']),
-  included_in: z.enum(['api', 'e2e']).nullish(),
-  status: z.enum(['passed', 'failed', 'skipped', 'unavailable']),
-  passed: z.number().int().nonnegative().default(0),
-  failed: z.number().int().nonnegative().default(0),
-  skipped: z.number().int().nonnegative().default(0),
-  duration_ms: z.number().nonnegative().nullish(),
-  routes: z.number().int().nonnegative().nullish(),
-  skipped_routes: z.number().int().nonnegative().default(0),
-  baseline_status: z.enum(['available', 'incomparable', 'unavailable', 'failed']).nullish(),
-  p95_ms: z.number().nonnegative().nullish(),
-});
-
-const qualityReportSummarySchema = z.object({
-  test_runs: z.array(z.unknown()).catch([]).transform((rows) =>
-    rows.flatMap((row) => {
-      const parsed = testRunSchema.safeParse(row);
-      return parsed.success ? [parsed.data] : [];
-    }),
-  ),
-  report_path: z.string().nullable().default(null),
-  report_sha256: z.string().nullable().default(null),
-  verify_report_path: z.string().nullable().default(null),
-  closure_state: z.string().default('uninitialized'),
-  verify_mode: z.string().nullable().default(null),
-  collected_tests: z.number().default(0),
-  passed_tests: z.number().default(0),
-  failed_tests: z.number().default(0),
-  skipped_tests: z.number().default(0),
-  exploratory_anomalies: z.number().default(0),
-  families: z.array(qualityFamilyMetricSchema).default([]),
-  verified_highlights: z.array(z.string()).default([]),
-  coverage_boundaries: z.array(qualityCoverageBoundarySchema).default([]),
-  risks: z.array(qualityRiskItemSchema).default([]),
-  recommendations: z.array(qualityRecommendationItemSchema).default([]),
-});
-
-export type QualityReportSummary = z.infer<typeof qualityReportSummarySchema>;
-
 export interface ParsedRunInsights {
   sliceId: string | null;
   lifecycle: string;
-  quality?: {report:RoundReport; summary:QualitySummary};
   qualityProgress?: Record<string, string>;
   previewPort?: number | null;
   workflowSteps: WorkflowStepView[];
@@ -386,20 +280,6 @@ export interface ParsedRunInsights {
   retroRecord: RetroRecord | null;
   retroPatterns: RetroFrictionPattern[];
   retroHotspots: RetroHotspot[];
-}
-
-const stringCauseSchema = z.string();
-
-function formatCaughtError(cause: unknown, fallback: string): string {
-  if (cause instanceof AppStudioApiError || cause instanceof Error) {
-    return cause.message || fallback;
-  }
-  const parsed = stringCauseSchema.safeParse(cause);
-  return parsed.success && parsed.data.trim() ? parsed.data : fallback;
-}
-
-function isAbortCause(cause: unknown): boolean {
-  return cause instanceof Error && cause.name === 'AbortError';
 }
 
 function parseRunInsightsPayload(raw: RawRunInsightsData): ParsedRunInsights {
@@ -417,14 +297,17 @@ function parseRunInsightsPayload(raw: RawRunInsightsData): ParsedRunInsights {
   const evalParsed = raw.eval_summary ? evalSummarySchema.safeParse(raw.eval_summary) : null;
   const evalSummary = evalParsed && evalParsed.success ? evalParsed.data : null;
 
-  const reportParsed = raw.quality_report ? qualityReportSchema.safeParse(raw.quality_report) : null;
-  const qualityReport = reportParsed && reportParsed.success ? reportParsed.data : null;
-
-  const reportSummaryParsed = raw.quality_report_summary
-    ? qualityReportSummarySchema.safeParse(raw.quality_report_summary)
-    : null;
-  const qualityReportSummary =
-    reportSummaryParsed && reportSummaryParsed.success ? reportSummaryParsed.data : null;
+  const qualityReport = raw.quality_report ?? null;
+  const qualityReportSummary = raw.quality_report_summary ?? null;
+  if (
+    qualityReport &&
+    qualityReportSummary &&
+    qualityReportSummary.round_number > 0 &&
+    (qualityReport.slice_id !== raw.slice_id ||
+      qualityReport.round_number !== qualityReportSummary.round_number)
+  ) {
+    throw new Error('FDA report mismatch');
+  }
 
   const ledgerParsed = retroLedgerSchema.safeParse(raw.retro_ledger);
   const retroLedger: RetroLedger = ledgerParsed.success
@@ -463,11 +346,6 @@ function parseRunInsightsPayload(raw: RawRunInsightsData): ParsedRunInsights {
     }
   }
 
-  const report = roundReportSchema.safeParse(raw.quality_report).data;
-  const summary = roundSummarySchema.safeParse(raw.quality_report_summary).data;
-  if (report && summary && (report.slice_id !== raw.slice_id || report.round_number !== summary.round_number)) {
-    throw new Error('FDA report mismatch');
-  }
   const retroRecordParsed = raw.retro_record ? retroRecordSchema.safeParse(raw.retro_record) : null;
   const retroRecord = retroRecordParsed && retroRecordParsed.success ? retroRecordParsed.data : null;
 
@@ -492,7 +370,6 @@ function parseRunInsightsPayload(raw: RawRunInsightsData): ParsedRunInsights {
     parsedHotspots.length > 0 ? parsedHotspots : (retroRecord?.episodic?.hotspots ?? []);
 
   return {
-    quality: report && summary && summary.round_number > 0 ? { report, summary } : undefined,
     sliceId: raw.slice_id,
     lifecycle: raw.lifecycle,
     qualityProgress: { ...raw.quality_baseline_progress, ...raw.preview_checks },
@@ -512,6 +389,207 @@ function parseRunInsightsPayload(raw: RawRunInsightsData): ParsedRunInsights {
   };
 }
 
+interface InsightsSnapshot {
+  scopeKey: string;
+  status: 'idle' | 'loading' | 'loaded' | 'error';
+  data: ParsedRunInsights | null;
+  error: string | null;
+}
+
+interface SubscriberMeta {
+  followWorkflow: 'busy' | 'idle' | undefined;
+}
+
+interface SharedInsightsEntry {
+  scopeKey: string;
+  targetDir: string;
+  sliceId: string | null;
+  snapshot: InsightsSnapshot;
+  listeners: Set<() => void>;
+  subscribers: Map<symbol, SubscriberMeta>;
+  inFlight: AbortController | null;
+  pollTimer: ReturnType<typeof setTimeout> | null;
+  lastQualityRunning: boolean;
+  lastWorkflowRunning: boolean;
+  visibilityBound: boolean;
+  onVisibilityOrFocus: () => void;
+}
+
+const IDLE_INSIGHTS_SNAPSHOT: InsightsSnapshot = Object.freeze({
+  scopeKey: '',
+  status: 'idle',
+  data: null,
+  error: null,
+});
+
+const sharedInsightsRegistry = new Map<string, SharedInsightsEntry>();
+
+function notifyEntry(entry: SharedInsightsEntry): void {
+  for (const listener of entry.listeners) {
+    listener();
+  }
+}
+
+function clearEntryPollTimer(entry: SharedInsightsEntry): void {
+  if (entry.pollTimer !== null) {
+    clearTimeout(entry.pollTimer);
+    entry.pollTimer = null;
+  }
+}
+
+function hasFollowSubscriber(entry: SharedInsightsEntry): boolean {
+  for (const meta of entry.subscribers.values()) {
+    if (meta.followWorkflow !== undefined) return true;
+  }
+  return false;
+}
+
+function hasBusySubscriber(entry: SharedInsightsEntry): boolean {
+  for (const meta of entry.subscribers.values()) {
+    if (meta.followWorkflow === 'busy') return true;
+  }
+  return false;
+}
+
+function syncVisibilityBinding(entry: SharedInsightsEntry): void {
+  const needsBinding = hasFollowSubscriber(entry);
+  if (needsBinding && !entry.visibilityBound) {
+    entry.visibilityBound = true;
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', entry.onVisibilityOrFocus);
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('focus', entry.onVisibilityOrFocus);
+    }
+  } else if (!needsBinding && entry.visibilityBound) {
+    entry.visibilityBound = false;
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', entry.onVisibilityOrFocus);
+    }
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('focus', entry.onVisibilityOrFocus);
+    }
+  }
+}
+
+function scheduleEntryPoll(entry: SharedInsightsEntry): void {
+  clearEntryPollTimer(entry);
+  if (entry.listeners.size === 0 || entry.inFlight) return;
+  const follow = hasFollowSubscriber(entry);
+  const hidden = typeof document !== 'undefined' && document.hidden;
+  const workflowRunning = hasBusySubscriber(entry) || entry.lastWorkflowRunning;
+  const shouldPoll = entry.lastQualityRunning || (follow && workflowRunning && !hidden);
+  if (!shouldPoll) return;
+  const intervalMs = entry.lastQualityRunning ? 2500 : 5000;
+  entry.pollTimer = setTimeout(() => {
+    entry.pollTimer = null;
+    if (entry.listeners.size === 0) return;
+    if (follow && !entry.lastQualityRunning && typeof document !== 'undefined' && document.hidden) {
+      return;
+    }
+    triggerEntryFetch(entry, true);
+  }, intervalMs);
+}
+
+function triggerEntryFetch(entry: SharedInsightsEntry, force: boolean): void {
+  if (entry.listeners.size === 0) return;
+  if (entry.inFlight) {
+    if (!force) return;
+    entry.inFlight.abort();
+    entry.inFlight = null;
+  }
+  clearEntryPollTimer(entry);
+  const current = captureRuntimeInstance();
+  const controller = new AbortController();
+  entry.inFlight = controller;
+  entry.snapshot = {
+    scopeKey: entry.scopeKey,
+    status: 'loading',
+    data: entry.snapshot.scopeKey === entry.scopeKey ? entry.snapshot.data : null,
+    error: null,
+  };
+  notifyEntry(entry);
+
+  void appStudioApi
+    .getInsights(entry.targetDir, entry.sliceId ?? undefined, controller.signal)
+    .then((raw) => {
+      if (controller.signal.aborted || !current() || entry.inFlight !== controller) return;
+      entry.inFlight = null;
+      if (entry.sliceId && raw.slice_id && raw.slice_id !== entry.sliceId) {
+        throw new Error('FDA slice mismatch');
+      }
+      const parsed = parseRunInsightsPayload(raw);
+      entry.lastQualityRunning = Object.values(raw.quality_baseline_progress).some((status) =>
+        ['running', 'queued'].includes(status),
+      );
+      entry.lastWorkflowRunning = parsed.workflowSteps.some((step) => step.status === 'running');
+      entry.snapshot = {
+        scopeKey: entry.scopeKey,
+        status: 'loaded',
+        data: parsed,
+        error: null,
+      };
+      notifyEntry(entry);
+      scheduleEntryPoll(entry);
+    })
+    .catch((cause: unknown) => {
+      if (controller.signal.aborted || !current() || isAbortCause(cause)) return;
+      if (entry.inFlight === controller) {
+        entry.inFlight = null;
+      }
+      entry.snapshot = {
+        scopeKey: entry.scopeKey,
+        status: 'error',
+        data: entry.snapshot.scopeKey === entry.scopeKey ? entry.snapshot.data : null,
+        error: formatCaughtError(cause, '加载运行洞察失败'),
+      };
+      notifyEntry(entry);
+    });
+}
+
+function getOrCreateInsightsEntry(
+  scopeKey: string,
+  targetDir: string,
+  sliceId: string | null,
+): SharedInsightsEntry {
+  const existing = sharedInsightsRegistry.get(scopeKey);
+  if (existing) return existing;
+  const entry: SharedInsightsEntry = {
+    scopeKey,
+    targetDir,
+    sliceId,
+    snapshot: { scopeKey, status: 'loading', data: null, error: null },
+    listeners: new Set(),
+    subscribers: new Map(),
+    inFlight: null,
+    pollTimer: null,
+    lastQualityRunning: false,
+    lastWorkflowRunning: false,
+    visibilityBound: false,
+    onVisibilityOrFocus: () => {
+      if (typeof document === 'undefined' || !document.hidden) {
+        triggerEntryFetch(entry, true);
+      }
+    },
+  };
+  sharedInsightsRegistry.set(scopeKey, entry);
+  return entry;
+}
+
+function releaseInsightsEntry(entry: SharedInsightsEntry): void {
+  if (entry.listeners.size > 0 || entry.subscribers.size > 0) {
+    syncVisibilityBinding(entry);
+    return;
+  }
+  clearEntryPollTimer(entry);
+  if (entry.inFlight) {
+    entry.inFlight.abort();
+    entry.inFlight = null;
+  }
+  syncVisibilityBinding(entry);
+  sharedInsightsRegistry.delete(entry.scopeKey);
+}
+
 export function useAppStudioRunInsights(options: {
   revision?: number | string;
   followWorkflow?: 'busy' | 'idle';
@@ -519,21 +597,83 @@ export function useAppStudioRunInsights(options: {
   targetDirectory: string | null;
   sliceId: string | null;
 }) {
-  const { enabled, targetDirectory, sliceId } = options;
+  const { enabled, targetDirectory, sliceId, revision, followWorkflow } = options;
   const normalizedTargetDir = targetDirectory
     ? normalizeStudioDirectory(targetDirectory) || targetDirectory
     : null;
-  const runtimeKey = React.useSyncExternalStore(subscribeRuntimeEndpointChanged, getRuntimeKey, getRuntimeKey);
+  const runtimeKey = React.useSyncExternalStore(
+    subscribeRuntimeEndpointChanged,
+    getRuntimeKey,
+    getRuntimeKey,
+  );
   const scopeKey =
     enabled && normalizedTargetDir ? `${runtimeKey}::${normalizedTargetDir}::${sliceId ?? ''}` : '';
 
-  const [nonce, setNonce] = React.useState(0);
-  const [state, setState] = React.useState<{
-    scopeKey: string;
-    status: 'idle' | 'loading' | 'loaded' | 'error';
-    data: ParsedRunInsights | null;
-    error: string | null;
-  }>({ scopeKey: '', status: 'idle', data: null, error: null });
+  const subscriberIdRef = React.useRef<symbol | null>(null);
+  if (!subscriberIdRef.current) {
+    subscriberIdRef.current = Symbol('insights-subscriber');
+  }
+  const lastRevisionRef = React.useRef<{ scopeKey: string; revision: number | string | undefined }>({
+    scopeKey: '',
+    revision: undefined,
+  });
+
+  const subscribe = React.useCallback(
+    (onStoreChange: () => void) => {
+      if (!scopeKey || !normalizedTargetDir) {
+        return () => {};
+      }
+      const entry = getOrCreateInsightsEntry(scopeKey, normalizedTargetDir, sliceId);
+      const subId = subscriberIdRef.current!;
+      const isFirstSubscriber = entry.listeners.size === 0;
+      entry.listeners.add(onStoreChange);
+      entry.subscribers.set(subId, { followWorkflow });
+      syncVisibilityBinding(entry);
+      if (isFirstSubscriber || (!entry.inFlight && entry.snapshot.status === 'idle')) {
+        triggerEntryFetch(entry, false);
+      } else {
+        scheduleEntryPoll(entry);
+      }
+      return () => {
+        entry.listeners.delete(onStoreChange);
+        entry.subscribers.delete(subId);
+        releaseInsightsEntry(entry);
+      };
+    },
+    // followWorkflow is synced separately below so switching busy/idle does not tear down the subscription
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [normalizedTargetDir, scopeKey, sliceId],
+  );
+
+  const getSnapshot = React.useCallback((): InsightsSnapshot => {
+    if (!scopeKey) return IDLE_INSIGHTS_SNAPSHOT;
+    const entry = sharedInsightsRegistry.get(scopeKey);
+    if (entry) return entry.snapshot;
+    return IDLE_INSIGHTS_SNAPSHOT;
+  }, [scopeKey]);
+
+  const snapshot = React.useSyncExternalStore(subscribe, getSnapshot, () => IDLE_INSIGHTS_SNAPSHOT);
+
+  React.useEffect(() => {
+    if (!scopeKey) return;
+    const entry = sharedInsightsRegistry.get(scopeKey);
+    if (!entry) return;
+    const subId = subscriberIdRef.current!;
+    const prevMeta = entry.subscribers.get(subId);
+    entry.subscribers.set(subId, { followWorkflow });
+    syncVisibilityBinding(entry);
+    const prevRev = lastRevisionRef.current;
+    const revisionChanged = prevRev.scopeKey === scopeKey && prevRev.revision !== revision;
+    lastRevisionRef.current = { scopeKey, revision };
+    if (revisionChanged) {
+      triggerEntryFetch(entry, true);
+    } else if (prevMeta && prevMeta.followWorkflow !== followWorkflow) {
+      if (followWorkflow === 'busy') {
+        triggerEntryFetch(entry, false);
+      }
+      scheduleEntryPoll(entry);
+    }
+  }, [followWorkflow, revision, scopeKey]);
 
   const [pendingById, setPendingById] = React.useState<Map<string, boolean>>(() => new Map());
   const [decisionErrorById, setDecisionErrorById] = React.useState<Map<string, string>>(
@@ -558,68 +698,11 @@ export function useAppStudioRunInsights(options: {
     setDecisionErrorById(new Map());
   }, [scopeKey]);
 
-  React.useEffect(() => {
-    if (!enabled || !normalizedTargetDir || !scopeKey) {
-      setState({ scopeKey: '', status: 'idle', data: null, error: null });
-      return;
-    }
-
-    const current = captureRuntimeInstance();
-    const controller = new AbortController();
-    setState((prev) => ({
-      scopeKey,
-      status: 'loading',
-      data: prev.scopeKey === scopeKey ? prev.data : null,
-      error: null,
-    }));
-
-    void appStudioApi
-      .getInsights(normalizedTargetDir, sliceId ?? undefined, controller.signal)
-      .then((raw) => {
-        if (controller.signal.aborted || !current()) return;
-        if (sliceId && raw.slice_id && raw.slice_id !== sliceId) throw new Error('FDA slice mismatch');
-        const parsed = parseRunInsightsPayload(raw);
-        const qualityRunning = Object.values(raw.quality_baseline_progress).some((status) => ['running', 'queued'].includes(status));
-        const follow = options.followWorkflow !== undefined;
-        const workflowRunning = options.followWorkflow === 'busy' || parsed.workflowSteps.some((step) => step.status === 'running');
-        if (qualityRunning || (follow && workflowRunning && !document.hidden)) {
-          void delay(qualityRunning ? 2500 : 5000).then(() => {
-            if (!controller.signal.aborted && current() && (!follow || !document.hidden)) setNonce((value) => value + 1);
-          });
-        }
-        setState({ scopeKey, status: 'loaded', data: parsed, error: null });
-      })
-      .catch((cause: unknown) => {
-        if (controller.signal.aborted || !current() || isAbortCause(cause)) return;
-        setState((prev) => ({
-          scopeKey,
-          status: 'error',
-          data: prev.scopeKey === scopeKey ? prev.data : null,
-          error: formatCaughtError(cause, '加载运行洞察失败'),
-        }));
-      });
-
-    return () => {
-      controller.abort();
-    };
-  }, [options.revision, options.followWorkflow, enabled, nonce, normalizedTargetDir, scopeKey, sliceId]);
-
   const refresh = React.useCallback(() => {
-    setNonce((prev) => prev + 1);
-  }, []);
-
-  React.useEffect(() => {
-    if (!enabled || options.followWorkflow === undefined) return;
-    const onVisible = () => {
-      if (!document.hidden) refresh();
-    };
-    document.addEventListener('visibilitychange', onVisible);
-    window.addEventListener('focus', onVisible);
-    return () => {
-      document.removeEventListener('visibilitychange', onVisible);
-      window.removeEventListener('focus', onVisible);
-    };
-  }, [enabled, options.followWorkflow, refresh]);
+    if (!scopeKey || !normalizedTargetDir) return;
+    const entry = getOrCreateInsightsEntry(scopeKey, normalizedTargetDir, sliceId);
+    triggerEntryFetch(entry, true);
+  }, [normalizedTargetDir, scopeKey, sliceId]);
 
   const decideRetro = React.useCallback(
     async (candidateId: string, action: 'apply' | 'reject', note?: string): Promise<boolean> => {
@@ -652,7 +735,10 @@ export function useAppStudioRunInsights(options: {
         if (!mountedRef.current || activeScopeKeyRef.current !== requestScopeKey) {
           return false;
         }
-        setNonce((prev) => prev + 1);
+        const entry = sharedInsightsRegistry.get(requestScopeKey);
+        if (entry) {
+          triggerEntryFetch(entry, true);
+        }
         return true;
       } catch (cause: unknown) {
         if (!mountedRef.current || activeScopeKeyRef.current !== requestScopeKey) {
@@ -683,14 +769,14 @@ export function useAppStudioRunInsights(options: {
     [normalizedTargetDir, scopeKey, sliceId],
   );
 
-  const scopedData = state.scopeKey === scopeKey ? state.data : null;
+  const scopedData = snapshot.scopeKey === scopeKey ? snapshot.data : null;
   const scopedStatus =
-    state.scopeKey === scopeKey
-      ? state.status
+    snapshot.scopeKey === scopeKey
+      ? snapshot.status
       : enabled && normalizedTargetDir
         ? 'loading'
         : 'idle';
-  const scopedError = state.scopeKey === scopeKey ? state.error : null;
+  const scopedError = snapshot.scopeKey === scopeKey ? snapshot.error : null;
 
   return {
     status: scopedStatus,

@@ -7,10 +7,12 @@ import { useDismissOnOutsideOrEscape } from '@/hooks/useAppStudioUiUtils';
 import { useActiveProjectLayoutMode } from '@/hooks/useAppStudioSync';
 import {
   buildPortalNavigationUrl,
-  platformApi,
   setCachedPortalOrigin,
+} from '@/lib/app-studio/hostCapabilities';
+import {
+  studioHostApi,
   type StudioAppSummary,
-} from '@/lib/app-studio/platformApi';
+} from '@/lib/app-studio/studioHostApi';
 import { cn } from '@/lib/utils';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
 import { useConfigStore } from '@/stores/useConfigStore';
@@ -59,7 +61,7 @@ export const HostedNewView: React.FC<HostedNewViewProps> = ({
   React.useEffect(() => {
     if (appInfo && appInfo.id === appId) return;
     let cancelled = false;
-    void platformApi
+    void studioHostApi
       .getApp(appId)
       .then((data) => {
         if (cancelled) return;
@@ -124,7 +126,7 @@ export const HostedNewView: React.FC<HostedNewViewProps> = ({
 
     try {
       if (selectedTarget === NEW_PROJECT_VALUE) {
-        const created = await platformApi.createSiblingApp(appId, {
+        const created = await studioHostApi.createSiblingApp(appId, {
           initial_prompt: trimmed,
         });
         navigateTopLevel(buildPortalNavigationUrl(`/wake/${encodeURIComponent(created.id)}`));
@@ -132,7 +134,7 @@ export const HostedNewView: React.FC<HostedNewViewProps> = ({
       }
 
       if (selectedTarget !== appId) {
-        await platformApi.queueSiblingAppPrompt(appId, selectedTarget, {
+        await studioHostApi.queueSiblingAppPrompt(appId, selectedTarget, {
           initial_prompt: trimmed,
         });
         navigateTopLevel(buildPortalNavigationUrl(`/wake/${encodeURIComponent(selectedTarget)}`));

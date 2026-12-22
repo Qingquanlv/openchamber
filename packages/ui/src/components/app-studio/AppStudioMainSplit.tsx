@@ -1,7 +1,7 @@
 import React from 'react';
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
 import { isRightToLeft } from '@/lib/i18n';
-import { extractStudioAppIdFromHostname } from '@/lib/app-studio/platformApi';
+import { useHostCapabilities } from '@/lib/app-studio/hostCapabilities';
 import type { Message } from '@/lib/opencode/model';
 import { cn } from '@/lib/utils';
 import { useAppStudioStageStore } from '@/stores/useAppStudioStageStore';
@@ -88,7 +88,7 @@ const AppStudioMainSplitInner: React.FC<AppStudioMainSplitProps & AppStudioMainS
   const chatPanelRatio = useAppStudioStageStore((state) => state.chatPanelRatio);
   const setChatPanelRatio = useAppStudioStageStore((state) => state.setChatPanelRatio);
   const activeSliceId = useAppStudioStore((state) => state.activeSliceId);
-  const hostedAppId = React.useMemo(() => extractStudioAppIdFromHostname(), []);
+  const { studioAppId: hostedAppId } = useHostCapabilities();
   const hostedNewOpen = useHostedNewViewStore((state) => state.hostedNewOpen);
   const showHostedNew = Boolean(hostedAppId && hostedNewOpen && !hideStage);
   const currentSessionId = useSessionUIStore((state) => state.currentSessionId);

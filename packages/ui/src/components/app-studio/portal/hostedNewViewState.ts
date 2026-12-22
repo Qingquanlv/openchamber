@@ -1,8 +1,6 @@
 import { create } from 'zustand';
-import {
-  extractStudioAppIdFromHostname,
-  type StudioApp,
-} from '@/lib/app-studio/platformApi';
+import { getHostCapabilities } from '@/lib/app-studio/hostCapabilities';
+import type { StudioApp } from '@/lib/app-studio/studioHostApi';
 import { useUIStore } from '@/stores/useUIStore';
 
 function hasExplicitSessionQueryParam(): boolean {
@@ -16,7 +14,7 @@ function hasExplicitSessionQueryParam(): boolean {
 }
 
 export function shouldDefaultHostedNewViewOpen(): boolean {
-  return extractStudioAppIdFromHostname() !== null && !hasExplicitSessionQueryParam();
+  return getHostCapabilities().isHostedStudio && !hasExplicitSessionQueryParam();
 }
 
 interface HostedNewViewStore {

@@ -1,0 +1,500 @@
+import { afterAll, afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import React, { act } from 'react';
+import type { Root } from 'react-dom/client';
+import { Window } from 'happy-dom';
+
+const dom = new Window({ url: 'https://portal.example.com/' });
+const globals = {
+  window: dom,
+  document: dom.document,
+  navigator: dom.navigator,
+  location: dom.location,
+  history: dom.history,
+  localStorage: dom.localStorage,
+  Element: dom.Element,
+  HTMLElement: dom.HTMLElement,
+  HTMLInputElement: dom.HTMLInputElement,
+  HTMLTextAreaElement: dom.HTMLTextAreaElement,
+  HTMLButtonElement: dom.HTMLButtonElement,
+  Node: dom.Node,
+  Event: dom.Event,
+  MouseEvent: dom.MouseEvent,
+  KeyboardEvent: dom.KeyboardEvent,
+  PointerEvent: dom.PointerEvent,
+  CustomEvent: dom.CustomEvent,
+  MutationObserver: dom.MutationObserver,
+  ResizeObserver: dom.ResizeObserver,
+  getComputedStyle: dom.getComputedStyle.bind(dom),
+  requestAnimationFrame: dom.requestAnimationFrame.bind(dom),
+  cancelAnimationFrame: dom.cancelAnimationFrame.bind(dom),
+  IS_REACT_ACT_ENVIRONMENT: true,
+};
+
+const previous = new Map<string, PropertyDescriptor | undefined>();
+for (const [key, value] of Object.entries(globals)) {
+  previous.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+  Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+}
+
+const { createRoot } = await import('react-dom/client');
+const { I18nProvider } = await import('@/lib/i18n');
+const {
+  buildPortalNavigationUrl,
+  getHostCapabilities,
+  setCachedPortalOrigin,
+} = await import('@/lib/app-studio/hostCapabilities');
+const { studioHostApi } = await import('@/lib/app-studio/studioHostApi');
+const { useConsumeHostedInitialPrompt } = await import('@/hooks/useHostedInitialPrompt');
+const { usePreviewIframeNavigation } = await import('@/hooks/useAppStudioPreviewBridge');
+const { useAppStudioStore } = await import('@/stores/useAppStudioStore');
+const { HostedAppSwitcher, HostedSidebarFooterNav } = await import('./HostedAppSwitcher');
+const { HostedNewView } = await import('./HostedNewView');
+const { useHostedNewViewStore } = await import('./hostedNewViewState');
+const { AppStudioMainSplit } = await import('@/components/app-studio/AppStudioMainSplit');
+const { notifyAppStudioComposerSubmitted } = await import(
+  '@/components/app-studio/host/composerSubmitHooks'
+);
+const { useUIStore } = await import('@/stores/useUIStore');
+const { useSessionUIStore } = await import('@/sync/session-ui-store');
+const { ChildStoreManager } = await import('@/sync/child-store');
+const { SessionMessageLoader } = await import('@/sync/session-message-loader');
+const { SyncRuntimeContext } = await import('@/sync/sync-runtime-context');
+const { OpenCode } = await import('@opencode/client');
+
+const SAMPLE_APPS = [
+  {
+    id: 'app-1',
+    slug: 'crm-app',
+    name: 'CRM Dashboard',
+    initial_prompt: 'Build a CRM dashboard',
+    initial_prompt_consumed: true,
+    template_repo: 'templates/base-fullstack',
+    gitlab_project_id: 101,
+    gitlab_path_with_namespace: 'apps/crm-app',
+    gitlab_http_url: 'http://gitlab.local/apps/crm-app.git',
+    status: 'active',
+    owner_id: 'user-1',
+    owner_is_superuser: false,
+    switcher_apps: [],
+    created_at: '2026-05-01T10:00:00Z',
+    updated_at: '2026-05-02T10:00:00Z',
+  },
+  {
+    id: 'app-2',
+    slug: 'invoice-tracker',
+    name: 'Invoice Tracker',
+    initial_prompt: 'Track invoices',
+    initial_prompt_consumed: false,
+    template_repo: 'templates/base-fullstack',
+    gitlab_project_id: 102,
+    gitlab_path_with_namespace: 'apps/invoice-tracker',
+    gitlab_http_url: 'http://gitlab.local/apps/invoice-tracker.git',
+    status: 'active',
+    owner_id: 'user-1',
+    owner_is_superuser: false,
+    switcher_apps: [],
+    created_at: '2026-05-03T10:00:00Z',
+    updated_at: '2026-05-04T10:00:00Z',
+  },
+];
+
+let container: HTMLDivElement | null = null;
+let root: Root | null = null;
+const spies: Array<{ mockRestore: () => void }> = [];
+
+async function flushUi(): Promise<void> {
+  await act(async () => {
+    for (let i = 0; i < 20; i += 1) {
+      await Promise.resolve();
+    }
+  });
+}
+
+function setTextareaValue(el: HTMLTextAreaElement, value: string): void {
+  const setter = Object.getOwnPropertyDescriptor(
+    dom.HTMLTextAreaElement.prototype,
+    'value',
+  )?.set;
+  setter?.call(el, value);
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+  el.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
+beforeEach(() => {
+  setCachedPortalOrigin(null);
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+});
+
+afterEach(async () => {
+  await act(async () => {
+    root?.unmount();
+  });
+  root = null;
+  container?.remove();
+  container = null;
+  while (spies.length > 0) {
+    spies.pop()?.mockRestore();
+  }
+  setCachedPortalOrigin(null);
+});
+
+afterAll(() => {
+  for (const [key, desc] of previous.entries()) {
+    if (desc) {
+      Object.defineProperty(globalThis, key, desc);
+    } else {
+      delete (globalThis as Record<string, unknown>)[key];
+    }
+  }
+  dom.happyDOM.close();
+});
+
+describe('HostCapabilities & Hosted Studio', () => {
+  test('getHostCapabilities resolves hosted studio subdomain vs local mode', () => {
+    const localCaps = getHostCapabilities({
+      protocol: 'http:',
+      hostname: 'localhost',
+      port: '3000',
+    });
+    expect(localCaps).toEqual({
+      isHostedStudio: false,
+      studioAppId: null,
+      portalOrigin: null,
+      allowMultiProject: true,
+      allowDirectoryControls: true,
+      allowSessionRestore: true,
+    });
+
+    const hostedCaps = getHostCapabilities({
+      protocol: 'https:',
+      hostname: '12345678-1234-1234-1234-1234567890ab-studio.demoso.example.com',
+      port: '',
+    });
+    expect(hostedCaps).toEqual({
+      isHostedStudio: true,
+      studioAppId: '12345678-1234-1234-1234-1234567890ab',
+      portalOrigin: 'https://demoso.example.com',
+      allowMultiProject: false,
+      allowDirectoryControls: false,
+      allowSessionRestore: false,
+    });
+  });
+
+  test('buildPortalNavigationUrl prefers cached portal origin and falls back to host stripping', () => {
+    dom.happyDOM.setURL('http://12345678-1234-1234-1234-1234567890ab-studio.localhost/');
+    setCachedPortalOrigin(null);
+    expect(buildPortalNavigationUrl('/apps')).toBe('http://localhost/apps');
+
+    setCachedPortalOrigin('http://localhost:5180/');
+    expect(buildPortalNavigationUrl('/apps')).toBe('http://localhost:5180/apps');
+    setCachedPortalOrigin(null);
+  });
+
+  test('useConsumeHostedInitialPrompt consumes initial_prompt once under StrictMode', async () => {
+    const getAppSpy = spyOn(studioHostApi, 'getApp').mockResolvedValue(SAMPLE_APPS[1]);
+    const consumeSpy = spyOn(studioHostApi, 'consumeInitialPrompt').mockResolvedValue({
+      ...SAMPLE_APPS[1],
+      initial_prompt_consumed: true,
+    });
+    const createReqSpy = spyOn(
+      useAppStudioStore.getState(),
+      'createRequirementFromMessage',
+    ).mockResolvedValue(null);
+    spies.push(getAppSpy, consumeSpy, createReqSpy);
+
+    const Probe: React.FC = () => {
+      useConsumeHostedInitialPrompt('app-2', { id: 'proj-1', path: '/workspace' });
+      return <div data-probe="ok" />;
+    };
+
+    await act(async () => {
+      root?.render(
+        <React.StrictMode>
+          <Probe />
+        </React.StrictMode>,
+      );
+    });
+    await flushUi();
+
+    expect(consumeSpy).toHaveBeenCalledTimes(1);
+    expect(consumeSpy).toHaveBeenCalledWith('app-2');
+    expect(createReqSpy).toHaveBeenCalledWith({
+      projectId: 'proj-1',
+      projectDirectory: '/workspace',
+      firstMessage: 'Track invoices',
+    });
+  });
+
+  test('usePreviewIframeNavigation mints preview ticket under StrictMode without unticketed flash', async () => {
+    const mintSpy = spyOn(studioHostApi, 'mintTicket').mockResolvedValue({
+      ticket: 'preview-ticket-xyz',
+      redirect_url: 'https://app-2-preview.example.com/api/v1/gateway/redeem?ticket=preview-ticket-xyz',
+    });
+    spies.push(mintSpy);
+
+    const observedSrcs: string[] = [];
+    const Probe: React.FC = () => {
+      const iframeRef = React.useRef<HTMLIFrameElement | null>(null);
+      const { frameSrc } = usePreviewIframeNavigation({
+        enabled: true,
+        workspaceKey: 'ws-1',
+        previewReloadNonce: 0,
+        previewPath: '/orders',
+        iframeRef,
+        previewOrigin: 'https://app-2-preview.example.com',
+        studioAppId: 'app-2',
+      });
+      observedSrcs.push(frameSrc);
+      return <div data-frame-src={frameSrc} />;
+    };
+
+    await act(async () => {
+      root?.render(
+        <React.StrictMode>
+          <Probe />
+        </React.StrictMode>,
+      );
+    });
+    await flushUi();
+
+    expect(mintSpy).toHaveBeenCalledWith('app-2', 'preview');
+    expect(observedSrcs).not.toContain('https://app-2-preview.example.com/orders');
+    expect(container?.querySelector('[data-frame-src]')?.getAttribute('data-frame-src')).toBe(
+      'https://app-2-preview.example.com/api/v1/gateway/redeem?ticket=preview-ticket-xyz&next=%2Forders',
+    );
+  });
+
+  test('HostedAppSwitcher keeps dropdown to apps only while HostedSidebarFooterNav renders All apps and 配置 at bottom', async () => {
+    useHostedNewViewStore.setState({ hostedNewOpen: false, hostedAppInfo: null });
+    const getAppSpy = spyOn(studioHostApi, 'getApp').mockResolvedValue({
+      ...SAMPLE_APPS[0],
+      id: 'app-1',
+      name: 'Invoice Tracker',
+      portal_origin: 'http://43.133.109.79.nip.io',
+      owner_is_superuser: true,
+      switcher_apps: [
+        { id: 'app-1', slug: 'invoice-tracker', name: 'Invoice Tracker' },
+        { id: 'app-2', slug: 'crm-board', name: 'CRM Board' },
+      ],
+    });
+    spies.push(getAppSpy);
+
+    await act(async () => {
+      root?.render(
+        <I18nProvider>
+          <HostedAppSwitcher appId="app-1" />
+          <HostedSidebarFooterNav />
+        </I18nProvider>,
+      );
+    });
+    await flushUi();
+
+    const newNavBtn = container?.querySelector<HTMLButtonElement>('[data-hosted-new-nav="true"]');
+    expect(newNavBtn?.textContent).toContain('New');
+    await act(async () => {
+      newNavBtn?.click();
+    });
+    expect(useHostedNewViewStore.getState().hostedNewOpen).toBe(true);
+
+    const trigger = container?.querySelector<HTMLButtonElement>(
+      '[data-hosted-app-switcher-trigger="true"]',
+    );
+    expect(trigger?.textContent).toContain('Invoice Tracker');
+
+    await act(async () => {
+      trigger?.click();
+    });
+    await flushUi();
+
+    const menu = container?.querySelector('[data-hosted-app-switcher-menu="true"]');
+    expect(menu).not.toBeNull();
+    expect(menu?.textContent).toContain('CRM Board');
+    const crmLink = Array.from(menu?.querySelectorAll('a') ?? []).find((a) =>
+      a.textContent?.includes('CRM Board'),
+    );
+    expect(crmLink?.getAttribute('href')).toBe('http://43.133.109.79.nip.io/wake/app-2');
+
+    const footerApps = container?.querySelector<HTMLAnchorElement>('[data-hosted-footer-apps="true"]');
+    const footerAdmin = container?.querySelector<HTMLAnchorElement>('[data-hosted-footer-admin="true"]');
+    expect(footerApps?.textContent).toContain('All apps');
+    expect(footerApps?.getAttribute('href')).toBe('http://43.133.109.79.nip.io/apps');
+    expect(footerAdmin?.textContent).toContain('配置');
+    expect(footerAdmin?.getAttribute('href')).toBe('http://43.133.109.79.nip.io/admin');
+  });
+
+  test('HostedNewView project picker switches between existing projects and New Project creation', async () => {
+    setCachedPortalOrigin('http://43.133.109.79.nip.io');
+    useHostedNewViewStore.setState({
+      hostedNewOpen: true,
+      hostedAppInfo: {
+        ...SAMPLE_APPS[0],
+        id: 'app-1',
+        name: 'Invoice Tracker',
+        portal_origin: 'http://43.133.109.79.nip.io',
+        owner_is_superuser: true,
+        switcher_apps: [
+          { id: 'app-1', slug: 'invoice-tracker', name: 'Invoice Tracker' },
+          { id: 'app-2', slug: 'crm-board', name: 'CRM Board' },
+        ],
+      },
+    });
+    const siblingSpy = spyOn(studioHostApi, 'createSiblingApp').mockResolvedValue({
+      ...SAMPLE_APPS[1],
+      id: 'app-3',
+      name: 'Landing Page',
+    });
+    const queueSpy = spyOn(studioHostApi, 'queueSiblingAppPrompt').mockResolvedValue({
+      ...SAMPLE_APPS[1],
+      id: 'app-2',
+      name: 'CRM Board',
+    });
+    spies.push(siblingSpy, queueSpy);
+
+    const navigatedUrls: string[] = [];
+    await act(async () => {
+      root?.render(
+        <I18nProvider>
+          <HostedNewView
+            appId="app-1"
+            onNavigateToUrl={(url) => {
+              navigatedUrls.push(url);
+            }}
+          />
+        </I18nProvider>,
+      );
+    });
+    await flushUi();
+
+    const pickerTrigger = container?.querySelector<HTMLButtonElement>(
+      '[data-hosted-project-picker-trigger="true"]',
+    );
+    expect(pickerTrigger?.textContent).toContain('Invoice Tracker');
+
+    await act(async () => {
+      pickerTrigger?.click();
+    });
+    await flushUi();
+    const crmOption = container?.querySelector<HTMLButtonElement>(
+      '[data-hosted-project-option="app-2"]',
+    );
+    await act(async () => {
+      crmOption?.click();
+    });
+    await flushUi();
+
+    const promptInput = container?.querySelector<HTMLTextAreaElement>(
+      '[data-hosted-new-prompt-input="true"]',
+    );
+    await act(async () => {
+      if (promptInput) setTextareaValue(promptInput, 'Add CSV export');
+    });
+    await act(async () => {
+      promptInput?.closest('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await flushUi();
+
+    expect(queueSpy).toHaveBeenCalledWith('app-1', 'app-2', {
+      initial_prompt: 'Add CSV export',
+    });
+    expect(navigatedUrls).toEqual(['http://43.133.109.79.nip.io/wake/app-2']);
+
+    await act(async () => {
+      pickerTrigger?.click();
+    });
+    await flushUi();
+    const newProjOption = container?.querySelector<HTMLButtonElement>(
+      '[data-hosted-project-option="__new__"]',
+    );
+    await act(async () => {
+      newProjOption?.click();
+    });
+    await flushUi();
+    await act(async () => {
+      if (promptInput) setTextareaValue(promptInput, 'Build a landing page');
+    });
+    await act(async () => {
+      promptInput?.closest('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await flushUi();
+
+    expect(siblingSpy).toHaveBeenCalledWith('app-1', {
+      initial_prompt: 'Build a landing page',
+    });
+    expect(navigatedUrls).toEqual([
+      'http://43.133.109.79.nip.io/wake/app-2',
+      'http://43.133.109.79.nip.io/wake/app-3',
+    ]);
+    useHostedNewViewStore.setState({ hostedNewOpen: false, hostedAppInfo: null });
+  });
+
+  test('AppStudioMainSplit hides stage on empty welcome chat and reveals stage while collapsing sidebar on submit', async () => {
+    const childStores = new ChildStoreManager();
+    const runtimeKey = 'app-studio-split-test';
+    const sdk = OpenCode.make({
+      baseUrl: 'https://portal.example.com',
+      fetch: async () => new Response('{}', { status: 200 }),
+    });
+    const syncRuntime = {
+      childStores,
+      runtimeKey,
+      sdk,
+      messageLoader: new SessionMessageLoader(childStores, {
+        sdk: { getSessionMessages: async () => ({ items: [], cursor: {} }) },
+        runtimeKey,
+      }),
+      currentDirectory: { get: () => '/workspace/app', subscribe: () => () => {} },
+    };
+
+    useUIStore.getState().setSidebarOpen(false);
+    useAppStudioStore.setState({ activeSliceId: null });
+    useSessionUIStore.setState({
+      currentSessionId: null,
+      currentSessionDirectory: '/workspace/app',
+      newSessionDraft: {
+        draftId: 1,
+        open: true,
+        directoryOverride: null,
+        parentID: null,
+        initialPrompt: '',
+        target: 'project',
+      },
+    });
+
+    await act(async () => {
+      root?.render(
+        <I18nProvider>
+          <SyncRuntimeContext.Provider value={syncRuntime}>
+            <AppStudioMainSplit>
+              <div data-test-chat="true">Welcome composer</div>
+            </AppStudioMainSplit>
+          </SyncRuntimeContext.Provider>
+        </I18nProvider>,
+      );
+    });
+    await flushUi();
+
+    expect(
+      container
+        ?.querySelector('[data-app-studio-stage-shell="true"]')
+        ?.getAttribute('data-app-studio-stage-hidden'),
+    ).toBe('true');
+    expect(container?.querySelector('[data-app-studio-resizer="true"]')).toBeNull();
+    expect(useUIStore.getState().isSidebarOpen).toBe(true);
+
+    await act(async () => {
+      notifyAppStudioComposerSubmitted();
+    });
+    await flushUi();
+
+    expect(
+      container
+        ?.querySelector('[data-app-studio-stage-shell="true"]')
+        ?.getAttribute('data-app-studio-stage-hidden'),
+    ).toBeNull();
+    expect(container?.querySelector('[data-app-studio-resizer="true"]')).not.toBeNull();
+    expect(useUIStore.getState().isSidebarOpen).toBe(false);
+    childStores.disposeAll();
+  });
+});

@@ -4,10 +4,10 @@ import { OpenChamberLogo } from '@/components/ui/OpenChamberLogo';
 import { useDismissOnOutsideOrEscape } from '@/hooks/useAppStudioUiUtils';
 import {
   buildPortalNavigationUrl,
-  platformApi,
   setCachedPortalOrigin,
   subscribePortalOrigin,
-} from '@/lib/app-studio/platformApi';
+} from '@/lib/app-studio/hostCapabilities';
+import { studioHostApi } from '@/lib/app-studio/studioHostApi';
 import { cn } from '@/lib/utils';
 import { useHostedNewViewStore } from './hostedNewViewState';
 
@@ -28,7 +28,7 @@ export const HostedAppSwitcher: React.FC<HostedAppSwitcherProps> = ({ appId }) =
 
   React.useEffect(() => {
     let cancelled = false;
-    void platformApi
+    void studioHostApi
       .getApp(appId)
       .then((data) => {
         if (cancelled) return;

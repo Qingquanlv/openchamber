@@ -1,19 +1,30 @@
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
-import type { QualityReport, QualityReportSummary } from '@/hooks/useAppStudioRunInsights';
+import {
+  isQualityDigest,
+  type IssueDecision,
+  type QualityReport,
+  type QualitySummary,
+} from '@/lib/app-studio/apiSchemas';
+import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
+import { findProjectDirForTarget } from '@/stores/appStudioStageHelpers';
 import { useAppStudioStageStore } from '@/stores/useAppStudioStageStore';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
 import { formatTimestampCompact } from './insightsModel';
 
 interface QualityReportViewProps {
-  children?: React.ReactNode;
   targetDirectory?: string;
   report: QualityReport | null;
-  summary?: QualityReportSummary | null;
+  summary?: QualitySummary | null;
+  readOnly?: boolean;
+  onRefresh?: () => void;
   onOpenTests?: () => void;
 }
+
+type Choice = IssueDecision['decision'];
+const CHOICES: readonly Choice[] = ['known_issue', 'not_issue', 'fix_now'];
 
 const RECOMMENDATION_META = {
   ready: {
@@ -42,7 +53,10 @@ const RECOMMENDATION_META = {
   { label: string; desc: string; className: string; dotClassName: string; borderClassName: string }
 >;
 
-const ISSUE_STATUS_META = {
+const ISSUE_STATUS_META: Record<
+  string,
+  { label: string; className: string; dotClassName: string }
+> = {
   resolved: {
     label: '已解决',
     className: 'bg-muted/60 text-foreground',
@@ -58,10 +72,7 @@ const ISSUE_STATUS_META = {
     className: 'bg-muted/60 text-muted-foreground',
     dotClassName: 'bg-muted-foreground/50',
   },
-} satisfies Record<
-  'resolved' | 'open' | 'dismissed',
-  { label: string; className: string; dotClassName: string }
->;
+};
 
 const BOUNDARY_KIND_META = {
   not_executed: { label: '未执行', dotClassName: 'bg-amber-500' },
@@ -76,7 +87,7 @@ const RISK_PRIORITY_META = {
   low: { label: 'LOW', dotClassName: 'bg-sky-500' },
 } as const;
 
-const FAMILY_LABELS: Record<'api' | 'e2e' | 'fuzz' | 'exploratory', string> = {
+const FAMILY_LABELS: Record<string, string> = {
   api: 'API 接口测试',
   e2e: 'E2E 端到端测试',
   fuzz: 'Fuzz 模糊测试',
@@ -92,14 +103,42 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
   targetDirectory = '',
   report,
   summary = null,
+  readOnly = false,
+  onRefresh,
   onOpenTests,
-  children,
 }) => {
+  const { t } = useI18n();
   const [showReleaseHelp, setShowReleaseHelp] = React.useState(false);
   const openCodeDrawer = useAppStudioStageStore((state) => state.openCodeDrawer);
+  const submitQualityReview = useAppStudioStageStore((state) => state.submitQualityReview);
   const openTestsHub = useAppStudioStore((state) => state.openTestsHub);
 
-  if (!report && children) return <div className="overflow-y-auto">{children}</div>;
+  const pendingIssues = React.useMemo(
+    () =>
+      (report?.issues ?? []).filter(
+        (item) => item.status === 'open' && (!item.decision || item.decision === 'fix_now'),
+      ),
+    [report],
+  );
+
+  const reportDigestKey = `${report?.slice_id ?? ''}:${summary?.report_sha256 ?? ''}:${summary?.round_number ?? 0}`;
+  const [selected, setSelected] = React.useState<Map<string, Choice | null | undefined>>(
+    () => new Map(pendingIssues.map((i) => [i.issue_id, i.decision])),
+  );
+  const [reason, setReason] = React.useState('');
+  const [busy, setBusy] = React.useState(false);
+  const [reviewError, setReviewError] = React.useState('');
+  const prevDigestKeyRef = React.useRef(reportDigestKey);
+
+  React.useEffect(() => {
+    if (prevDigestKeyRef.current !== reportDigestKey) {
+      prevDigestKeyRef.current = reportDigestKey;
+      setSelected(new Map(pendingIssues.map((i) => [i.issue_id, i.decision])));
+      setReason('');
+      setReviewError('');
+    }
+  }, [pendingIssues, reportDigestKey]);
+
   if (!report) {
     return (
       <div
@@ -118,21 +157,95 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
   const failed = summary?.failed_tests ?? 0;
   const skipped = summary?.skipped_tests ?? 0;
   const passRatio = collected > 0 ? Math.max(0, Math.min(100, (passed / collected) * 100)) : 0;
+  const projectDir = targetDirectory ? findProjectDirForTarget(targetDirectory) : null;
 
-  const handleOpenFile = (filePath: string) => {
+  const validDigest = isQualityDigest(summary?.report_sha256) ? summary.report_sha256 : null;
+  const canReview = Boolean(
+    !readOnly && validDigest && summary && !summary.sealed && summary.awaiting_decision,
+  );
+  const canApprove = Boolean(
+    !readOnly &&
+      validDigest &&
+      summary &&
+      summary.sealed &&
+      summary.mandatory_passed &&
+      !summary.approved &&
+      report.release_recommendation === 'conditional',
+  );
+
+  const decisions: IssueDecision[] = [];
+  for (const { issue_id } of pendingIssues) {
+    const decision = selected.get(issue_id);
+    if (decision) decisions.push({ issue_id, decision });
+  }
+  const fixNowCount = decisions.filter((item) => item.decision === 'fix_now').length;
+
+  const handleSaveReview = async () => {
+    if (busy || !validDigest || !summary || (!canReview && !canApprove)) return;
+    setBusy(true);
+    setReviewError('');
+    try {
+      const scope = {
+        round: summary.round_number,
+        targetDir: targetDirectory,
+        sliceId: report.slice_id,
+        digest: validDigest,
+      };
+      await submitQualityReview(
+        canApprove ? { ...scope, reason: reason.trim() } : { ...scope, decisions },
+      );
+      onRefresh?.();
+    } catch (cause) {
+      setReviewError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const renderDecisionSelector = (issueId?: string) => (
+    <select
+      className="rounded-md border border-border bg-background p-1 text-xs"
+      disabled={busy}
+      value={issueId ? (selected.get(issueId) ?? '') : ''}
+      aria-label={issueId ?? t('studio.quality.all')}
+      onChange={(event) => {
+        const choice = CHOICES.find((c) => c === event.currentTarget.value);
+        if (choice) {
+          setSelected((prev) =>
+            issueId
+              ? new Map(prev).set(issueId, choice)
+              : new Map(pendingIssues.map((i) => [i.issue_id, choice])),
+          );
+        }
+      }}
+    >
+      <option value="">{issueId ? '—' : t('studio.quality.all')}</option>
+      {CHOICES.map((c) => (
+        <option key={c} value={c}>
+          {t(`studio.quality.${c}`)}
+        </option>
+      ))}
+    </select>
+  );
+
+  const handleOpenFile = (filePath: string, directory = targetDirectory) => {
     const cleaned = filePath.trim();
-    if (!cleaned || !targetDirectory) return;
+    if (!cleaned || !directory) return;
     openCodeDrawer({
       mode: 'file',
       filePath: cleaned,
-      targetDirectory,
+      targetDirectory: directory,
     });
   };
+
+  const showRoundHeader = Boolean(summary && summary.round_number > 0);
+  const skippedReasonEntries = Object.entries(summary?.skipped_reasons ?? {});
+  const qualityMetricsEntries = Object.entries(summary?.quality_metrics ?? {});
 
   return (
     <div
       data-quality-report-view="true"
-      className="flex h-full min-h-0 flex-col gap-4 overflow-y-auto p-4"
+      className="flex h-full min-h-0 flex-col gap-4 overflow-y-auto p-4 [overflow-wrap:anywhere]"
     >
       {/* Block 1: Quality Summary Overview */}
       <section
@@ -142,7 +255,11 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-2.5">
           <div className="flex min-w-0 flex-wrap items-center gap-1.5">
             <Icon name="file-code" className="size-3.5 shrink-0 text-muted-foreground" />
-            <span className="text-xs font-semibold text-foreground">质量总览</span>
+            <span className="text-xs font-semibold text-foreground">
+              {showRoundHeader
+                ? `${t('studio.quality.report')} #${report.round_number}`
+                : '质量总览'}
+            </span>
             <span className="rounded-md bg-muted/60 px-1.5 py-0.5 font-mono text-[0.6875rem] text-muted-foreground">
               {report.slice_id}
             </span>
@@ -152,6 +269,11 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
             {summary?.verify_mode ? (
               <span className="rounded-md bg-muted/60 px-1.5 py-0.5 font-mono text-[0.6875rem] text-muted-foreground">
                 {summary.verify_mode}
+              </span>
+            ) : null}
+            {showRoundHeader && summary ? (
+              <span className="rounded-md bg-muted/60 px-1.5 py-0.5 font-mono text-[0.6875rem] text-muted-foreground">
+                {summary.closure_state} {summary.approved ? '✓' : ''}
               </span>
             ) : null}
           </div>
@@ -313,6 +435,19 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
           </div>
         </div>
 
+        {showRoundHeader && qualityMetricsEntries.length > 0 ? (
+          <dl className="flex flex-wrap gap-4 border-t border-border/60 pt-2 text-xs tabular-nums">
+            {['new_count', 'existing_count', 'fixed_count', 'incomparable_count'].map((key) => (
+              <div key={key}>
+                <dt className="text-[0.6875rem] text-muted-foreground">{key}</dt>
+                <dd className="font-mono text-sm font-semibold text-foreground">
+                  {summary?.quality_metrics[key] ?? '—'}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        ) : null}
+
         {summary && summary.families.length > 0 ? (
           <div data-quality-families="true" className="space-y-1.5 pt-1">
             <div className="text-[0.6875rem] font-semibold text-muted-foreground">
@@ -323,6 +458,7 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
                 const pct =
                   fam.collected > 0 ? Math.max(0, Math.min(100, (fam.passed / fam.collected) * 100)) : 0;
                 const allPassed = fam.failed === 0 && fam.collected > 0;
+                const familyLabel = FAMILY_LABELS[fam.family];
                 return (
                   <div
                     key={fam.family}
@@ -332,7 +468,7 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">
                         <span className="font-medium text-foreground">
-                          {FAMILY_LABELS[fam.family]}
+                          {familyLabel ? `${familyLabel} (${fam.family} · ${fam.collected})` : `${fam.family} · ${fam.collected}`}
                         </span>
                         <button
                           type="button"
@@ -344,8 +480,9 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
                         </button>
                       </div>
                       <div className="mt-0.5 font-mono text-[0.6875rem] text-muted-foreground tabular-nums">
-                        通过 {fam.passed} · 失败 {fam.failed}
-                        {fam.skipped > 0 ? ` · 跳过 ${fam.skipped}` : ''}
+                        {t('studio.quality.passed')} {fam.passed} · {t('studio.quality.failed')} {fam.failed}
+                        {fam.skipped > 0 ? ` · ${t('studio.quality.skipped')} ${fam.skipped}` : ''}
+                        {fam.warnings > 0 ? ` · ${t('studio.quality.warnings')} ${fam.warnings}` : ''}
                       </div>
                     </div>
 
@@ -384,6 +521,37 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
                 );
               })}
             </div>
+          </div>
+        ) : null}
+
+        {skippedReasonEntries.length > 0 ? (
+          <div className="space-y-0.5 border-t border-border/60 pt-2 text-[0.6875rem] text-muted-foreground">
+            {skippedReasonEntries.map(([key, value]) => (
+              <p key={key}>
+                {key} · {value}
+              </p>
+            ))}
+          </div>
+        ) : null}
+
+        {report.performance ? (
+          <div className="space-y-1.5 border-t border-border/60 pt-2 text-xs">
+            <div className="font-medium text-foreground">
+              HTTP · {report.performance.status} {report.performance.reason}
+            </div>
+            {report.performance.rows.map((row, index) => (
+              <div key={index} className="rounded-md border border-border/60 bg-background p-2 text-[0.6875rem]">
+                <strong>{row.case.scenario_id}</strong> {row.reason}
+                {[row.baseline, row.candidate].map((m, i) => (
+                  <p key={i} className="font-mono text-muted-foreground">
+                    {i ? 'candidate' : 'baseline'} ·{' '}
+                    {m
+                      ? `n=${m.total} · P50 ${m.p50_ms?.toFixed(1) ?? '—'} ms · P95 ${m.p95_ms?.toFixed(1) ?? '—'} ms · HTTP ⚠ ${(m.error_rate * 100).toFixed(1)}% ${m.breaches.join(', ')}`
+                      : '—'}
+                  </p>
+                ))}
+              </div>
+            ))}
           </div>
         ) : null}
       </section>
@@ -482,17 +650,19 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
           </h3>
           <div className="flex flex-col gap-1.5">
             {summary.coverage_boundaries.map((boundary, idx) => {
-              const bMeta = BOUNDARY_KIND_META[boundary.kind];
+              const bMeta = boundary.kind ? BOUNDARY_KIND_META[boundary.kind] : null;
               return (
                 <div
-                  key={`${boundary.kind}-${idx}`}
-                  data-quality-boundary={boundary.kind}
+                  key={`${boundary.kind ?? 'boundary'}-${idx}`}
+                  data-quality-boundary={boundary.kind ?? 'note'}
                   className="flex items-start gap-2 rounded-md border border-border/60 bg-background px-2.5 py-2 text-xs"
                 >
-                  <span className="inline-flex shrink-0 items-center gap-1 rounded bg-muted/60 px-1.5 py-0.5 text-[0.625rem] font-medium text-foreground">
-                    <span className={cn('size-1.5 rounded-full', bMeta.dotClassName)} />
-                    <span>{bMeta.label}</span>
-                  </span>
+                  {bMeta ? (
+                    <span className="inline-flex shrink-0 items-center gap-1 rounded bg-muted/60 px-1.5 py-0.5 text-[0.625rem] font-medium text-foreground">
+                      <span className={cn('size-1.5 rounded-full', bMeta.dotClassName)} />
+                      <span>{bMeta.label}</span>
+                    </span>
+                  ) : null}
                   <span className="min-w-0 flex-1 [overflow-wrap:anywhere] text-foreground/90">
                     {boundary.summary}
                   </span>
@@ -520,20 +690,24 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
             ) : (
               <div className="flex flex-col gap-1.5">
                 {summary.risks.map((risk, idx) => {
-                  const pMeta = RISK_PRIORITY_META[risk.priority];
+                  const pMeta = risk.priority ? RISK_PRIORITY_META[risk.priority] : null;
                   return (
                     <div
                       key={`${risk.category}-${idx}`}
                       className="space-y-1 rounded-md border border-border/60 bg-background p-2.5 text-xs"
                     >
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="inline-flex items-center gap-1 rounded bg-muted/60 px-1.5 py-0.5 font-mono text-[0.625rem] font-medium text-foreground">
-                          <span className={cn('size-1.5 rounded-full', pMeta.dotClassName)} />
-                          <span>{pMeta.label}</span>
-                        </span>
-                        <span className="rounded bg-muted/60 px-1.5 py-0.5 font-mono text-[0.625rem] text-muted-foreground">
-                          {risk.category}
-                        </span>
+                        {pMeta ? (
+                          <span className="inline-flex items-center gap-1 rounded bg-muted/60 px-1.5 py-0.5 font-mono text-[0.625rem] font-medium text-foreground">
+                            <span className={cn('size-1.5 rounded-full', pMeta.dotClassName)} />
+                            <span>{pMeta.label}</span>
+                          </span>
+                        ) : null}
+                        {risk.category ? (
+                          <span className="rounded bg-muted/60 px-1.5 py-0.5 font-mono text-[0.625rem] text-muted-foreground">
+                            {risk.category}
+                          </span>
+                        ) : null}
                         <span className="font-medium text-foreground">{risk.summary}</span>
                       </div>
                       {risk.impact ? (
@@ -575,14 +749,16 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
         </section>
       ) : null}
 
-      {/* Block 5: Issue Ledger */}
-      {children ?? (
+      {/* Block 5: Unified Issue Ledger + Interactive Round Review Controls */}
       <section className="space-y-2.5 rounded-lg border border-border/70 bg-card p-3.5">
-        <div className="flex items-center justify-between border-b border-border/60 pb-2">
-          <h3 className="text-xs font-semibold text-foreground">问题账本 (Issues)</h3>
-          <span className="font-mono text-[0.6875rem] text-muted-foreground">
-            共 {report.issues.length} 项
-          </span>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-2">
+          <div className="flex items-center gap-2">
+            <h3 className="text-xs font-semibold text-foreground">问题账本 (Issues)</h3>
+            <span className="font-mono text-[0.6875rem] text-muted-foreground">
+              共 {report.issues.length} 项
+            </span>
+          </div>
+          {canReview ? renderDecisionSelector() : null}
         </div>
 
         {report.issues.length === 0 ? (
@@ -592,7 +768,12 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
         ) : (
           <div className="space-y-2">
             {report.issues.map((issue) => {
-              const statusMeta = ISSUE_STATUS_META[issue.status];
+              const statusMeta = ISSUE_STATUS_META[issue.status] ?? {
+                label: issue.status,
+                className: 'bg-muted/60 text-muted-foreground',
+                dotClassName: 'bg-muted-foreground/50',
+              };
+              const known = issue.known_issue_confirmation;
               return (
                 <article
                   key={issue.issue_id}
@@ -616,22 +797,43 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
                         </span>
                       ) : null}
                     </div>
-                    <span
-                      className={cn(
-                        'inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[0.625rem] font-medium',
-                        statusMeta.className,
-                      )}
-                    >
-                      <span className={cn('size-1.5 rounded-full', statusMeta.dotClassName)} />
-                      <span>{statusMeta.label}</span>
-                    </span>
+                    <div className="flex shrink-0 items-center gap-2">
+                      {canReview && selected.has(issue.issue_id) ? (
+                        renderDecisionSelector(issue.issue_id)
+                      ) : issue.decision ? (
+                        <span className="rounded bg-muted/60 px-1.5 py-0.5 text-[0.625rem] font-medium text-foreground">
+                          {t(`studio.quality.${issue.decision}`)}
+                        </span>
+                      ) : null}
+                      <span
+                        className={cn(
+                          'inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[0.625rem] font-medium',
+                          statusMeta.className,
+                        )}
+                      >
+                        <span className={cn('size-1.5 rounded-full', statusMeta.dotClassName)} />
+                        <span>{statusMeta.label}</span>
+                      </span>
+                    </div>
                   </div>
 
                   <p className="text-xs font-medium text-foreground">{issue.title}</p>
 
-                  {issue.first_seen_anchor ? (
+                  {issue.expected || issue.actual ? (
+                    <div className="space-y-0.5 text-[0.6875rem] text-muted-foreground">
+                      <p>
+                        {t('studio.quality.expected')} · {issue.expected || '—'}
+                      </p>
+                      <p>
+                        {t('studio.quality.actual')} · {issue.actual || '—'}
+                      </p>
+                    </div>
+                  ) : null}
+
+                  {issue.first_seen_anchor || issue.sample_ids.length > 0 ? (
                     <div className="truncate font-mono text-[0.6875rem] text-muted-foreground">
                       锚点: {issue.first_seen_anchor}
+                      {issue.sample_ids.length > 0 ? ` · ${issue.sample_ids.join(', ')}` : ''}
                     </div>
                   ) : null}
 
@@ -645,7 +847,12 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
                     </p>
                   ) : null}
 
-                  {issue.evidence_refs.length > 0 && targetDirectory ? (
+                  {known?.confirmed_root_cause ? (
+                    <p className="text-[0.6875rem] text-muted-foreground">{known.confirmed_root_cause}</p>
+                  ) : null}
+
+                  {(issue.evidence_refs.length > 0 || (known && projectDir && issue.decision === 'known_issue' && /^[\w-]+$/.test(known.module))) &&
+                  targetDirectory ? (
                     <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                       {issue.evidence_refs.map((refPath) => (
                         <button
@@ -658,6 +865,22 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
                           <span className="truncate">{refPath}</span>
                         </button>
                       ))}
+                      {known && projectDir && issue.decision === 'known_issue' && /^[\w-]+$/.test(known.module) ? (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          title={known.fingerprint}
+                          onClick={() =>
+                            handleOpenFile(
+                              `knowledge/memory/episodic/known-issues/${known.module}.json`,
+                              projectDir,
+                            )
+                          }
+                          className="h-6 px-1.5 text-[0.6875rem]"
+                        >
+                          KB · {known.module}
+                        </Button>
+                      ) : null}
                     </div>
                   ) : null}
                 </article>
@@ -665,8 +888,43 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
             })}
           </div>
         )}
+
+        {reviewError ? (
+          <p role="alert" className="text-xs text-destructive">
+            {reviewError}
+          </p>
+        ) : null}
+
+        {canApprove ? (
+          <label className="flex flex-col gap-1 text-xs">
+            <span>{t('studio.quality.reason')}</span>
+            <textarea
+              className="rounded-md border border-border bg-background p-2 text-xs"
+              value={reason}
+              onChange={(e) => setReason(e.currentTarget.value)}
+            />
+          </label>
+        ) : null}
+
+        {canApprove || canReview ? (
+          <div className="pt-1">
+            <Button
+              size="sm"
+              onClick={() => void handleSaveReview()}
+              disabled={
+                busy ||
+                (canApprove ? !reason.trim() : decisions.length !== pendingIssues.length)
+              }
+            >
+              {canApprove
+                ? t('studio.quality.approve')
+                : fixNowCount
+                  ? `${t('studio.quality.rerun')} (${fixNowCount})`
+                  : t('studio.quality.save')}
+            </Button>
+          </div>
+        ) : null}
       </section>
-      )}
     </div>
   );
 };

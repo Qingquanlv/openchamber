@@ -4,10 +4,8 @@ import {
   isAbsolutePath,
   isPathWithinRoot,
 } from '@/components/views/files/view/fileViewPaths';
-import {
-  extractStudioAppIdFromHostname,
-  platformApi,
-} from '@/lib/app-studio/platformApi';
+import { getHostCapabilities } from '@/lib/app-studio/hostCapabilities';
+import { studioHostApi } from '@/lib/app-studio/studioHostApi';
 import { captureRuntimeInstance, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { fetchDevServers, type DevServerDiscovery } from '@/lib/browser/devServers';
 import { isLoopbackHttpUrl } from '@/lib/url';
@@ -308,7 +306,7 @@ export function usePreviewIframeNavigation(options: {
     ) {
       return;
     }
-    const appId = studioAppIdOverride ?? extractStudioAppIdFromHostname();
+    const appId = studioAppIdOverride ?? getHostCapabilities().studioAppId;
     if (!appId) {
       completedBootstrapKeyRef.current = bootstrapKey;
       setBootstrappedKey(bootstrapKey);
@@ -318,7 +316,7 @@ export function usePreviewIframeNavigation(options: {
 
     let cancelled = false;
     inFlightBootstrapKeyRef.current = bootstrapKey;
-    void platformApi
+    void studioHostApi
       .mintTicket(appId, 'preview')
       .then((res) => {
         if (cancelled) return;

@@ -3,9 +3,9 @@ import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
 import { useFeatureDiagramHub, type FlatCaseFlowItem } from '@/hooks/useAppStudioDataBackend';
 import { resolveFilePathWithinDirectory } from '@/hooks/useAppStudioUiUtils';
+import { stripSourceLineSuffix } from '@/lib/app-studio/appStudioUtils';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
-import { useAppStudioStageStore } from '@/stores/useAppStudioStageStore';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
 import { useFilesViewTabsStore } from '@/stores/useFilesViewTabsStore';
 import {
@@ -16,7 +16,6 @@ import { useInputStore } from '@/sync/input-store';
 import { normalizeStudioDirectory } from '../sidebar/projectRequirementModel';
 import { CaseAaTextStepsView } from './CaseAaTextStepsView';
 import { CaseSequenceDiagramView } from './CaseSequenceDiagramView';
-import { buildComponentC4Layout } from './componentC4Parser';
 import { DiagramFilterDropdowns } from './DiagramFilterDropdowns';
 import { FeatureComponentC4Canvas } from './FeatureComponentC4Canvas';
 
@@ -35,10 +34,6 @@ const CASE_CHANGE_BADGE_MAP = new Map<
 const EMPTY_FEATURES: NonNullable<ReturnType<typeof useFeatureDiagramHub>['data']>['features'] = [];
 const EMPTY_ACTORS: NonNullable<ReturnType<typeof useFeatureDiagramHub>['data']>['actors'] = [];
 const EMPTY_ROLE_EDGES: NonNullable<ReturnType<typeof useFeatureDiagramHub>['data']>['role_module_edges'] = [];
-
-function sourceFilePath(path: string): string {
-  return path.trim().replace(/(?::\d+)+$/, '');
-}
 
 function basenameOf(path: string): string {
   const parts = path.split('/');
@@ -62,10 +57,8 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps> = ({
   const [selectedRolesOverride, setSelectedRolesOverride] = React.useState<Set<string> | null>(null);
   const [selectedFeaturesOverride, setSelectedFeaturesOverride] = React.useState<Set<string> | null>(null);
   const [selectedCaseId, setSelectedCaseId] = React.useState<string | null>(null);
-  const [selectedC4NodeId, setSelectedC4NodeId] = React.useState<string | null>(null);
   const [lastPinnedHint, setLastPinnedHint] = React.useState<string | null>(null);
 
-  const openCodeDrawer = useAppStudioStageStore((state) => state.openCodeDrawer);
   const setActiveStageTab = useAppStudioStore((state) => state.setActiveStageTab);
   const setPreviewPath = useAppStudioStore((state) => state.setPreviewPath);
 
@@ -212,27 +205,7 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps> = ({
     return actorLabelMap.get(actorId) ?? actorId;
   }, [activeCase, actorLabelMap]);
 
-  const componentLayout = React.useMemo(() => {
-    const dsl = data?.component_c4_dsl ?? '';
-    return dsl.trim() ? buildComponentC4Layout(dsl) : null;
-  }, [data?.component_c4_dsl]);
-
-  const selectedC4Node = React.useMemo(() => {
-    if (!componentLayout || !selectedC4NodeId) return null;
-    return componentLayout.nodes.find((n) => n.id === selectedC4NodeId) ?? null;
-  }, [componentLayout, selectedC4NodeId]);
-
-  const caseSource = resolveFilePathWithinDirectory(targetDirectory, sourceFilePath(activeCase?.source_path ?? ''));
-
-  const handleOpenSourceFile = (sourcePath: string) => {
-    const cleanedPath = sourceFilePath(sourcePath);
-    if (!cleanedPath) return;
-    openCodeDrawer({
-      mode: 'file',
-      filePath: cleanedPath,
-      targetDirectory,
-    });
-  };
+  const caseSource = resolveFilePathWithinDirectory(targetDirectory, stripSourceLineSuffix(activeCase?.source_path ?? ''));
 
   const handleAttachSpecToChat = React.useCallback(
     (label: string, codeLines: string[]) => {
@@ -414,10 +387,7 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps> = ({
       <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
         {diagramMode === 'component' ? (
           <FeatureComponentC4Canvas
-            layout={componentLayout}
             loading={status === 'loading'}
-            selectedNodeId={selectedC4NodeId}
-            selectedNode={selectedC4Node}
             actors={actors}
             features={features}
             cases={data?.cases ?? []}
@@ -427,20 +397,6 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps> = ({
             selectedFeatures={selectedFeatures}
             onSelectModuleForFlow={handleSelectModuleFromC4}
             onAttachC4ItemToChat={handleAttachSpecToChat}
-            onSelectNode={(node) => {
-              setSelectedC4NodeId(node.id);
-              handleAttachSpecToChat(
-                `组件 · ${node.title}`,
-                [
-                  `Component: ${node.title}`,
-                  node.fdaId ? `ID: ${node.fdaId}` : `Kind: ${node.kind}`,
-                  `Change: ${node.change}`,
-                  node.source ? `Source: ${node.source}` : '',
-                ].filter(Boolean),
-              );
-              if (node.source) handleOpenSourceFile(node.source);
-            }}
-            onOpenSourceFile={handleOpenSourceFile}
             onJumpToPreviewRoute={handleJumpToPreviewRoute}
           />
         ) : (

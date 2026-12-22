@@ -13,7 +13,7 @@ import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { useAppStudioSync, useProjectRequirementGroups } from '@/hooks/useAppStudioSync';
 import type { RequirementStatus } from '@/lib/app-studio/apiClient';
-import { extractStudioAppIdFromHostname } from '@/lib/app-studio/platformApi';
+import { useHostCapabilities } from '@/lib/app-studio/hostCapabilities';
 import { sessionEvents } from '@/lib/sessionEvents';
 import { cn } from '@/lib/utils';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
@@ -388,11 +388,11 @@ export const RequirementTreeSidebar: React.FC<RequirementTreeSidebarProps> = ({
   showRuntimeButtons = true,
   showUpdateButton = false,
 }) => {
-  const hostedAppId = extractStudioAppIdFromHostname();
+  const { studioAppId: hostedAppId, allowDirectoryControls } = useHostCapabilities();
   const hostedNewOpen = useHostedNewViewStore((state) => state.hostedNewOpen);
   const closeHostedNewView = useHostedNewViewStore((state) => state.closeHostedNewView);
   const effectiveHideDirectoryControls =
-    hideDirectoryControls || hostedAppId !== null;
+    hideDirectoryControls || !allowDirectoryControls;
   useAppStudioSync({ enabled: isVisible });
   const groups = useProjectRequirementGroups();
   const activeProjectId = useProjectsStore((state) => state.activeProjectId);

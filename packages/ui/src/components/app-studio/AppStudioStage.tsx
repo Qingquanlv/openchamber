@@ -9,12 +9,11 @@ import { Spinner } from '@/components/ui/spinner';
 import { useActiveProjectLayoutMode, usePreviewScope } from '@/hooks/useAppStudioSync';
 import { useElementWidth } from '@/hooks/useAppStudioWorkspaceHooks';
 import { useEffectiveStudioScope } from '@/hooks/useEffectiveStudioScope';
-import { useConsumeHostedInitialPrompt } from '@/hooks/usePlatformPortal';
+import { useConsumeHostedInitialPrompt } from '@/hooks/useHostedInitialPrompt';
 import { cn } from '@/lib/utils';
-import {
-  extractStudioAppIdFromHostname,
-  getAppDownloadUrl,
-} from '@/lib/app-studio/platformApi';
+import { useHostCapabilities } from '@/lib/app-studio/hostCapabilities';
+import { deriveStudioPrimaryCta } from '@/lib/app-studio/studioPrimaryCta';
+import { getAppDownloadUrl } from '@/lib/app-studio/studioHostApi';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
 import { useAppStudioStageStore } from '@/stores/useAppStudioStageStore';
 import { useInputStore } from '@/sync/input-store';
@@ -23,7 +22,11 @@ import { DataBackendPane } from './data-backend/DataBackendPane';
 import { FeatureDiagramHubView } from './data-backend/FeatureDiagramHubView';
 import { RunInsightsPane } from './insights/RunInsightsPane';
 import { LivePreviewPane } from './preview/LivePreviewPane';
-import { normalizeStudioDirectory, type ActiveStageTab, type RequirementRowNode } from './sidebar/projectRequirementModel';
+import {
+  findRequirementNode,
+  normalizeStudioDirectory,
+  type ActiveStageTab,
+} from './sidebar/projectRequirementModel';
 import { TestsHubPane } from './tests-hub/TestsHubPane';
 
 const STAGE_TABS: ReadonlyArray<{ id: ActiveStageTab; label: string; icon: IconName }> = [
@@ -34,48 +37,6 @@ const STAGE_TABS: ReadonlyArray<{ id: ActiveStageTab; label: string; icon: IconN
   { id: 'tests', label: '接口与验证', icon: 'flask' },
   { id: 'code', label: '代码', icon: 'code' },
 ];
-
-function findActiveRequirement(
-  activeSliceId: string | null,
-  activeTargetDir: string | null,
-  requirementsByProject: ReturnType<typeof useAppStudioStore.getState>['requirementsByProject'],
-): RequirementRowNode | null {
-  if (!activeSliceId) return null;
-  const normTarget = normalizeStudioDirectory(activeTargetDir);
-  for (const tree of Object.values(requirementsByProject)) {
-    for (const item of [...tree.active, ...tree.archived]) {
-      if (item.slice_id === activeSliceId) {
-        if (!normTarget || normalizeStudioDirectory(item.worktree_dir) === normTarget) {
-          return {
-            kind: 'requirement',
-            sliceId: item.slice_id,
-            title: item.title,
-            requirement: item.requirement,
-            track: item.track,
-            scope: item.scope,
-            status: item.status,
-            lifecycle: item.lifecycle,
-            projectId: '',
-            projectDirectory: tree.project_dir,
-            worktreeDir: item.worktree_dir,
-            branch: item.branch,
-            sessionId: item.main_session_id ?? null,
-            prototypeReady: item.prototype_ready ?? false,
-            previewReady: item.preview_ready,
-            previewDirty: item.preview_dirty,
-            fastVerifyPassed: item.fast_verify_passed,
-            deliveryGate:item.delivery_gate,
-            deepAcceptancePassed: item.deep_acceptance_passed,
-            startedAt: item.started_at ?? null,
-            terminalAt: item.terminal_at ?? null,
-            archived: item.archived,
-          };
-        }
-      }
-    }
-  }
-  return null;
-}
 
 export const AppStudioStage: React.FC = () => {
   const {t}=useI18n();
@@ -101,52 +62,37 @@ export const AppStudioStage: React.FC = () => {
   const buildStatus = useAppStudioStageStore((state) => activeSliceId ? state.buildStreamByWorkspace[resolvePreviewWorkspaceKey(activeSliceId, activeTargetDir)]?.status : undefined);
   const [headerRef, headerWidth] = useElementWidth<HTMLElement>();
   const [previewToolbarSlot, setPreviewToolbarSlot] = React.useState<HTMLDivElement | null>(null);
-  const hostedAppId = React.useMemo(() => extractStudioAppIdFromHostname(), []);
+  const { studioAppId: hostedAppId } = useHostCapabilities();
   useConsumeHostedInitialPrompt(hostedAppId, activeProject);
   const [measureToolbar, toolbarWidth] = useElementWidth<HTMLDivElement>();
   const toolbarRef = React.useCallback((slot: HTMLDivElement | null) => {
     setPreviewToolbarSlot(slot);
     return measureToolbar(slot);
   }, [measureToolbar]);
-  const activeReq = findActiveRequirement(activeSliceId, activeTargetDir, requirementsByProject);
+  const activeReq = findRequirementNode(requirementsByProject, activeSliceId, activeTargetDir);
   const workspaceKey = resolvePreviewWorkspaceKey(activeSliceId, activeTargetDir);
   const deepAcceptance = activeSliceId ? deepAcceptanceBySlice[resolvePreviewWorkspaceKey(activeSliceId,activeTargetDir)] : undefined;
   const finalizePending = activeSliceId ? Boolean(finalizePendingBySlice[resolvePreviewWorkspaceKey(activeSliceId,activeTargetDir)]) : false;
   const finalizeError = activeSliceId ? finalizeErrorBySlice[resolvePreviewWorkspaceKey(activeSliceId,activeTargetDir)] : null;
   const isDeepAcceptanceRunning = deepAcceptance?.status === 'running';
 
-  const isRequirementFinalized =
-    activeReq?.archived || activeReq?.status === 'finalized' || activeRequirementStatus === 'finalized';
-  const canFinalize =
-    Boolean(activeReq) &&
-    !isRequirementFinalized &&
-    !isDeepAcceptanceRunning && (!activeReq?.deliveryGate || activeReq.deliveryGate==='ready') &&
-    Boolean(activeReq?.deepAcceptancePassed) &&
-    !activeReq?.previewDirty;
-  const previewVerified = Boolean(activeReq?.previewReady && !activeReq.previewDirty && (!buildStatus || buildStatus === 'idle' || buildStatus === 'preview_ready'));
+  const primaryCta = deriveStudioPrimaryCta({
+    activeChatScopeKind,
+    activeSliceId,
+    activeTargetDir,
+    activeRequirementStatus,
+    activeReq,
+    activeStageTab,
+    buildStatus,
+    isDeepAcceptanceRunning,
+  });
+  const isRequirementFinalized = primaryCta.kind === 'finalized';
+  const previewVerified = Boolean(
+    activeReq?.previewReady &&
+      !activeReq.previewDirty &&
+      (!buildStatus || buildStatus === 'idle' || buildStatus === 'preview_ready'),
+  );
   const previewReloadNonce = useAppStudioStageStore((state) => state.previewReloadByWorkspace[workspaceKey] ?? 0);
-  const canRunDeepAcceptance =
-    Boolean(activeReq) &&
-    !isRequirementFinalized &&
-    !canFinalize &&
-    previewVerified;
-
-  const isBuildingOrVerifying =
-    isDeepAcceptanceRunning || buildStatus === 'building';
-  const canGenerateArchitectureFromPreview =
-    Boolean(activeReq) &&
-    !isRequirementFinalized &&
-    !isBuildingOrVerifying &&
-    !canFinalize &&
-    !canRunDeepAcceptance &&
-    activeStageTab === 'preview';
-  const canGenerateCodeFromSpec =
-    Boolean(activeReq) &&
-    !isRequirementFinalized &&
-    !isBuildingOrVerifying &&
-    !canFinalize &&
-    !canRunDeepAcceptance &&
-    activeStageTab === 'spec';
 
   const projectDir = activeReq?.projectDirectory ?? activeProject?.path ?? null;
   const { effectiveTargetDirectory, effectiveSliceId } = useEffectiveStudioScope(null, projectDir);
@@ -311,142 +257,140 @@ export const AppStudioStage: React.FC = () => {
             <span className={cn(compactDrawerLabel && 'sr-only')}>查看改动</span>
           </Button>
 
-          {activeChatScopeKind === 'requirement' && activeSliceId && activeTargetDir ? (
-            isRequirementFinalized ? (
-              <span
-                data-stage-finalized-badge="true"
-                className={cn(
-                  'inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md bg-muted/60 font-medium text-foreground',
-                  denseHeader ? 'px-2 text-[0.6875rem]' : 'px-2.5 text-xs',
-                )}
+          {primaryCta.kind === 'finalized' ? (
+            <span
+              data-stage-finalized-badge="true"
+              className={cn(
+                'inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md bg-muted/60 font-medium text-foreground',
+                denseHeader ? 'px-2 text-[0.6875rem]' : 'px-2.5 text-xs',
+              )}
+            >
+              <span className="size-1.5 shrink-0 rounded-full bg-[var(--status-success)]" />
+              <span>{primaryCta.archived ? '已归档' : t('studio.quality.merge')}</span>
+            </span>
+          ) : primaryCta.kind === 'approval' && activeSliceId && activeTargetDir ? (
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => openQuality(resolvePreviewWorkspaceKey(activeSliceId, activeTargetDir))}
+              className="h-7 shrink-0 whitespace-nowrap px-2.5 text-xs"
+            >
+              {t('studio.quality.approve')}
+            </Button>
+          ) : primaryCta.kind === 'blocked' && activeSliceId && activeTargetDir ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              data-stage-quality-blocked="true"
+              title={`${t('studio.quality.report')} · ${primaryCta.deliveryGate}`}
+              onClick={() => openQuality(resolvePreviewWorkspaceKey(activeSliceId, activeTargetDir))}
+              className="h-7 shrink-0 gap-1.5 whitespace-nowrap px-2 text-xs"
+            >
+              <span className="size-1.5 shrink-0 rounded-full bg-[var(--status-error)]" />
+              <span>{t('studio.quality.report')}</span>
+            </Button>
+          ) : primaryCta.kind === 'finalize' && activeSliceId && activeTargetDir ? (
+            <div className="flex shrink-0 items-center gap-1">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                data-stage-quality-shortcut="true"
+                onClick={() => openQuality(resolvePreviewWorkspaceKey(activeSliceId, activeTargetDir))}
+                className="h-7 shrink-0 gap-1 whitespace-nowrap px-2 text-xs"
               >
                 <span className="size-1.5 shrink-0 rounded-full bg-[var(--status-success)]" />
-                <span>{activeReq?.archived ? '已归档' : t('studio.quality.merge')}</span>
-              </span>
-            ) : activeReq?.deliveryGate==='approval' ? (
-              <Button
-                type="button"
-                size="sm"
-                onClick={()=>openQuality(resolvePreviewWorkspaceKey(activeSliceId,activeTargetDir))}
-                className="h-7 shrink-0 whitespace-nowrap px-2.5 text-xs"
-              >
-                {t('studio.quality.approve')}
+                <span>评估报告</span>
               </Button>
-            ) : activeReq?.deliveryGate === 'blocked' ? (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                data-stage-quality-blocked="true"
-                title={`${t('studio.quality.report')} · ${activeReq.deliveryGate}`}
-                onClick={() => openQuality(resolvePreviewWorkspaceKey(activeSliceId, activeTargetDir))}
-                className="h-7 shrink-0 gap-1.5 whitespace-nowrap px-2 text-xs"
-              >
-                <span className="size-1.5 shrink-0 rounded-full bg-[var(--status-error)]" />
-                <span>{t('studio.quality.report')}</span>
-              </Button>
-            ) : canFinalize ? (
-              <div className="flex shrink-0 items-center gap-1">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  data-stage-quality-shortcut="true"
-                  onClick={() => openQuality(resolvePreviewWorkspaceKey(activeSliceId, activeTargetDir))}
-                  className="h-7 shrink-0 gap-1 whitespace-nowrap px-2 text-xs"
-                >
-                  <span className="size-1.5 shrink-0 rounded-full bg-[var(--status-success)]" />
-                  <span>评估报告</span>
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  data-stage-primary-cta="true"
-                  data-stage-cta-kind="finalize"
-                  disabled={finalizePending}
-                  onClick={() => void runFinalizeSlice(activeSliceId, activeTargetDir, projectDir)}
-                  className="h-7 shrink-0 gap-1.5 whitespace-nowrap px-2.5 text-xs"
-                >
-                  {finalizePending ? (
-                    <Icon name="loader-4" className="size-3.5 shrink-0 animate-spin" />
-                  ) : (
-                    <Icon name="check" className="size-3.5 shrink-0" />
-                  )}
-                  <span>Publish</span>
-                </Button>
-              </div>
-            ) : isBuildingOrVerifying ? (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                data-stage-primary-cta="true"
-                data-stage-cta-kind="running"
-                onClick={() => {
-                  setActiveInsightsSection('workflow');
-                  setActiveStageTab('insights');
-                }}
-                className="h-7 shrink-0 gap-1.5 whitespace-nowrap px-2.5 text-xs"
-              >
-                <Icon name="loader-4" className="size-3.5 shrink-0 animate-spin" />
-                <span>生成自测中</span>
-              </Button>
-            ) : canRunDeepAcceptance ? (
               <Button
                 type="button"
                 size="sm"
                 data-stage-primary-cta="true"
-                data-stage-cta-kind="deep-acceptance"
-                disabled={isDeepAcceptanceRunning}
-                onClick={() => void runDeepAcceptance(activeSliceId, activeTargetDir, projectDir)}
+                data-stage-cta-kind="finalize"
+                disabled={finalizePending}
+                onClick={() => void runFinalizeSlice(activeSliceId, activeTargetDir, projectDir)}
                 className="h-7 shrink-0 gap-1.5 whitespace-nowrap px-2.5 text-xs"
               >
-                {isDeepAcceptanceRunning ? (
+                {finalizePending ? (
                   <Icon name="loader-4" className="size-3.5 shrink-0 animate-spin" />
                 ) : (
-                  <Icon name="shield-check" className="size-3.5 shrink-0" />
+                  <Icon name="check" className="size-3.5 shrink-0" />
                 )}
-                <span>深度验收</span>
+                <span>Publish</span>
               </Button>
-            ) : canGenerateArchitectureFromPreview ? (
-              <Button
-                type="button"
-                size="sm"
-                data-stage-primary-cta="true"
-                data-stage-cta-kind="generate-architecture"
-                onClick={() => {
-                  useInputStore
-                    .getState()
-                    .setPendingInputText(
-                      '前端页面原型已确认，请基于当前页面设计反推架构设计与用例流程。',
-                      'replace',
-                    );
-                }}
-                className="h-7 shrink-0 gap-1.5 whitespace-nowrap px-2.5 text-xs"
-              >
-                <Icon name="flow-chart" className="size-3.5 shrink-0" />
-                <span>生成架构设计</span>
-              </Button>
-            ) : canGenerateCodeFromSpec ? (
-              <Button
-                type="button"
-                size="sm"
-                data-stage-primary-cta="true"
-                data-stage-cta-kind="generate-code"
-                onClick={() => {
-                  useInputStore
-                    .getState()
-                    .setPendingInputText(
-                      '架构设计已确认，请基于当前架构设计与用例流程开始生成前后端代码并执行自测验证。',
-                      'replace',
-                    );
-                }}
-                className="h-7 shrink-0 gap-1.5 whitespace-nowrap px-2.5 text-xs"
-              >
-                <Icon name="code" className="size-3.5 shrink-0" />
-                <span>生成代码</span>
-              </Button>
-            ) : null
+            </div>
+          ) : primaryCta.kind === 'running' ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              data-stage-primary-cta="true"
+              data-stage-cta-kind="running"
+              onClick={() => {
+                setActiveInsightsSection('workflow');
+                setActiveStageTab('insights');
+              }}
+              className="h-7 shrink-0 gap-1.5 whitespace-nowrap px-2.5 text-xs"
+            >
+              <Icon name="loader-4" className="size-3.5 shrink-0 animate-spin" />
+              <span>生成自测中</span>
+            </Button>
+          ) : primaryCta.kind === 'deep-acceptance' && activeSliceId && activeTargetDir ? (
+            <Button
+              type="button"
+              size="sm"
+              data-stage-primary-cta="true"
+              data-stage-cta-kind="deep-acceptance"
+              disabled={isDeepAcceptanceRunning}
+              onClick={() => void runDeepAcceptance(activeSliceId, activeTargetDir, projectDir)}
+              className="h-7 shrink-0 gap-1.5 whitespace-nowrap px-2.5 text-xs"
+            >
+              {isDeepAcceptanceRunning ? (
+                <Icon name="loader-4" className="size-3.5 shrink-0 animate-spin" />
+              ) : (
+                <Icon name="shield-check" className="size-3.5 shrink-0" />
+              )}
+              <span>深度验收</span>
+            </Button>
+          ) : primaryCta.kind === 'generate-architecture' ? (
+            <Button
+              type="button"
+              size="sm"
+              data-stage-primary-cta="true"
+              data-stage-cta-kind="generate-architecture"
+              onClick={() => {
+                useInputStore
+                  .getState()
+                  .setPendingInputText(
+                    '前端页面原型已确认，请基于当前页面设计反推架构设计与用例流程。',
+                    'replace',
+                  );
+              }}
+              className="h-7 shrink-0 gap-1.5 whitespace-nowrap px-2.5 text-xs"
+            >
+              <Icon name="flow-chart" className="size-3.5 shrink-0" />
+              <span>生成架构设计</span>
+            </Button>
+          ) : primaryCta.kind === 'generate-code' ? (
+            <Button
+              type="button"
+              size="sm"
+              data-stage-primary-cta="true"
+              data-stage-cta-kind="generate-code"
+              onClick={() => {
+                useInputStore
+                  .getState()
+                  .setPendingInputText(
+                    '架构设计已确认，请基于当前架构设计与用例流程开始生成前后端代码并执行自测验证。',
+                    'replace',
+                  );
+              }}
+              className="h-7 shrink-0 gap-1.5 whitespace-nowrap px-2.5 text-xs"
+            >
+              <Icon name="code" className="size-3.5 shrink-0" />
+              <span>生成代码</span>
+            </Button>
           ) : null}
         </div>
       </header>
