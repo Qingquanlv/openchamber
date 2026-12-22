@@ -9,12 +9,10 @@ import { Spinner } from '@/components/ui/spinner';
 import { useActiveProjectLayoutMode, usePreviewScope } from '@/hooks/useAppStudioSync';
 import { useElementWidth } from '@/hooks/useAppStudioWorkspaceHooks';
 import { useEffectiveStudioScope } from '@/hooks/useEffectiveStudioScope';
-import { useConsumeHostedInitialPrompt } from '@/hooks/usePlatformPortal';
+import { useConsumeHostedInitialPrompt } from '@/hooks/useHostedInitialPrompt';
 import { cn } from '@/lib/utils';
-import {
-  extractStudioAppIdFromHostname,
-  getAppDownloadUrl,
-} from '@/lib/app-studio/platformApi';
+import { useHostCapabilities } from '@/lib/app-studio/hostCapabilities';
+import { getAppDownloadUrl } from '@/lib/app-studio/studioHostApi';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
 import { useAppStudioStageStore } from '@/stores/useAppStudioStageStore';
 import { useInputStore } from '@/sync/input-store';
@@ -101,7 +99,7 @@ export const AppStudioStage: React.FC = () => {
   const buildStatus = useAppStudioStageStore((state) => activeSliceId ? state.buildStreamByWorkspace[resolvePreviewWorkspaceKey(activeSliceId, activeTargetDir)]?.status : undefined);
   const [headerRef, headerWidth] = useElementWidth<HTMLElement>();
   const [previewToolbarSlot, setPreviewToolbarSlot] = React.useState<HTMLDivElement | null>(null);
-  const hostedAppId = React.useMemo(() => extractStudioAppIdFromHostname(), []);
+  const { studioAppId: hostedAppId } = useHostCapabilities();
   useConsumeHostedInitialPrompt(hostedAppId, activeProject);
   const [measureToolbar, toolbarWidth] = useElementWidth<HTMLDivElement>();
   const toolbarRef = React.useCallback((slot: HTMLDivElement | null) => {

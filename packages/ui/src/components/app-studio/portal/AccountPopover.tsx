@@ -2,7 +2,7 @@ import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
 import { useOptionalThemeSystem } from '@/contexts/useThemeSystem';
-import type { AccountCredits, PlatformUser } from '@/lib/app-studio/platformApi';
+import type { AccountCredits, PlatformUser } from '@/lib/app-studio/studioHostApi';
 import { useI18n, type Locale } from '@/lib/i18n';
 import type { ThemeMode } from '@/types/theme';
 

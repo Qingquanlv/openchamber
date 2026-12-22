@@ -9,7 +9,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { useActiveProjectLayoutMode, useProjectRequirementGroups } from '@/hooks/useAppStudioSync';
-import { extractStudioAppIdFromHostname } from '@/lib/app-studio/platformApi';
+import { useHostCapabilities } from '@/lib/app-studio/hostCapabilities';
 import { cn } from '@/lib/utils';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
 import { useUIStore } from '@/stores/useUIStore';
@@ -27,9 +27,10 @@ export const AppStudioRequirementSwitcher: React.FC<{ className?: string }> = ({
   );
   const setSidebarOpen = useUIStore((state) => state.setSidebarOpen);
 
+  const { allowMultiProject } = useHostCapabilities();
   const [open, setOpen] = React.useState(false);
 
-  if (!isAppStudioMode || !activeProject || extractStudioAppIdFromHostname() !== null) {
+  if (!isAppStudioMode || !activeProject || !allowMultiProject) {
     return null;
   }
 
