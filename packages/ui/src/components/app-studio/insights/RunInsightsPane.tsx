@@ -145,7 +145,7 @@ export const RunInsightsPane: React.FC<RunInsightsPaneProps> = ({ initialSection
         data-run-insights-nav="true"
         role="tablist"
         aria-orientation="vertical"
-        className="flex shrink-0 flex-wrap items-center gap-1 border-b border-border/60 bg-background px-2.5 py-1.5 @[720px]/insights:w-44 @[720px]/insights:flex-col @[720px]/insights:flex-nowrap @[720px]/insights:items-stretch @[720px]/insights:gap-0.5 @[720px]/insights:border-b-0 @[720px]/insights:border-e @[720px]/insights:p-2"
+        className="flex shrink-0 flex-wrap items-center gap-0.5 border-b border-border/60 bg-background px-2 py-1.5 @[720px]/insights:w-44 @[720px]/insights:flex-col @[720px]/insights:flex-nowrap @[720px]/insights:items-stretch @[720px]/insights:gap-0.5 @[720px]/insights:border-b-0 @[720px]/insights:border-e @[720px]/insights:p-2"
       >
         {INSIGHTS_NAV_ITEMS.map((item) => {
           const active = activeSection === item.id;
@@ -158,7 +158,7 @@ export const RunInsightsPane: React.FC<RunInsightsPaneProps> = ({ initialSection
               data-run-insights-nav-item={item.id}
               onClick={() => handleSelectSection(item.id)}
               className={cn(
-                'flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1.5 text-start text-xs transition-colors @[720px]/insights:gap-2',
+                'flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 py-1 text-start text-[0.6875rem] transition-colors @[480px]/insights:gap-1.5 @[480px]/insights:px-2.5 @[480px]/insights:py-1.5 @[480px]/insights:text-xs @[720px]/insights:gap-2',
                 active
                   ? 'bg-interactive-selection font-medium text-foreground'
                   : 'text-muted-foreground hover:bg-interactive-hover hover:text-foreground',
@@ -169,7 +169,21 @@ export const RunInsightsPane: React.FC<RunInsightsPaneProps> = ({ initialSection
                 className={cn('size-3.5 shrink-0', active ? 'text-foreground' : 'text-muted-foreground')}
               />
               <span className="truncate">
-                {item.id === 'report' ? t('studio.quality.report') : item.label}
+                {item.id === 'report' ? (
+                  t('studio.quality.report')
+                ) : item.id === 'eval' ? (
+                  <>
+                    Eval
+                    <span className="hidden @[480px]/insights:inline"> 评测指标</span>
+                  </>
+                ) : item.id === 'retro' ? (
+                  <>
+                    Retro
+                    <span className="hidden @[480px]/insights:inline"> 复盘指标</span>
+                  </>
+                ) : (
+                  item.label
+                )}
               </span>
             </button>
           );
