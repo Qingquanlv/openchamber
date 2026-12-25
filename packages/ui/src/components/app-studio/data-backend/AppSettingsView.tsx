@@ -1,6 +1,7 @@
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
+import { StudioSettingsSection } from './StudioQueryBody';
 import { useAppSettingsRuntime } from '@/hooks/useAppStudioDataBackend';
 import { cn } from '@/lib/utils';
 import {
@@ -20,8 +21,8 @@ const AppSettingsContent: React.FC<AppSettingsViewProps> = ({
   sliceId,
 }) => {
   const settings = useAppStudioStageStore((state) => state.settingsByDir[targetDirectory]);
-  const settingsLoading = useAppStudioStageStore(
-    (state) => state.settingsLoadingByDir[targetDirectory] ?? false,
+  const settingsStatus = useAppStudioStageStore(
+    (state) => state.settingsStatusByDir[targetDirectory],
   );
   const settingsSaving = useAppStudioStageStore((state) => state.settingsSaving);
   const saveEnvUpdates = useAppStudioStageStore((state) => state.saveEnvUpdates);
@@ -72,6 +73,7 @@ const AppSettingsContent: React.FC<AppSettingsViewProps> = ({
 
   const handleSaveEnv = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (!settings || settingsStatus !== 'loaded') return;
     setEnvNotice(null);
     const updates: { [key: string]: string } = {};
     for (const row of mergedEnvRows) {
@@ -100,27 +102,24 @@ const AppSettingsContent: React.FC<AppSettingsViewProps> = ({
   return (
     <div
       data-app-settings-view="true"
-      className="flex h-full min-h-0 flex-col overflow-y-auto bg-background p-4"
+      className="flex h-full min-h-0 flex-col overflow-y-auto bg-background p-4 [overflow-wrap:anywhere]"
     >
-      <div className="mx-auto flex w-full max-w-4xl flex-col gap-5">
-        <section
-          data-settings-env-section="true"
-          className="rounded-lg border border-border/70 bg-card p-4"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-2.5">
+      <div className="mx-auto flex w-full max-w-4xl flex-col gap-4">
+        <StudioSettingsSection kind="env" targetDirectory={targetDirectory}>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-edge-muted pb-2.5">
             <div className="flex items-center gap-2">
               <Icon name="lock" className="size-3.5 shrink-0 text-muted-foreground" />
-              <h3 className="text-xs font-semibold text-foreground">
+              <h3 className="typography-ui-label font-semibold text-foreground">
                 环境变量配置（{settings?.env_path ?? '.env'}）
               </h3>
               {(settings?.missing_env_keys.length ?? 0) > 0 ? (
-                <span className="inline-flex items-center gap-1.5 rounded-md bg-muted/60 px-2 py-0.5 text-[0.6875rem] font-medium text-foreground">
-                  <span className="size-1.5 shrink-0 rounded-full bg-amber-500" />
+                <span className="inline-flex items-center gap-1.5 rounded-md bg-muted/60 px-2 py-0.5 typography-micro font-medium text-foreground">
+                  <span className="size-1.5 shrink-0 rounded-full bg-[var(--status-warning)]" />
                   <span>缺失 {settings?.missing_env_keys.length} 项</span>
                 </span>
               ) : null}
             </div>
-            {settingsLoading ? (
+            {settingsStatus === 'loading' ? (
               <Icon name="loader-4" className="size-4 animate-spin text-muted-foreground" />
             ) : null}
           </div>
@@ -152,13 +151,13 @@ const AppSettingsContent: React.FC<AppSettingsViewProps> = ({
                       <div className="flex min-w-0 flex-[1_1_11rem] items-center gap-1.5">
                         <span
                           title={entry.key}
-                          className="truncate font-mono text-[0.6875rem] font-medium text-foreground"
+                          className="truncate font-mono typography-micro font-medium text-foreground"
                         >
                           {entry.key}
                         </span>
                         {entry.missing ? (
-                          <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-muted/60 px-1.5 py-0.5 text-[0.5625rem] font-medium text-foreground">
-                            <span className="size-1.5 rounded-full bg-amber-500" />
+                          <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-muted/60 px-1.5 py-0.5 typography-micro font-medium text-foreground">
+                            <span className="size-1.5 rounded-full bg-[var(--status-warning)]" />
                             <span>缺失</span>
                           </span>
                         ) : null}
@@ -217,7 +216,7 @@ const AppSettingsContent: React.FC<AppSettingsViewProps> = ({
               <Button
                 type="submit"
                 size="sm"
-                disabled={settingsSaving}
+                disabled={settingsSaving || settingsStatus !== 'loaded'}
                 data-settings-save-env="true"
                 className="h-7 shrink-0 gap-1 whitespace-nowrap px-3 text-xs"
               >
@@ -231,14 +230,14 @@ const AppSettingsContent: React.FC<AppSettingsViewProps> = ({
                 role={envNotice.ok ? 'status' : 'alert'}
                 className={cn(
                   'text-xs',
-                  envNotice.ok ? 'text-emerald-600' : 'text-destructive',
+                  envNotice.ok ? 'text-[var(--status-success-text)]' : 'text-[var(--status-error-text)]',
                 )}
               >
                 {envNotice.text}
               </p>
             ) : null}
           </form>
-        </section>
+        </StudioSettingsSection>
 
         <SettingsDevServerSection
           key={workspaceKey}

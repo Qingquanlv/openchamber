@@ -2,6 +2,7 @@ import React from 'react';
 import { z } from 'zod';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
+import { StudioSettingsSection } from './StudioQueryBody';
 import { useAppSettingsRuntime } from '@/hooks/useAppStudioDataBackend';
 import { appStudioApi } from '@/lib/app-studio/apiClient';
 import {
@@ -15,7 +16,7 @@ import {
   type OutboundBindingV1,
 } from '@/lib/app-studio/apiSchemas';
 import { cn } from '@/lib/utils';
-import { useAppStudioStageStore } from '@/stores/useAppStudioStageStore';
+import { loadedStudioSettings, useAppStudioStageStore } from '@/stores/useAppStudioStageStore';
 import { normalizeStudioDirectory } from '../sidebar/projectRequirementModel';
 
 interface MockSandboxViewProps {
@@ -163,9 +164,7 @@ function applyKindChange(draft: BindingDraft, nextKind: OutboundBindingKind): Bi
 
 const MockSandboxContent: React.FC<MockSandboxViewProps> = ({ targetDirectory }) => {
   const settings = useAppStudioStageStore((state) => state.settingsByDir[targetDirectory]);
-  const settingsLoading = useAppStudioStageStore(
-    (state) => state.settingsLoadingByDir[targetDirectory] ?? false,
-  );
+  const settingsStatus = useAppStudioStageStore((state) => state.settingsStatusByDir[targetDirectory]);
   const openCodeDrawer = useAppStudioStageStore((state) => state.openCodeDrawer);
 
   useAppSettingsRuntime({
@@ -308,6 +307,7 @@ const MockSandboxContent: React.FC<MockSandboxViewProps> = ({ targetDirectory })
   };
 
   const handleSaveMockSandbox = async () => {
+    if (!settings || settingsStatus !== 'loaded') return;
     setSavingMock(true);
     setMockNotice(null);
 
@@ -446,9 +446,7 @@ const MockSandboxContent: React.FC<MockSandboxViewProps> = ({ targetDirectory })
         targetDir: targetDirectory,
         mockSandbox,
       });
-      useAppStudioStageStore.setState((state) => ({
-        settingsByDir: { ...state.settingsByDir, [targetDirectory]: updated },
-      }));
+      useAppStudioStageStore.setState((state) => loadedStudioSettings(state, targetDirectory, updated));
       setMockEnabledDraft(null);
       setEgressGuardDraft(null);
       setEgressAllowlistDraft(null);
@@ -499,9 +497,7 @@ const MockSandboxContent: React.FC<MockSandboxViewProps> = ({ targetDirectory })
           concurrent: webhookConcurrent,
         },
       });
-      useAppStudioStageStore.setState((state) => ({
-        settingsByDir: { ...state.settingsByDir, [targetDirectory]: res },
-      }));
+      useAppStudioStageStore.setState((state) => loadedStudioSettings(state, targetDirectory, res));
       const nextDeliveries: Array<z.infer<typeof webhookDeliverySchema>> = [];
       for (const rawDelivery of res.webhook_deliveries ?? []) {
         const parsed = webhookDeliverySchema.safeParse(rawDelivery);
@@ -534,7 +530,7 @@ const MockSandboxContent: React.FC<MockSandboxViewProps> = ({ targetDirectory })
     return (
       <div className="mt-2 flex flex-col gap-2 border-t border-border/50 pt-2 text-[0.6875rem]">
         {options?.editableIdentity ? (
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-2 @[480px]/sandbox:grid-cols-2">
             <label className="flex flex-col gap-1">
               <span className="text-muted-foreground">出站标识 (def_ref)</span>
               <input
@@ -571,7 +567,7 @@ const MockSandboxContent: React.FC<MockSandboxViewProps> = ({ targetDirectory })
         ) : null}
 
         {isSmtp ? (
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid grid-cols-1 gap-2 @[480px]/sandbox:grid-cols-2 @[840px]/sandbox:grid-cols-4">
             <label className="flex flex-col gap-1">
               <span className="text-muted-foreground">SMTP Host 环境变量</span>
               <input
@@ -633,8 +629,8 @@ const MockSandboxContent: React.FC<MockSandboxViewProps> = ({ targetDirectory })
           </div>
         ) : (
           <>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-6">
-              <label className="flex flex-col gap-1 sm:col-span-1">
+            <div className="grid grid-cols-1 gap-2 @[620px]/sandbox:grid-cols-6">
+              <label className="flex flex-col gap-1 @[620px]/sandbox:col-span-1">
                 <span className="text-muted-foreground">Method</span>
                 <select
                   data-mock-binding-method="true"
@@ -652,7 +648,7 @@ const MockSandboxContent: React.FC<MockSandboxViewProps> = ({ targetDirectory })
                   ))}
                 </select>
               </label>
-              <label className="flex flex-col gap-1 sm:col-span-3">
+              <label className="flex flex-col gap-1 @[620px]/sandbox:col-span-3">
                 <span className="text-muted-foreground">URL 匹配模式 (url_pattern)</span>
                 <input
                   type="text"
@@ -666,7 +662,7 @@ const MockSandboxContent: React.FC<MockSandboxViewProps> = ({ targetDirectory })
                   className="h-7 rounded border border-border bg-card px-2 font-mono text-xs"
                 />
               </label>
-              <label className="flex flex-col gap-1 sm:col-span-2">
+              <label className="flex flex-col gap-1 @[620px]/sandbox:col-span-2">
                 <span className="text-muted-foreground">
                   Base URL 环境变量 <span className="text-amber-600">(跨进程 Mock 路由必填)</span>
                 </span>
@@ -683,8 +679,8 @@ const MockSandboxContent: React.FC<MockSandboxViewProps> = ({ targetDirectory })
                 />
               </label>
             </div>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-              <label className="flex flex-col gap-1 sm:col-span-2">
+            <div className="grid grid-cols-1 gap-2 @[620px]/sandbox:grid-cols-3">
+              <label className="flex flex-col gap-1 @[620px]/sandbox:col-span-2">
                 <span className="text-muted-foreground">默认行为</span>
                 <select
                   data-mock-binding-behavior="true"
@@ -702,7 +698,7 @@ const MockSandboxContent: React.FC<MockSandboxViewProps> = ({ targetDirectory })
                   ))}
                 </select>
               </label>
-              <label className="flex flex-col gap-1 sm:col-span-1">
+              <label className="flex flex-col gap-1 @[620px]/sandbox:col-span-1">
                 <span className="text-muted-foreground">延迟 (ms)</span>
                 <input
                   type="text"
@@ -739,17 +735,14 @@ const MockSandboxContent: React.FC<MockSandboxViewProps> = ({ targetDirectory })
   return (
     <div
       data-mock-sandbox-view="true"
-      className="flex h-full min-h-0 flex-col overflow-y-auto bg-background p-4"
+      className="@container/sandbox flex h-full min-h-0 flex-col overflow-y-auto bg-background p-4"
     >
-      <div className="mx-auto flex w-full max-w-4xl flex-col gap-5">
-        <section
-          data-settings-mock-section="true"
-          className="rounded-lg border border-border/70 bg-card p-4"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-2.5">
+      <div className="mx-auto flex w-full max-w-4xl flex-col gap-4">
+        <StudioSettingsSection kind="mock" targetDirectory={targetDirectory}>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-edge-muted pb-2.5">
             <div className="flex flex-wrap items-center gap-2">
               <Icon name="shield-check" className="size-3.5 shrink-0 text-muted-foreground" />
-              <h3 className="text-xs font-semibold text-foreground">
+              <h3 className="typography-ui-label font-semibold text-foreground">
                 outbounds.py Mock 沙盒模拟器
               </h3>
               <span
@@ -758,7 +751,7 @@ const MockSandboxContent: React.FC<MockSandboxViewProps> = ({ targetDirectory })
               >
                 持久化至 .fda/deployment.yaml
               </span>
-              {settingsLoading ? (
+              {settingsStatus === 'loading' ? (
                 <Icon name="loader-4" className="size-3.5 animate-spin text-muted-foreground" />
               ) : null}
             </div>
@@ -766,7 +759,7 @@ const MockSandboxContent: React.FC<MockSandboxViewProps> = ({ targetDirectory })
               type="button"
               size="sm"
               variant="outline"
-              disabled={savingMock}
+              disabled={savingMock || settingsStatus !== 'loaded'}
               data-settings-save-mock="true"
               onClick={() => void handleSaveMockSandbox()}
               className="h-7 shrink-0 gap-1 whitespace-nowrap px-2.5 text-xs"
@@ -1011,17 +1004,17 @@ const MockSandboxContent: React.FC<MockSandboxViewProps> = ({ targetDirectory })
               {mockNotice.text}
             </p>
           ) : null}
-        </section>
+        </StudioSettingsSection>
 
-        <section className="rounded-lg border border-border/70 bg-card p-4">
+        <section className="oc-tile rounded-xl p-4 [overflow-wrap:anywhere]">
           <form
             data-settings-webhook-form="true"
             onSubmit={(event) => void handleTriggerWebhook(event)}
             className="flex flex-col gap-2.5 text-xs"
           >
-            <div className="flex items-center gap-2 border-b border-border/60 pb-2.5">
+            <div className="flex items-center gap-2 border-b border-edge-muted pb-2.5">
               <Icon name="send-plane" className="size-3.5 shrink-0 text-muted-foreground" />
-              <h3 className="text-xs font-semibold text-foreground">
+              <h3 className="typography-ui-label font-semibold text-foreground">
                 模拟外部 Webhook 回调重放
               </h3>
             </div>

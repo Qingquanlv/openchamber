@@ -1,4 +1,5 @@
 import React from 'react';
+import { StudioQueryBody } from './StudioQueryBody';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
 import { useFeatureDiagramHub, type FlatCaseFlowItem } from '@/hooks/useAppStudioDataBackend';
@@ -28,8 +29,8 @@ const CASE_CHANGE_BADGE_MAP = new Map<
   FlatCaseFlowItem['change'],
   { label: string; dotClassName: string }
 >([
-  ['added', { label: '本次新增', dotClassName: 'bg-amber-500' }],
-  ['modified', { label: '本次修改', dotClassName: 'bg-amber-500' }],
+  ['added', { label: '本次新增', dotClassName: 'bg-[var(--status-warning)]' }],
+  ['modified', { label: '本次修改', dotClassName: 'bg-[var(--status-warning)]' }],
   ['existing', { label: '存量', dotClassName: 'bg-muted-foreground/50' }],
 ]);
 
@@ -239,7 +240,7 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps & { workspac
 
   return (
     <div data-feature-diagram-hub="true" className="flex h-full min-h-0 flex-col bg-background">
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-background px-3 py-2">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-edge-muted bg-background px-3 py-1.5">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <DiagramFilterDropdowns
             actors={actors}
@@ -264,12 +265,12 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps & { workspac
             }}
           />
 
-          {diagramMode === 'flowchart' ? (
+          {data && diagramMode === 'flowchart' ? (
             <div
               role="group"
               aria-label="用例来源筛选"
               data-case-origin-filter-bar="true"
-              className="inline-flex items-center gap-0.5 rounded-md bg-muted/50 p-0.5"
+              className="inline-flex max-w-full flex-wrap items-center gap-0.5 oc-recessed rounded-lg p-0.5"
             >
               {(
                 [
@@ -285,9 +286,9 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps & { workspac
                   data-case-origin-filter={opt.id}
                   onClick={() => setCaseOriginFilter(opt.id)}
                   className={cn(
-                    'shrink-0 whitespace-nowrap rounded px-2 py-1 text-[0.6875rem] font-medium transition-colors',
+                    'shrink-0 whitespace-nowrap rounded px-2 py-1 typography-micro font-medium transition-colors',
                     caseOriginFilter === opt.id
-                      ? 'bg-background text-foreground shadow-2xs'
+                      ? 'oc-raised text-foreground'
                       : 'text-muted-foreground hover:text-foreground',
                   )}
                 >
@@ -302,7 +303,7 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps & { workspac
           <div
             role="tablist"
             aria-label="视图模式切换"
-            className="inline-flex items-center gap-0.5 rounded-md bg-muted/50 p-0.5"
+            className="inline-flex max-w-full flex-wrap items-center gap-0.5 oc-recessed rounded-lg p-0.5"
           >
             <button
               type="button"
@@ -311,9 +312,9 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps & { workspac
               data-diagram-mode="component"
               onClick={() => setDiagramMode('component')}
               className={cn(
-                'shrink-0 whitespace-nowrap rounded px-2.5 py-1 text-[0.6875rem] font-medium transition-colors',
+                'shrink-0 whitespace-nowrap rounded px-2.5 py-1 typography-micro font-medium transition-colors',
                 diagramMode === 'component'
-                  ? 'bg-background text-foreground shadow-2xs'
+                  ? 'oc-raised text-foreground'
                   : 'text-muted-foreground hover:text-foreground',
               )}
             >
@@ -326,9 +327,9 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps & { workspac
               data-diagram-mode="flowchart"
               onClick={() => setDiagramMode('flowchart')}
               className={cn(
-                'shrink-0 whitespace-nowrap rounded px-2.5 py-1 text-[0.6875rem] font-medium transition-colors',
+                'shrink-0 whitespace-nowrap rounded px-2.5 py-1 typography-micro font-medium transition-colors',
                 diagramMode === 'flowchart'
-                  ? 'bg-background text-foreground shadow-2xs'
+                  ? 'oc-raised text-foreground'
                   : 'text-muted-foreground hover:text-foreground',
               )}
             >
@@ -342,7 +343,7 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps & { workspac
             variant="ghost"
             aria-label="刷新架构设计"
             onClick={refresh}
-            className="h-7 w-7 shrink-0"
+            className="oc-quiet-icon size-7 shrink-0 rounded-lg"
           >
             <Icon
               name={status === 'loading' ? 'loader-4' : 'refresh'}
@@ -355,7 +356,7 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps & { workspac
       {lastPinnedHint ? (
         <div
           data-spec-pinned-hint="true"
-          className="flex shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-muted/20 px-3 py-1 text-[0.6875rem] text-muted-foreground"
+          className="flex shrink-0 items-center justify-between gap-2 border-b border-edge-muted bg-muted/20 px-3 py-1 typography-micro text-muted-foreground"
         >
           <span className="truncate">{lastPinnedHint}</span>
           <button
@@ -368,17 +369,7 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps & { workspac
         </div>
       ) : null}
 
-      {error ? (
-        <div
-          role="alert"
-          className="m-3 flex items-center gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive"
-        >
-          <Icon name="error-warning" className="size-4 shrink-0" />
-          <span>{error}</span>
-        </div>
-      ) : null}
-
-      <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+      <StudioQueryBody error={error} hasData={Boolean(data)}>
         {diagramMode === 'component' ? (
           <FeatureComponentC4Canvas
             loading={status === 'loading'}
@@ -399,9 +390,9 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps & { workspac
               <aside
                 data-case-tree="true"
                 aria-label="用例列表"
-                className="flex max-h-44 w-full shrink-0 flex-col overflow-y-auto border-b border-border/60 bg-muted/10 p-2 @[640px]/diagram:max-h-none @[640px]/diagram:w-56 @[640px]/diagram:border-b-0 @[640px]/diagram:border-e"
+                className="flex max-h-44 w-full shrink-0 flex-col overflow-y-auto border-b border-edge-muted p-2 @[640px]/diagram:max-h-none @[640px]/diagram:w-56 @[640px]/diagram:border-b-0 @[640px]/diagram:border-e"
               >
-              <div className="mb-1.5 flex items-center justify-between px-2 text-[0.6875rem] font-semibold text-muted-foreground">
+              <div className="mb-1.5 flex items-center justify-between px-2 typography-micro font-semibold text-muted-foreground">
                 <span>用例列表 ({flatCases.length})</span>
               </div>
               {status === 'loading' && flatCases.length === 0 ? (
@@ -432,7 +423,7 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps & { workspac
                 <div className="flex flex-col gap-3">
                   {groupedCases.map((group) => (
                     <div key={group.key} className="flex flex-col gap-1">
-                      <div className="flex items-center justify-between px-2 text-[0.625rem] font-semibold text-muted-foreground">
+                      <div className="flex items-center justify-between px-2 typography-micro font-semibold text-muted-foreground">
                         <span className="truncate font-mono">{group.label}</span>
                         <span className="shrink-0 tabular-nums">{group.items.length}</span>
                       </div>
@@ -464,10 +455,10 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps & { workspac
                                   {item.title}
                                 </span>
                                 <div className="flex items-center justify-between gap-1.5">
-                                  <span className="truncate rounded bg-muted/60 px-1.5 py-0.5 font-mono text-[0.5625rem] text-muted-foreground">
+                                  <span className="truncate rounded bg-muted/60 px-1.5 py-0.5 font-mono typography-micro text-muted-foreground">
                                     {itemActorLabel}
                                   </span>
-                                  <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-muted/60 px-1.5 py-0.5 text-[0.5625rem] font-medium text-foreground">
+                                  <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-muted/60 px-1.5 py-0.5 typography-micro font-medium text-foreground">
                                     <span
                                       className={cn('size-1.5 rounded-full', changeMeta.dotClassName)}
                                     />
@@ -494,12 +485,12 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps & { workspac
               ) : (
                 <div className="flex flex-col gap-3">
                   {/* Case Header (no verdict badge) */}
-                  <div className="flex flex-wrap items-start justify-between gap-2 border-b border-border/60 pb-3">
+                  <div className="flex flex-wrap items-start justify-between gap-2 border-b border-edge-muted pb-3">
                     <div className="flex min-w-0 flex-col gap-1">
                       <h4 className="text-sm font-semibold leading-snug text-foreground">
                         {activeCase.title}
                       </h4>
-                      <div className="flex flex-wrap items-center gap-2 text-[0.6875rem] text-muted-foreground">
+                      <div className="flex flex-wrap items-center gap-2 typography-micro text-muted-foreground">
                         <span className="rounded bg-muted/70 px-1.5 py-0.5 font-medium text-foreground">
                           角色：{activeCaseActorLabel}
                         </span>
@@ -554,7 +545,7 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps & { workspac
                     <div
                       role="tablist"
                       aria-label="用例视图切换"
-                      className="inline-flex items-center gap-0.5 rounded-md bg-muted/50 p-0.5"
+                      className="inline-flex max-w-full flex-wrap items-center gap-0.5 oc-recessed rounded-lg p-0.5"
                     >
                       <button
                         type="button"
@@ -563,9 +554,9 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps & { workspac
                         data-case-render-mode="sequence"
                         onClick={() => setCaseRenderMode('sequence')}
                         className={cn(
-                          'shrink-0 whitespace-nowrap rounded px-2.5 py-1 text-[0.6875rem] font-medium transition-colors',
+                          'shrink-0 whitespace-nowrap rounded px-2.5 py-1 typography-micro font-medium transition-colors',
                           caseRenderMode === 'sequence'
-                            ? 'bg-background text-foreground shadow-2xs'
+                            ? 'oc-raised text-foreground'
                             : 'text-muted-foreground hover:text-foreground',
                         )}
                       >
@@ -578,9 +569,9 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps & { workspac
                         data-case-render-mode="aa-text"
                         onClick={() => setCaseRenderMode('aa-text')}
                         className={cn(
-                          'shrink-0 whitespace-nowrap rounded px-2.5 py-1 text-[0.6875rem] font-medium transition-colors',
+                          'shrink-0 whitespace-nowrap rounded px-2.5 py-1 typography-micro font-medium transition-colors',
                           caseRenderMode === 'aa-text'
-                            ? 'bg-background text-foreground shadow-2xs'
+                            ? 'oc-raised text-foreground'
                             : 'text-muted-foreground hover:text-foreground',
                         )}
                       >
@@ -588,7 +579,7 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps & { workspac
                       </button>
                     </div>
 
-                    <label className="inline-flex cursor-pointer items-center gap-1.5 text-[0.6875rem] text-muted-foreground select-none">
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 typography-micro text-muted-foreground select-none">
                       <input
                         type="checkbox"
                         data-fold-auth-middleware="true"
@@ -604,7 +595,7 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps & { workspac
                     <div
                       role="alert"
                       data-case-divergence="true"
-                      className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive"
+                      className="flex items-start gap-2 rounded-lg bg-[color-mix(in_srgb,var(--status-error)_9%,transparent)] p-3 text-xs text-[var(--status-error-text)]"
                     >
                       <Icon name="error-warning" className="mt-0.5 size-4 shrink-0" />
                       <div className="min-w-0">
@@ -644,7 +635,7 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps & { workspac
             </div>
           </div>
         )}
-      </div>
+      </StudioQueryBody>
     </div>
   );
 };

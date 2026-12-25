@@ -103,6 +103,7 @@ const couponApplyBodySchema = z.object({
 });
 
 interface MockDataBackendState {
+  unavailable: boolean;
   openApiCalls: Array<{ targetDir: string | null; onlyChanged: boolean; sliceId: string | null }>;
   componentsCalls: Array<{ targetDir: string | null; sliceId: string | null }>;
   componentsPayloadByDir: { [dir: string]: { [key: string]: TestJsonValue } };
@@ -127,6 +128,7 @@ interface MockDataBackendState {
 }
 
 const mockState: MockDataBackendState = {
+  unavailable: false,
   openApiCalls: [],
   componentsCalls: [],
   componentsPayloadByDir: {},
@@ -157,6 +159,7 @@ const mockState: MockDataBackendState = {
 };
 
 function resetMockState(): void {
+  mockState.unavailable = false;
   mockState.openApiCalls = [];
   mockState.componentsCalls = [];
   mockState.componentsPayloadByDir = {};
@@ -357,6 +360,9 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
     mockState.externalRequests.push(rawUrl);
   }
 
+  if (mockState.unavailable && url.pathname.startsWith('/api/fda/studio/')) {
+    return Response.json({ error: 'Studio unavailable' }, { status: 503 });
+  }
   if (url.pathname === '/api/session-warming') {
     return Response.json({ revision: 0, enabled: false, minutes: 60, sessions: [] });
   }
@@ -1256,6 +1262,79 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
       else Reflect.deleteProperty(globalThis, key);
     }
     void dom.happyDOM.close();
+  });
+
+  test('failed API queries keep refresh available without presenting an empty contract', async () => {
+    mockState.unavailable = true;
+    mount(<DataBackendPane />);
+    const api = () => container?.querySelector('[data-openapi-doc-view]');
+    await waitForCondition(() => Boolean(api()?.querySelector('[role="alert"]')));
+    expect(api()?.textContent).not.toContain('0 个接口');
+    expect(api()?.textContent).not.toContain('未发现可展示的 OpenAPI 路由');
+    expect(api()?.querySelector('aside')).toBeNull();
+
+    mockState.unavailable = false;
+    await act(async () => api()?.querySelector<HTMLButtonElement>('[aria-label="刷新 OpenAPI"]')?.click());
+    await waitForCondition(() => Boolean(api()?.querySelector('[data-openapi-endpoint]')));
+    expect(api()?.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  test('architecture load errors do not claim there are no components or cases', async () => {
+    mockState.unavailable = true;
+    useAppStudioStore.setState({ activeStageTab: 'spec' });
+    mount(<AppStudioStage />);
+    const hub = () => container?.querySelector('[data-feature-diagram-hub]');
+    await waitForCondition(() => Boolean(hub()?.querySelector('[role="alert"]')));
+    expect(hub()?.textContent).not.toContain('暂无结构化组件拓扑');
+    await act(async () => hub()?.querySelector<HTMLButtonElement>('[data-diagram-mode="flowchart"]')?.click());
+    expect(hub()?.querySelector('[data-case-tree]')).toBeNull();
+    expect(hub()?.querySelector('[data-case-origin-filter-bar]')).toBeNull();
+    expect(hub()?.querySelector('[role="alert"]')).not.toBeNull();
+  });
+
+  test('failed database and settings loads stay distinct from empty workspaces', async () => {
+    mockState.unavailable = true;
+    mount(<DataBackendPane initialSection="database" />);
+    await waitForCondition(() => Boolean(container?.querySelector('[data-database-grid-erd-view] [role="alert"]')));
+    expect(container?.textContent).not.toContain('暂无数据表');
+    expect(container?.textContent).not.toContain('暂未检测到');
+    await act(async () => container?.querySelector<HTMLButtonElement>('[data-data-backend-nav-item="settings"]')?.click());
+    await waitForCondition(() => Boolean(container?.querySelector('[data-settings-env-section] [role="alert"]')));
+    expect(container?.textContent).not.toContain('暂无配置项');
+    expect(container?.querySelector('[data-settings-devserver-section]')).not.toBeNull();
+  });
+
+  test('sandbox cannot save defaults after a failed read and can retry without leaving the tab', async () => {
+    mockState.unavailable = true;
+    mount(<DataBackendPane initialSection="mock" />);
+    const section = () => container?.querySelector('[data-settings-mock-section]');
+    await waitForCondition(() => Boolean(section()?.querySelector('[role="alert"]')));
+    expect(section()?.querySelector('[data-settings-save-mock]')).toBeNull();
+    expect(container?.querySelector('[data-settings-webhook-form]')).not.toBeNull();
+
+    mockState.unavailable = false;
+    await act(async () => section()?.querySelector<HTMLButtonElement>('[role="alert"] button')?.click());
+    await waitForCondition(() => Boolean(section()?.querySelector('[data-settings-save-mock]')));
+    expect(section()?.querySelector('[role="alert"]')?.textContent).toBeUndefined();
+    expect(mockState.settingsUpdates).toHaveLength(0);
+
+    mockState.unavailable = true;
+    await act(async () => container?.querySelector<HTMLButtonElement>('[data-data-backend-nav-item="settings"]')?.click());
+    await waitForCondition(() => Boolean(container?.querySelector('[data-settings-env-section] [role="alert"]')));
+    expect(container?.querySelector('[data-env-missing-key]')).not.toBeNull();
+    expect(container?.querySelector<HTMLButtonElement>('[data-settings-save-env]')?.disabled).toBe(true);
+  });
+
+  test('a fresh settings snapshot from webhook replay clears an earlier read failure', async () => {
+    mockState.unavailable = true;
+    mount(<DataBackendPane initialSection="mock" />);
+    const section = () => container?.querySelector('[data-settings-mock-section]');
+    await waitForCondition(() => Boolean(section()?.querySelector('[role="alert"]')));
+    mockState.unavailable = false;
+    await act(async () => container?.querySelector<HTMLButtonElement>('[data-settings-send-webhook]')?.click());
+    await waitForCondition(() => Boolean(container?.querySelector('[data-settings-webhook-deliveries]')));
+    expect(section()?.querySelector('[role="alert"]')?.textContent).toBeUndefined();
+    expect(section()?.querySelector<HTMLButtonElement>('[data-settings-save-mock]')?.disabled).toBe(false);
   });
 
   test('renders strictly 7 navigation rows in order and integrates into AppStudioStage Tab 2', async () => {

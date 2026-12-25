@@ -126,7 +126,7 @@ export const DiagramFilterDropdowns: React.FC<DiagramFilterDropdownsProps> = ({
           onClick={() => setModuleOpen((prev) => !prev)}
           className={cn(dropdownTriggerVariants(), 'max-w-full')}
         >
-          <span className="font-mono text-[0.6875rem] text-muted-foreground">模块</span>
+          <span className="font-mono typography-micro text-muted-foreground">模块</span>
           <span className="max-w-[12rem] truncate font-semibold">{moduleSummary}</span>
           <Icon name="arrow-down-s" className="size-3.5 shrink-0 text-muted-foreground" />
         </button>
@@ -134,7 +134,7 @@ export const DiagramFilterDropdowns: React.FC<DiagramFilterDropdownsProps> = ({
         {moduleOpen ? (
           <div
             data-diagram-module-menu="true"
-            className="absolute start-0 z-40 mt-1.5 w-72 max-w-[calc(100vw-2rem)] rounded-lg border border-border bg-popover p-2 text-popover-foreground"
+            className="absolute start-0 z-40 mt-1.5 w-72 max-w-[calc(100vw-2rem)] oc-glass-popover oc-glass-floating rounded-xl p-2 text-popover-foreground"
           >
             <div className="mb-1.5">
               <input
@@ -145,7 +145,7 @@ export const DiagramFilterDropdowns: React.FC<DiagramFilterDropdownsProps> = ({
                 className="w-full rounded-md border border-border/70 bg-background px-2.5 py-1 text-xs text-foreground placeholder:text-muted-foreground focus:border-foreground/60 focus:outline-none"
               />
             </div>
-            <div className="mb-1.5 flex flex-wrap items-center gap-1 border-b border-border/60 pb-1.5 text-[0.6875rem]">
+            <div className="mb-1.5 flex flex-wrap items-center gap-1 border-b border-edge-muted pb-1.5 typography-micro">
               <button
                 type="button"
                 data-diagram-module-preset="changed"
@@ -204,12 +204,12 @@ export const DiagramFilterDropdowns: React.FC<DiagramFilterDropdownsProps> = ({
                         <span
                           className={cn(
                             'size-1.5 shrink-0 rounded-full',
-                            isChanged ? 'bg-amber-500' : 'bg-muted-foreground/40',
+                            isChanged ? 'bg-[var(--status-warning)]' : 'bg-muted-foreground/40',
                           )}
                         />
                         <span className="truncate font-medium text-foreground">{feat.title}</span>
                       </span>
-                      <span className="shrink-0 font-mono text-[0.6875rem] text-muted-foreground tabular-nums">
+                      <span className="shrink-0 font-mono typography-micro text-muted-foreground tabular-nums">
                         {feat.route_ids.length} API · {feat.case_count}
                       </span>
                     </label>

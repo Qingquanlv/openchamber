@@ -1,4 +1,5 @@
 import React from 'react';
+import { StudioQueryBody } from './StudioQueryBody';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
 import { useOpenApiDocument } from '@/hooks/useAppStudioDataBackend';
@@ -26,11 +27,11 @@ interface OpenApiDocViewProps {
 }
 
 const METHOD_BADGE_MAP = new Map<ParsedOpenApiEndpoint['method'], string>([
-  ['GET', 'bg-muted/70 text-emerald-700 dark:text-emerald-400'],
-  ['POST', 'bg-muted/70 text-sky-700 dark:text-sky-400'],
-  ['PUT', 'bg-muted/70 text-amber-700 dark:text-amber-400'],
-  ['PATCH', 'bg-muted/70 text-amber-700 dark:text-amber-400'],
-  ['DELETE', 'bg-muted/70 text-rose-700 dark:text-rose-400'],
+  ['GET', 'bg-muted/70 text-[var(--status-success-text)]'],
+  ['POST', 'bg-muted/70 text-[var(--status-info-text)]'],
+  ['PUT', 'bg-muted/70 text-[var(--status-warning-text)]'],
+  ['PATCH', 'bg-muted/70 text-[var(--status-warning-text)]'],
+  ['DELETE', 'bg-muted/70 text-[var(--status-error-text)]'],
   ['OPTIONS', 'bg-muted/60 text-muted-foreground'],
   ['HEAD', 'bg-muted/60 text-muted-foreground'],
 ]);
@@ -44,7 +45,7 @@ function renderSchemaFields(
   const properties = resolved?.properties;
   if (!properties || Object.keys(properties).length === 0) {
     return (
-      <div className="rounded-md border border-border/60 bg-muted/20 px-2.5 py-2 font-mono text-[0.6875rem] text-muted-foreground">
+      <div className="rounded-md border border-border/60 bg-muted/20 px-2.5 py-2 font-mono typography-micro text-muted-foreground">
         {describeSchemaType(schema, schemas)}
       </div>
     );
@@ -53,14 +54,14 @@ function renderSchemaFields(
   return (
     <div className="min-w-0 overflow-x-auto rounded-md border border-border/70">
       <table className="w-full border-collapse text-start text-xs">
-        <thead className="bg-muted/40 text-[0.6875rem] text-muted-foreground">
+        <thead className="bg-muted/40 typography-micro text-muted-foreground">
           <tr>
             <th className="px-2.5 py-1.5 text-start font-medium">字段</th>
             <th className="px-2.5 py-1.5 text-start font-medium">类型</th>
             <th className="px-2.5 py-1.5 text-start font-medium">必填</th>
           </tr>
         </thead>
-        <tbody className="divide-y divide-border/50">
+        <tbody className="divide-y divide-edge-muted">
           {Object.entries(properties).map(([fieldName, propSchema]) => {
             const fieldType = describeSchemaType(propSchema, schemas);
             const required = requiredSet.has(fieldName);
@@ -89,15 +90,15 @@ function renderSchemaFields(
                     'cursor-pointer transition-colors hover:bg-interactive-hover focus-visible:bg-interactive-hover focus-visible:outline-none',
                 )}
               >
-                <td className="px-2.5 py-1.5 font-mono text-[0.6875rem] text-foreground">
+                <td className="px-2.5 py-1.5 font-mono typography-micro text-foreground">
                   {fieldName}
                 </td>
-                <td className="px-2.5 py-1.5 font-mono text-[0.6875rem] text-muted-foreground">
+                <td className="px-2.5 py-1.5 font-mono typography-micro text-muted-foreground">
                   {fieldType}
                 </td>
-                <td className="px-2.5 py-1.5 text-[0.6875rem]">
+                <td className="px-2.5 py-1.5 typography-micro">
                   {required ? (
-                    <span className="font-medium text-rose-600 dark:text-rose-400">必填</span>
+                    <span className="font-medium text-[var(--status-error-text)]">必填</span>
                   ) : (
                     <span className="text-muted-foreground">可选</span>
                   )}
@@ -311,37 +312,37 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
 
   return (
     <div data-openapi-doc-view="true" className="flex h-full min-h-0 flex-col bg-background">
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-background px-3 py-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="truncate text-xs font-semibold text-foreground">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-edge-muted bg-background px-3 py-1.5">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <span className="truncate typography-ui-label font-semibold text-foreground">
             {parsedDoc?.title ?? 'OpenAPI 接口文档'}
           </span>
           {parsedDoc ? (
-            <span className="rounded-md bg-muted/60 px-1.5 py-0.5 font-mono text-[0.625rem] text-muted-foreground">
+            <span className="rounded-md bg-muted/60 px-1.5 py-0.5 font-mono typography-micro text-muted-foreground">
               v{parsedDoc.version}
             </span>
           ) : null}
           {data?.source ? (
-            <span className="rounded-md bg-muted/60 px-1.5 py-0.5 font-mono text-[0.625rem] text-muted-foreground">
+            <span className="rounded-md bg-muted/60 px-1.5 py-0.5 font-mono typography-micro text-muted-foreground">
               {data.source}
             </span>
           ) : null}
-          <span className="text-[0.6875rem] text-muted-foreground tabular-nums">
-            {filteredEndpoints.length} 个接口
-          </span>
+          {data && (
+            <span className="typography-micro text-muted-foreground tabular-nums">{filteredEndpoints.length} 个接口</span>
+          )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
-          <div className="inline-flex items-center gap-0.5 rounded-md bg-muted/50 p-0.5">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+          <div className="inline-flex items-center gap-0.5 oc-recessed rounded-lg p-0.5">
             <button
               type="button"
               data-openapi-filter="all"
               aria-pressed={!onlyChanged}
               onClick={() => setOnlyChanged(false)}
               className={cn(
-                'rounded px-2 py-1 text-[0.6875rem] font-medium transition-colors',
+                'rounded px-2 py-1 typography-micro font-medium transition-colors',
                 !onlyChanged
-                  ? 'bg-background text-foreground shadow-2xs'
+                  ? 'oc-raised text-foreground'
                   : 'text-muted-foreground hover:text-foreground',
               )}
             >
@@ -353,9 +354,9 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
               aria-pressed={onlyChanged}
               onClick={() => setOnlyChanged(true)}
               className={cn(
-                'rounded px-2 py-1 text-[0.6875rem] font-medium transition-colors',
+                'rounded px-2 py-1 typography-micro font-medium transition-colors',
                 onlyChanged
-                  ? 'bg-background text-foreground shadow-2xs'
+                  ? 'oc-raised text-foreground'
                   : 'text-muted-foreground hover:text-foreground',
               )}
             >
@@ -363,7 +364,7 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
             </button>
           </div>
 
-          <div className="relative flex items-center">
+          <div className="relative flex min-w-0 flex-[1_1_8rem] items-center">
             <Icon name="search" className="pointer-events-none absolute inset-s-2 size-3.5 text-muted-foreground" />
             <input
               type="text"
@@ -371,7 +372,7 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
               onChange={(event) => setSearchQuery(event.target.value)}
               placeholder="筛选路径或方法..."
               aria-label="筛选接口"
-              className="h-7 w-44 rounded-md border border-border/80 bg-background pe-2 ps-7 text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="h-7 w-full min-w-0 rounded-md border border-border/80 bg-background pe-2 ps-7 text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             />
           </div>
 
@@ -379,7 +380,7 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
             <span
               role="status"
               data-openapi-pinned-hint="true"
-              className="max-w-64 truncate rounded-md bg-muted/50 px-2 py-0.5 text-[0.6875rem] text-foreground"
+              className="max-w-64 truncate rounded-md bg-muted/50 px-2 py-0.5 typography-micro text-foreground"
               title={lastPinnedHint}
             >
               {lastPinnedHint}
@@ -392,23 +393,16 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
             variant="ghost"
             aria-label="刷新 OpenAPI"
             onClick={refresh}
-            className="h-7 w-7 shrink-0"
+            className="oc-quiet-icon size-7 shrink-0 rounded-lg"
           >
             <Icon name={status === 'loading' ? 'loader-4' : 'refresh'} className={cn('size-3.5', status === 'loading' && 'animate-spin')} />
           </Button>
         </div>
       </div>
 
-      {error ? (
-        <div role="alert" className="m-3 flex items-center gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive">
-          <Icon name="error-warning" className="size-4 shrink-0" />
-          <span>{error}</span>
-        </div>
-      ) : null}
-
-      <div className="@container/openapi flex min-h-0 min-w-0 flex-1 overflow-hidden">
+      <StudioQueryBody error={error} hasData={Boolean(data)} className="@container/openapi">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden @[560px]/openapi:flex-row">
-          <aside className="flex max-h-52 w-full shrink-0 flex-col overflow-y-auto border-b border-border/60 bg-muted/10 p-2 @[560px]/openapi:max-h-none @[560px]/openapi:w-60 @[560px]/openapi:border-b-0 @[560px]/openapi:border-e">
+          <aside className="flex max-h-52 w-full shrink-0 flex-col overflow-y-auto border-b border-edge-muted p-2 @[560px]/openapi:max-h-none @[560px]/openapi:w-56 @[560px]/openapi:border-b-0 @[560px]/openapi:border-e">
           {status === 'loading' && filteredEndpoints.length === 0 ? (
             <div className="flex items-center justify-center gap-2 py-8 text-xs text-muted-foreground">
               <Icon name="loader-4" className="size-4 animate-spin" />
@@ -422,7 +416,7 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
             <div className="flex flex-col gap-3">
               {groupedEndpoints.map(([tag, endpoints]) => (
                 <div key={tag} className="flex flex-col gap-0.5">
-                  <div className="px-2.5 pb-0.5 text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
+                  <div className="px-2.5 pb-0.5 typography-micro font-medium uppercase tracking-wide text-muted-foreground">
                     {tag}
                   </div>
                   {endpoints.map((ep) => {
@@ -443,23 +437,23 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
                         <div className="flex items-center justify-between gap-1.5">
                           <span
                             className={cn(
-                              'rounded-md px-1.5 py-0.5 font-mono text-[0.625rem] font-semibold',
+                              'rounded-md px-1.5 py-0.5 font-mono typography-micro font-semibold',
                               METHOD_BADGE_MAP.get(ep.method) ?? '',
                             )}
                           >
                             {ep.method}
                           </span>
                           {ep.changed ? (
-                            <span className="inline-flex items-center gap-1 rounded-md bg-muted/60 px-1.5 py-0.5 text-[0.625rem] font-medium text-foreground">
-                              <span className="size-1.5 rounded-full bg-amber-500" />
+                            <span className="inline-flex items-center gap-1 rounded-md bg-muted/60 px-1.5 py-0.5 typography-micro font-medium text-foreground">
+                              <span className="size-1.5 rounded-full bg-[var(--status-warning)]" />
                               <span>变更</span>
                             </span>
                           ) : null}
                         </div>
-                        <span className="truncate font-mono text-[0.6875rem] font-medium text-foreground">
+                        <span className="truncate font-mono typography-micro font-medium text-foreground">
                           {ep.path}
                         </span>
-                        <span className="truncate text-[0.6875rem] text-muted-foreground">
+                        <span className="truncate typography-micro text-muted-foreground">
                           {ep.summary}
                         </span>
                       </button>
@@ -478,7 +472,7 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
             </div>
           ) : (
             <div className="flex flex-col gap-4">
-              <div className="flex flex-wrap items-start justify-between gap-2 border-b border-border/60 pb-3">
+              <div className="flex flex-wrap items-start justify-between gap-2 border-b border-edge-muted pb-3">
                 <div className="flex min-w-0 flex-col gap-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span
@@ -493,8 +487,8 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
                       {activeEndpoint.path}
                     </code>
                     {activeEndpoint.changed ? (
-                      <span className="inline-flex items-center gap-1.5 rounded-md bg-muted/60 px-2 py-0.5 text-[0.6875rem] font-medium text-foreground">
-                        <span className="size-1.5 rounded-full bg-amber-500" />
+                      <span className="inline-flex items-center gap-1.5 rounded-md bg-muted/60 px-2 py-0.5 typography-micro font-medium text-foreground">
+                        <span className="size-1.5 rounded-full bg-[var(--status-warning)]" />
                         <span>本次变更接口</span>
                       </span>
                     ) : null}
@@ -543,7 +537,7 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
                 >
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                     <label className="flex flex-col gap-1">
-                      <span className="text-[0.6875rem] font-medium text-muted-foreground">
+                      <span className="typography-micro font-medium text-muted-foreground">
                         目标服务地址 / 代理前缀
                       </span>
                       <input
@@ -558,21 +552,21 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
                         className="h-7 rounded border border-border bg-background px-2 font-mono text-xs text-foreground"
                       />
                       {!cleanBaseUrl ? (
-                        <span className="text-[0.6875rem] text-amber-700">
+                        <span className="typography-micro text-amber-700">
                           尚未绑定 Preview 端口，请先在应用设置绑定或手动输入 Base URL。
                         </span>
                       ) : null}
                     </label>
                     <label className="flex flex-col gap-1">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-[0.6875rem] font-medium text-muted-foreground">
+                        <span className="typography-micro font-medium text-muted-foreground">
                           Bearer Token（可选）
                         </span>
                         {previewAuth?.access_token ? (
                           <button
                             type="button"
                             onClick={() => setBearerToken(previewAuth.access_token ?? '')}
-                            className="text-[0.6875rem] text-muted-foreground hover:text-foreground hover:underline"
+                            className="typography-micro text-muted-foreground hover:text-foreground hover:underline"
                           >
                             填入预览 Token
                           </button>
@@ -591,11 +585,11 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
 
                   {activeEndpoint.parameters.length > 0 ? (
                     <div className="flex flex-col gap-1.5">
-                      <span className="text-[0.6875rem] font-medium text-muted-foreground">请求参数</span>
+                      <span className="typography-micro font-medium text-muted-foreground">请求参数</span>
                       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                         {activeEndpoint.parameters.map((param) => (
                           <label key={`${param.in}:${param.name}`} className="flex items-center gap-2">
-                            <span className="w-28 shrink-0 truncate font-mono text-[0.6875rem] text-foreground">
+                            <span className="w-28 shrink-0 truncate font-mono typography-micro text-foreground">
                               {param.name}
                               <span className="ms-1 text-muted-foreground">({param.in})</span>
                             </span>
@@ -624,7 +618,7 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
 
                   {activeEndpoint.method !== 'GET' && activeEndpoint.method !== 'HEAD' ? (
                     <label className="flex flex-col gap-1">
-                      <span className="text-[0.6875rem] font-medium text-muted-foreground">
+                      <span className="typography-micro font-medium text-muted-foreground">
                         JSON Request Body
                       </span>
                       <textarea
@@ -660,7 +654,7 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
                     <div
                       role="alert"
                       data-openapi-try-error="true"
-                      className="rounded border border-destructive/40 bg-destructive/10 p-2 text-destructive"
+                      className="rounded bg-[color-mix(in_srgb,var(--status-error)_9%,transparent)] p-2 text-[var(--status-error-text)]"
                     >
                       {tryError}
                     </div>
@@ -671,7 +665,7 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
                       data-openapi-try-response="true"
                       className="flex flex-col gap-1.5 rounded border border-border bg-background p-2.5"
                     >
-                      <div className="flex items-center justify-between gap-2 text-[0.6875rem]">
+                      <div className="flex items-center justify-between gap-2 typography-micro">
                         <span className="font-mono font-semibold text-foreground">
                           HTTP {tryResponse.status} · {tryResponse.url}
                         </span>
@@ -679,7 +673,7 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
                           {tryResponse.durationMs} ms
                         </span>
                       </div>
-                      <pre className="max-h-56 overflow-auto rounded bg-muted/40 p-2 font-mono text-[0.6875rem] text-foreground">
+                      <pre className="max-h-56 overflow-auto rounded bg-muted/40 p-2 font-mono typography-micro text-foreground">
                         {tryResponse.bodyText || '(空响应体)'}
                       </pre>
                     </div>
@@ -688,13 +682,13 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
               ) : null}
 
               <div className="flex flex-col gap-2">
-                <h4 className="text-xs font-semibold text-foreground">请求参数</h4>
+                <h4 className="typography-ui-label font-semibold text-foreground">请求参数</h4>
                 {activeEndpoint.parameters.length === 0 ? (
                   <p className="text-xs text-muted-foreground">无路径或查询参数。</p>
                 ) : (
                   <div className="min-w-0 overflow-x-auto rounded-md border border-border/70">
                     <table className="w-full border-collapse text-start text-xs">
-                      <thead className="bg-muted/40 text-[0.6875rem] text-muted-foreground">
+                      <thead className="bg-muted/40 typography-micro text-muted-foreground">
                         <tr>
                           <th className="px-2.5 py-1.5 text-start font-medium">名称</th>
                           <th className="px-2.5 py-1.5 text-start font-medium">位置</th>
@@ -702,15 +696,15 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
                           <th className="px-2.5 py-1.5 text-start font-medium">必填</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-border/50">
+                      <tbody className="divide-y divide-edge-muted">
                         {activeEndpoint.parameters.map((param) => (
                           <tr key={`${param.in}:${param.name}`}>
-                            <td className="px-2.5 py-1.5 font-mono text-[0.6875rem]">{param.name}</td>
-                            <td className="px-2.5 py-1.5 text-[0.6875rem] text-muted-foreground">{param.in}</td>
-                            <td className="px-2.5 py-1.5 font-mono text-[0.6875rem] text-muted-foreground">
+                            <td className="px-2.5 py-1.5 font-mono typography-micro">{param.name}</td>
+                            <td className="px-2.5 py-1.5 typography-micro text-muted-foreground">{param.in}</td>
+                            <td className="px-2.5 py-1.5 font-mono typography-micro text-muted-foreground">
                               {parsedDoc ? describeSchemaType(param.schema, parsedDoc.schemas) : 'string'}
                             </td>
-                            <td className="px-2.5 py-1.5 text-[0.6875rem]">
+                            <td className="px-2.5 py-1.5 typography-micro">
                               {param.required ? '是' : '否'}
                             </td>
                           </tr>
@@ -723,7 +717,7 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
 
               {activeEndpoint.requestBodySchema && parsedDoc ? (
                 <div className="flex flex-col gap-2">
-                  <h4 className="text-xs font-semibold text-foreground">
+                  <h4 className="typography-ui-label font-semibold text-foreground">
                     Request Body {activeEndpoint.requestBodyRequired ? '(必填)' : '(可选)'}
                   </h4>
                   {renderSchemaFields(activeEndpoint.requestBodySchema, parsedDoc.schemas, (field) =>
@@ -733,10 +727,10 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
               ) : null}
 
               <div className="flex flex-col gap-2">
-                <h4 className="text-xs font-semibold text-foreground">响应定义</h4>
+                <h4 className="typography-ui-label font-semibold text-foreground">响应定义</h4>
                 <div className="flex flex-col gap-2">
                   {activeEndpoint.responses.map((resp) => (
-                    <div key={resp.status} className="rounded-md border border-border/70 p-2.5">
+                    <div key={resp.status} className="oc-tile rounded-lg p-3">
                       <div className="flex items-center gap-2 text-xs">
                         <span className="rounded bg-muted px-1.5 py-0.5 font-mono font-semibold text-foreground">
                           {resp.status}
@@ -758,7 +752,7 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
           )}
         </div>
         </div>
-      </div>
+      </StudioQueryBody>
     </div>
   );
 };

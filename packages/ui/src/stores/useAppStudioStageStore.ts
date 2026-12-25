@@ -82,7 +82,7 @@ export interface AppStudioStageState extends StudioPreviewRoleState {
   previewRuntimeError: PreviewRuntimeErrorState | null;
   lastAiFixPrompt: string | null;
   settingsByDir: { [dir: string]: StudioSettingsData };
-  settingsLoadingByDir: { [dir: string]: boolean };
+  settingsStatusByDir: { [dir: string]: 'loading' | 'loaded' | 'error' };
   settingsSaving: boolean;
   setDiagramRole: (workspace: string, choice: DiagramRoleChoice | undefined) => void;
   buildStreamByWorkspace: { [sliceId: string]: SliceBuildProgressState };
@@ -157,6 +157,15 @@ export interface AppStudioStageState extends StudioPreviewRoleState {
   resetStageStateForTests: () => void;
 }
 
+export function loadedStudioSettings(
+  state: AppStudioStageState, directory: string, settings: StudioSettingsData,
+): Pick<AppStudioStageState, 'settingsByDir' | 'settingsStatusByDir'> {
+  return {
+    settingsByDir: { ...state.settingsByDir, [directory]: settings },
+    settingsStatusByDir: { ...state.settingsStatusByDir, [directory]: 'loaded' },
+  };
+}
+
 export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) => ({
   codeDrawerOpen: false,
   codeDrawerMode: 'walkthrough',
@@ -179,7 +188,7 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
   previewRuntimeError: null,
   lastAiFixPrompt: null,
   settingsByDir: {},
-  settingsLoadingByDir: {},
+  settingsStatusByDir: {},
   settingsSaving: false,
   ...emptyStudioPreviewRoles(),
   buildStreamByWorkspace: {},
@@ -431,19 +440,16 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
       return existingLoad;
     }
     set((state) => ({
-      settingsLoadingByDir: { ...state.settingsLoadingByDir, [norm]: true },
+      settingsStatusByDir: { ...state.settingsStatusByDir, [norm]: 'loading' },
     }));
     const taskPromise = (async (): Promise<StudioSettingsData | null> => {
       try {
         const settings = await appStudioApi.getSettings(norm);
-        set((state) => ({
-          settingsByDir: { ...state.settingsByDir, [norm]: settings },
-          settingsLoadingByDir: { ...state.settingsLoadingByDir, [norm]: false },
-        }));
+        set((state) => loadedStudioSettings(state, norm, settings));
         return settings;
       } catch {
         set((state) => ({
-          settingsLoadingByDir: { ...state.settingsLoadingByDir, [norm]: false },
+          settingsStatusByDir: { ...state.settingsStatusByDir, [norm]: 'error' },
         }));
         return null;
       }
@@ -465,7 +471,7 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
       const updated = await appStudioApi.updateSettings({ targetDir: norm, themePreset: presetId });
       set((state) => ({
         settingsSaving: false,
-        settingsByDir: { ...state.settingsByDir, [norm]: updated },
+        ...loadedStudioSettings(state, norm, updated),
       }));
       return updated;
     } catch {
@@ -482,7 +488,7 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
       const updated = await appStudioApi.updateSettings({ targetDir: norm, envUpdates });
       set((state) => ({
         settingsSaving: false,
-        settingsByDir: { ...state.settingsByDir, [norm]: updated },
+        ...loadedStudioSettings(state, norm, updated),
       }));
       return updated;
     } catch {
@@ -710,7 +716,7 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
       previewRuntimeError: null,
       lastAiFixPrompt: null,
       settingsByDir: {},
-      settingsLoadingByDir: {},
+      settingsStatusByDir: {},
       settingsSaving: false,
       ...emptyStudioPreviewRoles(),
       buildStreamByWorkspace: {},
