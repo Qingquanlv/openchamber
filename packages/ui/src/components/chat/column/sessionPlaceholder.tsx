@@ -16,6 +16,7 @@ export const resolveSessionPlaceholder = ({
     draftOpen,
     draftPresentationExiting,
     useCompactDraftLayout,
+    isHostedStudio = false,
     isDesktopExpandedInput,
     isSessionHydrating,
     messageCount,
@@ -31,6 +32,7 @@ export const resolveSessionPlaceholder = ({
     draftOpen: boolean;
     draftPresentationExiting: boolean;
     useCompactDraftLayout: boolean;
+    isHostedStudio?: boolean;
     isDesktopExpandedInput: boolean;
     isSessionHydrating: boolean;
     messageCount: number;
@@ -45,6 +47,9 @@ export const resolveSessionPlaceholder = ({
     if (draftOpen || draftPresentationExiting) {
         if (!useCompactDraftLayout || isDesktopExpandedInput) {
             return null;
+        }
+        if (isHostedStudio) {
+            return <div className="min-h-0 flex-1" />;
         }
         return <DraftWelcome exiting={draftPresentationExiting} />;
     }

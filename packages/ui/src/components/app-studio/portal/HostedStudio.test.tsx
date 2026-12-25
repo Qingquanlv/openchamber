@@ -178,7 +178,7 @@ describe('HostCapabilities & Hosted Studio', () => {
       portalOrigin: 'https://demoso.example.com',
       allowMultiProject: false,
       allowDirectoryControls: false,
-      allowSessionRestore: false,
+      allowSessionRestore: true,
     });
   });
 
@@ -447,6 +447,7 @@ describe('HostCapabilities & Hosted Studio', () => {
       currentDirectory: { get: () => '/workspace/app', subscribe: () => () => {} },
     };
 
+    dom.happyDOM.setURL('https://portal.example.com/');
     useUIStore.getState().setSidebarOpen(false);
     useAppStudioStore.setState({ activeSliceId: null });
     useSessionUIStore.setState({
@@ -495,6 +496,31 @@ describe('HostCapabilities & Hosted Studio', () => {
     ).toBeNull();
     expect(container?.querySelector('[data-app-studio-resizer="true"]')).not.toBeNull();
     expect(useUIStore.getState().isSidebarOpen).toBe(false);
+
+    // Hosted Studio subdomain always shows chat + stage immediately without opening the sidebar
+    dom.happyDOM.setURL('https://12345678-1234-1234-1234-1234567890ab-studio.home.qingquanlv.site/');
+    useUIStore.getState().setSidebarOpen(false);
+    await act(async () => {
+      root?.render(
+        <I18nProvider>
+          <SyncRuntimeContext.Provider value={syncRuntime}>
+            <AppStudioMainSplit key="hosted">
+              <div data-test-chat="true">Hosted chat</div>
+            </AppStudioMainSplit>
+          </SyncRuntimeContext.Provider>
+        </I18nProvider>,
+      );
+    });
+    await flushUi();
+
+    expect(
+      container
+        ?.querySelector('[data-app-studio-stage-shell="true"]')
+        ?.getAttribute('data-app-studio-stage-hidden'),
+    ).toBeNull();
+    expect(container?.querySelector('[data-app-studio-resizer="true"]')).not.toBeNull();
+    expect(useUIStore.getState().isSidebarOpen).toBe(false);
+    dom.happyDOM.setURL('https://portal.example.com/');
     childStores.disposeAll();
   });
 });

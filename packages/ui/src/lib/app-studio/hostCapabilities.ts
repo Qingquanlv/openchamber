@@ -90,7 +90,7 @@ export function getHostCapabilities(
     portalOrigin,
     allowMultiProject: !isHostedStudio,
     allowDirectoryControls: !isHostedStudio,
-    allowSessionRestore: !isHostedStudio,
+    allowSessionRestore: true,
   };
 }
 

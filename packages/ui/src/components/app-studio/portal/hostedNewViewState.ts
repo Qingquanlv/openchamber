@@ -1,20 +1,9 @@
 import { create } from 'zustand';
-import { getHostCapabilities } from '@/lib/app-studio/hostCapabilities';
 import type { StudioApp } from '@/lib/app-studio/studioHostApi';
 import { useUIStore } from '@/stores/useUIStore';
 
-function hasExplicitSessionQueryParam(): boolean {
-  const search = globalThis.window?.location?.search ?? '';
-  if (!search) return false;
-  try {
-    return Boolean(new URLSearchParams(search).get('session')?.trim());
-  } catch {
-    return false;
-  }
-}
-
 export function shouldDefaultHostedNewViewOpen(): boolean {
-  return getHostCapabilities().isHostedStudio && !hasExplicitSessionQueryParam();
+  return false;
 }
 
 interface HostedNewViewStore {

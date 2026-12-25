@@ -14,6 +14,7 @@ import { useMobileCommentComposerOwner } from './composer/comment/MobileCommentC
 import { ChatQuoteHighlightLayer } from './message/ChatQuoteHighlightLayer';
 import { useChatSurfaceMode } from './useChatSurfaceMode';
 import { useDeviceInfo } from '@/lib/device';
+import { useHostCapabilities } from '@/lib/app-studio/hostCapabilities';
 import { useI18n } from '@/lib/i18n';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { SEMANTIC_TYPOGRAPHY, VSCODE_TYPOGRAPHY, getScaledTypographyStyle } from '@/lib/typography';
@@ -134,12 +135,13 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
     const retryOverlay = useRetryOverlay(currentSessionId, sessionStatusForCurrent, lastIdleAt);
 
     const { isMobile } = useDeviceInfo();
+    const { isHostedStudio } = useHostCapabilities();
     const isVSCode = isVSCodeRuntime();
     const chatSurfaceMode = useChatSurfaceMode();
     const draftOpen = !pinned && Boolean(newSessionDraft?.open);
     const initError = useGlobalSyncStore((s) => s.error);
     const isDesktopExpandedInput = isExpandedInput;
-    const useCompactDraftLayout = isMobile || isVSCode || chatSurfaceMode === 'mini-chat';
+    const useCompactDraftLayout = isMobile || isVSCode || chatSurfaceMode === 'mini-chat' || isHostedStudio;
     const {
         attachColumnRoot,
         isManagedChatContext,
@@ -315,6 +317,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
         draftOpen,
         draftPresentationExiting,
         useCompactDraftLayout,
+        isHostedStudio,
         isDesktopExpandedInput,
         isSessionHydrating,
         messageCount: sessionMessages.length,

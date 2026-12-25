@@ -11,6 +11,8 @@ import { invokeDesktop } from '@/lib/desktop';
 import { useDesktopWindowControlsLayout } from '@/hooks/useDesktopWindowControlsLayout';
 import { publishTitlebarControlsWidth } from './titlebarControlsWidth';
 import { TooltipLabelWithShortcut } from '@/components/ui/action-toolbar';
+import { HostedStudioTitlebarControls } from '@/components/app-studio/portal/HostedAppSwitcher';
+import { useHostCapabilities } from '@/lib/app-studio/hostCapabilities';
 
 const ICON_BUTTON_CLASS =
   'app-region-no-drag inline-flex h-6 w-6 items-center justify-center gap-2 rounded-md typography-ui-label font-medium text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-colors';
@@ -20,6 +22,7 @@ export const TitlebarLeftControls: React.FC = () => {
   const toggleSidebar = useUIStore((state) => state.toggleSidebar);
   const isSidebarOpen = useUIStore((state) => state.isSidebarOpen);
   const shortcutOverrides = useUIStore((state) => state.shortcutOverrides);
+  const { studioAppId: hostedAppId } = useHostCapabilities();
   const clusterRef = React.useRef<HTMLDivElement | null>(null);
 
   const toggleShortcut = formatShortcutForDisplay(getEffectiveShortcutCombo('toggle_sidebar', shortcutOverrides));
@@ -74,10 +77,10 @@ export const TitlebarLeftControls: React.FC = () => {
       style={{
         height: 'var(--oc-header-height, 3rem)',
         paddingInlineStart: 'var(--oc-titlebar-start-inset, 0.75rem)',
-        maxWidth: isSidebarOpen ? 'var(--oc-left-sidebar-width, 100%)' : undefined,
+        maxWidth: isSidebarOpen && !hostedAppId ? 'var(--oc-left-sidebar-width, 100%)' : undefined,
       }}
     >
-      <div ref={clusterRef} className="flex min-w-0 items-center gap-2">
+      <div ref={clusterRef} className={cn('flex min-w-0 items-center', hostedAppId ? 'gap-1' : 'gap-2')}>
         {usesFramelessChrome && windowControlsSide === getInlineStartSide(direction) ? (
           <WindowsWindowControls visible position={windowControlsSide} />
         ) : null}
@@ -100,25 +103,29 @@ export const TitlebarLeftControls: React.FC = () => {
           </Tooltip>
         ) : null}
 
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <button
-              type="button"
-              onClick={toggleSidebar}
-              data-sidebar-toggle=""
-              aria-label={t('header.actions.openSessionsAria')}
-              aria-pressed={isSidebarOpen}
-              className={cn(ICON_BUTTON_CLASS, 'shrink-0', isSidebarOpen && 'text-foreground')}
-            >
-              <Icon name="panel-left" className="h-4 w-4" />
-            </button>
-          </TooltipTrigger>
-          <TooltipContent>
-            <p>{t('header.actions.openSessionsWithShortcut', { shortcut: toggleShortcut })}</p>
-          </TooltipContent>
-        </Tooltip>
+        {hostedAppId ? (
+          <HostedStudioTitlebarControls appId={hostedAppId} />
+        ) : (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                onClick={toggleSidebar}
+                data-sidebar-toggle=""
+                aria-label={t('header.actions.openSessionsAria')}
+                aria-pressed={isSidebarOpen}
+                className={cn(ICON_BUTTON_CLASS, 'shrink-0', isSidebarOpen && 'text-foreground')}
+              >
+                <Icon name="panel-left" className="h-4 w-4" />
+              </button>
+            </TooltipTrigger>
+            <TooltipContent>
+              <p>{t('header.actions.openSessionsWithShortcut', { shortcut: toggleShortcut })}</p>
+            </TooltipContent>
+          </Tooltip>
+        )}
 
-        {tabsShown ? null : (
+        {tabsShown || hostedAppId ? null : (
           <Tooltip>
             <TooltipTrigger asChild>
               <button

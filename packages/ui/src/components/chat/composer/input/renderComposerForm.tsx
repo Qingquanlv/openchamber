@@ -42,6 +42,7 @@ import { shouldPreserveDeferredEnterShift } from '../../composer/keyboardPolicy'
 import { isIMECompositionEvent } from '@/lib/ime';
 import { Icon } from '@/components/icon/Icon';
 import { DraftPresetChips } from '../../DraftPresetChips';
+import { getHostCapabilities } from '@/lib/app-studio/hostCapabilities';
 import { hasOpenDropdown } from '@/hooks/keyboard-shortcut-dom';
 import { ComposerEditor } from '../../composer/editor/ComposerEditor';
 import { composerAutoCorrect } from '../../composer/editor/autocorrect';
@@ -163,6 +164,7 @@ export function renderComposerForm({
         && !isBtwActive && !isPageWaiting && inputMode === 'normal'
         && (currentSessionPhase !== 'idle' || autoReviewRunning) && !localCommand;
     const { isVSCode } = runtime;
+    const isHostedStudio = getHostCapabilities().isHostedStudio;
     const { trackerPickers, guestAttachItems, openGuestAttach } = referenceActions;
     const { composerTopRows, contextRows, mobileModelAgentRow } = rows;
     const { handlePickLocalFiles } = filePicker;
@@ -224,7 +226,7 @@ export function renderComposerForm({
             )}
             style={isMobile && inputBarOffset > 0 ? { marginBottom: `${inputBarOffset}px` } : undefined}
         >
-            {showDesktopDraftPresentation ? (
+            {showDesktopDraftPresentation && !isHostedStudio ? (
                 <div className={cn('chat-input-column mb-7 text-center', draftPresentationClassName)}>
                     <h1 className="text-balance text-2xl font-normal tracking-tight text-foreground md:text-3xl">
                         {renderDraftTitle(draftHeading, draftProjectLabel)}
@@ -236,7 +238,7 @@ export function renderComposerForm({
                 <ComposerDraftTargets
                             isVSCode={isVSCode}
                             isMobile={isMobile}
-                            showSelectors={showDraftTargetSelectors}
+                            showSelectors={showDraftTargetSelectors && !isHostedStudio}
                             exiting={draftPresentationExiting ?? false}
                             presentationClassName={draftPresentationClassName}
                             onOpenPicker={handleMobileDraftPickerChange}
@@ -577,7 +579,7 @@ export function renderComposerForm({
                     />
                 ) : null}
             </div>
-            {showDesktopDraftPresentation && selectedDraftProject && selectedDraftProject.kind !== 'chat' ? (
+            {showDesktopDraftPresentation && !isHostedStudio && selectedDraftProject && selectedDraftProject.kind !== 'chat' ? (
                 <DraftPresetChips
                     onSubmit={handlePresetChipSubmit}
                     className={cn('chat-input-column mt-4', draftPresentationClassName)}
