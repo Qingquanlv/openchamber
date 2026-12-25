@@ -127,6 +127,7 @@ export interface AppStudioStageState {
     envUpdates: { [key: string]: string },
   ) => Promise<StudioSettingsData | null>;
   loadPreviewActors: (targetDir: string) => Promise<PreviewAuthData | null>;
+  setSelectedPreviewActor: (targetDir: string, actorId: string | null) => void;
   selectPreviewActor: (
     targetDir: string,
     actorId: string,
@@ -509,6 +510,14 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
     } catch {
       return null;
     }
+  },
+
+  setSelectedPreviewActor: (targetDir, actorId) => {
+    const norm = normalizeStudioDirectory(targetDir) || targetDir;
+    if (!norm) return;
+    set((state) => ({
+      selectedActorIdByDir: { ...state.selectedActorIdByDir, [norm]: actorId },
+    }));
   },
 
   selectPreviewActor: async (targetDir, actorId, apply) => {

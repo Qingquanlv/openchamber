@@ -149,6 +149,16 @@ export type HostToPreviewMessage =
       source: 'oc-app-preview-host';
       type: 'apply-theme-css';
       payload: { cssText: string; colorMode?: 'light' | 'dark' | null };
+    }
+  | {
+      source: 'oc-app-preview-host';
+      type: 'set-preview-actor';
+      payload: { actorId: string; role: string; label: string; authenticated: boolean };
+    }
+  | {
+      source: 'oc-app-preview-host';
+      type: 'set-preview-route';
+      payload: { path: string };
     };
 
 function normalizePreviewRoutePath(path: string): string {
@@ -158,6 +168,9 @@ function normalizePreviewRoutePath(path: string): string {
 }
 
 export function resolvePreviewPeerOrigin(explicitOrigin?: string | null): string {
+  if (explicitOrigin === '*') {
+    return '*';
+  }
   const configured = (explicitOrigin ?? useAppStudioStageStore.getState().previewOrigin)?.trim();
   if (configured) {
     try {

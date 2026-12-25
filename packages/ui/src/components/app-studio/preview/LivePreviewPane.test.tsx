@@ -2590,4 +2590,81 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     );
     expect(iframe?.getAttribute('sandbox')).toBe('allow-scripts allow-forms');
   });
+
+  test('switches preview role and route via postMessage and role query param in draft HTML prototype mode without error', async () => {
+    const targetDir = useAppStudioStore.getState().activeTargetDirectory ?? '/workspace/.worktrees/shop-app/cart-coupon';
+    mount(
+      <LivePreviewPane
+        enabled={false}
+        draftPrototypeUrl="/api/fda/studio/prototype?targetDir=%2Fworkspace%2Fshop-app&sliceId=demo"
+      />,
+    );
+    await flushMicrotasks();
+
+    await act(async () => {
+      useAppStudioStageStore.setState({
+        previewAuthByDir: {
+          [targetDir]: {
+            schema_version: '1',
+            selected_actor_id: null,
+            authenticated: false,
+            access_token: null,
+            token_type: 'bearer',
+            headers: {},
+            storage_state: {},
+            preview_port: null,
+            actors: [
+              { actor_id: 'admin', label: '全局管理员', role: 'admin', available: false, authenticated: true },
+              { actor_id: 'user', label: '普通买家', role: 'user', available: false, authenticated: true },
+              { actor_id: 'guest', label: '游客（未登录）', role: 'anonymous', available: true, authenticated: false },
+            ],
+          },
+        },
+        selectedActorIdByDir: { [targetDir]: null },
+      });
+    });
+
+    const iframe = queryIframe(container, 'iframe[data-app-preview-iframe="true"]');
+    expect(iframe).not.toBeNull();
+    const posted: Array<{ message: unknown; targetOrigin: string }> = [];
+    Object.defineProperty(iframe, 'contentWindow', {
+      configurable: true,
+      value: {
+        postMessage(message: unknown, targetOrigin: string) {
+          posted.push({ message, targetOrigin });
+        },
+      },
+    });
+
+    const roleTrigger = queryButton(container, '[data-preview-role-trigger="true"]');
+    expect(roleTrigger).not.toBeNull();
+    await act(async () => {
+      roleTrigger?.click();
+    });
+
+    const adminOption = queryButton(container, '[data-preview-role-option="admin"]');
+    expect(adminOption).not.toBeNull();
+    expect(adminOption?.disabled).toBe(false);
+
+    await act(async () => {
+      adminOption?.click();
+    });
+    await flushMicrotasks();
+
+    expect(container?.querySelector('[data-preview-role-error]')).toBeNull();
+    expect(useAppStudioStageStore.getState().selectedActorIdByDir[targetDir]).toBe('admin');
+    expect(iframe?.getAttribute('src')).toBe(
+      '/api/fda/studio/prototype?targetDir=%2Fworkspace%2Fshop-app&sliceId=demo&role=admin',
+    );
+    expect(
+      posted.some(
+        (entry) =>
+          entry.targetOrigin === '*' &&
+          typeof entry.message === 'object' &&
+          entry.message !== null &&
+          (entry.message as { type?: string }).type === 'set-preview-actor' &&
+          (entry.message as { payload?: { actorId?: string } }).payload?.actorId === 'admin',
+      ),
+    ).toBe(true);
+  });
 });
