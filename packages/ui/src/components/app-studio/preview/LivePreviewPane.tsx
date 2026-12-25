@@ -103,6 +103,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
   const applyThemePreset = useAppStudioStageStore((state) => state.applyThemePreset);
   const previewAuthByDir = useAppStudioStageStore((state) => state.previewAuthByDir);
   const selectedActorIdByDir = useAppStudioStageStore((state) => state.selectedActorIdByDir);
+  const setSelectedPreviewActor = useAppStudioStageStore((state) => state.setSelectedPreviewActor);
   const selectPreviewActor = useAppStudioStageStore((state) => state.selectPreviewActor);
 
   const iframeRef = React.useRef<HTMLIFrameElement | null>(null);
@@ -160,7 +161,16 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
     iframeRef,
   });
   const isDraftPrototype = !enabled && Boolean(draftPrototypeUrl);
-  const iframeSrc = enabled ? frameSrc : (draftPrototypeUrl || 'about:blank');
+  const activeSettings = activeTargetDir ? settingsByDir[activeTargetDir] : undefined;
+  const activeAuth = activeTargetDir ? previewAuthByDir[activeTargetDir] : undefined;
+  const selectedActorId = activeTargetDir ? selectedActorIdByDir[activeTargetDir] : null;
+  const draftIframeSrc = React.useMemo(() => {
+    if (!draftPrototypeUrl) return 'about:blank';
+    if (!selectedActorId) return draftPrototypeUrl;
+    const separator = draftPrototypeUrl.includes('?') ? '&' : '?';
+    return `${draftPrototypeUrl}${separator}role=${encodeURIComponent(selectedActorId)}`;
+  }, [draftPrototypeUrl, selectedActorId]);
+  const iframeSrc = enabled ? frameSrc : draftIframeSrc;
 
   const { routeOptions, handleRoutesDiscovered } = usePreviewDiscoveredRoutes({
     enabled,
@@ -171,9 +181,6 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
     filesApi: runtimeApis?.files,
   });
 
-  const activeSettings = activeTargetDir ? settingsByDir[activeTargetDir] : undefined;
-  const activeAuth = activeTargetDir ? previewAuthByDir[activeTargetDir] : undefined;
-  const selectedActorId = activeTargetDir ? selectedActorIdByDir[activeTargetDir] : null;
   const availablePresets = activeSettings?.available_presets ?? [];
   const findPreset = (id: string | null | undefined) =>
     id ? availablePresets.find((item) => item.id === id) : undefined;
@@ -183,8 +190,12 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
   const actors = activeAuth?.actors ?? [
     { actor_id: 'guest', label: '游客（未登录）', role: 'anonymous', available: true, authenticated: false },
   ];
+  const toolbarActors = React.useMemo(
+    () => (isDraftPrototype ? actors.map((actor) => ({ ...actor, available: true })) : actors),
+    [actors, isDraftPrototype],
+  );
   const activeActorLabel =
-    actors.find((actor) => actor.actor_id === selectedActorId)?.label ?? '预览角色';
+    toolbarActors.find((actor) => actor.actor_id === selectedActorId)?.label ?? '预览角色';
 
   const handleElementPicked = React.useCallback((inspection: PreviewPickedElementInspection) => {
     setActiveInspection(inspection);
@@ -273,6 +284,35 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
   };
 
   const handleIframeLoad = () => {
+    if (isDraftPrototype) {
+      const currentActor = toolbarActors.find((item) => item.actor_id === selectedActorId);
+      if (currentActor) {
+        postMessageToPreviewFrame(
+          iframeRef.current,
+          {
+            source: 'oc-app-preview-host',
+            type: 'set-preview-actor',
+            payload: {
+              actorId: currentActor.actor_id,
+              role: currentActor.role,
+              label: currentActor.label,
+              authenticated: currentActor.authenticated,
+            },
+          },
+          '*',
+        );
+      }
+      postMessageToPreviewFrame(
+        iframeRef.current,
+        {
+          source: 'oc-app-preview-host',
+          type: 'set-preview-route',
+          payload: { path: normalizeRoutePath(previewPath) },
+        },
+        '*',
+      );
+      return;
+    }
     if (!enabled) return;
     markIframeLoaded();
     if (previewPickMode) {
@@ -292,6 +332,17 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
     commitManualRouteNavigation(normalized);
     setPreviewPath(normalized);
     writePreviewPathQueryParam(normalized);
+    if (isDraftPrototype) {
+      postMessageToPreviewFrame(
+        iframeRef.current,
+        {
+          source: 'oc-app-preview-host',
+          type: 'set-preview-route',
+          payload: { path: normalized },
+        },
+        '*',
+      );
+    }
   };
 
   const handleRouteSubmit = (event: React.FormEvent<HTMLFormElement>) => {
@@ -302,7 +353,34 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
   const handleSelectActor = async (actorId: string) => {
     const request = ++actorRequest.current;
     const frame = iframeRef.current;
-    const actor = actors.find((item) => item.actor_id === actorId);
+    const actor = toolbarActors.find((item) => item.actor_id === actorId);
+    if (isDraftPrototype) {
+      if (!actor) {
+        setActorError(true);
+        return;
+      }
+      setActorError(false);
+      if (activeTargetDir) {
+        setSelectedPreviewActor(activeTargetDir, actor.actor_id);
+      }
+      if (frame) {
+        postMessageToPreviewFrame(
+          frame,
+          {
+            source: 'oc-app-preview-host',
+            type: 'set-preview-actor',
+            payload: {
+              actorId: actor.actor_id,
+              role: actor.role,
+              label: actor.label,
+              authenticated: actor.authenticated,
+            },
+          },
+          '*',
+        );
+      }
+      return;
+    }
     if (!activeTargetDir || !enabled || !frame || !actor?.available) {
       setActorError(true);
       return;
@@ -571,7 +649,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
       previewPath={previewPath}
       routeDraft={routeDraft}
       routeOptions={routeOptions}
-      actors={actors}
+      actors={toolbarActors}
       activeActorLabel={activeActorLabel}
       selectedActorId={selectedActorId}
       themePresets={availablePresets}
