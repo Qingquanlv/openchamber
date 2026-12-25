@@ -1,6 +1,16 @@
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { OpenChamberLogo } from '@/components/ui/OpenChamberLogo';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { dropdownTriggerVariants } from '@/components/ui/dropdown-trigger';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useDismissOnOutsideOrEscape } from '@/hooks/useAppStudioUiUtils';
 import {
   buildPortalNavigationUrl,
@@ -8,6 +18,8 @@ import {
   subscribePortalOrigin,
 } from '@/lib/app-studio/hostCapabilities';
 import { studioHostApi } from '@/lib/app-studio/studioHostApi';
+import { useI18n } from '@/lib/i18n';
+import { useWidthMorph } from '@/lib/motion/useSizeMorph';
 import { cn } from '@/lib/utils';
 import { useHostedNewViewStore } from './hostedNewViewState';
 
@@ -204,6 +216,149 @@ export const HostedSidebarFooterNav: React.FC = () => {
           </a>
         ) : null}
       </nav>
+    </div>
+  );
+};
+
+export const HostedStudioTitlebarControls: React.FC<HostedAppSwitcherProps> = ({ appId }) => {
+  const { t } = useI18n();
+  const appInfo = useHostedNewViewStore((state) =>
+    state.hostedAppInfo?.id === appId ? state.hostedAppInfo : null,
+  );
+  const setHostedAppInfo = useHostedNewViewStore((state) => state.setHostedAppInfo);
+  const [open, setOpen] = React.useState(false);
+  const triggerRef = React.useRef<HTMLButtonElement>(null);
+  useWidthMorph(triggerRef);
+
+  React.useEffect(() => {
+    let cancelled = false;
+    void studioHostApi
+      .getApp(appId)
+      .then((data) => {
+        if (cancelled) return;
+        if (data.portal_origin) {
+          setCachedPortalOrigin(data.portal_origin);
+        }
+        setHostedAppInfo(data);
+      })
+      .catch(() => {
+        // Keep fallback navigation links usable even if metadata fetch fails
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [appId, setHostedAppInfo]);
+
+  const portalHomeHref = React.useSyncExternalStore(
+    subscribePortalOrigin,
+    () => buildPortalNavigationUrl('/'),
+    () => '/',
+  );
+  const portalAppsHref = React.useSyncExternalStore(
+    subscribePortalOrigin,
+    () => buildPortalNavigationUrl('/apps'),
+    () => '/apps',
+  );
+  const portalAdminHref = React.useSyncExternalStore(
+    subscribePortalOrigin,
+    () => buildPortalNavigationUrl('/admin'),
+    () => '/admin',
+  );
+
+  const currentLabel = appInfo?.name?.trim() || t('chat.chatInput.draftPicker.projectTitle');
+  const switcherApps = appInfo?.switcher_apps?.length
+    ? appInfo.switcher_apps
+    : [{ id: appId, name: currentLabel }];
+
+  return (
+    <div data-hosted-titlebar-controls="true" className="flex min-w-0 items-center gap-1.5">
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <a
+            href={portalHomeHref}
+            data-hosted-titlebar-home="true"
+            aria-label={t('sessions.sidebar.header.projectDisplay.all')}
+            className="app-region-no-drag inline-flex size-7 shrink-0 items-center justify-center rounded-md text-foreground transition-colors hover:bg-interactive-hover"
+          >
+            <OpenChamberLogo width={18} height={18} />
+          </a>
+        </TooltipTrigger>
+        <TooltipContent side="bottom">
+          <p>{t('sessions.sidebar.header.projectDisplay.all')}</p>
+        </TooltipContent>
+      </Tooltip>
+
+      <DropdownMenu open={open} onOpenChange={setOpen}>
+        <DropdownMenuTrigger
+          ref={triggerRef}
+          data-hosted-titlebar-switcher-trigger="true"
+          aria-label={t('sessions.sidebar.project.selectAria', { project: currentLabel })}
+          className={cn(
+            dropdownTriggerVariants(),
+            'min-w-0 max-w-[min(13rem,30vw)] pointer-coarse:min-h-11',
+          )}
+        >
+          <span dir="auto" title={currentLabel} className="oc-ui-start-align min-w-0 flex-1 truncate font-medium">
+            {currentLabel}
+          </span>
+          <Icon name={open ? 'arrow-up-s' : 'arrow-down-s'} className="size-4 shrink-0" />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          data-hosted-titlebar-switcher-menu="true"
+          align="start"
+          className="w-72 max-w-[calc(100vw-2rem)]"
+        >
+          <DropdownMenuLabel>{t('mobile.sessions.section.projects')}</DropdownMenuLabel>
+          {switcherApps.map((item) => {
+            const current = item.id === appId;
+            return (
+              <DropdownMenuItem
+                key={item.id}
+                label={item.name}
+                disabled={current}
+                aria-current={current ? 'page' : undefined}
+                render={current ? undefined : (
+                  <a href={buildPortalNavigationUrl(`/wake/${encodeURIComponent(item.id)}`)} />
+                )}
+                className={cn(
+                  'min-w-0 pointer-coarse:min-h-11',
+                  current && 'oc-selected font-medium data-[disabled]:opacity-100',
+                )}
+              >
+                <Icon name="folder" className="size-4" />
+                <span dir="auto" title={item.name} className="oc-ui-start-align min-w-0 flex-1 truncate">
+                  {item.name}
+                </span>
+                {current ? <Icon name="check" /> : null}
+              </DropdownMenuItem>
+            );
+          })}
+          <DropdownMenuSeparator />
+          <DropdownMenuItem
+            label={t('sessions.sidebar.header.actions.addProject')}
+            render={<a href={portalHomeHref} data-hosted-menu-new="true" />}
+          >
+            <Icon name="add" className="size-4" />
+            <span>{t('sessions.sidebar.header.actions.addProject')}</span>
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            label={t('sessions.sidebar.header.projectDisplay.all')}
+            render={<a href={portalAppsHref} data-hosted-menu-apps="true" />}
+          >
+            <Icon name="apps" className="size-4" />
+            <span>{t('sessions.sidebar.header.projectDisplay.all')}</span>
+          </DropdownMenuItem>
+          {appInfo?.owner_is_superuser ? (
+            <DropdownMenuItem
+              label={t('sessions.sidebar.footer.actions.settings')}
+              render={<a href={portalAdminHref} data-hosted-menu-admin="true" />}
+            >
+              <Icon name="shield-user" className="size-4" />
+              <span>{t('sessions.sidebar.footer.actions.settings')}</span>
+            </DropdownMenuItem>
+          ) : null}
+        </DropdownMenuContent>
+      </DropdownMenu>
     </div>
   );
 };

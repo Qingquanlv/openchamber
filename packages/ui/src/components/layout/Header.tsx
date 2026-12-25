@@ -62,6 +62,7 @@ import { useLayoutAnimationMs } from '@/hooks/useLayoutAnimationMs';
 import { LAYOUT_ANIMATION_EASING } from '@/lib/layoutAnimation';
 import { findWorktreeHoldingDirectory } from '@/lib/worktrees/worktreePaths';
 import { AppStudioHeaderSlot, useActiveProjectLayoutMode } from '@/components/app-studio/host';
+import { useHostCapabilities } from '@/lib/app-studio/hostCapabilities';
 
 const normalize = (value: string): string => {
   if (!value) return '';
@@ -80,6 +81,7 @@ export const Header: React.FC = () => {
   streamPerfCount('ui.header.render');
   const { t, direction } = useI18n();
   const { isAppStudioMode } = useActiveProjectLayoutMode();
+  const { isHostedStudio } = useHostCapabilities();
   const isSidebarOpen = useUIStore((state) => state.isSidebarOpen);
   const layoutAnimationMs = useLayoutAnimationMs();
   const sessionTabsEnabled = useUIStore((state) => state.sessionTabsEnabled);
@@ -782,6 +784,8 @@ export const Header: React.FC = () => {
             ) : null}
           </div>
           </>
+        ) : isHostedStudio ? (
+          <div className="flex-1" />
         ) : (isVSCode || !sessionTabsEnabled) ? (
           <div className="app-region-no-drag me-3 flex min-w-0 max-w-full items-center gap-0.5 py-0.5 -my-0.5 text-start">
             {isCurrentSessionAiRenaming ? <Icon name="loader-4" className="me-1 size-3 shrink-0 animate-spin text-primary" aria-label={t('sessions.aiRename.generating')} /> : null}

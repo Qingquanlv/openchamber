@@ -15,8 +15,6 @@ import {
 import { useSessionStatus } from '@/sync/sync-context';
 import { SyncRuntimeContext } from '@/sync/sync-runtime-context';
 import { subscribeAppStudioComposerSubmitted } from './host/composerSubmitHooks';
-import { HostedNewView } from './portal/HostedNewView';
-import { useHostedNewViewStore } from './portal/hostedNewViewState';
 import { AppStudioStage } from './AppStudioStage';
 import { CodeWalkthroughDrawer } from './CodeWalkthroughDrawer';
 
@@ -89,8 +87,6 @@ const AppStudioMainSplitInner: React.FC<AppStudioMainSplitProps & AppStudioMainS
   const setChatPanelRatio = useAppStudioStageStore((state) => state.setChatPanelRatio);
   const activeSliceId = useAppStudioStore((state) => state.activeSliceId);
   const { studioAppId: hostedAppId } = useHostCapabilities();
-  const hostedNewOpen = useHostedNewViewStore((state) => state.hostedNewOpen);
-  const showHostedNew = Boolean(hostedAppId && hostedNewOpen && !hideStage);
   const currentSessionId = useSessionUIStore((state) => state.currentSessionId);
   const newSessionDraftOpen = useSessionUIStore((state) => Boolean(state.newSessionDraft?.open));
 
@@ -127,18 +123,18 @@ const AppStudioMainSplitInner: React.FC<AppStudioMainSplitProps & AppStudioMainS
     hasSessionMessages,
   ]);
 
-  const effectiveHideStage = hideStage || showHostedNew || isEmptyWelcomeState;
-  const isEmptyWelcomeRef = React.useRef(isEmptyWelcomeState || showHostedNew);
-  isEmptyWelcomeRef.current = isEmptyWelcomeState || showHostedNew;
+  const effectiveHideStage = hideStage || (!hostedAppId && isEmptyWelcomeState);
+  const isEmptyWelcomeRef = React.useRef(!hostedAppId && isEmptyWelcomeState);
+  isEmptyWelcomeRef.current = !hostedAppId && isEmptyWelcomeState;
   const hideStageRef = React.useRef(hideStage);
   hideStageRef.current = hideStage;
 
-  // Ensure initial landing on an empty welcome workspace opens with the left sidebar visible
+  // Ensure initial landing on a local empty welcome workspace opens with the left sidebar visible
   React.useEffect(() => {
-    if (isEmptyWelcomeRef.current && !hideStageRef.current) {
+    if (!hostedAppId && isEmptyWelcomeRef.current && !hideStageRef.current) {
       useUIStore.getState().setSidebarOpen(true);
     }
-  }, []);
+  }, [hostedAppId]);
 
   React.useEffect(() => {
     return subscribeAppStudioComposerSubmitted(() => {
@@ -221,14 +217,7 @@ const AppStudioMainSplitInner: React.FC<AppStudioMainSplitProps & AppStudioMainS
         )}
         style={effectiveHideStage ? undefined : { width: `clamp(320px, ${(chatPanelRatio * 100).toFixed(2)}%, 56%)` }}
       >
-        {showHostedNew && hostedAppId ? <HostedNewView appId={hostedAppId} /> : null}
-        <div
-          aria-hidden={showHostedNew || undefined}
-          className={cn(
-            'relative flex min-h-0 flex-1 flex-col overflow-hidden',
-            showHostedNew && 'hidden',
-          )}
-        >
+        <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
           {children}
         </div>
       </div>

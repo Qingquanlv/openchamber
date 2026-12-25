@@ -1,4 +1,6 @@
 import React from 'react';
+import { useHostCapabilities } from '@/lib/app-studio/hostCapabilities';
+import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import type { Message } from '@/lib/opencode/model';
 import { useSessionMessagesSelector, useSessionRenderable } from '@/sync/sync-context';
@@ -83,11 +85,35 @@ export const useAutoOpenDraft = ({
     liveSessionId: string | null;
     draftOpen: boolean;
 }): void => {
+    const { isHostedStudio } = useHostCapabilities();
     const openNewSessionDraft = useSessionUIStore((s) => s.openNewSessionDraft);
+    const hasLoadedSessions = useGlobalSessionsStore((s) => s.hasLoaded);
+    const activeSessions = useGlobalSessionsStore((s) => s.activeSessions);
+
     React.useEffect(() => {
-        if (!autoOpenDraft || liveSessionId || draftOpen) return;
+        if (!isHostedStudio || !autoOpenDraft || liveSessionId) return;
+        if (!hasLoadedSessions) return;
+        const live = useSessionUIStore.getState();
+        if (live.currentSessionId) return;
+        const primarySession =
+            activeSessions.find((session) => !session.parentID) ?? activeSessions[0] ?? null;
+        if (primarySession) {
+            void live.setCurrentSession(
+                primarySession.id,
+                resolveGlobalSessionDirectory(primarySession) ?? undefined,
+                { keepSingleProject: true },
+            );
+            return;
+        }
+        if (!live.newSessionDraft.open) {
+            openNewSessionDraft({ automatic: true });
+        }
+    }, [isHostedStudio, autoOpenDraft, liveSessionId, hasLoadedSessions, activeSessions, openNewSessionDraft]);
+
+    React.useEffect(() => {
+        if (isHostedStudio || !autoOpenDraft || liveSessionId || draftOpen) return;
         const live = useSessionUIStore.getState();
         if (live.currentSessionId || live.newSessionDraft.open) return;
         openNewSessionDraft({ automatic: true });
-    }, [autoOpenDraft, liveSessionId, draftOpen, openNewSessionDraft]);
+    }, [isHostedStudio, autoOpenDraft, liveSessionId, draftOpen, openNewSessionDraft]);
 };

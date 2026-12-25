@@ -172,7 +172,16 @@ export const MainLayout: React.FC = () => {
     }, []);
     const { isMobile } = useDeviceInfo();
     const { isAppStudioMode } = useActiveProjectLayoutMode();
+    const { isHostedStudio } = useHostCapabilities();
+    const hideHostedSidebar = isHostedStudio && !isMobile;
+    const isSidebarOpen = useUIStore((state) => state.isSidebarOpen);
     const showAppStudioDesktop = isAppStudioMode && !isMobile;
+
+    React.useEffect(() => {
+        if (hideHostedSidebar && isSidebarOpen) {
+            useUIStore.getState().setSidebarOpen(false);
+        }
+    }, [hideHostedSidebar, isSidebarOpen]);
 
     useUpdatePolling();
     useGuestUpdateNotice();
@@ -237,7 +246,7 @@ export const MainLayout: React.FC = () => {
 
                 <TitlebarLeftControls />
                 <div className="flex flex-1 overflow-hidden" data-page-scroll-lock="true">
-                    <LeftSidebar isMobile={isMobile} />
+                    {hideHostedSidebar ? null : <LeftSidebar isMobile={isMobile} />}
                     <div className="relative flex flex-1 min-w-0 flex-col overflow-hidden" data-page-scroll-lock="true">
                         <ThemeBackdrop />
                         <Header />

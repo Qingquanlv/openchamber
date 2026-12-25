@@ -130,4 +130,20 @@ describe('TitlebarLeftControls', () => {
     expect(button!.classList.contains('shrink-0')).toBe(true);
     expect(button!.querySelector('use')?.getAttribute('href')).toBe('#oc-edit-box');
   });
+
+  test('renders only hosted Studio home link and app switcher on a studio subdomain', async () => {
+    browser.happyDOM.setURL('https://a27e77db-8b24-452e-9a21-566392d20a43-studio.home.qingquanlv.site/');
+    useUIStore.getState().setSidebarOpen(true);
+    await renderControls();
+
+    const overlay = document.querySelector<HTMLElement>(OVERLAY_SELECTOR);
+    expect(overlay).not.toBeNull();
+    expect(overlay!.style.maxWidth).toBe('');
+    expect(document.querySelector('[data-sidebar-toggle]')).toBeNull();
+    expect(document.querySelector('[data-hosted-titlebar-history]')).toBeNull();
+    expect(document.querySelector('button[aria-label="New session"]')).toBeNull();
+    const homeLink = document.querySelector<HTMLAnchorElement>('[data-hosted-titlebar-home="true"]');
+    expect(homeLink?.getAttribute('href')).toBe('https://home.qingquanlv.site/');
+    expect(document.querySelector('[data-hosted-titlebar-switcher-trigger="true"]')).not.toBeNull();
+  });
 });
