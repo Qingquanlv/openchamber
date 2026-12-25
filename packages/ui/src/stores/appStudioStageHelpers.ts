@@ -127,6 +127,7 @@ const storageLocalEntrySchema = z.object({
 });
 const storageStateLocalSchema = z.object({
   localStorage: z.array(storageLocalEntrySchema).optional(),
+  sessionStorage: z.array(storageLocalEntrySchema).optional(),
 });
 
 function resolveStageFinishedOutcome(data: AppStudioSseEvent['data']): 'passed' | 'failed' {
@@ -250,15 +251,25 @@ export function buildPreviewIframeSrc(
   return `/__app_preview/${encodeURIComponent(cleanKey)}${normalizedPath}`;
 }
 
-export function extractStorageAuthEntries(
-  auth: PreviewAuthData,
-): Array<{ name: string; value: string }> {
+export interface PreviewAuthEntry {
+  name: string;
+  value: string;
+  storage: 'localStorage' | 'sessionStorage';
+}
+
+export function extractStorageAuthEntries(auth: PreviewAuthData): PreviewAuthEntry[] {
   const parsed = storageStateLocalSchema.safeParse(auth.storage_state);
-  if (parsed.success && parsed.data.localStorage && parsed.data.localStorage.length > 0) {
-    return parsed.data.localStorage;
+  if (!parsed.success) return [];
+  const entries: PreviewAuthEntry[] = [];
+  for (const storage of ['localStorage', 'sessionStorage'] as const) {
+    for (const entry of parsed.data[storage] ?? []) {
+      if (!entry.name) return [];
+      entries.push({ storage, name: entry.name, value: auth.authenticated ? entry.value : '' });
+    }
   }
-  const token = auth.access_token ?? '';
-  return [{ name: 'access_token', value: token }];
+  return entries.length ? entries : [{
+    storage: 'localStorage', name: 'access_token', value: auth.authenticated ? auth.access_token ?? '' : '',
+  }];
 }
 
 export function findProjectDirForTarget(targetDir: string | null): string | null {

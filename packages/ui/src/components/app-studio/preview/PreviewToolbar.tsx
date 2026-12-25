@@ -4,11 +4,10 @@ import { Icon } from '@/components/icon/Icon';
 import { PopupOverlayScrollbar } from '@/components/ui/AttachedOverlayScrollbar';
 import { Button } from '@/components/ui/button';
 import {
+  DropdownMenu,
+  DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { dropdownMenuPopupClass } from '@/components/ui/dropdown-menu.styles';
 import { usePopupScrollerRef } from '@/components/ui/popup-scroller-ref';
@@ -32,7 +31,8 @@ const VIEWPORTS = [
   { id: 'mobile', icon: 'smartphone', labelKey: 'studio.preview.mobile', width: 390 },
 ] as const;
 
-const toolButtonClass = 'rounded-lg text-muted-foreground aria-pressed:bg-interactive-selection aria-pressed:text-foreground @max-[32rem]/preview:size-7 @max-[32rem]/preview:has-[>svg]:px-0';
+const toolButtonClass = 'min-w-7 shrink rounded-lg text-muted-foreground aria-pressed:bg-interactive-selection aria-pressed:text-foreground @max-[40rem]/preview:size-7 @max-[40rem]/preview:has-[>svg]:px-0';
+const settingButtonClass = 'min-w-7 shrink rounded-lg text-muted-foreground data-[popup-open]:bg-interactive-selection data-[popup-open]:text-foreground @max-[32rem]/preview:size-7 @max-[32rem]/preview:has-[>svg]:px-0';
 
 interface PreviewActorItem {
   actor_id: string;
@@ -44,7 +44,6 @@ interface PreviewActorItem {
 interface PreviewToolbarProps {
   standalone: boolean;
   drawerTarget?: string | null;
-  compactToolbar: boolean;
   previewPickMode: boolean;
   previewDrawMode: boolean;
   previewViewport: PreviewViewportMode;
@@ -59,9 +58,6 @@ interface PreviewToolbarProps {
   themeSaving: boolean;
   themeSaveStatus: { ok: boolean; message: string } | null;
   canPersistThemeCss: boolean;
-  matchedPort: number | null;
-  previewPortInput: string;
-  previewTargetRegistering: boolean;
   iframeSrc: string;
   onTogglePickMode: () => void;
   onToggleDrawMode: () => void;
@@ -71,6 +67,7 @@ interface PreviewToolbarProps {
   onSelectRoute: (path: string) => void;
   onSubmitRoute: (event: React.FormEvent<HTMLFormElement>) => void;
   onSelectActor: (actorId: string) => void;
+  onOpenActors: () => void;
   onSelectTheme: (presetId: string) => void;
   onChangeThemeMode: (mode: ThemeColorMode) => void;
   onChangeThemeAccent: (hex: string) => void;
@@ -78,14 +75,11 @@ interface PreviewToolbarProps {
   onChangeThemeFont: (fontPreset: ThemeFontPresetId) => void;
   onPersistThemeCss: () => void;
   onResetTheme: () => void;
-  onPortInputChange: (value: string) => void;
-  onConnectPort: (event: React.FormEvent<HTMLFormElement>) => void;
 }
 
 export const PreviewToolbar: React.FC<PreviewToolbarProps> = ({
   standalone,
   drawerTarget,
-  compactToolbar,
   previewPickMode,
   previewDrawMode,
   previewViewport,
@@ -100,9 +94,6 @@ export const PreviewToolbar: React.FC<PreviewToolbarProps> = ({
   themeSaving,
   themeSaveStatus,
   canPersistThemeCss,
-  matchedPort,
-  previewPortInput,
-  previewTargetRegistering,
   iframeSrc,
   onTogglePickMode,
   onToggleDrawMode,
@@ -112,6 +103,7 @@ export const PreviewToolbar: React.FC<PreviewToolbarProps> = ({
   onSelectRoute,
   onSubmitRoute,
   onSelectActor,
+  onOpenActors,
   onSelectTheme,
   onChangeThemeMode,
   onChangeThemeAccent,
@@ -119,12 +111,8 @@ export const PreviewToolbar: React.FC<PreviewToolbarProps> = ({
   onChangeThemeFont,
   onPersistThemeCss,
   onResetTheme,
-  onPortInputChange,
-  onConnectPort,
 }) => {
   const { t } = useI18n();
-  const [panel, setPanel] = React.useState<'theme' | 'port' | null>(null);
-  const triggerRef = React.useRef<HTMLButtonElement>(null);
   const [popup, popupRef] = usePopupScrollerRef<HTMLDivElement>(undefined);
   const activeActor = actors.find((actor) => actor.actor_id === selectedActorId);
 
@@ -134,69 +122,11 @@ export const PreviewToolbar: React.FC<PreviewToolbarProps> = ({
     { id: 'draw', icon: 'pencil', label: t('studio.preview.draw'), active: previewDrawMode, toggle: onToggleDrawMode },
   ] as const;
 
-  const menu = (
-    <StageMoreMenu targetDirectory={drawerTarget} triggerRef={triggerRef} panelOpen={panel !== null}>
-      {compactToolbar && (
-        <>
-          {VIEWPORTS.map(({ id, icon, labelKey }) => (
-            <DropdownMenuItem key={id} data-preview-viewport={id} onSelect={() => onSelectViewport(id)}>
-              <Icon name={icon} />
-              {t(labelKey)}
-              {previewViewport === id && <Icon name="check" className="ms-auto" />}
-            </DropdownMenuItem>
-          ))}
-          {tools.map(({ id, icon, label, active, toggle }) => (
-            <DropdownMenuItem key={id} onSelect={toggle}>
-              <Icon name={icon} />
-              {label}
-              {active && <Icon name="check" className="ms-auto" />}
-            </DropdownMenuItem>
-          ))}
-          <DropdownMenuItem data-preview-open-external="true" onSelect={openExternal}>
-            <Icon name="external-link" />
-            {t('studio.preview.open')}
-          </DropdownMenuItem>
-          <DropdownMenuSeparator />
-        </>
-      )}
-      <DropdownMenuItem data-preview-theme-trigger="true" onSelect={() => setPanel('theme')}>
-        <Icon name="palette" />
-        {t('studio.preview.theme')}
-      </DropdownMenuItem>
-      <DropdownMenuSub>
-        <DropdownMenuSubTrigger data-preview-role-trigger="true">
-          <Icon name="user" />
-          <span className="shrink-0">{t('studio.preview.role')}</span>
-          {activeActor && (
-            <span dir="auto" className="ms-auto truncate typography-meta text-muted-foreground">{activeActor.label}</span>
-          )}
-        </DropdownMenuSubTrigger>
-        <DropdownMenuSubContent data-preview-role-menu="true" className="w-60">
-          {actors.map((actor) => (
-            <DropdownMenuItem
-              key={actor.actor_id}
-              label={actor.label}
-              data-preview-role-option={actor.actor_id}
-              disabled={!actor.available}
-              aria-current={selectedActorId === actor.actor_id || undefined}
-              onSelect={() => onSelectActor(actor.actor_id)}
-            >
-              <span dir="auto" className="truncate">{actor.label}</span>
-              <span dir="auto" className="ms-auto max-w-1/2 truncate typography-meta text-muted-foreground">
-                {actor.available ? actor.role : t('common.unavailable')}
-              </span>
-              {selectedActorId === actor.actor_id && <Icon name="check" />}
-            </DropdownMenuItem>
-          ))}
-        </DropdownMenuSubContent>
-      </DropdownMenuSub>
-      <DropdownMenuItem data-preview-port-trigger="true" onSelect={() => setPanel('port')}>
-        <Icon name="server" />
-        {t('studio.preview.port')}
-        {matchedPort && <span dir="ltr" className="ms-auto font-mono typography-meta text-muted-foreground">:{matchedPort}</span>}
-      </DropdownMenuItem>
-    </StageMoreMenu>
-  );
+  const menu = <StageMoreMenu targetDirectory={drawerTarget} />;
+  const viewport = VIEWPORTS.find(({ id }) => id === previewViewport) ?? VIEWPORTS[0];
+  const viewportLabel = previewViewport === 'custom' && previewCustomWidth ? `${previewCustomWidth}px` : t(viewport.labelKey);
+  const roleLabel = t('studio.preview.role');
+  const themeLabel = t('studio.preview.theme');
 
   return (
     <>
@@ -226,85 +156,92 @@ export const PreviewToolbar: React.FC<PreviewToolbarProps> = ({
           onDraftChange={onRouteDraftChange}
           onSelectRoute={onSelectRoute}
           onSubmitRoute={onSubmitRoute}
-          className="me-0.5 @min-[32rem]/preview:me-2"
+          className="me-0.5 @min-[32rem]/preview:me-2 @min-[32rem]/preview:min-w-24"
         />
-        {!compactToolbar && (
-          <>
-            <div className="oc-recessed inline-flex shrink-0 items-center gap-0.5 rounded-lg p-0.5">
-              {VIEWPORTS.map(({ id, icon, labelKey, width }) => (
-                <button
-                  key={id}
-                  type="button"
-                  aria-label={t(labelKey)}
-                  title={width ? `${t(labelKey)} (${width}px)` : t(labelKey)}
-                  aria-pressed={previewViewport === id}
-                  data-preview-viewport={id}
-                  onClick={() => onSelectViewport(id)}
-                  className={cn(
-                    'inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:text-foreground focus-visible:bg-interactive-hover aria-pressed:text-foreground @min-[26rem]/preview:w-7',
-                    previewViewport === id && 'oc-raised',
-                    id === 'desktop' && previewViewport === 'custom' && '@max-[26rem]/preview:hidden',
-                  )}
-                >
-                  <Icon name={icon} className="size-4" />
-                </button>
-              ))}
-              {previewViewport === 'custom' && previewCustomWidth && (
-                <button
-                  type="button"
-                  data-preview-viewport-width-badge="true"
-                  title={t('studio.preview.fullWidth')}
-                  onClick={() => onSelectViewport('desktop')}
-                  className="oc-raised inline-flex h-6 items-center rounded-md px-1 font-mono typography-micro"
-                  dir="ltr"
-                >
-                  {previewCustomWidth}px
-                </button>
-              )}
-            </div>
-
-            {tools.map(({ id, icon, label, active, toggle }) => (
-              <Button
-                key={id}
-                variant="ghost"
-                size="sm"
-                data-preview-pick-toggle={id === 'pick' || undefined}
-                data-preview-draw-toggle={id === 'draw' || undefined}
-                aria-pressed={active}
-                title={label}
-                onClick={toggle}
-                className={toolButtonClass}
-              >
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            data-preview-viewport-trigger="true"
+            aria-label={viewportLabel}
+            title={viewportLabel}
+            className="oc-recessed inline-flex size-7 shrink-0 items-center justify-center rounded-lg text-foreground @min-[26rem]/preview:hidden"
+          >
+            <Icon name={viewport.icon} className="size-4" />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            {VIEWPORTS.map(({ id, icon, labelKey }) => (
+              <DropdownMenuItem key={id} data-preview-viewport={id} onSelect={() => onSelectViewport(id)}>
                 <Icon name={icon} />
-                <span className="@max-[32rem]/preview:sr-only">{label}</span>
-              </Button>
+                {t(labelKey)}
+                {previewViewport === id && <Icon name="check" className="ms-auto" />}
+              </DropdownMenuItem>
             ))}
-            <Button
-              size="icon"
-              variant="ghost"
-              aria-label={t('studio.preview.open')}
-              title={t('studio.preview.open')}
-              data-preview-open-external="true"
-              onClick={openExternal}
-              className="oc-quiet-icon size-7 rounded-lg"
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <div className="oc-recessed hidden shrink-0 items-center gap-0.5 rounded-lg p-0.5 @min-[26rem]/preview:inline-flex">
+          {VIEWPORTS.map(({ id, icon, labelKey, width }) => (
+            <button
+              key={id}
+              type="button"
+              aria-label={t(labelKey)}
+              title={width ? `${t(labelKey)} (${width}px)` : t(labelKey)}
+              aria-pressed={previewViewport === id}
+              data-preview-viewport={id}
+              onClick={() => onSelectViewport(id)}
+              className={cn(
+                'inline-flex h-6 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:text-foreground focus-visible:bg-interactive-hover aria-pressed:text-foreground',
+                previewViewport === id && 'oc-raised',
+              )}
             >
-              <Icon name="external-link" />
-            </Button>
-          </>
-        )}
-        {standalone && menu}
-      </div>
+              <Icon name={icon} className="size-4" />
+            </button>
+          ))}
+          {previewViewport === 'custom' && previewCustomWidth && (
+            <button
+              type="button"
+              data-preview-viewport-width-badge="true"
+              title={t('studio.preview.fullWidth')}
+              onClick={() => onSelectViewport('desktop')}
+              className="oc-raised inline-flex h-6 items-center rounded-md px-1 font-mono typography-micro"
+              dir="ltr"
+            >
+              {previewCustomWidth}px
+            </button>
+          )}
+        </div>
 
-      <Popover.Root open={panel !== null} onOpenChange={(open) => { if (!open) setPanel(null); }}>
-        <Popover.Portal>
-          <Popover.Positioner anchor={triggerRef} align="end" sideOffset={4} className="z-50">
-            <Popover.Popup
-              ref={popupRef}
-              aria-label={panel === 'theme' ? t('studio.preview.theme') : t('studio.preview.port')}
-              className={cn(dropdownMenuPopupClass, 'overlay-scrollbar-target overflow-y-auto p-0')}
-              finalFocus={triggerRef}
-            >
-              {panel === 'theme' ? (
+        {tools.map(({ id, icon, label, active, toggle }) => (
+          <Button
+            key={id}
+            variant="ghost"
+            size="sm"
+            data-preview-pick-toggle={id === 'pick' || undefined}
+            data-preview-draw-toggle={id === 'draw' || undefined}
+            aria-pressed={active}
+            title={label}
+            onClick={toggle}
+            className={toolButtonClass}
+          >
+            <Icon name={icon} />
+            <span className="truncate @max-[40rem]/preview:sr-only">{label}</span>
+          </Button>
+        ))}
+
+        <Popover.Root>
+          <Popover.Trigger
+            render={<Button variant="ghost" size="sm" className={settingButtonClass} />}
+            data-preview-theme-trigger="true"
+            title={themeLabel}
+          >
+            <Icon name="palette" />
+            <span className="truncate @max-[32rem]/preview:sr-only">{themeLabel}</span>
+          </Popover.Trigger>
+          <Popover.Portal>
+            <Popover.Positioner align="end" sideOffset={4} className="z-50">
+              <Popover.Popup
+                ref={popupRef}
+                aria-label={themeLabel}
+                className={cn(dropdownMenuPopupClass, 'overlay-scrollbar-target overflow-y-auto p-0')}
+              >
                 <PreviewThemePopover
                   presets={themePresets}
                   draft={themeDraft}
@@ -319,36 +256,60 @@ export const PreviewToolbar: React.FC<PreviewToolbarProps> = ({
                   onPersistToCss={onPersistThemeCss}
                   onReset={onResetTheme}
                 />
-              ) : panel === 'port' ? (
-                <form
-                  data-preview-port-form="true"
-                  onSubmit={(event) => {
-                    setPanel(null);
-                    onConnectPort(event);
-                  }}
-                  className="flex w-56 items-end gap-2 p-3"
-                >
-                  <label className="flex min-w-0 flex-1 flex-col gap-1.5 typography-ui-label">
-                    {t('studio.preview.port')}
-                    <input
-                      type="text"
-                      dir="ltr"
-                      inputMode="numeric"
-                      value={previewPortInput}
-                      onChange={(event) => onPortInputChange(event.target.value)}
-                      className="oc-raised oc-field h-7 min-w-0 rounded-md px-2 font-mono text-xs"
-                    />
-                  </label>
-                  <Button type="submit" size="sm" disabled={previewTargetRegistering}>
-                    {t('desktopHostSwitcher.actions.connect')}
-                  </Button>
-                </form>
-              ) : null}
-            </Popover.Popup>
-            <PopupOverlayScrollbar scroller={popup} />
-          </Popover.Positioner>
-        </Popover.Portal>
-      </Popover.Root>
+              </Popover.Popup>
+              <PopupOverlayScrollbar scroller={popup} />
+            </Popover.Positioner>
+          </Popover.Portal>
+        </Popover.Root>
+        <DropdownMenu onOpenChange={(open) => { if (open) onOpenActors(); }}>
+          <DropdownMenuTrigger asChild>
+            <Button
+              variant="ghost"
+              size="sm"
+              data-preview-role-trigger="true"
+              aria-label={roleLabel}
+              aria-description={activeActor?.label}
+              title={activeActor ? `${roleLabel} · ${activeActor.label}` : roleLabel}
+              className={settingButtonClass}
+            >
+              <Icon name="user" />
+              <span dir="auto" className="max-w-28 truncate @max-[32rem]/preview:sr-only">{activeActor?.label || roleLabel}</span>
+              <Icon name="arrow-down-s" className="size-3.5 @max-[32rem]/preview:hidden" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" data-preview-role-menu="true" className="w-60">
+            {actors.map((actor) => (
+              <DropdownMenuItem
+                key={actor.actor_id}
+                label={actor.label}
+                data-preview-role-option={actor.actor_id}
+                disabled={!actor.available}
+                aria-current={selectedActorId === actor.actor_id || undefined}
+                onSelect={() => onSelectActor(actor.actor_id)}
+              >
+                <span dir="auto" className="truncate">{actor.label}</span>
+                <span dir="auto" className="ms-auto max-w-1/2 truncate typography-meta text-muted-foreground">
+                  {actor.available ? actor.role : t('common.unavailable')}
+                </span>
+                {selectedActorId === actor.actor_id && <Icon name="check" />}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+
+        <Button
+          size="icon"
+          variant="ghost"
+          aria-label={t('studio.preview.open')}
+          title={t('studio.preview.open')}
+          data-preview-open-external="true"
+          onClick={openExternal}
+          className="oc-quiet-icon size-7 rounded-lg"
+        >
+          <Icon name="external-link" />
+        </Button>
+        {standalone && menu}
+      </div>
     </>
   );
 };

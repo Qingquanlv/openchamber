@@ -377,7 +377,6 @@ export const AppStudioStage: React.FC = () => {
             draftPrototypeUrl={draftPrototypeUrl}
             toolbarContainer={previewToolbarSlot}
             drawerTarget={drawerTarget}
-            compactToolbar={headerWidth > 0 && headerWidth < 340}
           />
         ) : activeStageTab === 'insights' ? (
           <RunInsightsPane />

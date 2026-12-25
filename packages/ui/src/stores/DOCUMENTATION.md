@@ -1633,3 +1633,7 @@ After meaningful Git/PR store changes, verify manually:
 - Extracted document attachments share a group id, and removing 1 entry removes the whole group. The message limit controls fetch, active ceiling and Load More together; background trimming derives from that limit.
 - Context-fill accounting prefers the server's final-round-trip `tokens.total` because turn breakdowns accumulate repeated prompt reads across tool calls. Older servers fall back to the breakdown sum. Completed compaction makes context size unknown until a later measured response, since its own request describes pre-compaction input and omits retained context from its output; running or failed compaction preserves the prior measurement.
 - Prefix-cache hit rate uses noncached input plus cache reads and writes as its denominator because upstream `input` excludes cached tokens. No positive inclusive input means no meaningful percentage, so consumers hide that reading.
+
+### Studio preview roles
+
+Opening the role menu refreshes the account list because generation may have finished after preview startup. A refresh preserves the active account only for the same available actor and preview port. Applying a different role waits for the target frame to verify the declared storage entries after reload. Legacy providers that supply only a token use the local storage key `access_token`.

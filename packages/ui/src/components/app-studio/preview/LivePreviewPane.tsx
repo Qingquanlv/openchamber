@@ -54,10 +54,8 @@ interface LivePreviewPaneProps {
   enabled?: boolean;
   onRetry?: () => void;
   draftPrototypeUrl?: string | null;
-  defaultPort?: number;
   toolbarContainer?: HTMLElement | null;
   drawerTarget?: string | null;
-  compactToolbar?: boolean;
 }
 
 export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
@@ -66,7 +64,6 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
   draftPrototypeUrl = null,
   toolbarContainer = null,
   drawerTarget,
-  compactToolbar = false,
 }) => {
   const { t } = useI18n();
   const { activeProject } = useActiveProjectLayoutMode();
@@ -90,10 +87,6 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
   const bumpPreviewReload = useAppStudioStageStore((state) => state.bumpPreviewReload);
   const previewTargets = useAppStudioStageStore((state) => state.previewTargets);
   const defaultPreviewTarget = useAppStudioStageStore((state) => state.defaultPreviewTarget);
-  const previewPortInput = useAppStudioStageStore((state) => state.previewPortInput);
-  const setPreviewPortInput = useAppStudioStageStore((state) => state.setPreviewPortInput);
-  const registerPreviewTarget = useAppStudioStageStore((state) => state.registerPreviewTarget);
-  const previewTargetRegistering = useAppStudioStageStore((state) => state.previewTargetRegistration?.() ?? false);
   const previewPickedChips = useAppStudioStageStore((state) => state.previewPickedChips);
   const removePickedElement = useAppStudioStageStore((state) => state.removePickedElement);
   const previewRuntimeError = useAppStudioStageStore((state) => state.previewRuntimeError);
@@ -629,18 +622,10 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
     inputStore.setPendingInputText(`${citationPrefix}${payload.promptText}`, 'append');
   };
 
-  const handleConnectPort = async (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const parsedPort = Number(previewPortInput.trim());
-    if (!Number.isInteger(parsedPort) || parsedPort < 1 || parsedPort > 65535) return;
-    await registerPreviewTarget({ workspaceKey, port: parsedPort });
-  };
-
   const toolbarNode = (
     <PreviewToolbar
       standalone={!toolbarContainer}
       drawerTarget={drawerTarget}
-      compactToolbar={compactToolbar}
       previewPickMode={previewPickMode}
       previewDrawMode={drawMode}
       previewViewport={previewViewport}
@@ -658,9 +643,6 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
         (effectiveThemeDraft.presetId && activeTargetDir) ||
           (activeSettings?.tokens_css_path && runtimeApis?.files?.writeFile),
       )}
-      matchedPort={matchedTarget?.port ?? null}
-      previewPortInput={previewPortInput}
-      previewTargetRegistering={previewTargetRegistering}
       iframeSrc={iframeSrc}
       onTogglePickMode={handleTogglePickMode}
       onToggleDrawMode={handleToggleDrawMode}
@@ -670,6 +652,9 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
       onSelectRoute={navigateToRoute}
       onSubmitRoute={handleRouteSubmit}
       onSelectActor={(id) => void handleSelectActor(id)}
+      onOpenActors={() => {
+        if (enabled && activeTargetDir) void useAppStudioStageStore.getState().loadPreviewActors(activeTargetDir);
+      }}
       onSelectTheme={(id) => void handleSelectTheme(id)}
       onChangeThemeMode={(mode: ThemeColorMode) => handleUpdateThemeDraft({ mode })}
       onChangeThemeAccent={(accentColor: string) => handleUpdateThemeDraft({ accentColor })}
@@ -677,8 +662,6 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
       onChangeThemeFont={(fontPreset: ThemeFontPresetId) => handleUpdateThemeDraft({ fontPreset })}
       onPersistThemeCss={() => void handlePersistThemeCss()}
       onResetTheme={handleResetTheme}
-      onPortInputChange={setPreviewPortInput}
-      onConnectPort={(event) => void handleConnectPort(event)}
     />
   );
 
@@ -691,7 +674,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
     <div data-live-preview-pane="true" className="relative flex h-full min-h-0 flex-col bg-background">
       {toolbarContainer ? createPortal(toolbarNode, toolbarContainer) : toolbarNode}
       {actorError && (
-        <div role="alert" data-preview-role-error className="shrink-0 border-b border-edge-muted px-3 py-1 text-xs text-destructive">
+        <div role="alert" data-preview-role-error className="shrink-0 border-b border-edge-muted px-3 py-1 text-xs text-[var(--status-error-text)]">
           {t('studio.preview.roleFailed')}
         </div>
       )}
