@@ -70,11 +70,11 @@ export const AppStudioChatCards: React.FC<{ sessionBusy?: boolean }> = ({ sessio
       {blockedGlobalEdit && activeProject ? (
         <div
           data-global-guard-card="true"
-          className="rounded-lg border border-border/80 bg-muted/30 p-3 text-xs"
+          className="oc-tile rounded-xl p-3 typography-meta [overflow-wrap:anywhere]"
         >
           <div className="flex items-start justify-between gap-2">
             <div className="flex items-start gap-2">
-              <Icon name="alert" className="mt-0.5 size-3.5 shrink-0 text-amber-600" />
+              <Icon name="alert" className="mt-0.5 size-3.5 shrink-0 text-[var(--status-warning-text)]" />
               <div className="min-w-0">
                 <div className="font-semibold text-foreground">
                   全局对话仅用于快速微调，已拦截后端/数据表改动
@@ -115,16 +115,16 @@ export const AppStudioChatCards: React.FC<{ sessionBusy?: boolean }> = ({ sessio
         <form
           onSubmit={(event) => void handleSaveEnv(event)}
           data-missing-env-card="true"
-          className="rounded-lg border border-border/70 bg-card p-3 text-xs"
+          className="oc-tile rounded-xl p-3 typography-meta [overflow-wrap:anywhere]"
         >
           <div className="flex items-center gap-2 font-semibold text-foreground">
-            <Icon name="error-warning" className="size-3.5 shrink-0 text-amber-500" />
+            <Icon name="error-warning" className="size-3.5 shrink-0 text-[var(--status-warning-text)]" />
             <span>缺失运行环境变量（写入当前工作区 .env）</span>
           </div>
           <div className="mt-2 flex flex-col gap-2">
             {missingEnvKeys.map((envKey) => (
               <label key={envKey} className="flex flex-wrap items-center gap-2">
-                <span className="min-w-28 max-w-full shrink-0 truncate font-mono text-[0.6875rem] text-muted-foreground">
+                <span className="min-w-28 max-w-full shrink-0 truncate font-mono typography-micro text-muted-foreground">
                   {envKey}
                 </span>
                 <input

@@ -97,14 +97,14 @@ export const CodeWorkspacePane: React.FC = () => {
   return (
     <div
       data-code-workspace-pane="true"
-      className="flex h-full min-h-0 flex-col bg-background"
+      className="@container/code flex h-full min-h-0 min-w-0 flex-col bg-background"
     >
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-edge-muted bg-background px-3 py-1.5">
-        <div className="flex min-w-0 items-center gap-1.5">
+      <div className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-1.5 border-b border-edge-muted bg-background px-3 py-1.5 @[600px]/code:grid-cols-[auto_minmax(0,1fr)_auto]">
+        <div className="contents">
           <div
             role="tablist"
             aria-label="代码视图切换"
-            className="oc-recessed inline-flex shrink-0 items-center gap-0.5 rounded-md p-0.5"
+            className="oc-recessed inline-flex min-w-0 items-center justify-self-start gap-0.5 rounded-lg p-0.5"
           >
             {(
               [
@@ -121,7 +121,7 @@ export const CodeWorkspacePane: React.FC = () => {
                 data-code-subview={item.id}
                 onClick={() => setSubView(item.id)}
                 className={cn(
-                  'h-6 shrink-0 whitespace-nowrap rounded px-2 text-xs font-medium transition-colors',
+                  'h-6 shrink-0 whitespace-nowrap rounded-md px-2 typography-micro font-medium transition-colors',
                   subView === item.id
                     ? 'oc-raised text-foreground'
                     : 'text-muted-foreground hover:text-foreground',
@@ -135,7 +135,7 @@ export const CodeWorkspacePane: React.FC = () => {
           {subView === 'files' && openPaths.length > 0 ? (
             <div
               data-code-open-tabs="true"
-              className="no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
+              className="scrollbar-none col-span-full row-start-2 flex min-w-0 items-center gap-1 overflow-x-auto @[600px]/code:col-start-2 @[600px]/code:col-end-3 @[600px]/code:row-start-1"
             >
               {openPaths.map((tabPath) => {
                 const active = activeFilePath === tabPath;
@@ -144,7 +144,7 @@ export const CodeWorkspacePane: React.FC = () => {
                   <div
                     key={tabPath}
                     className={cn(
-                      'inline-flex h-6 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs transition-colors',
+                      'inline-flex h-7 shrink-0 items-center gap-1 rounded-lg px-2 text-xs transition-colors',
                       active
                         ? 'bg-interactive-selection font-medium text-foreground'
                         : 'text-muted-foreground hover:bg-interactive-hover hover:text-foreground',
@@ -154,7 +154,7 @@ export const CodeWorkspacePane: React.FC = () => {
                       type="button"
                       title={tabPath}
                       onClick={() => setSelectedPath(rootDirectory, tabPath)}
-                      className="inline-flex max-w-[12rem] items-center gap-1.5 truncate font-mono text-[0.6875rem]"
+                      className="inline-flex max-w-[12rem] items-center gap-1.5 truncate font-mono typography-micro"
                     >
                       <FileTypeIcon
                         filePath={tabPath}
@@ -173,9 +173,9 @@ export const CodeWorkspacePane: React.FC = () => {
                       type="button"
                       aria-label={`关闭 ${basenameOf(tabPath)}`}
                       onClick={() => handleCloseFile(tabPath)}
-                      className="inline-flex size-3.5 shrink-0 items-center justify-center rounded hover:bg-muted"
+                      className="inline-flex size-5 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-interactive-hover hover:text-foreground"
                     >
-                      <Icon name="close" className="size-2.5" />
+                      <Icon name="close" className="size-3" />
                     </button>
                   </div>
                 );
@@ -184,11 +184,11 @@ export const CodeWorkspacePane: React.FC = () => {
           ) : null}
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="col-end-[-1] row-start-1 flex items-center gap-1.5">
           <span
             dir="ltr"
             title={rootDirectory}
-            className="hidden max-w-[12rem] truncate font-mono text-[0.6875rem] text-muted-foreground lg:inline"
+            className="hidden max-w-[12rem] truncate font-mono typography-micro text-muted-foreground @[640px]/code:inline"
           >
             {basenameOf(rootDirectory)}
           </span>
@@ -201,7 +201,7 @@ export const CodeWorkspacePane: React.FC = () => {
               title={treeCollapsed ? '展开文件树' : '收起文件树'}
               aria-pressed={!treeCollapsed}
               onClick={() => setTreeCollapsed((prev) => !prev)}
-              className="h-7 w-7 shrink-0"
+              className="oc-quiet-icon size-7 shrink-0 rounded-lg"
             >
               <Icon name="folder" className="size-3.5" />
             </Button>
@@ -240,7 +240,7 @@ export const CodeWorkspacePane: React.FC = () => {
               </ErrorBoundary>
             ) : (
               <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
-                <Icon name="file-code" className="size-10 text-muted-foreground/50" />
+                <Icon name="file-code" className="size-7 text-muted-foreground/70" />
                 <div className="typography-ui-header text-foreground">
                   {t('contextPanel.editorEmpty.title')}
                 </div>

@@ -1,3 +1,4 @@
+import { studioBadge } from './studioStatus';
 import { useI18n, type I18nKey } from '@/lib/i18n';
 import { resolvePreviewWorkspaceKey } from '@/stores/appStudioStageHelpers';
 import React from 'react';
@@ -168,7 +169,10 @@ export const AppStudioStage: React.FC = () => {
             <span
               data-stage-dirty-badge="true"
               title="已修改 · 需深度重验"
-              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md bg-muted/60 px-2 py-0.5 text-[0.6875rem] font-medium text-foreground"
+              className={cn(
+                'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-0.5 typography-micro font-medium',
+                studioBadge('warning').className,
+              )}
             >
               <span className="size-1.5 shrink-0 rounded-full bg-[var(--status-warning)]" />
               <span className={cn(headerWidth > 0 && headerWidth < 680 && 'sr-only')}>
@@ -182,7 +186,7 @@ export const AppStudioStage: React.FC = () => {
               data-stage-finalized-badge="true"
               className={cn(
                 'inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md bg-muted/60 font-medium text-foreground',
-                denseHeader ? 'px-2 text-[0.6875rem]' : 'px-2.5 text-xs',
+                denseHeader ? 'px-2 typography-micro' : 'px-2.5 text-xs',
               )}
             >
               <span className="size-1.5 shrink-0 rounded-full bg-[var(--status-success)]" />
@@ -328,34 +332,21 @@ export const AppStudioStage: React.FC = () => {
               <span
                 key={stage.stage}
                 className={cn(
-                  'inline-flex items-center gap-1.5 rounded-md bg-muted/60 px-2 py-0.5 text-[0.6875rem] font-medium',
-                  stage.status === 'failed'
-                    ? 'text-destructive'
-                    : stage.status === 'passed'
-                      ? 'text-foreground'
-                      : 'text-muted-foreground',
+                  'inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 typography-micro font-medium',
+                  studioBadge(stage.status === 'failed' ? 'error' : stage.status === 'passed' ? 'success' : 'neutral').className,
                 )}
               >
-                <span
-                  className={cn(
-                    'size-1.5 shrink-0 rounded-full',
-                    stage.status === 'passed'
-                      ? 'bg-[var(--status-success)]'
-                      : stage.status === 'failed'
-                        ? 'bg-[var(--status-error)]'
-                        : 'bg-muted-foreground/50',
-                  )}
-                />
+                <span className="size-1.5 shrink-0 rounded-full bg-current" />
                 <span>
                   {stage.stage}: {stage.status}
                 </span>
               </span>
             ))}
           </div>
-          {finalizeError ? <span className="text-destructive">{finalizeError}</span> : null}
+          {finalizeError ? <span className="text-[var(--status-error-text)]">{finalizeError}</span> : null}
         </div>
       ) : finalizeError ? (
-        <div className="shrink-0 border-b border-destructive/30 bg-destructive/10 px-3 py-1.5 text-xs text-destructive">
+        <div className="shrink-0 border-b border-edge-muted bg-[color-mix(in_srgb,var(--status-error)_9%,transparent)] px-3 py-1.5 text-xs text-[var(--status-error-text)]">
           {finalizeError}
         </div>
       ) : null}

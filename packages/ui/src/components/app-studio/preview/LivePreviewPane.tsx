@@ -667,7 +667,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
       {isDraftPrototype ? (
         <div
           data-draft-prototype-banner="true"
-          className="flex shrink-0 items-center justify-between gap-2 border-b border-edge-muted bg-muted/20 px-3 py-1 text-[0.6875rem] text-muted-foreground"
+          className="flex shrink-0 items-center justify-between gap-2 border-b border-edge-muted bg-muted/20 px-3 py-1 typography-micro text-muted-foreground"
         >
           <span className="truncate">草稿 HTML 原型预览 · 确认页面设计后可点击右上角生成架构设计</span>
         </div>
@@ -676,7 +676,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
       {previewPickedChips.length > 0 ? (
         <div
           data-preview-picked-strip="true"
-          className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-edge-muted bg-muted/10 px-2.5 py-1"
+          className="flex max-h-24 shrink-0 flex-wrap items-center gap-1.5 overflow-y-auto border-b border-edge-muted px-2.5 py-1.5"
         >
           {previewPickedChips.map((chip) => (
             <span
@@ -695,7 +695,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
                   payload: { clear: true },
                 });
               }}
-              className="inline-flex max-w-[18rem] items-center gap-1 rounded-md border border-border/60 bg-muted/50 px-2 py-0.5 text-[0.6875rem] text-foreground"
+              className="oc-tile inline-flex min-w-0 max-w-[min(18rem,100%)] items-center gap-1 rounded-lg ps-2 pe-1 py-0.5 typography-micro text-foreground"
             >
               <Icon name="focus-3" className="size-3 shrink-0 text-muted-foreground" />
               <span className="truncate font-medium">{chip.fileLine || chip.selector}</span>
@@ -704,9 +704,9 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
                 type="button"
                 aria-label="移除点选元素"
                 onClick={() => removePickedElement(chip.id)}
-                className="ms-0.5 inline-flex size-3.5 shrink-0 items-center justify-center rounded-full hover:bg-muted"
+                className="ms-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-md hover:bg-interactive-hover"
               >
-                <Icon name="close" className="size-2.5" />
+                <Icon name="close" className="size-3" />
               </button>
             </span>
           ))}
@@ -824,12 +824,12 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
             className="oc-glass-popover oc-glass-floating absolute inset-x-3 bottom-3 z-30 flex items-start justify-between gap-3 rounded-lg p-3"
           >
             <div className="flex min-w-0 flex-1 items-start gap-2.5">
-              <Icon name="error-warning" className="mt-0.5 size-4 shrink-0 text-destructive" />
+              <Icon name="error-warning" className="mt-0.5 size-4 shrink-0 text-[var(--status-error-text)]" />
               <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2 text-xs font-semibold text-destructive">
+                <div className="flex items-center gap-2 text-xs font-semibold text-[var(--status-error-text)]">
                   <span className="shrink-0 uppercase">{previewRuntimeError.kind}</span>
                   {previewRuntimeError.url ? (
-                    <span dir="ltr" className="truncate font-mono text-[0.6875rem] text-muted-foreground">
+                    <span dir="ltr" className="truncate font-mono typography-micro text-muted-foreground">
                       {previewRuntimeError.url}
                     </span>
                   ) : null}
@@ -838,7 +838,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
                   {previewRuntimeError.message}
                 </p>
                 {previewRuntimeError.aiFixDispatched ? (
-                  <p className="mt-1 text-[0.6875rem] text-[var(--status-success)]">
+                  <p className="mt-1 typography-micro text-[var(--status-success-text)]">
                     已将报错上下文写入对话输入框，可直接发送或补充说明。
                   </p>
                 ) : null}
