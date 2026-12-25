@@ -1,3 +1,4 @@
+import { studioBadge } from '../studioStatus';
 import type { EffectiveTestOutcome, TestCategoryTab, TestFamily } from '@/hooks/useAppStudioTestsHub';
 
 export interface OutcomeBadgeStyle {
@@ -32,32 +33,28 @@ const TEST_OUTCOME_BADGE_MAP = new Map<EffectiveTestOutcome, OutcomeBadgeStyle>(
     'passed',
     {
       label: '通过',
-      className: 'bg-muted/60 text-foreground',
-      dotClassName: 'bg-emerald-500',
+      ...studioBadge('success'),
     },
   ],
   [
     'failed',
     {
       label: '失败',
-      className: 'bg-muted/60 text-foreground',
-      dotClassName: 'bg-rose-500',
+      ...studioBadge('error'),
     },
   ],
   [
     'running',
     {
       label: '运行中',
-      className: 'bg-muted/60 text-foreground',
-      dotClassName: 'bg-amber-500',
+      ...studioBadge('info'),
     },
   ],
   [
     'unrecorded',
     {
       label: '未执行',
-      className: 'bg-muted/60 text-muted-foreground',
-      dotClassName: 'bg-muted-foreground/50',
+      ...studioBadge('neutral'),
     },
   ],
 ]);
@@ -66,8 +63,7 @@ export function getOutcomeBadgeStyle(outcome: EffectiveTestOutcome): OutcomeBadg
   return (
     TEST_OUTCOME_BADGE_MAP.get(outcome) ?? {
       label: '未执行',
-      className: 'bg-muted/60 text-muted-foreground',
-      dotClassName: 'bg-muted-foreground/50',
+      ...studioBadge('neutral'),
     }
   );
 }
