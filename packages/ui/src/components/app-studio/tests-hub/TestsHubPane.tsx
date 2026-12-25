@@ -7,7 +7,6 @@ import {
   type TestCategoryTab,
   type TestOutcomeFilter,
 } from '@/hooks/useAppStudioTestsHub';
-import { useEffectiveStudioScope } from '@/hooks/useEffectiveStudioScope';
 import { cn } from '@/lib/utils';
 import { TestsHubDetailPanel } from './TestsHubDetailPanel';
 import {
@@ -16,12 +15,12 @@ import {
   TEST_CATEGORY_TABS,
 } from './testsHubBadges';
 
-interface TestsHubContentProps {
+interface TestsHubPaneProps {
   targetDirectory: string;
   sliceId: string | null;
 }
 
-const TestsHubContent: React.FC<TestsHubContentProps> = ({
+export const TestsHubPane: React.FC<TestsHubPaneProps> = ({
   targetDirectory,
   sliceId,
 }) => {
@@ -61,8 +60,8 @@ const TestsHubContent: React.FC<TestsHubContentProps> = ({
     [items, selectedItemId],
   );
 
-  const countForCategory = (tabId: TestCategoryTab): number => {
-    if (!data) return 0;
+  const countForCategory = (tabId: TestCategoryTab) => {
+    if (!data) return '—';
     if (tabId === 'all') return data.total_count;
     return data.counts_by_family[tabId] ?? 0;
   };
@@ -127,7 +126,7 @@ const TestsHubContent: React.FC<TestsHubContentProps> = ({
         data-tests-toolbar="true"
         className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border/60 bg-background px-3 py-2"
       >
-        <div className="relative flex min-w-[12rem] flex-1 items-center">
+        <div className="relative flex min-w-0 flex-[1_1_12rem] items-center">
           <Icon
             name="search"
             className="pointer-events-none absolute inset-s-2.5 size-3.5 text-muted-foreground"
@@ -255,7 +254,7 @@ const TestsHubContent: React.FC<TestsHubContentProps> = ({
               <Icon name="loader-4" className="size-4 animate-spin" />
               <span>正在加载测试清单...</span>
             </div>
-          ) : filteredItems.length === 0 ? (
+          ) : loadError && items.length === 0 ? null : filteredItems.length === 0 ? (
             <div
               data-tests-empty="true"
               className="flex h-full flex-col items-center justify-center gap-1.5 py-10 text-center text-xs text-muted-foreground"
@@ -344,30 +343,5 @@ const TestsHubContent: React.FC<TestsHubContentProps> = ({
         ) : null}
       </div>
     </div>
-  );
-};
-
-export const TestsHubPane: React.FC = () => {
-  const { effectiveTargetDirectory, effectiveSliceId } = useEffectiveStudioScope();
-
-  if (!effectiveTargetDirectory) {
-    return (
-      <div
-        data-tests-hub-pane="true"
-        className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-muted-foreground"
-      >
-        <Icon name="flask" className="size-7 text-muted-foreground/50" />
-        <p className="text-xs">请先在左侧选择项目或需求工作区以加载接口与验证视图。</p>
-      </div>
-    );
-  }
-
-  const scopeKey = `${effectiveTargetDirectory}::${effectiveSliceId ?? ''}`;
-  return (
-    <TestsHubContent
-      key={scopeKey}
-      targetDirectory={effectiveTargetDirectory}
-      sliceId={effectiveSliceId}
-    />
   );
 };

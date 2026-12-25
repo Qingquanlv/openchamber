@@ -1,10 +1,15 @@
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
+import { buttonVariants } from '@/components/ui/button-variants';
 import { useActiveProjectLayoutMode } from '@/hooks/useAppStudioSync';
+import { useHostCapabilities } from '@/lib/app-studio/hostCapabilities';
+import { useI18n } from '@/lib/i18n';
+import { cn } from '@/lib/utils';
 import type { Message, Part } from '@/lib/opencode/model';
 import { useAppStudioStageStore } from '@/stores/useAppStudioStageStore';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
+import { useUIStore } from '@/stores/useUIStore';
 import { useInputStore } from '@/sync/input-store';
 import { useSessionMessagesSelector } from '@/sync/session-message-hooks';
 import { SyncRuntimeContext } from '@/sync/sync-runtime-context';
@@ -44,6 +49,10 @@ const NextStepSuggestionsBar: React.FC<NextStepSuggestionsBarProps> = ({
   latestAssistantText,
 }) => {
   const { activeProject, isAppStudioMode } = useActiveProjectLayoutMode();
+  const { t } = useI18n();
+  const { isHostedStudio } = useHostCapabilities();
+  const isMobile = useUIStore((state) => state.isMobile);
+  const hostedDesktop = isHostedStudio && !isMobile;
   const activeSliceId = useAppStudioStore((state) => state.activeSliceId);
   const activeStageTab = useAppStudioStore((state) => state.activeStageTab);
   const activeTargetDir = useAppStudioStore((state) => state.activeTargetDirectory);
@@ -105,8 +114,14 @@ const NextStepSuggestionsBar: React.FC<NextStepSuggestionsBarProps> = ({
   return (
     <div
       data-app-studio-next-steps="true"
-      aria-label="下一步快捷建议"
-      className="no-scrollbar flex w-full items-center gap-1.5 overflow-x-auto pb-0.5"
+      role="group"
+      aria-label={t('studio.start.suggestions')}
+      className={cn(
+        'w-full items-center gap-1.5 pb-0.5',
+        hostedDesktop
+          ? 'grid grid-flow-col auto-cols-[minmax(0,max-content)] justify-start'
+          : 'no-scrollbar flex overflow-x-auto',
+      )}
     >
       {suggestions.map((suggestion) => (
         <button
@@ -115,12 +130,14 @@ const NextStepSuggestionsBar: React.FC<NextStepSuggestionsBarProps> = ({
           data-next-step-chip={suggestion.id}
           title={suggestion.prompt}
           onClick={() => {
-            useInputStore.getState().setPendingInputText(suggestion.prompt, 'replace');
+            useInputStore.getState().setPendingInputText(suggestion.prompt, hostedDesktop ? 'append' : 'replace');
           }}
-          className="oc-raised inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 text-xs text-foreground transition-colors hover:bg-interactive-hover"
+          className={hostedDesktop
+            ? cn(buttonVariants({ variant: 'chip', size: 'sm' }), 'min-w-0 rounded-lg px-2 typography-meta font-normal text-muted-foreground')
+            : 'oc-raised inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 text-xs text-foreground transition-colors hover:bg-interactive-hover'}
         >
-          <Icon name="sparkling-2" className="size-3 shrink-0 text-muted-foreground" />
-          <span>{suggestion.label}</span>
+          {!hostedDesktop ? <Icon name="sparkling-2" className="size-3 shrink-0 text-muted-foreground" /> : null}
+          <span className={hostedDesktop ? 'truncate' : undefined}>{suggestion.label}</span>
         </button>
       ))}
     </div>

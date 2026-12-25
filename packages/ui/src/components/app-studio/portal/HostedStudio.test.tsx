@@ -47,7 +47,10 @@ const { studioHostApi } = await import('@/lib/app-studio/studioHostApi');
 const { useConsumeHostedInitialPrompt } = await import('@/hooks/useHostedInitialPrompt');
 const { usePreviewIframeNavigation } = await import('@/hooks/useAppStudioPreviewBridge');
 const { useAppStudioStore } = await import('@/stores/useAppStudioStore');
-const { HostedAppSwitcher, HostedSidebarFooterNav } = await import('./HostedAppSwitcher');
+const { HostedAppSwitcher, HostedSidebarFooterNav, HostedStudioTitlebarControls } = await import('./HostedAppSwitcher');
+const { SessionSwitcherDropdown } = await import('@/components/session/SessionSwitcherDropdown');
+const { useGlobalSessionsStore } = await import('@/stores/useGlobalSessionsStore');
+const { useProjectsStore } = await import('@/stores/useProjectsStore');
 const { HostedNewView } = await import('./HostedNewView');
 const { useHostedNewViewStore } = await import('./hostedNewViewState');
 const { AppStudioMainSplit } = await import('@/components/app-studio/AppStudioMainSplit');
@@ -322,6 +325,77 @@ describe('HostCapabilities & Hosted Studio', () => {
     expect(footerApps?.getAttribute('href')).toBe('http://43.133.109.79.nip.io/apps');
     expect(footerAdmin?.textContent).toContain('配置');
     expect(footerAdmin?.getAttribute('href')).toBe('http://43.133.109.79.nip.io/admin');
+  });
+
+  test('the titlebar lists projects, labels portal links and omits admin access for a regular user', async () => {
+    setCachedPortalOrigin('https://portal.example.com');
+    const app = { ...SAMPLE_APPS[0], switcher_apps: SAMPLE_APPS };
+    useHostedNewViewStore.setState({ hostedAppInfo: app });
+    spies.push(spyOn(studioHostApi, 'getApp').mockResolvedValue(app));
+    await act(async () => {
+      root?.render(<I18nProvider><HostedStudioTitlebarControls appId={app.id} /></I18nProvider>);
+    });
+    const trigger = container?.querySelector<HTMLButtonElement>('[data-hosted-titlebar-switcher-trigger]');
+    expect(trigger?.textContent).toContain(app.name);
+    await act(async () => {
+      trigger?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }));
+      trigger?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+      trigger?.click();
+    });
+    const menu = document.querySelector('[data-hosted-titlebar-switcher-menu]');
+    expect(menu?.querySelector('[aria-current="page"]')?.textContent).toContain(app.name);
+    expect(menu?.querySelector('a[href="https://portal.example.com/wake/app-2"]')?.textContent).toContain('Invoice Tracker');
+    expect(menu?.querySelector('[data-hosted-menu-new]')?.textContent).toBe('New project');
+    expect(menu?.querySelector('[data-hosted-menu-apps]')?.textContent).toBe('All apps');
+    expect(menu?.querySelector('[data-hosted-menu-admin]')).toBeNull();
+  });
+
+  test('Studio history searches beyond the ten recent sessions and clears the filter on close', async () => {
+    const previousSessions = useGlobalSessionsStore.getState();
+    const previousProjects = useProjectsStore.getState();
+    const sessions = Array.from({ length: 13 }, (_, index) => ({
+      id: 'ses_' + index,
+      title: index === 12 ? 'Review inventory' : index === 11 ? 'Coupon rules' : 'Order ' + index,
+      parentID: index === 12 ? 'ses_1' : undefined,
+      directory: '/workspace', projectID: 'project', cost: 0,
+      tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+      time: { created: 20 - index, updated: 20 - index },
+    }));
+    const open = async (value: boolean) => act(async () => useUIStore.getState().setSessionDropdownOpen(value));
+    try {
+      useProjectsStore.setState({ projects: [{ id: 'project', path: '/workspace' }] });
+      useGlobalSessionsStore.getState().applySnapshot(sessions, []);
+      useGlobalSessionsStore.setState({ loadSessions: async () => ({ activeSessions: sessions, archivedSessions: [] }) });
+      await act(async () => {
+        root?.render(
+          <I18nProvider>
+            <SessionSwitcherDropdown variant="studio"><button type="button">History</button></SessionSwitcherDropdown>
+          </I18nProvider>,
+        );
+      });
+      await open(true);
+      const results = () => document.querySelectorAll('[data-switcher-item-id]');
+      expect(results().length).toBe(10);
+      expect(document.querySelector('[cmdk-list]')?.textContent).not.toContain('Coupon rules');
+      const input = document.querySelector<HTMLInputElement>('[cmdk-input]');
+      const search = async (text: string) => act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, text);
+        input?.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      await search('COUPON');
+      expect(results().length).toBe(1);
+      expect(results()[0]?.textContent).toContain('Coupon rules');
+      await search('inventory');
+      expect(results().length).toBe(1);
+      expect(results()[0]?.getAttribute('data-switcher-item-id')).toBe('ses_12');
+      await open(false);
+      await open(true);
+      expect(results().length).toBe(10);
+    } finally {
+      await open(false);
+      useGlobalSessionsStore.setState(previousSessions, true);
+      useProjectsStore.setState(previousProjects, true);
+    }
   });
 
   test('HostedNewView project picker switches between existing projects and New Project creation', async () => {

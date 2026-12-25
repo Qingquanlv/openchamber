@@ -1,4 +1,7 @@
 import React from 'react';
+import type { ActiveStageTab } from '@/components/app-studio/sidebar/projectRequirementModel';
+import type { StudioPrimaryCta } from '@/lib/app-studio/studioPrimaryCta';
+import type { Locale } from '@/lib/i18n';
 import {
   deriveRouteLabel,
   discoverWorkspacePreviewRoutes,
@@ -24,6 +27,19 @@ export function useElementWidth<T extends HTMLElement>(): [React.RefCallback<T>,
     return () => observer.disconnect();
   }, []);
   return [ref, width];
+}
+
+export function useActiveStageTabRef(
+  activeStageTab: ActiveStageTab,
+  headerWidth: number,
+  locale: Locale,
+  ctaKind: StudioPrimaryCta['kind'],
+) {
+  const activeTabRef = React.useRef<HTMLButtonElement>(null);
+  React.useLayoutEffect(() => {
+    activeTabRef.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [activeStageTab, headerWidth, locale, ctaKind]);
+  return activeTabRef;
 }
 
 export function usePreviewDiscoveredRoutes(options: {

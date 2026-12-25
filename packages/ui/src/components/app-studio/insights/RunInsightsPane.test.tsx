@@ -1316,7 +1316,7 @@ function makeMockSession(input: {
   };
 }
 
-describe('RunInsightsPane (Tab 4 运行洞察)', () => {
+describe('RunInsightsPane', () => {
   beforeEach(() => {
     resetMockState();
     useAppStudioStore.getState().resetStudioStateForTests();
@@ -1380,7 +1380,8 @@ describe('RunInsightsPane (Tab 4 运行洞察)', () => {
     });
     qualityFixture = { saved: false, submissions: [] };
     try {
-      mount(<RunInsightsPane initialSection="report" />);
+      useAppStudioStore.getState().setActiveInsightsSection('report');
+      mount(<RunInsightsPane />);
       await flushMicrotasks();
       expect(container?.querySelectorAll('[data-quality-issue="known-1"]')).toHaveLength(1);
       expect(container?.textContent).toContain('fuzz · 25');
@@ -1448,7 +1449,8 @@ describe('RunInsightsPane (Tab 4 运行洞察)', () => {
     const send = spyOn(opencodeClient, 'sendMessage').mockResolvedValue('ok');
     qualityFixture = { saved: false, conditional: true, submissions: [] };
     try {
-      mount(<RunInsightsPane initialSection="report" />);
+      useAppStudioStore.getState().setActiveInsightsSection('report');
+      mount(<RunInsightsPane />);
       await flushMicrotasks();
       expect(container?.querySelector('textarea')).toBeNull();
       const all = container?.querySelector('select');
@@ -1498,7 +1500,8 @@ describe('RunInsightsPane (Tab 4 运行洞察)', () => {
   test('stale decisions keep the selection visible and report the rejection', async () => {
     qualityFixture = { saved: false, stale: true, submissions: [] };
     try {
-      mount(<RunInsightsPane initialSection="report" />);
+      useAppStudioStore.getState().setActiveInsightsSection('report');
+      mount(<RunInsightsPane />);
       await flushMicrotasks();
       const all = container?.querySelector('select');
       if (!all) throw new Error('Missing bulk control');
@@ -1519,7 +1522,7 @@ describe('RunInsightsPane (Tab 4 运行洞察)', () => {
     }
   });
 
-  test('renders 4 navigation rows in order and wires RunInsightsPane into AppStudioStage Tab 4', async () => {
+  test('lists Test scripts between the execution log and quality report under Insights', async () => {
     useAppStudioStore.setState({ activeStageTab: 'preview' });
     mount(<AppStudioStage />);
     await flushMicrotasks();
@@ -1535,19 +1538,61 @@ describe('RunInsightsPane (Tab 4 运行洞察)', () => {
     const navButtons = Array.from(container?.querySelectorAll('[data-run-insights-nav-item]') ?? []);
     expect(navButtons.map((el) => el.getAttribute('data-run-insights-nav-item'))).toEqual([
       'workflow',
+      'tests',
       'report',
       'eval',
       'retro',
     ]);
     expect(navButtons.map((el) => el.textContent?.trim())).toEqual([
-      '执行日志',
+      'Execution log',
+      'Test scripts',
       'Quality report',
-      'Eval 评测指标',
-      'Retro 复盘指标',
+      'Eval metrics',
+      'Retro metrics',
     ]);
   });
 
-  test('Row 2 QualityReportView renders release recommendation, verdict summary, issue counts, and issue ledger entries', async () => {
+  test('keeps test scripts selected after leaving a quality report and revisiting Insights', async () => {
+    const { resolvePreviewWorkspaceKey } = await import('@/stores/appStudioStageHelpers');
+    const { activeSliceId, activeTargetDirectory } = useAppStudioStore.getState();
+    const workspace = resolvePreviewWorkspaceKey(activeSliceId, activeTargetDirectory);
+    qualityFixture = { saved: false, submissions: [] };
+    try {
+      mount(<AppStudioStage />);
+      await act(async () => {
+        useAppStudioStageStore.getState().openQuality(workspace);
+      });
+      await waitForCondition(() => Boolean(container?.querySelector('[data-quality-open-tests="fuzz"]')));
+      await act(async () => {
+        container?.querySelector<HTMLButtonElement>('[data-quality-open-tests="fuzz"]')?.click();
+      });
+      expect(container?.querySelector('[data-stage-tab="insights"][aria-selected="true"]')).not.toBeNull();
+      expect(container?.querySelector('[data-run-insights-nav-item="tests"][aria-selected="true"]')).not.toBeNull();
+      expect(container?.querySelector('[data-tests-hub-pane]')).not.toBeNull();
+      expect(container?.querySelector('[data-run-insights-refresh]')).toBeNull();
+      await act(async () => {
+        container?.querySelector<HTMLButtonElement>('[data-stage-tab="code"]')?.click();
+      });
+      expect(container?.querySelector('[data-tests-hub-pane]')).toBeNull();
+      await act(async () => {
+        container?.querySelector<HTMLButtonElement>('[data-stage-tab="insights"]')?.click();
+      });
+      expect(container?.querySelector('[data-tests-hub-pane]')).not.toBeNull();
+      await act(async () => {
+        useAppStudioStageStore.getState().openQuality(workspace);
+      });
+      await waitForCondition(() => Boolean(container?.querySelector('[data-quality-open-tests="fuzz"]')));
+      expect(container?.querySelector('[data-run-insights-nav-item="report"][aria-selected="true"]')).not.toBeNull();
+      await act(async () => {
+        container?.querySelector<HTMLButtonElement>('[data-run-insights-nav-item="workflow"]')?.click();
+      });
+      await waitForCondition(() => Boolean(container?.querySelector('[data-workflow-timeline]')));
+    } finally {
+      qualityFixture = null;
+    }
+  });
+
+  test('QualityReportView renders release recommendation, verdict summary, issue counts, and issue ledger entries', async () => {
     mockState.qualityReport = {
       schema_version: '1',
       slice_id: 'items-list-contract',
@@ -1582,7 +1627,8 @@ describe('RunInsightsPane (Tab 4 运行洞察)', () => {
       recorded_at: '2026-12-11T11:32:01Z',
     };
 
-    mount(<RunInsightsPane initialSection="report" />);
+    useAppStudioStore.getState().setActiveInsightsSection('report');
+    mount(<RunInsightsPane />);
     await waitForCondition(() => Boolean(container?.querySelector('[data-quality-report-view="true"]')));
 
     const view = container?.querySelector('[data-quality-report-view="true"]');
@@ -1593,14 +1639,14 @@ describe('RunInsightsPane (Tab 4 运行洞察)', () => {
     expect(view?.textContent).toContain('SCN_LIST_ITEMS');
   });
 
-  test('Row 1 WorkflowTimelineView renders execution log with collapsed failure logs in textbox on expand', async () => {
+  test('WorkflowTimelineView renders execution log with collapsed failure logs in textbox on expand', async () => {
     mockState.testRuns = [
       { family: 'baseline', included_in: 'e2e', status: 'passed', passed: 4, duration_ms: 2450 },
       { family: 'fuzz', status: 'failed', passed: 20, failed: 1, duration_ms: null },
       { family: 'performance', status: 'failed', passed: 10, duration_ms: 3100, p95_ms: 87.5 },
       { family: 'exploratory', status: 'skipped', skipped: 3 },
     ];
-    mount(<RunInsightsPane initialSection="workflow" />);
+    mount(<RunInsightsPane />);
     await flushMicrotasks();
 
     await waitForCondition(() => Boolean(container?.querySelector('[data-workflow-timeline="true"]')));
@@ -1667,7 +1713,7 @@ describe('RunInsightsPane (Tab 4 运行洞察)', () => {
           state: 'completed', started_at: '2026-12-14T09:53:00Z', finished_at: '2026-12-14T09:54:00Z' }],
       }));
     try {
-      mount(<RunInsightsPane initialSection="workflow" />);
+      mount(<RunInsightsPane />);
       await waitForCondition(() => Boolean(container?.querySelector('[data-workflow-attempt]')));
       expect(container?.querySelector('[data-workflow-stage="issue-analysis"]')?.textContent).toContain('troubleshooter');
       expect(container?.querySelectorAll('[data-workflow-attempt]').length).toBe(1);
@@ -1681,7 +1727,7 @@ describe('RunInsightsPane (Tab 4 运行洞察)', () => {
     const { activeSliceId, activeTargetDirectory } = useAppStudioStore.getState();
     const workspace = resolvePreviewWorkspaceKey(activeSliceId, activeTargetDirectory);
     mockState.testRuns = [{ family: 'fuzz', status: 'passed', passed: 21, duration_ms: 500 }];
-    mount(<RunInsightsPane initialSection="workflow" />);
+    mount(<RunInsightsPane />);
     const fuzz = () => container?.querySelector('[data-test-run="fuzz"]');
     await waitForCondition(() => fuzz()?.getAttribute('data-result') === 'passed');
     const start = async (key: string) => {
@@ -1701,8 +1747,9 @@ describe('RunInsightsPane (Tab 4 运行洞察)', () => {
     expect(fuzz()?.textContent).not.toContain('21/21');
   });
 
-  test('Row 2 EvalMetricsView renders 25 tri-state metrics without faking unavailable as 0% and surfaces live session telemetry with — fallback', async () => {
-    mount(<RunInsightsPane initialSection="eval" />);
+  test('EvalMetricsView renders 25 tri-state metrics without faking unavailable as 0% and surfaces live session telemetry with — fallback', async () => {
+    useAppStudioStore.getState().setActiveInsightsSection('eval');
+    mount(<RunInsightsPane />);
     await flushMicrotasks();
 
     await waitForCondition(() => Boolean(container?.querySelector('[data-eval-metrics-view="true"]')));
@@ -1781,8 +1828,9 @@ describe('RunInsightsPane (Tab 4 运行洞察)', () => {
     expect(filteredRows[0]?.getAttribute('data-eval-metric-key')).toBe('strict_span_match_rate');
   });
 
-  test('Row 3 RetroLedgerView renders 3 layers, handles apply/reject mutations, locks per item while in-flight, and surfaces errors', async () => {
-    mount(<RunInsightsPane initialSection="retro" />);
+  test('RetroLedgerView renders 3 layers, handles apply/reject mutations, locks per item while in-flight, and surfaces errors', async () => {
+    useAppStudioStore.getState().setActiveInsightsSection('retro');
+    mount(<RunInsightsPane />);
     await flushMicrotasks();
 
     await waitForCondition(() => Boolean(container?.querySelector('[data-retro-ledger-view="true"]')));
@@ -1880,7 +1928,8 @@ describe('RunInsightsPane (Tab 4 运行洞察)', () => {
       sliceId: 'cart-coupon',
     });
 
-    mount(<RunInsightsPane initialSection="eval" />);
+    useAppStudioStore.getState().setActiveInsightsSection('eval');
+    mount(<RunInsightsPane />);
     await flushMicrotasks();
 
     await waitForCondition(() => Boolean(container?.querySelector('[data-eval-metrics-view="true"]')));
@@ -2081,9 +2130,10 @@ describe('RunInsightsPane (Tab 4 运行洞察)', () => {
         currentSessionDirectory: null,
       });
 
+      useAppStudioStore.getState().setActiveInsightsSection('eval');
       mount(
         <SyncRuntimeContext.Provider value={runtime}>
-          <RunInsightsPane initialSection="eval" />
+          <RunInsightsPane />
         </SyncRuntimeContext.Provider>,
       );
       await flushMicrotasks();
@@ -2149,9 +2199,10 @@ describe('RunInsightsPane (Tab 4 运行洞察)', () => {
       });
       const initialMutationRevision = useGlobalSessionsStore.getState().mutationRevision;
 
+      useAppStudioStore.getState().setActiveInsightsSection('eval');
       mount(
         <SyncRuntimeContext.Provider value={runtime}>
-          <RunInsightsPane initialSection="eval" />
+          <RunInsightsPane />
         </SyncRuntimeContext.Provider>,
       );
       await flushMicrotasks();
@@ -2235,7 +2286,7 @@ describe('RunInsightsPane (Tab 4 运行洞察)', () => {
       },
     ];
     try {
-      mount(<RunInsightsPane initialSection="workflow" />);
+      mount(<RunInsightsPane />);
       await flushMicrotasks();
       await waitForCondition(() => Boolean(container?.querySelector('[data-workflow-gate-notice="true"]')));
       await act(async () => {
@@ -2258,7 +2309,7 @@ describe('RunInsightsPane (Tab 4 运行洞察)', () => {
     }
   });
 
-  test('Row 3 RetroLedgerView displays retro_record summary, artifacts, and observed retro_patterns when proposals are empty', async () => {
+  test('RetroLedgerView displays retro_record summary, artifacts, and observed retro_patterns when proposals are empty', async () => {
     mockState.candidates = [];
     mockState.retroRecord = {
       schema_version: '1',
@@ -2306,7 +2357,8 @@ describe('RunInsightsPane (Tab 4 运行洞察)', () => {
       },
     ];
 
-    mount(<RunInsightsPane initialSection="retro" />);
+    useAppStudioStore.getState().setActiveInsightsSection('retro');
+    mount(<RunInsightsPane />);
     await waitForCondition(() => Boolean(container?.querySelector('[data-retro-observation-summary="true"]')));
 
     const summaryEl = container?.querySelector('[data-retro-observation-summary="true"]');

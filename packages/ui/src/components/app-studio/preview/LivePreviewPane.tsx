@@ -56,8 +56,8 @@ interface LivePreviewPaneProps {
   draftPrototypeUrl?: string | null;
   defaultPort?: number;
   toolbarContainer?: HTMLElement | null;
+  drawerTarget?: string | null;
   compactToolbar?: boolean;
-  ultraCompactToolbar?: boolean;
 }
 
 export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
@@ -65,8 +65,8 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
   onRetry,
   draftPrototypeUrl = null,
   toolbarContainer = null,
+  drawerTarget,
   compactToolbar = false,
-  ultraCompactToolbar = false,
 }) => {
   const { t } = useI18n();
   const { activeProject } = useActiveProjectLayoutMode();
@@ -102,8 +102,11 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
   const settingsByDir = useAppStudioStageStore((state) => state.settingsByDir);
   const applyThemePreset = useAppStudioStageStore((state) => state.applyThemePreset);
   const previewAuthByDir = useAppStudioStageStore((state) => state.previewAuthByDir);
-  const selectedActorIdByDir = useAppStudioStageStore((state) => state.selectedActorIdByDir);
-  const setSelectedPreviewActor = useAppStudioStageStore((state) => state.setSelectedPreviewActor);
+  const selectedActorId = useAppStudioStageStore((state) => {
+    if (!activeTargetDir) return null;
+    return enabled ? state.selectedActorIdByDir[activeTargetDir] : state.draftActorIdByDir[activeTargetDir];
+  });
+  const setDraftPreviewActor = useAppStudioStageStore((state) => state.setDraftPreviewActor);
   const selectPreviewActor = useAppStudioStageStore((state) => state.selectPreviewActor);
 
   const iframeRef = React.useRef<HTMLIFrameElement | null>(null);
@@ -163,7 +166,6 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
   const isDraftPrototype = !enabled && Boolean(draftPrototypeUrl);
   const activeSettings = activeTargetDir ? settingsByDir[activeTargetDir] : undefined;
   const activeAuth = activeTargetDir ? previewAuthByDir[activeTargetDir] : undefined;
-  const selectedActorId = activeTargetDir ? selectedActorIdByDir[activeTargetDir] : null;
   const draftIframeSrc = React.useMemo(() => {
     if (!draftPrototypeUrl) return 'about:blank';
     if (!selectedActorId) return draftPrototypeUrl;
@@ -187,15 +189,12 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
   const selectedThemeId = activeSettings?.theme_preset ?? null;
   const effectiveThemeDraft: ThemeCustomizerDraft =
     themeDraftOverride ?? buildDraftFromPreset(findPreset(selectedThemeId));
-  const actors = activeAuth?.actors ?? [
-    { actor_id: 'guest', label: '游客（未登录）', role: 'anonymous', available: true, authenticated: false },
-  ];
-  const toolbarActors = React.useMemo(
-    () => (isDraftPrototype ? actors.map((actor) => ({ ...actor, available: true })) : actors),
-    [actors, isDraftPrototype],
-  );
-  const activeActorLabel =
-    toolbarActors.find((actor) => actor.actor_id === selectedActorId)?.label ?? '预览角色';
+  const toolbarActors = React.useMemo(() => {
+    const actors = activeAuth?.actors ?? [
+      { actor_id: 'guest', label: '游客（未登录）', role: 'anonymous', available: true, authenticated: false },
+    ];
+    return isDraftPrototype ? actors.map((actor) => ({ ...actor, available: true })) : actors;
+  }, [activeAuth?.actors, isDraftPrototype]);
 
   const handleElementPicked = React.useCallback((inspection: PreviewPickedElementInspection) => {
     setActiveInspection(inspection);
@@ -230,8 +229,8 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
 
   useAppStudioRuntimeBootstrap({
     enabled: true,
-    targetDirectory: enabled ? activeTargetDir : null,
-    includePreviewActors: true,
+    targetDirectory: enabled || isDraftPrototype ? activeTargetDir : null,
+    previewMode: isDraftPrototype ? 'draft' : 'live',
   });
   usePreviewPostMessageBridge({
     enabled,
@@ -361,7 +360,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
       }
       setActorError(false);
       if (activeTargetDir) {
-        setSelectedPreviewActor(activeTargetDir, actor.actor_id);
+        setDraftPreviewActor(activeTargetDir, actor.actor_id);
       }
       if (frame) {
         postMessageToPreviewFrame(
@@ -640,8 +639,8 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
   const toolbarNode = (
     <PreviewToolbar
       standalone={!toolbarContainer}
+      drawerTarget={drawerTarget}
       compactToolbar={compactToolbar}
-      ultraCompactToolbar={ultraCompactToolbar}
       previewPickMode={previewPickMode}
       previewDrawMode={drawMode}
       previewViewport={previewViewport}
@@ -650,7 +649,6 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
       routeDraft={routeDraft}
       routeOptions={routeOptions}
       actors={toolbarActors}
-      activeActorLabel={activeActorLabel}
       selectedActorId={selectedActorId}
       themePresets={availablePresets}
       themeDraft={effectiveThemeDraft}

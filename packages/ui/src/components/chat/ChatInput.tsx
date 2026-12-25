@@ -62,7 +62,7 @@ import { useComposerSessionLifecycle } from './composer/input/useComposerSession
 import { useComposerSessionScope } from './composer/input/useComposerSessionScope';
 
 const ChatInputComponent: React.FC<ChatInputProps> = ({
-    onOpenSettings, scrollToBottom, active = true, draftPresentationExiting = false,
+    onOpenSettings, scrollToBottom, active = true, draftPresentationExiting = false, suggestions,
 }) => {
     const props = { onOpenSettings, scrollToBottom, active, draftPresentationExiting };
     const column = useComposerColumn();
@@ -140,6 +140,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         preferences, expansion, largePasteScope, autocompleteState, draftText, editorState, dropState,
         column, i18n, largePasteState, sessionScope, sessionLifecycle, selection, language,
         referenceDrafts,
+        studioDraft: runtime.isHostedStudio && sessionScope.newSessionDraftOpen && !expansion.isComposerExpanded,
     });
     const fileIntake = useComposerFileIntake({
         editorState, draftText, i18n, attachmentWork, editorActions, selection, sessionScope,
@@ -183,10 +184,12 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         const command = parseSlashCommand(text);
         return command !== null && findMagicPromptCommand(command.name) !== null;
     });
+    const preferProjectSuggestions = runtime.isHostedStudio && !preferences.isMobile && Boolean(suggestions);
     const rows = useComposerRows({
         props, draftText, editorState, i18n, preferences, mobileShell, inlineContext, referenceActions,
         sendAvailability, sessionScope, queueState, draftTarget, selection, queueActions: sending,
         sessionLifecycle, editorActions, referencePicker,
+        showSessionSuggestion: !preferProjectSuggestions,
         showAgentStatus: (!sendActions.localCommand || isLocalPrompt) && !parallelRun.parallel.isActive,
         isLocalPrompt,
     });
@@ -207,8 +210,13 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     const editorHandlers = useComposerEditorHandlers({
         editorActions, createComposerKeyHandler: keyHandler, largePasteState, editorState, mobileShell,
     });
+    const hideStudioSuggestions = preferProjectSuggestions
+        && (sendAvailability.hasContent || sessionScope.inputMode !== 'normal' || sessionScope.messageSelectionActive);
     return (
         <>
+            {suggestions && !hideStudioSuggestions ? (
+                <div className="chat-input-column mb-1.5 w-full shrink-0">{suggestions}</div>
+            ) : null}
             {renderComposerForm({
                 historySearchState, largePasteState, column, autocompleteState, dropState, i18n,
                 editorState, draftText, mobilePanels, sessionScope, sessionLifecycle, draftHistory,

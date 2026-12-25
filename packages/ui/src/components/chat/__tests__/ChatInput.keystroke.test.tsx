@@ -99,6 +99,7 @@ Object.assign(globalThis, {
   Event: browser.Event,
   KeyboardEvent: browser.KeyboardEvent,
   MouseEvent: browser.MouseEvent,
+  PointerEvent: browser.PointerEvent,
   FocusEvent: browser.FocusEvent,
   InputEvent: browser.InputEvent,
   CustomEvent: browser.CustomEvent,
@@ -229,11 +230,15 @@ type ComposerRun = {
 const countComposerRenders = async (
   scenario: 'session' | 'draft',
   drive: (view: InstanceType<typeof EditorView>) => Promise<void>,
-  probe?: React.ReactNode,
+  { probe, ...inputProps }: React.ComponentProps<typeof ChatInput> & { probe?: React.ReactNode } = {},
 ): Promise<ComposerRun> => {
   useDirectoryStore.setState({ currentDirectory: '/workspace' });
   useSessionUIStore.setState(scenario === 'session'
-    ? { currentSessionId: 'ses_typing', currentSessionDirectory: '/workspace' }
+    ? {
+        currentSessionId: 'ses_typing',
+        currentSessionDirectory: '/workspace',
+        newSessionDraft: { ...useSessionUIStore.getState().newSessionDraft, open: false },
+      }
     : {
         currentSessionId: null,
         currentSessionDirectory: null,
@@ -252,7 +257,7 @@ const countComposerRenders = async (
             <I18nProvider>
               <SyncProvider sdk={sdk} directory="/workspace">
                 <Profiler id="composer" onRender={(_id, _phase, actual) => { commits += 1; renderMs += actual; }}>
-                  <ChatInput />
+                  <ChatInput {...inputProps} />
                   {probe}
                 </Profiler>
               </SyncProvider>
@@ -359,6 +364,44 @@ const expectNothingFollowsTheText = (cost: TypingCost) => {
   }
 };
 
+test('hosted Studio keeps the project picker and generic starters out of the draft exit', async () => {
+  const originalUrl = browser.location.href;
+  const projectPickers = () => document.querySelectorAll('[data-fit-label="project"]').length;
+  await countComposerRenders('draft', async () => {
+    expect(projectPickers()).toBe(1);
+  }, { draftPresentationExiting: true });
+  try {
+    browser.happyDOM.setURL('https://aba1-studio.localhost/');
+    await countComposerRenders('draft', async () => {
+      expect(projectPickers()).toBe(0);
+      expect(document.querySelectorAll('[data-starter-chip]').length).toBe(0);
+    }, { draftPresentationExiting: true });
+  } finally {
+    browser.happyDOM.setURL(originalUrl);
+  }
+});
+
+test('hosted Studio shows project suggestions only while the composer is empty', async () => {
+  const originalUrl = browser.location.href;
+  try {
+    browser.happyDOM.setURL('https://aba1-studio.localhost/');
+    for (const scenario of ['draft', 'session'] as const) {
+      await countComposerRenders(scenario, async (view) => {
+        const suggestions = () => document.querySelectorAll('[data-project-suggestion]').length;
+        expect(document.querySelectorAll('[data-fit-label="project"], [data-starter-chip]').length).toBe(0);
+        expect(suggestions()).toBe(1);
+        await act(async () => { view.dispatch({ changes: { from: 0, insert: 'Plan' }, userEvent: 'input.type' }); });
+        expect(suggestions()).toBe(0);
+        await act(async () => { view.dispatch({ changes: { from: 0, to: 4 }, userEvent: 'delete' }); });
+        expect(suggestions()).toBe(1);
+        expect(view.dom.isConnected).toBe(true);
+      }, { suggestions: <button type="button" data-project-suggestion="">Plan</button> });
+    }
+  } finally {
+    browser.happyDOM.setURL(originalUrl);
+  }
+});
+
 test('typing in an existing session re-renders the composer only on the first key', async () => {
   expectNothingFollowsTheText(await measureTyping('session'));
 });
@@ -377,6 +420,72 @@ const streamedSession = (updated: number): Session => ({
   time: { created: 1, updated },
   cost: 0,
   tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+});
+
+test('hosted Studio does not stack a saved session suggestion with project suggestions', async () => {
+  const originalUrl = browser.location.href;
+  const assist = { forMessageID: 'msg_1', suggestion: 'Run the tests', generatedAt: 2 };
+  const render = async (hosted: boolean) => {
+    await countComposerRenders('session', async (view) => {
+      const store = getSyncChildStores().ensureChild('/workspace', { bootstrap: false });
+      await act(async () => {
+        view.dispatch({ changes: { from: 0, to: view.state.doc.length } });
+        store.setState({ session: [{ ...streamedSession(2), metadata: { openchamber: { assist } } }] });
+      });
+      expect(document.body.textContent).toContain('Project idea');
+      expect(document.body.textContent?.includes(assist.suggestion)).toBe(!hosted);
+    }, { suggestions: <button type="button">Project idea</button> });
+  };
+  try {
+    await render(false);
+    browser.happyDOM.setURL('https://aba1-studio.localhost/');
+    await render(true);
+  } finally {
+    browser.happyDOM.setURL(originalUrl);
+  }
+});
+
+test('hosted Studio keeps permission and goal controls in the attachment menu', async () => {
+  const originalUrl = browser.location.href;
+  const { useSessionGoalArmStore } = await import('@/stores/useSessionGoalArmStore');
+  const { usePermissionHookStore } = await import('@/stores/usePermissionHookStore');
+  const previousGoal = useSessionGoalArmStore.getState();
+  const previousLocks = usePermissionHookStore.getState().present;
+  await countComposerRenders('session', async () => {
+    const footer = document.querySelector('[data-chat-input-footer]');
+    expect(footer?.querySelectorAll('button[aria-label^="Permissions"],button[aria-label*="goal"]').length).toBe(2);
+  });
+  try {
+    browser.happyDOM.setURL('https://aba1-studio.localhost/');
+    await countComposerRenders('session', async () => {
+      const footer = document.querySelector('[data-chat-input-footer]');
+      const tools = footer?.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]');
+      expect(tools?.getAttribute('aria-label')).toBe('Attachments and tools');
+      expect(footer?.querySelectorAll('button[aria-label^="Permissions"],button[aria-label*="goal"]').length).toBe(0);
+      await act(async () => {
+        tools?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }));
+        tools?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+        tools?.click();
+      });
+      const menu = document.querySelector('[role="menu"]');
+      expect(menu?.textContent).toContain('Attach files');
+      expect(menu?.textContent).toContain('Ask every time');
+      const runtimeKey = getRuntimeKey();
+      await act(async () => usePermissionHookStore.setState({
+        present: { [`${runtimeKey}\n/workspace`]: { lock: 'remoteOpenCode', at: Date.now(), runtimeKey } },
+      }));
+      expect(menu?.textContent).toContain('need OpenCode on this computer');
+      const goal = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+        .find(item => item.textContent?.includes('Start a goal with the next message'));
+      await act(async () => { goal?.click(); });
+      expect(useSessionGoalArmStore.getState().armed).toBe(true);
+      expect(tools?.getAttribute('aria-description')).toBe('Goal armed');
+    });
+  } finally {
+    useSessionGoalArmStore.setState(previousGoal);
+    usePermissionHookStore.setState({ present: previousLocks });
+    browser.happyDOM.setURL(originalUrl);
+  }
 });
 
 /**
@@ -438,7 +547,7 @@ test('the column ignores streaming timestamps and respects a legacy move pointer
     });
     expect(observed?.promptReadOnly).toBe(true);
     expect(renders).toBe(1);
-  }, <PromptOwnershipProbe />);
+  }, { probe: <PromptOwnershipProbe /> });
 });
 
 type MountedComposer = { container: HTMLDivElement; root: Root; view: CodeMirrorView };

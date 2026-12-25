@@ -139,7 +139,7 @@ export function createStudioQualityActions(
       }),
     openQuality: (workspace) => {
       set((state) => ({ qualityOpen: { workspace, revision: (state.qualityOpen?.revision ?? 0) + 1 } }));
-      useAppStudioStore.getState().setActiveStageTab('insights');
+      useAppStudioStore.getState().setActiveInsightsSection('report');
     },
     runDeepAcceptance: async (sliceId, targetDir, projectDir) => {
       if (!sliceId || !targetDir) return;

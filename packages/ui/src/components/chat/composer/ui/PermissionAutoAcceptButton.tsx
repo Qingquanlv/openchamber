@@ -2,6 +2,7 @@
 import React from 'react';
 
 import { Icon } from '@/components/icon/Icon';
+import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import type { IconName } from '@/components/icon/icons';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useI18n } from '@/lib/i18n';
@@ -20,6 +21,7 @@ type PermissionAutoAcceptButtonProps = {
     modesLock?: PermissionModesLock | null;
     handlePermissionModeCycle: () => void;
     withTooltip?: boolean;
+    inMenu?: boolean;
 };
 
 const MODE_ICON = {
@@ -49,6 +51,29 @@ export const PermissionAutoAcceptButton = React.memo(function PermissionAutoAcce
             ? t('chat.chatInput.permissionMode.auto')
             : t('chat.chatInput.permissionMode.ask');
     const { icon, color } = MODE_ICON[permissionMode];
+    const shortcut = formatShortcutForDisplay(getEffectiveShortcutCombo('toggle_permission_auto_accept', shortcutOverrides), '');
+
+    if (props.inMenu && modesLock) {
+        return (
+            <DropdownMenuItem onSelect={handlePermissionModeCycle}>
+                <Icon name={icon} />
+                <span className="min-w-0 text-wrap typography-meta text-muted-foreground">{label}</span>
+            </DropdownMenuItem>
+        );
+    }
+
+    if (props.inMenu) {
+        return (
+            <DropdownMenuItem onSelect={handlePermissionModeCycle} title={label} aria-description={label}>
+                <Icon name={icon} style={color ? { color } : undefined} />
+                <span className="min-w-0 flex-1">
+                    <span className="block">{t('settings.openchamber.keyboardShortcuts.action.toggle_permission_auto_accept.label')}</span>
+                    <span className="block typography-meta text-muted-foreground">{t(`settings.sessions.permissions.mode.${permissionMode}`)}</span>
+                </span>
+                {shortcut ? <span className="shrink-0 typography-meta text-muted-foreground">{shortcut}</span> : null}
+            </DropdownMenuItem>
+        );
+    }
 
     const button = (
         <button
@@ -85,7 +110,7 @@ export const PermissionAutoAcceptButton = React.memo(function PermissionAutoAcce
                 {button}
             </TooltipTrigger>
             <TooltipContent side="top" sideOffset={8}>
-                <TooltipLabelWithShortcut label={label} shortcut={formatShortcutForDisplay(getEffectiveShortcutCombo('toggle_permission_auto_accept', shortcutOverrides), '')} />
+                <TooltipLabelWithShortcut label={label} shortcut={shortcut} />
             </TooltipContent>
         </Tooltip>
     );

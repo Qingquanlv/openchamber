@@ -81,7 +81,7 @@ export const renderUnregisteredPreviewHtml = (workspaceKey: string): string => {
   <div class="card" data-preview-unregistered="true">
     <div class="badge">${safeKey}</div>
     <h1>暂无运行中的预览服务</h1>
-    <p class="muted">等待 AI 完成构建并启动本地服务，或点击右上角「端口」手动连接当前项目的本地开发端口。</p>
+    <p class="muted">等待 AI 启动预览服务，或从右上角的「…」菜单选择「端口」手动连接。</p>
   </div>
   <script>${PARENT_THEME_SYNC_SCRIPT}</script>
 </body>

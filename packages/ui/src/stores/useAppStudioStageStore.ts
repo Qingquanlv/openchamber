@@ -83,6 +83,7 @@ export interface AppStudioStageState {
   settingsSaving: boolean;
   previewAuthByDir: { [dir: string]: PreviewAuthData };
   selectedActorIdByDir: { [dir: string]: string | null };
+  draftActorIdByDir: { [dir: string]: string | null };
   buildStreamByWorkspace: { [sliceId: string]: SliceBuildProgressState };
   submitQualityReview: (input:Review)=>Promise<void>;
   qualityOpen: {workspace:string; revision:number} | null;
@@ -127,7 +128,7 @@ export interface AppStudioStageState {
     envUpdates: { [key: string]: string },
   ) => Promise<StudioSettingsData | null>;
   loadPreviewActors: (targetDir: string) => Promise<PreviewAuthData | null>;
-  setSelectedPreviewActor: (targetDir: string, actorId: string | null) => void;
+  setDraftPreviewActor: (targetDir: string, actorId: string | null) => void;
   selectPreviewActor: (
     targetDir: string,
     actorId: string,
@@ -181,6 +182,7 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
   settingsSaving: false,
   previewAuthByDir: {},
   selectedActorIdByDir: {},
+  draftActorIdByDir: {},
   buildStreamByWorkspace: {},
   qualityOpen: null,
   deepAcceptanceBySlice: {},
@@ -512,11 +514,11 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
     }
   },
 
-  setSelectedPreviewActor: (targetDir, actorId) => {
+  setDraftPreviewActor: (targetDir, actorId) => {
     const norm = normalizeStudioDirectory(targetDir) || targetDir;
     if (!norm) return;
     set((state) => ({
-      selectedActorIdByDir: { ...state.selectedActorIdByDir, [norm]: actorId },
+      draftActorIdByDir: { ...state.draftActorIdByDir, [norm]: actorId },
     }));
   },
 
@@ -707,6 +709,7 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
       settingsSaving: false,
       previewAuthByDir: {},
       selectedActorIdByDir: {},
+      draftActorIdByDir: {},
       buildStreamByWorkspace: {},
       qualityOpen: null,
       deepAcceptanceBySlice: {},

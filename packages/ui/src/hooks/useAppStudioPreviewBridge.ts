@@ -668,9 +668,9 @@ export function useVerifiedStudioPreview(sliceId: string, directory: string, por
 export function useAppStudioRuntimeBootstrap(options: {
   enabled: boolean;
   targetDirectory: string | null;
-  includePreviewActors?: boolean;
+  previewMode?: 'live' | 'draft';
 }): void {
-  const { enabled, targetDirectory, includePreviewActors = false } = options;
+  const { enabled, targetDirectory, previewMode } = options;
 
   React.useEffect(() => {
     if (!enabled) return;
@@ -683,8 +683,8 @@ export function useAppStudioRuntimeBootstrap(options: {
   React.useEffect(() => {
     if (!enabled || !targetDirectory) return;
     void useAppStudioStageStore.getState().loadSettings(targetDirectory);
-    if (includePreviewActors) {
+    if (previewMode) {
       void useAppStudioStageStore.getState().loadPreviewActors(targetDirectory);
     }
-  }, [enabled, includePreviewActors, targetDirectory]);
+  }, [enabled, previewMode, targetDirectory]);
 }

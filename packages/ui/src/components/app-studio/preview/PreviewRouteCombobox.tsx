@@ -13,7 +13,6 @@ interface PreviewRouteComboboxProps {
   onDraftChange: (value: string) => void;
   onSelectRoute: (normalizedPath: string) => void;
   onSubmitRoute: (event: React.FormEvent<HTMLFormElement>) => void;
-  onOpen?: () => void;
   className?: string;
 }
 
@@ -31,7 +30,6 @@ export const PreviewRouteCombobox: React.FC<PreviewRouteComboboxProps> = ({
   onDraftChange,
   onSelectRoute,
   onSubmitRoute,
-  onOpen,
   className,
 }) => {
   const [menuOpen, setMenuOpen] = React.useState(false);
@@ -41,7 +39,7 @@ export const PreviewRouteCombobox: React.FC<PreviewRouteComboboxProps> = ({
 
   useDismissOnOutsideOrEscape(menuOpen, containerRef, () => setMenuOpen(false));
 
-  const query = routeDraft.trim().toLowerCase();
+  const query = routeDraft === currentPath ? '' : routeDraft.trim().toLowerCase();
   const normalizedCurrent = normalizeRoutePath(currentPath);
   const filteredOptions = React.useMemo(() => {
     if (!query || query === normalizedCurrent.toLowerCase()) {
@@ -64,7 +62,6 @@ export const PreviewRouteCombobox: React.FC<PreviewRouteComboboxProps> = ({
 
   const openMenu = () => {
     setActiveIndex(0);
-    onOpen?.();
     setMenuOpen(true);
   };
 
@@ -116,9 +113,9 @@ export const PreviewRouteCombobox: React.FC<PreviewRouteComboboxProps> = ({
           setMenuOpen(false);
           onSubmitRoute(event);
         }}
-        className="oc-raised oc-field flex h-7 w-full min-w-0 items-center rounded-md ps-2 pe-1"
+        className="oc-raised oc-field flex h-7 w-full min-w-0 items-center rounded-lg ps-2 pe-1"
       >
-        <Icon name="route" className="me-1.5 size-3.5 shrink-0 text-muted-foreground" />
+        <Icon name="route" className="me-1.5 size-4 shrink-0 text-muted-foreground @max-[24rem]/preview:hidden" />
         <input
           ref={inputRef}
           type="text"
@@ -128,9 +125,6 @@ export const PreviewRouteCombobox: React.FC<PreviewRouteComboboxProps> = ({
             onDraftChange(event.target.value);
             setActiveIndex(0);
             if (!menuOpen) openMenu();
-          }}
-          onFocus={() => {
-            onOpen?.();
           }}
           onKeyDown={handleKeyDown}
           data-preview-route-input="true"
@@ -168,7 +162,7 @@ export const PreviewRouteCombobox: React.FC<PreviewRouteComboboxProps> = ({
           role="listbox"
           aria-label="可切换页面路由"
           data-preview-route-menu="true"
-          className="oc-glass-popover oc-glass-floating absolute inset-e-0 top-full z-40 mt-1 max-h-72 w-full min-w-[13rem] max-w-[min(18rem,calc(100vw-2rem))] overflow-y-auto rounded-lg p-1"
+          className="oc-glass-popover oc-glass-floating absolute inset-s-0 top-full z-40 mt-1 max-h-72 w-full min-w-[min(13rem,calc(100cqw-2rem))] max-w-[min(24rem,calc(100vw-2rem))] overflow-y-auto rounded-lg p-1"
         >
           <div className="px-2 py-1 text-[0.6875rem] font-medium text-muted-foreground">
             页面路由 ({options.length})

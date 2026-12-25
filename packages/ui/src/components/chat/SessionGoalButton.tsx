@@ -1,5 +1,6 @@
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
+import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useGoalCheckAvailable, useSessionGoal } from '@/hooks/useSessionGoal';
 import { useSessionGoalArmStore } from '@/stores/useSessionGoalArmStore';
@@ -18,6 +19,7 @@ interface SessionGoalButtonProps {
   footerIconButtonClass: string;
   iconSizeClass: string;
   withTooltip?: boolean;
+  onManageFromMenu?: () => void;
 }
 
 export const SessionGoalButton: React.FC<SessionGoalButtonProps> = React.memo(({
@@ -27,6 +29,7 @@ export const SessionGoalButton: React.FC<SessionGoalButtonProps> = React.memo(({
   footerIconButtonClass,
   iconSizeClass,
   withTooltip = false,
+  onManageFromMenu,
 }) => {
   const { t } = useI18n();
   const { goal, enabled } = useSessionGoal(sessionId ?? '', directory);
@@ -55,7 +58,8 @@ export const SessionGoalButton: React.FC<SessionGoalButtonProps> = React.memo(({
 
   const handleClick = () => {
     if (goal) {
-      setDialogOpen(true);
+      if (onManageFromMenu) onManageFromMenu();
+      else setDialogOpen(true);
       return;
     }
     if (cannotCheck) {
@@ -64,6 +68,16 @@ export const SessionGoalButton: React.FC<SessionGoalButtonProps> = React.memo(({
     }
     setArmed(!armed);
   };
+
+  if (onManageFromMenu) {
+    return (
+      <DropdownMenuItem onSelect={handleClick} title={label} aria-description={cannotCheck ? label : undefined}>
+        <Icon name={isEngaged || goal ? 'target-fill' : 'target'} style={iconColor ? { color: iconColor } : undefined} />
+        <span>{cannotCheck ? t('chat.goal.button.createAria') : label}</span>
+        {cannotCheck ? <Icon name="settings-3" className="ms-auto size-3.5" /> : null}
+      </DropdownMenuItem>
+    );
+  }
 
   const button = (
     <button

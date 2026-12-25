@@ -1,3 +1,4 @@
+import type { I18nKey } from '@/lib/i18n';
 import type { IconName } from '@/components/icon/icons';
 import type {
   EvalMetric,
@@ -8,22 +9,17 @@ import type {
   WorkflowStepStatus,
 } from '@/hooks/useAppStudioRunInsights';
 
-export type InsightsSectionId = 'workflow' | 'report' | 'eval' | 'retro';
-
 export type EvalMetricStatusFilter = 'all' | EvalMetricStatus;
 
-interface InsightsNavItem {
-  id: InsightsSectionId;
-  label: string;
-  icon: IconName;
-}
+export const INSIGHTS_NAV_ITEMS = [
+  { id: 'workflow', labelKey: 'studio.workflow.executionLog', icon: 'git-branch' },
+  { id: 'tests', labelKey: 'studio.quality.testScripts', icon: 'flask' },
+  { id: 'report', labelKey: 'studio.quality.report', icon: 'file-code' },
+  { id: 'eval', labelKey: 'studio.quality.evalMetrics', icon: 'bar-chart-2' },
+  { id: 'retro', labelKey: 'studio.quality.retroMetrics', icon: 'sparkling' },
+] as const satisfies readonly { id: string; labelKey: I18nKey; icon: IconName }[];
 
-export const INSIGHTS_NAV_ITEMS: ReadonlyArray<InsightsNavItem> = [
-  { id: 'workflow', label: '执行日志', icon: 'git-branch' },
-  { id: 'report', label: '质量报告', icon: 'file-code' },
-  { id: 'eval', label: 'Eval 评测指标', icon: 'bar-chart-2' },
-  { id: 'retro', label: 'Retro 复盘指标', icon: 'sparkling' },
-];
+export type InsightsSectionId = (typeof INSIGHTS_NAV_ITEMS)[number]['id'];
 
 interface BadgeMeta {
   label: string;

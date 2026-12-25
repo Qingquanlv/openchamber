@@ -9,19 +9,13 @@ import { cn } from '@/lib/utils';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { SyncRuntimeContext } from '@/sync/sync-runtime-context';
+import { TestsHubPane } from '../tests-hub/TestsHubPane';
 import { currentWorkflowStep } from './workflowProgress';
 import { EvalMetricsView } from './EvalMetricsView';
-import {
-  INSIGHTS_NAV_ITEMS,
-  type InsightsSectionId,
-} from './insightsModel';
+import { INSIGHTS_NAV_ITEMS } from './insightsModel';
 import { QualityReportView } from './QualityReportView';
 import { RetroLedgerView } from './RetroLedgerView';
 import { WorkflowTimelineView } from './WorkflowTimelineView';
-
-interface RunInsightsPaneProps {
-  initialSection?: InsightsSectionId;
-}
 
 function useOptionalSessionBusy(sessionId: string | null, directory: string | null): boolean {
   const runtime = React.useContext(SyncRuntimeContext);
@@ -47,15 +41,10 @@ function useOptionalSessionBusy(sessionId: string | null, directory: string | nu
   return status?.type === 'busy' || status?.type === 'retry';
 }
 
-export const RunInsightsPane: React.FC<RunInsightsPaneProps> = ({ initialSection }) => {
+export const RunInsightsPane: React.FC = () => {
   const { t } = useI18n();
-  const storeSection = useAppStudioStore((state) => state.activeInsightsSection);
-  const setStoreSection = useAppStudioStore((state) => state.setActiveInsightsSection);
-  const [selection, setSelection] = React.useState<{
-    workspace: string;
-    revision: number;
-    section: InsightsSectionId;
-  }>();
+  const activeSection = useAppStudioStore((state) => state.activeInsightsSection);
+  const handleSelectSection = useAppStudioStore((state) => state.setActiveInsightsSection);
   const loadProjectRequirements = useAppStudioStore((state) => state.loadProjectRequirements);
   const currentSessionId = useSessionUIStore((state) => state.currentSessionId);
   const currentSessionDirectory = useSessionUIStore((state) => state.currentSessionDirectory);
@@ -78,24 +67,10 @@ export const RunInsightsPane: React.FC<RunInsightsPaneProps> = ({ initialSection
   const revision = useAppStudioStageStore((state) =>
     state.qualityOpen?.workspace === workspace ? state.qualityOpen.revision : 0,
   );
-  const activeSection: InsightsSectionId =
-    selection?.workspace === workspace && selection.revision === revision
-      ? selection.section
-      : revision
-        ? 'report'
-        : initialSection ?? storeSection ?? 'workflow';
-
-  const handleSelectSection = React.useCallback(
-    (section: InsightsSectionId) => {
-      setSelection({ workspace, revision, section });
-      setStoreSection(section);
-    },
-    [revision, setStoreSection, workspace],
-  );
   const { status, data, error, pendingById, decisionErrorById, refresh, decideRetro } =
     useAppStudioRunInsights({
       revision,
-      enabled: Boolean(effectiveTargetDirectory),
+      enabled: Boolean(effectiveTargetDirectory) && activeSection !== 'tests',
       targetDirectory: effectiveTargetDirectory,
       sliceId: effectiveSliceId,
       followWorkflow: sessionBusy || acceptance?.status === 'running' ? 'busy' : 'idle',
@@ -133,6 +108,22 @@ export const RunInsightsPane: React.FC<RunInsightsPaneProps> = ({ initialSection
     return Array.from(collected);
   }, [data]);
 
+  const sliceSelector = !activeSliceId && projectActiveSlices.length > 1 ? (
+    <select
+      aria-label="选择切片运行洞察"
+      data-run-insights-slice-select="true"
+      value={effectiveSliceId ?? ''}
+      onChange={(event) => setSelectedFallbackSliceId(event.target.value || null)}
+      className="h-6 max-w-44 truncate rounded border border-border/70 bg-background px-1.5 font-mono text-[0.6875rem] text-foreground focus:outline-none"
+    >
+      {projectActiveSlices.map((item) => (
+        <option key={item.slice_id} value={item.slice_id}>
+          {item.slice_id}
+        </option>
+      ))}
+    </select>
+  ) : null;
+
   return (
     <div
       data-run-insights-pane="true"
@@ -167,23 +158,7 @@ export const RunInsightsPane: React.FC<RunInsightsPaneProps> = ({ initialSection
                 name={item.icon}
                 className={cn('size-3.5 shrink-0', active ? 'text-foreground' : 'text-muted-foreground')}
               />
-              <span className="truncate">
-                {item.id === 'report' ? (
-                  t('studio.quality.report')
-                ) : item.id === 'eval' ? (
-                  <>
-                    Eval
-                    <span className="hidden @[480px]/insights:inline"> 评测指标</span>
-                  </>
-                ) : item.id === 'retro' ? (
-                  <>
-                    Retro
-                    <span className="hidden @[480px]/insights:inline"> 复盘指标</span>
-                  </>
-                ) : (
-                  item.label
-                )}
-              </span>
+              <span className="truncate">{t(item.labelKey)}</span>
             </button>
           );
         })}
@@ -195,6 +170,13 @@ export const RunInsightsPane: React.FC<RunInsightsPaneProps> = ({ initialSection
             <Icon name="bar-chart-box" className="size-7 text-muted-foreground/50" />
             <p className="text-xs">请先在左侧选择项目或需求工作区以加载生成与评估视图。</p>
           </div>
+        ) : activeSection === 'tests' ? (
+          <>
+            {sliceSelector && (
+              <div className="shrink-0 border-b border-border/60 px-3 py-1.5">{sliceSelector}</div>
+            )}
+            <TestsHubPane key={scopeKey} targetDirectory={effectiveTargetDirectory} sliceId={effectiveSliceId} />
+          </>
         ) : (
           <>
             <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-background px-3 py-1.5">
@@ -202,21 +184,7 @@ export const RunInsightsPane: React.FC<RunInsightsPaneProps> = ({ initialSection
                 className="flex min-w-0 flex-1 items-center gap-2 text-xs text-muted-foreground"
                 title={effectiveTargetDirectory}
               >
-                {!activeSliceId && projectActiveSlices.length > 1 ? (
-                  <select
-                    aria-label="选择切片运行洞察"
-                    data-run-insights-slice-select="true"
-                    value={effectiveSliceId ?? ''}
-                    onChange={(event) => setSelectedFallbackSliceId(event.target.value || null)}
-                    className="h-6 max-w-44 truncate rounded border border-border/70 bg-background px-1.5 font-mono text-[0.6875rem] text-foreground focus:outline-none"
-                  >
-                    {projectActiveSlices.map((item) => (
-                      <option key={item.slice_id} value={item.slice_id}>
-                        {item.slice_id}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
+                {sliceSelector ?? (
                   <span className="min-w-0 truncate font-mono text-[0.6875rem] text-foreground/80">
                     {data?.sliceId ?? effectiveSliceId ?? '当前项目'}
                   </span>
@@ -291,6 +259,7 @@ export const RunInsightsPane: React.FC<RunInsightsPaneProps> = ({ initialSection
                   data.qualityReportSummary?.closure_state === 'finalized' ||
                   !effectiveSliceId
                 }
+                onOpenTests={() => handleSelectSection('tests')}
                 onRefresh={refresh}
               />
             ) : activeSection === 'eval' ? (

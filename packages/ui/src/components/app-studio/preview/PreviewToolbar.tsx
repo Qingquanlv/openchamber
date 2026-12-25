@@ -1,19 +1,38 @@
+import { Popover } from '@base-ui/react/popover';
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
+import { PopupOverlayScrollbar } from '@/components/ui/AttachedOverlayScrollbar';
 import { Button } from '@/components/ui/button';
-import { useDismissOnOutsideOrEscape } from '@/hooks/useAppStudioUiUtils';
+import {
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+} from '@/components/ui/dropdown-menu';
+import { dropdownMenuPopupClass } from '@/components/ui/dropdown-menu.styles';
+import { usePopupScrollerRef } from '@/components/ui/popup-scroller-ref';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import type { PreviewViewportMode } from '@/stores/appStudioStageHelpers';
+import { StageMoreMenu } from '../StageMoreMenu';
 import { PreviewRouteCombobox } from './PreviewRouteCombobox';
 import { PreviewThemePopover } from './PreviewThemePopover';
-import { normalizeRoutePath, type PreviewRouteOption } from './previewRoutes';
+import type { PreviewRouteOption } from './previewRoutes';
 import type {
   StudioThemePresetSummary,
   ThemeColorMode,
   ThemeCustomizerDraft,
   ThemeFontPresetId,
 } from './themeTokenBridge';
+
+const VIEWPORTS = [
+  { id: 'desktop', icon: 'computer', labelKey: 'studio.preview.desktop', width: null },
+  { id: 'tablet', icon: 'window', labelKey: 'studio.preview.tablet', width: 768 },
+  { id: 'mobile', icon: 'smartphone', labelKey: 'studio.preview.mobile', width: 390 },
+] as const;
+
+const toolButtonClass = 'rounded-lg text-muted-foreground aria-pressed:bg-interactive-selection aria-pressed:text-foreground @max-[32rem]/preview:size-7 @max-[32rem]/preview:has-[>svg]:px-0';
 
 interface PreviewActorItem {
   actor_id: string;
@@ -24,8 +43,8 @@ interface PreviewActorItem {
 
 interface PreviewToolbarProps {
   standalone: boolean;
+  drawerTarget?: string | null;
   compactToolbar: boolean;
-  ultraCompactToolbar: boolean;
   previewPickMode: boolean;
   previewDrawMode: boolean;
   previewViewport: PreviewViewportMode;
@@ -34,7 +53,6 @@ interface PreviewToolbarProps {
   routeDraft: string;
   routeOptions: readonly PreviewRouteOption[];
   actors: readonly PreviewActorItem[];
-  activeActorLabel: string;
   selectedActorId: string | null;
   themePresets: readonly StudioThemePresetSummary[];
   themeDraft: ThemeCustomizerDraft;
@@ -66,8 +84,8 @@ interface PreviewToolbarProps {
 
 export const PreviewToolbar: React.FC<PreviewToolbarProps> = ({
   standalone,
+  drawerTarget,
   compactToolbar,
-  ultraCompactToolbar,
   previewPickMode,
   previewDrawMode,
   previewViewport,
@@ -76,7 +94,6 @@ export const PreviewToolbar: React.FC<PreviewToolbarProps> = ({
   routeDraft,
   routeOptions,
   actors,
-  activeActorLabel,
   selectedActorId,
   themePresets,
   themeDraft,
@@ -106,561 +123,232 @@ export const PreviewToolbar: React.FC<PreviewToolbarProps> = ({
   onConnectPort,
 }) => {
   const { t } = useI18n();
-  const [roleMenuOpen, setRoleMenuOpen] = React.useState(false);
-  const [themeMenuOpen, setThemeMenuOpen] = React.useState(false);
-  const [portPopoverOpen, setPortPopoverOpen] = React.useState(false);
-  const [moreMenuOpen, setMoreMenuOpen] = React.useState(false);
+  const [panel, setPanel] = React.useState<'theme' | 'port' | null>(null);
+  const triggerRef = React.useRef<HTMLButtonElement>(null);
+  const [popup, popupRef] = usePopupScrollerRef<HTMLDivElement>(undefined);
+  const activeActor = actors.find((actor) => actor.actor_id === selectedActorId);
 
-  const roleMenuRef = React.useRef<HTMLDivElement | null>(null);
-  const themeMenuRef = React.useRef<HTMLDivElement | null>(null);
-  const portMenuRef = React.useRef<HTMLDivElement | null>(null);
-  const moreMenuRef = React.useRef<HTMLDivElement | null>(null);
+  const openExternal = () => window.open(iframeSrc, '_blank', 'noopener,noreferrer');
+  const tools = [
+    { id: 'pick', icon: 'focus-3', label: t('studio.preview.pick'), active: previewPickMode, toggle: onTogglePickMode },
+    { id: 'draw', icon: 'pencil', label: t('studio.preview.draw'), active: previewDrawMode, toggle: onToggleDrawMode },
+  ] as const;
 
-  useDismissOnOutsideOrEscape(roleMenuOpen, roleMenuRef, () => setRoleMenuOpen(false));
-  useDismissOnOutsideOrEscape(themeMenuOpen, themeMenuRef, () => setThemeMenuOpen(false));
-  useDismissOnOutsideOrEscape(portPopoverOpen, portMenuRef, () => setPortPopoverOpen(false));
-  useDismissOnOutsideOrEscape(moreMenuOpen, moreMenuRef, () => setMoreMenuOpen(false));
-
-  const closeAllMenus = () => {
-    setRoleMenuOpen(false);
-    setThemeMenuOpen(false);
-    setPortPopoverOpen(false);
-    setMoreMenuOpen(false);
-  };
-
-  const roleOptions = actors.map((actor) => (
-    <button
-      key={actor.actor_id}
-      type="button"
-      role="menuitem"
-      data-preview-role-option={actor.actor_id}
-      disabled={!actor.available}
-      onClick={() => {
-        closeAllMenus();
-        onSelectActor(actor.actor_id);
-      }}
-      className={cn(
-        'flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-start text-xs transition-colors enabled:hover:bg-interactive-hover disabled:opacity-60',
-        selectedActorId === actor.actor_id && 'bg-interactive-selection font-medium',
+  const menu = (
+    <StageMoreMenu targetDirectory={drawerTarget} triggerRef={triggerRef} panelOpen={panel !== null}>
+      {compactToolbar && (
+        <>
+          {VIEWPORTS.map(({ id, icon, labelKey }) => (
+            <DropdownMenuItem key={id} data-preview-viewport={id} onSelect={() => onSelectViewport(id)}>
+              <Icon name={icon} />
+              {t(labelKey)}
+              {previewViewport === id && <Icon name="check" className="ms-auto" />}
+            </DropdownMenuItem>
+          ))}
+          {tools.map(({ id, icon, label, active, toggle }) => (
+            <DropdownMenuItem key={id} onSelect={toggle}>
+              <Icon name={icon} />
+              {label}
+              {active && <Icon name="check" className="ms-auto" />}
+            </DropdownMenuItem>
+          ))}
+          <DropdownMenuItem data-preview-open-external="true" onSelect={openExternal}>
+            <Icon name="external-link" />
+            {t('studio.preview.open')}
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+        </>
       )}
-    >
-      <span className="truncate">{actor.label}</span>
-      <span className="max-w-1/2 truncate text-[0.625rem] text-muted-foreground">
-        {actor.available ? actor.role : t('common.unavailable')}
-      </span>
-    </button>
-  ));
+      <DropdownMenuItem data-preview-theme-trigger="true" onSelect={() => setPanel('theme')}>
+        <Icon name="palette" />
+        {t('studio.preview.theme')}
+      </DropdownMenuItem>
+      <DropdownMenuSub>
+        <DropdownMenuSubTrigger data-preview-role-trigger="true">
+          <Icon name="user" />
+          <span className="shrink-0">{t('studio.preview.role')}</span>
+          {activeActor && (
+            <span dir="auto" className="ms-auto truncate typography-meta text-muted-foreground">{activeActor.label}</span>
+          )}
+        </DropdownMenuSubTrigger>
+        <DropdownMenuSubContent data-preview-role-menu="true" className="w-60">
+          {actors.map((actor) => (
+            <DropdownMenuItem
+              key={actor.actor_id}
+              label={actor.label}
+              data-preview-role-option={actor.actor_id}
+              disabled={!actor.available}
+              aria-current={selectedActorId === actor.actor_id || undefined}
+              onSelect={() => onSelectActor(actor.actor_id)}
+            >
+              <span dir="auto" className="truncate">{actor.label}</span>
+              <span dir="auto" className="ms-auto max-w-1/2 truncate typography-meta text-muted-foreground">
+                {actor.available ? actor.role : t('common.unavailable')}
+              </span>
+              {selectedActorId === actor.actor_id && <Icon name="check" />}
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuSubContent>
+      </DropdownMenuSub>
+      <DropdownMenuItem data-preview-port-trigger="true" onSelect={() => setPanel('port')}>
+        <Icon name="server" />
+        {t('studio.preview.port')}
+        {matchedPort && <span dir="ltr" className="ms-auto font-mono typography-meta text-muted-foreground">:{matchedPort}</span>}
+      </DropdownMenuItem>
+    </StageMoreMenu>
+  );
 
   return (
-    <div
-      data-preview-toolbar="true"
-      className={cn(
-        'relative z-20 flex min-w-0 flex-nowrap items-center gap-1.5',
-        ultraCompactToolbar && 'justify-end',
-        standalone
-          ? 'shrink-0 border-b border-edge-muted bg-background px-2.5 py-1.5'
-          : 'flex-1',
-      )}
-    >
-      {!ultraCompactToolbar ? (
-        <>
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            data-preview-pick-toggle="true"
-            aria-pressed={previewPickMode}
-            title="点选页面元素"
-            onClick={onTogglePickMode}
-            className={cn(
-              'h-7 shrink-0 gap-1 whitespace-nowrap rounded-md px-2 text-xs font-medium transition-colors',
-              previewPickMode
-                ? 'oc-raised bg-interactive-selection text-foreground hover:bg-interactive-selection'
-                : 'text-muted-foreground hover:bg-interactive-hover hover:text-foreground',
-            )}
-          >
-            <Icon
-              name="focus-3"
-              className={cn('size-3.5 shrink-0', previewPickMode ? 'text-foreground' : 'text-muted-foreground')}
-            />
-            <span className={cn(compactToolbar && 'sr-only')}>点选</span>
-          </Button>
-
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            data-preview-draw-toggle="true"
-            aria-pressed={previewDrawMode}
-            title="画布圈选标注并截图"
-            onClick={onToggleDrawMode}
-            className={cn(
-              'h-7 shrink-0 gap-1 whitespace-nowrap rounded-md px-2 text-xs font-medium transition-colors',
-              previewDrawMode
-                ? 'oc-raised bg-interactive-selection text-foreground hover:bg-interactive-selection'
-                : 'text-muted-foreground hover:bg-interactive-hover hover:text-foreground',
-            )}
-          >
-            <Icon
-              name="pencil"
-              className={cn('size-3.5 shrink-0', previewDrawMode ? 'text-foreground' : 'text-muted-foreground')}
-            />
-            <span className={cn(compactToolbar && 'sr-only')}>标注</span>
-          </Button>
-
-          <div className="oc-recessed inline-flex shrink-0 items-center gap-0.5 rounded-md p-0.5">
-            <button
-              type="button"
-              aria-label="桌面视口"
-              title="桌面视口（全宽）"
-              aria-pressed={previewViewport === 'desktop'}
-              data-preview-viewport="desktop"
-              onClick={() => onSelectViewport('desktop')}
-              className={cn(
-                'inline-flex h-6 items-center justify-center rounded px-1.5 text-xs transition-colors',
-                previewViewport === 'desktop'
-                  ? 'oc-raised text-foreground'
-                  : 'text-muted-foreground hover:text-foreground',
-              )}
-            >
-              <Icon name="computer" className="size-3.5" />
-            </button>
-            <button
-              type="button"
-              aria-label="平板视口"
-              title="平板视口（768px）"
-              aria-pressed={previewViewport === 'tablet'}
-              data-preview-viewport="tablet"
-              onClick={() => onSelectViewport('tablet')}
-              className={cn(
-                'inline-flex h-6 items-center justify-center rounded px-1.5 text-xs transition-colors',
-                previewViewport === 'tablet'
-                  ? 'oc-raised text-foreground'
-                  : 'text-muted-foreground hover:text-foreground',
-              )}
-            >
-              <Icon name="window" className="size-3.5" />
-            </button>
-            <button
-              type="button"
-              aria-label="手机视口"
-              title="手机视口（390px）"
-              aria-pressed={previewViewport === 'mobile'}
-              data-preview-viewport="mobile"
-              onClick={() => onSelectViewport('mobile')}
-              className={cn(
-                'inline-flex h-6 items-center justify-center rounded px-1.5 text-xs transition-colors',
-                previewViewport === 'mobile'
-                  ? 'oc-raised text-foreground'
-                  : 'text-muted-foreground hover:text-foreground',
-              )}
-            >
-              <Icon name="smartphone" className="size-3.5" />
-            </button>
-            {previewViewport === 'custom' && previewCustomWidth ? (
-              <button
-                type="button"
-                data-preview-viewport-width-badge="true"
-                title="自定义视口宽度，点击恢复全宽"
-                onClick={() => onSelectViewport('desktop')}
-                className="oc-raised inline-flex h-6 items-center justify-center rounded px-1.5 font-mono text-[0.625rem] text-foreground"
-              >
-                {previewCustomWidth}px
-              </button>
-            ) : null}
-          </div>
-
-          <Button
-            type="button"
-            size="icon"
-            variant="ghost"
-            aria-label="刷新预览"
-            title="刷新预览"
-            data-preview-refresh="true"
-            onClick={onRefresh}
-            className="h-7 w-7 shrink-0"
-          >
-            <Icon name="refresh" className="size-3.5" />
-          </Button>
-
-          <PreviewRouteCombobox
-            routeDraft={routeDraft}
-            currentPath={previewPath}
-            options={routeOptions}
-            onDraftChange={onRouteDraftChange}
-            onSelectRoute={onSelectRoute}
-            onSubmitRoute={onSubmitRoute}
-            onOpen={closeAllMenus}
-            className="min-w-[4.5rem] max-w-[20rem]"
-          />
-        </>
-      ) : null}
-
-      {!ultraCompactToolbar ? (
-        <div ref={themeMenuRef} className="relative shrink-0">
-          <Button
-            type="button"
-            size={compactToolbar ? 'icon' : 'sm'}
-            variant={compactToolbar ? 'ghost' : 'outline'}
-            title="主题与 Design Tokens"
-            aria-label="主题与 Design Tokens"
-            data-preview-theme-trigger="true"
-            aria-expanded={themeMenuOpen}
-            onClick={() => {
-              setRoleMenuOpen(false);
-              setPortPopoverOpen(false);
-              setMoreMenuOpen(false);
-              setThemeMenuOpen((prev) => !prev);
-            }}
-            className={cn(
-              'h-7 shrink-0 whitespace-nowrap text-xs',
-              compactToolbar ? 'w-7 px-0 text-muted-foreground hover:text-foreground' : 'gap-1 px-2',
-            )}
-          >
-            <Icon name="palette" className="size-3.5 shrink-0" />
-            {!compactToolbar ? (
-              <>
-                <span>主题</span>
-                <Icon name="arrow-down-s" className="size-3 shrink-0 text-muted-foreground" />
-              </>
-            ) : null}
-          </Button>
-          {themeMenuOpen ? (
-            <PreviewThemePopover
-              presets={themePresets}
-              draft={themeDraft}
-              saving={themeSaving}
-              saveStatus={themeSaveStatus}
-              canPersistCss={canPersistThemeCss}
-              onSelectPreset={onSelectTheme}
-              onChangeMode={onChangeThemeMode}
-              onChangeAccent={onChangeThemeAccent}
-              onChangeRadius={onChangeThemeRadius}
-              onChangeFont={onChangeThemeFont}
-              onPersistToCss={onPersistThemeCss}
-              onReset={onResetTheme}
-            />
-          ) : null}
-        </div>
-      ) : null}
-
-      {compactToolbar || ultraCompactToolbar ? (
-        <div ref={moreMenuRef} className="relative shrink-0">
-          <Button
-            type="button"
-            size="icon"
-            variant="ghost"
-            aria-label="更多预览设置"
-            title="预览控制、角色、主题与端口"
-            aria-expanded={moreMenuOpen}
-            data-preview-more-trigger="true"
-            onClick={() => {
-              setRoleMenuOpen(false);
-              setThemeMenuOpen(false);
-              setPortPopoverOpen(false);
-              setMoreMenuOpen((prev) => !prev);
-            }}
-            className="h-7 w-7 shrink-0 @min-[32rem]/preview:w-auto @min-[32rem]/preview:gap-1 @min-[32rem]/preview:px-2"
-          >
-            <span className="hidden max-w-24 truncate text-xs @min-[32rem]/preview:inline">{activeActorLabel}</span>
-            <Icon name="more-fill" className="size-3.5" />
-          </Button>
-          {moreMenuOpen ? (
-            <div
-              role="menu"
-              data-preview-more-menu="true"
-              className="oc-glass-popover oc-glass-floating absolute inset-e-0 top-full z-40 mt-1 flex max-h-[65dvh] w-64 max-w-[calc(100vw-2rem)] flex-col gap-2 overflow-y-auto rounded-lg p-2.5"
-            >
-              {ultraCompactToolbar ? (
-                <div className="flex flex-col gap-2 border-b border-edge-muted pb-2">
-                  <div className="flex items-center justify-between gap-1.5">
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      data-preview-pick-toggle="true"
-                      aria-pressed={previewPickMode}
-                      onClick={() => {
-                        onTogglePickMode();
-                        setMoreMenuOpen(false);
-                      }}
-                      className={cn(
-                        'h-7 gap-1 px-2 text-xs',
-                        previewPickMode && 'bg-interactive-selection text-foreground',
-                      )}
-                    >
-                      <Icon name="focus-3" className="size-3.5" />
-                      <span>点选</span>
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      data-preview-draw-toggle="true"
-                      aria-pressed={previewDrawMode}
-                      onClick={() => {
-                        onToggleDrawMode();
-                        setMoreMenuOpen(false);
-                      }}
-                      className={cn(
-                        'h-7 gap-1 px-2 text-xs',
-                        previewDrawMode && 'bg-interactive-selection text-foreground',
-                      )}
-                    >
-                      <Icon name="pencil" className="size-3.5" />
-                      <span>标注</span>
-                    </Button>
-                    <div className="oc-recessed inline-flex items-center gap-0.5 rounded-md p-0.5">
-                      <button
-                        type="button"
-                        aria-label="桌面视口"
-                        aria-pressed={previewViewport === 'desktop'}
-                        onClick={() => onSelectViewport('desktop')}
-                        className={cn(
-                          'inline-flex h-6 items-center justify-center rounded px-1.5 text-xs',
-                          previewViewport === 'desktop' ? 'oc-raised text-foreground' : 'text-muted-foreground',
-                        )}
-                      >
-                        <Icon name="computer" className="size-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        aria-label="平板视口"
-                        aria-pressed={previewViewport === 'tablet'}
-                        onClick={() => onSelectViewport('tablet')}
-                        className={cn(
-                          'inline-flex h-6 items-center justify-center rounded px-1.5 text-xs',
-                          previewViewport === 'tablet' ? 'oc-raised text-foreground' : 'text-muted-foreground',
-                        )}
-                      >
-                        <Icon name="window" className="size-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        aria-label="手机视口"
-                        aria-pressed={previewViewport === 'mobile'}
-                        onClick={() => onSelectViewport('mobile')}
-                        className={cn(
-                          'inline-flex h-6 items-center justify-center rounded px-1.5 text-xs',
-                          previewViewport === 'mobile' ? 'oc-raised text-foreground' : 'text-muted-foreground',
-                        )}
-                      >
-                        <Icon name="smartphone" className="size-3.5" />
-                      </button>
-                    </div>
-                    <Button
-                      type="button"
-                      size="icon"
-                      variant="ghost"
-                      aria-label="刷新预览"
-                      onClick={() => {
-                        onRefresh();
-                        setMoreMenuOpen(false);
-                      }}
-                      className="h-7 w-7 shrink-0"
-                    >
-                      <Icon name="refresh" className="size-3.5" />
-                    </Button>
-                  </div>
-                  <div className="flex flex-col gap-0.5">
-                    <div className="text-[0.6875rem] font-medium text-muted-foreground">页面路由</div>
-                    {routeOptions.slice(0, 6).map((opt) => (
-                      <button
-                        key={opt.path}
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          setMoreMenuOpen(false);
-                          onSelectRoute(opt.path);
-                        }}
-                        className={cn(
-                          'flex w-full items-center justify-between gap-2 rounded px-2 py-1 text-start text-xs hover:bg-interactive-hover',
-                          normalizeRoutePath(previewPath) === opt.path && 'bg-interactive-selection font-medium',
-                        )}
-                      >
-                        <span className="truncate">{opt.label}</span>
-                        <span dir="ltr" className="truncate font-mono text-[0.6875rem] text-muted-foreground">
-                          {opt.path}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              ) : null}
-
-              <div>
-                <div className="mb-1 text-[0.6875rem] font-medium text-muted-foreground">预览角色</div>
-                <div className="flex flex-col gap-0.5">
-                  {roleOptions}
-                </div>
-              </div>
-
-              <div className="border-t border-edge-muted pt-2">
-                <div className="mb-1 text-[0.6875rem] font-medium text-muted-foreground">设计主题</div>
-                <div className="max-h-36 overflow-y-auto">
-                  {themePresets.map((preset) => (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      role="menuitem"
-                      data-preview-theme-option={preset.id}
-                      onClick={() => {
-                        setMoreMenuOpen(false);
-                        onSelectTheme(preset.id);
-                      }}
-                      className={cn(
-                        'flex w-full items-center gap-2 rounded px-2 py-1 text-start text-xs transition-colors hover:bg-interactive-hover',
-                        themeDraft.presetId === preset.id && 'bg-interactive-selection font-medium',
-                      )}
-                    >
-                      <span
-                        className="size-3 shrink-0 rounded-full border border-border/70"
-                        style={{ backgroundColor: preset.accent || 'var(--primary)' }}
-                      />
-                      <span className="min-w-0 flex-1 truncate">{preset.name}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <form
-                onSubmit={(event) => {
-                  setMoreMenuOpen(false);
-                  onConnectPort(event);
-                }}
-                className="border-t border-edge-muted pt-2"
-              >
-                <div className="mb-1 text-[0.6875rem] font-medium text-muted-foreground">
-                  本地开发端口 {matchedPort ? `(已连 :${matchedPort})` : ''}
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <input
-                    type="text"
-                    dir="ltr"
-                    inputMode="numeric"
-                    value={previewPortInput}
-                    onChange={(event) => onPortInputChange(event.target.value)}
-                    aria-label="前端开发服务端口"
-                    className="oc-raised oc-field h-7 min-w-0 flex-1 rounded px-2 font-mono text-xs"
-                  />
-                  <Button
-                    type="submit"
-                    size="sm"
-                    disabled={previewTargetRegistering}
-                    className="h-7 shrink-0 whitespace-nowrap px-2 text-xs"
-                  >
-                    连接
-                  </Button>
-                </div>
-              </form>
-
-              <button
-                type="button"
-                role="menuitem"
-                data-preview-open-external="true"
-                onClick={() => {
-                  setMoreMenuOpen(false);
-                  window.open(iframeSrc, '_blank', 'noopener,noreferrer');
-                }}
-                className="flex w-full items-center gap-1.5 rounded border-t border-edge-muted px-2 pt-2 pb-1 text-start text-xs text-foreground transition-colors hover:bg-interactive-hover"
-              >
-                <Icon name="external-link" className="size-3.5 shrink-0 text-muted-foreground" />
-                <span>在新标签页打开预览</span>
-              </button>
-            </div>
-          ) : null}
-        </div>
-      ) : (
-        <>
-          <div ref={roleMenuRef} className="relative shrink-0">
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              data-preview-role-trigger="true"
-              aria-expanded={roleMenuOpen}
-              onClick={() => {
-                setThemeMenuOpen(false);
-                setPortPopoverOpen(false);
-                setMoreMenuOpen(false);
-                setRoleMenuOpen((prev) => !prev);
-              }}
-              className="h-7 shrink-0 gap-1 whitespace-nowrap px-2 text-xs"
-            >
-              <Icon name="user" className="size-3.5 shrink-0" />
-              <span className="max-w-[6rem] truncate">{activeActorLabel}</span>
-              <Icon name="arrow-down-s" className="size-3 shrink-0 text-muted-foreground" />
-            </Button>
-            {roleMenuOpen ? (
-              <div
-                role="menu"
-                data-preview-role-menu="true"
-                className="oc-glass-popover oc-glass-floating absolute inset-e-0 top-full z-40 mt-1 w-52 rounded-lg p-1"
-              >
-                {roleOptions}
-              </div>
-            ) : null}
-          </div>
-
-          <div ref={portMenuRef} className="relative shrink-0">
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              data-preview-port-trigger="true"
-              onClick={() => {
-                setRoleMenuOpen(false);
-                setThemeMenuOpen(false);
-                setMoreMenuOpen(false);
-                setPortPopoverOpen((prev) => !prev);
-              }}
-              className="h-7 shrink-0 whitespace-nowrap px-2 font-mono text-[0.6875rem] text-muted-foreground"
-            >
-              {matchedPort ? `:${matchedPort}` : '端口'}
-            </Button>
-            {portPopoverOpen ? (
-              <form
-                onSubmit={(event) => {
-                  setPortPopoverOpen(false);
-                  onConnectPort(event);
-                }}
-                className="oc-glass-popover oc-glass-floating absolute inset-e-0 top-full z-40 mt-1 flex w-48 items-center gap-1.5 rounded-lg p-2"
-              >
-                <input
-                  type="text"
-                  dir="ltr"
-                  inputMode="numeric"
-                  value={previewPortInput}
-                  onChange={(event) => onPortInputChange(event.target.value)}
-                  aria-label="前端开发服务端口"
-                  className="oc-raised oc-field h-7 min-w-0 flex-1 rounded px-2 font-mono text-xs"
-                />
-                <Button
-                  type="submit"
-                  size="sm"
-                  disabled={previewTargetRegistering}
-                  className="h-7 shrink-0 whitespace-nowrap px-2 text-xs"
+    <>
+      {!standalone && menu}
+      <div
+        data-preview-toolbar="true"
+        className={cn(
+          '@container/preview col-span-full flex min-w-0 shrink-0 items-center gap-1',
+          standalone && 'border-b border-edge-muted bg-background px-2.5 py-1.5',
+        )}
+      >
+        <Button
+          size="icon"
+          variant="ghost"
+          aria-label={t('contextPanel.preview.actions.reload')}
+          title={t('contextPanel.preview.actions.reload')}
+          data-preview-refresh="true"
+          onClick={onRefresh}
+          className="oc-quiet-icon size-7 rounded-lg"
+        >
+          <Icon name="refresh" />
+        </Button>
+        <PreviewRouteCombobox
+          routeDraft={routeDraft}
+          currentPath={previewPath}
+          options={routeOptions}
+          onDraftChange={onRouteDraftChange}
+          onSelectRoute={onSelectRoute}
+          onSubmitRoute={onSubmitRoute}
+          className="me-0.5 @min-[32rem]/preview:me-2"
+        />
+        {!compactToolbar && (
+          <>
+            <div className="oc-recessed inline-flex shrink-0 items-center gap-0.5 rounded-lg p-0.5">
+              {VIEWPORTS.map(({ id, icon, labelKey, width }) => (
+                <button
+                  key={id}
+                  type="button"
+                  aria-label={t(labelKey)}
+                  title={width ? `${t(labelKey)} (${width}px)` : t(labelKey)}
+                  aria-pressed={previewViewport === id}
+                  data-preview-viewport={id}
+                  onClick={() => onSelectViewport(id)}
+                  className={cn(
+                    'inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:text-foreground focus-visible:bg-interactive-hover aria-pressed:text-foreground @min-[26rem]/preview:w-7',
+                    previewViewport === id && 'oc-raised',
+                    id === 'desktop' && previewViewport === 'custom' && '@max-[26rem]/preview:hidden',
+                  )}
                 >
-                  连接
-                </Button>
-              </form>
-            ) : null}
-          </div>
+                  <Icon name={icon} className="size-4" />
+                </button>
+              ))}
+              {previewViewport === 'custom' && previewCustomWidth && (
+                <button
+                  type="button"
+                  data-preview-viewport-width-badge="true"
+                  title={t('studio.preview.fullWidth')}
+                  onClick={() => onSelectViewport('desktop')}
+                  className="oc-raised inline-flex h-6 items-center rounded-md px-1 font-mono typography-micro"
+                  dir="ltr"
+                >
+                  {previewCustomWidth}px
+                </button>
+              )}
+            </div>
 
-          <Button
-            type="button"
-            size="icon"
-            variant="ghost"
-            aria-label="在新标签页打开预览"
-            title="在新标签页打开预览"
-            data-preview-open-external="true"
-            onClick={() => window.open(iframeSrc, '_blank', 'noopener,noreferrer')}
-            className="h-7 w-7 shrink-0"
-          >
-            <Icon name="external-link" className="size-3.5" />
-          </Button>
-        </>
-      )}
-    </div>
+            {tools.map(({ id, icon, label, active, toggle }) => (
+              <Button
+                key={id}
+                variant="ghost"
+                size="sm"
+                data-preview-pick-toggle={id === 'pick' || undefined}
+                data-preview-draw-toggle={id === 'draw' || undefined}
+                aria-pressed={active}
+                title={label}
+                onClick={toggle}
+                className={toolButtonClass}
+              >
+                <Icon name={icon} />
+                <span className="@max-[32rem]/preview:sr-only">{label}</span>
+              </Button>
+            ))}
+            <Button
+              size="icon"
+              variant="ghost"
+              aria-label={t('studio.preview.open')}
+              title={t('studio.preview.open')}
+              data-preview-open-external="true"
+              onClick={openExternal}
+              className="oc-quiet-icon size-7 rounded-lg"
+            >
+              <Icon name="external-link" />
+            </Button>
+          </>
+        )}
+        {standalone && menu}
+      </div>
+
+      <Popover.Root open={panel !== null} onOpenChange={(open) => { if (!open) setPanel(null); }}>
+        <Popover.Portal>
+          <Popover.Positioner anchor={triggerRef} align="end" sideOffset={4} className="z-50">
+            <Popover.Popup
+              ref={popupRef}
+              aria-label={panel === 'theme' ? t('studio.preview.theme') : t('studio.preview.port')}
+              className={cn(dropdownMenuPopupClass, 'overlay-scrollbar-target overflow-y-auto p-0')}
+              finalFocus={triggerRef}
+            >
+              {panel === 'theme' ? (
+                <PreviewThemePopover
+                  presets={themePresets}
+                  draft={themeDraft}
+                  saving={themeSaving}
+                  saveStatus={themeSaveStatus}
+                  canPersistCss={canPersistThemeCss}
+                  onSelectPreset={onSelectTheme}
+                  onChangeMode={onChangeThemeMode}
+                  onChangeAccent={onChangeThemeAccent}
+                  onChangeRadius={onChangeThemeRadius}
+                  onChangeFont={onChangeThemeFont}
+                  onPersistToCss={onPersistThemeCss}
+                  onReset={onResetTheme}
+                />
+              ) : panel === 'port' ? (
+                <form
+                  data-preview-port-form="true"
+                  onSubmit={(event) => {
+                    setPanel(null);
+                    onConnectPort(event);
+                  }}
+                  className="flex w-56 items-end gap-2 p-3"
+                >
+                  <label className="flex min-w-0 flex-1 flex-col gap-1.5 typography-ui-label">
+                    {t('studio.preview.port')}
+                    <input
+                      type="text"
+                      dir="ltr"
+                      inputMode="numeric"
+                      value={previewPortInput}
+                      onChange={(event) => onPortInputChange(event.target.value)}
+                      className="oc-raised oc-field h-7 min-w-0 rounded-md px-2 font-mono text-xs"
+                    />
+                  </label>
+                  <Button type="submit" size="sm" disabled={previewTargetRegistering}>
+                    {t('desktopHostSwitcher.actions.connect')}
+                  </Button>
+                </form>
+              ) : null}
+            </Popover.Popup>
+            <PopupOverlayScrollbar scroller={popup} />
+          </Popover.Positioner>
+        </Popover.Portal>
+      </Popover.Root>
+    </>
   );
 };

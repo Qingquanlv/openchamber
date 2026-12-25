@@ -8,7 +8,7 @@ import type {
 import type { Metadata } from '@/lib/opencode/model';
 import { normalizePath } from '@/lib/pathNormalization';
 
-export type ActiveStageTab = 'preview' | 'spec' | 'insights' | 'data-backend' | 'tests' | 'code';
+export type ActiveStageTab = 'preview' | 'spec' | 'insights' | 'data-backend' | 'code';
 
 export interface ProjectInput {
   id: string;

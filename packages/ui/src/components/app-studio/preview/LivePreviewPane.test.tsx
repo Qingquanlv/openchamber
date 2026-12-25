@@ -29,6 +29,7 @@ const globals = {
   CustomEvent: dom.CustomEvent,
   KeyboardEvent: dom.KeyboardEvent,
   MouseEvent: dom.MouseEvent,
+  PointerEvent: dom.PointerEvent,
   MutationObserver: dom.MutationObserver,
   ResizeObserver: dom.ResizeObserver,
   getComputedStyle: dom.getComputedStyle.bind(dom),
@@ -79,6 +80,7 @@ const postedHostMessageSchema = z.object({
   payload: z
     .object({
       enabled: z.boolean().optional(),
+      actorId: z.string().optional(),
       path: z.string().optional(),
       token: z.string().optional(),
       storageKey: z.string().optional(),
@@ -534,6 +536,26 @@ const extraWindows: Window[] = [];
 function queryButton(root: ParentNode | null | undefined, selector: string): HTMLButtonElement | null {
   const node = root?.querySelector(selector);
   return node instanceof dom.HTMLButtonElement ? node : null;
+}
+
+async function openMoreMenu() {
+  const trigger = queryButton(container, '[data-preview-more-trigger]');
+  if (!trigger) throw new Error('Missing stage actions');
+  await act(async () => {
+    trigger.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }));
+    trigger.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+    trigger.click();
+  });
+  const menu = document.querySelector<HTMLElement>('[data-preview-more-menu]');
+  if (!menu) throw new Error('Missing stage actions menu');
+  return menu;
+}
+
+async function openPreviewSetting(setting: 'role' | 'theme') {
+  const menu = await openMoreMenu();
+  const item = menu.querySelector<HTMLElement>(`[data-preview-${setting}-trigger]`);
+  if (!item) throw new Error(`Missing preview setting: ${setting}`);
+  await act(async () => item.click());
 }
 
 function queryInput(root: ParentNode | null | undefined, selector: string): HTMLInputElement | null {
@@ -1071,15 +1093,32 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     expect(useAppStudioStore.getState().requirementsByProject['/workspace/shop-app'].active[0].preview_ready).toBe(false);
   });
 
-  test('keeps the active tab, moves preview controls into available space and exposes roles through More', async () => {
+  test('names every stage view and keeps only everyday actions on the preview toolbar', async () => {
     mount(<AppStudioMainSplit><div>Chat</div></AppStudioMainSplit>);
     await flushMicrotasks();
-    expect(container?.querySelector('[data-stage-topbar]')?.getAttribute('data-stage-compact')).toBe('true');
-    expect(container?.querySelector('[data-stage-tab="preview"] span')?.className).not.toContain('sr-only');
-    expect(container?.querySelector('[data-stage-tab="spec"] span')?.className).toContain('sr-only');
-    expect(container?.querySelector('[data-stage-preview-toolbar-slot]')?.className).toContain('basis-full');
-    await act(async () => queryButton(container, '[data-preview-more-trigger]')?.click());
-    expect(queryButton(container, '[data-preview-role-option="admin"]')).not.toBeNull();
+    const header = container?.querySelector('[data-stage-topbar]');
+    const tabs = header?.querySelectorAll('[role="tab"]');
+    expect(tabs).toHaveLength(5);
+    for (const tab of tabs ?? []) {
+      expect(tab.textContent?.trim()).toBeTruthy();
+      expect(Boolean(tab.querySelector('.sr-only'))).toBe(false);
+    }
+    const toolbar = header?.querySelector('[data-preview-toolbar]');
+    for (const action of ['refresh', 'route-input', 'pick-toggle', 'draw-toggle', 'open-external']) {
+      expect(toolbar?.querySelector(`[data-preview-${action}]`)).toBeTruthy();
+    }
+    expect(toolbar?.querySelectorAll('[data-preview-viewport]')).toHaveLength(3);
+    const settings = ['[data-preview-role-trigger]', '[data-preview-theme-trigger]', '[data-preview-port-trigger]', '[data-stage-code-drawer-trigger]'];
+    expect(header?.querySelector(settings.join(','))).toBeNull();
+    const menu = await openMoreMenu();
+    for (const selector of settings) expect(menu.querySelector(selector)).not.toBeNull();
+    expect(menu.querySelector('[data-stage-download-zip]')).toBeNull();
+    await act(async () => menu.querySelector<HTMLElement>('[data-preview-port-trigger]')?.click());
+    const port = document.querySelector<HTMLInputElement>('[data-preview-port-form] input');
+    expect(port).toBeTruthy();
+    await act(async () => port?.form?.requestSubmit());
+    await flushMicrotasks();
+    expect(stateRecord.previewTargetsRegistered).toEqual([{ workspaceKey: cartPreviewKey(), port: 5173 }]);
   });
 
   test('a failed actor change keeps the applied role, reports the failure and sends no credential', async () => {
@@ -1091,19 +1130,19 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     const { posted } = attachIframeMockWindow(iframe);
     const mint = spyOn(appStudioApi, 'mintPreviewAuth').mockRejectedValueOnce(new Error('do not expose response'));
     try {
-      await act(async () => queryButton(container, '[data-preview-role-trigger]')?.click());
-      await act(async () => queryButton(container, '[data-preview-role-option="admin"]')?.click());
+      await openPreviewSetting('role');
+      await act(async () => document.querySelector<HTMLElement>('[data-preview-role-option="admin"]')?.click());
       await flushMicrotasks();
       expect(container?.querySelector('[data-preview-role-error]')?.textContent).toBeTruthy();
       expect(container?.textContent).not.toContain('do not expose response');
-      expect(queryButton(container, '[data-preview-role-trigger]')?.textContent).toContain('普通会员');
+      expect((await openMoreMenu()).querySelector('[data-preview-role-trigger]')?.textContent).toContain('普通会员');
       expect(posted.filter((m) => m.type === 'apply-auth-token')).toHaveLength(0);
     } finally {
       mint.mockRestore();
     }
   });
 
-  test('AppStudioStage renders a responsive six-tab topbar with merged preview toolbar, dynamic CTA transitions, and opens CodeWalkthroughDrawer', async () => {
+  test('AppStudioStage renders a responsive five-tab topbar with merged preview toolbar, dynamic CTA transitions, and opens CodeWalkthroughDrawer', async () => {
     mount(
       <AppStudioMainSplit>
         <div data-mock-chat="true">Chat Pane</div>
@@ -1120,14 +1159,13 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     expect(topbar?.querySelector('[data-preview-toolbar="true"]')).not.toBeNull();
 
     const tabs = Array.from(container?.querySelectorAll('[role="tab"]') ?? []);
-    expect(tabs.length).toBe(6);
+    expect(tabs.length).toBe(5);
     expect(tabs.map((tab) => tab.textContent?.trim())).toEqual([
-      '页面预览',
-      '架构设计',
-      '生成与评估',
-      '其他配置',
-      '接口与验证',
-      '代码',
+      'Page preview',
+      'Architecture',
+      'Build & evaluation',
+      'Configuration',
+      'Code',
     ]);
     for (const tab of tabs) {
       expect(tab.className).toContain('whitespace-nowrap');
@@ -1140,12 +1178,12 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     });
     expect(container?.querySelector('[data-code-workspace-pane="true"]')).not.toBeNull();
     expect(topbar?.querySelector('[data-preview-toolbar="true"]')).toBeNull();
-
-    const testsTab = queryButton(container, '[data-stage-tab="tests"]');
+    const codeActions = await openMoreMenu();
+    expect(codeActions.querySelector('[data-stage-code-drawer-trigger]')).not.toBeNull();
+    expect(codeActions.querySelector('[data-preview-port-trigger]')).toBeNull();
     await act(async () => {
-      testsTab?.click();
+      codeActions.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     });
-    expect(container?.querySelector('[data-tests-hub-pane="true"]')).not.toBeNull();
 
     const specTab = queryButton(container, '[data-stage-tab="spec"]');
     await act(async () => {
@@ -1158,6 +1196,12 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
       insightsTab?.click();
     });
     expect(container?.querySelector('[data-run-insights-pane="true"]')).not.toBeNull();
+    const testsTab = queryButton(container, '[data-run-insights-nav-item="tests"]');
+    await act(async () => {
+      testsTab?.click();
+    });
+    expect(container?.querySelector('[data-tests-hub-pane="true"]')).not.toBeNull();
+
     const previewTab = queryButton(container, '[data-stage-tab="preview"]');
     await act(async () => {
       previewTab?.click();
@@ -1180,7 +1224,7 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     await flushMicrotasks();
     expect(stateRecord.finalizeRequests).toBe(1);
 
-    const drawerBtn = queryButton(container, '[data-stage-code-drawer-trigger="true"]');
+    const drawerBtn = (await openMoreMenu()).querySelector<HTMLElement>('[data-stage-code-drawer-trigger]');
     expect(drawerBtn).not.toBeNull();
     await act(async () => {
       drawerBtn?.click();
@@ -1332,8 +1376,8 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
       ...await mint(input), preview_port: 49123,
     }));
     try {
-      await act(async () => queryButton(container, '[data-preview-role-trigger]')?.click());
-      await act(async () => queryButton(container, '[data-preview-role-option="admin"]')?.click());
+      await openPreviewSetting('role');
+      await act(async () => document.querySelector<HTMLElement>('[data-preview-role-option="admin"]')?.click());
       await flushMicrotasks();
       expect(container?.querySelector('[data-preview-role-error]')).not.toBeNull();
       expect(posted.filter((m) => m.type === 'apply-auth-token')).toHaveLength(0);
@@ -1351,11 +1395,8 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     if (!iframe) return;
     const { frameWindow, posted } = attachIframeMockWindow(iframe);
 
-    const roleTrigger = queryButton(container, '[data-preview-role-trigger="true"]');
-    await act(async () => {
-      roleTrigger?.click();
-    });
-    const adminOption = queryButton(container, '[data-preview-role-option="admin"]');
+    await openPreviewSetting('role');
+    const adminOption = document.querySelector<HTMLElement>('[data-preview-role-option="admin"]');
     expect(adminOption).not.toBeNull();
     await act(async () => {
       adminOption?.click();
@@ -1372,20 +1413,18 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     ).toBe(true);
 
     // Posting to a loading frame does not mean the new actor was applied.
-    expect(roleTrigger?.textContent).toContain('普通会员');
+    const actions = await openMoreMenu();
+    expect(actions.querySelector('[data-preview-role-trigger]')?.textContent).toContain('普通会员');
     await act(async () => {
       frameWindow.localStorage.setItem('access_token', 'token-for-admin');
       iframe.dispatchEvent(new Event('load'));
     });
-    expect(roleTrigger?.textContent).toContain('管理员');
-    const themeTrigger = queryButton(container, '[data-preview-theme-trigger="true"]');
-    await act(async () => {
-      themeTrigger?.click();
-    });
-    const themeOptions = container?.querySelectorAll('[data-preview-theme-option]');
+    expect(actions.querySelector('[data-preview-role-trigger]')?.textContent).toContain('管理员');
+    await act(async () => actions.querySelector<HTMLElement>('[data-preview-theme-trigger]')?.click());
+    const themeOptions = document.querySelectorAll('[data-preview-theme-option]');
     expect(themeOptions?.length).toBe(2);
 
-    const linearOption = queryButton(container, '[data-preview-theme-option="linear-app"]');
+    const linearOption = queryButton(document, '[data-preview-theme-option="linear-app"]');
     await act(async () => {
       linearOption?.click();
     });
@@ -2163,6 +2202,11 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
           routes: [{ path: '/admin', label: '管理后台' }],
         },
       });
+      dispatchBridgeMessage(window.location.origin, frameWindow, {
+        source: 'oc-app-preview',
+        type: 'route-changed',
+        payload: { path: '/products/' },
+      });
     });
 
     const routeTrigger = queryButton(container, '[data-preview-route-dropdown-trigger="true"]');
@@ -2172,7 +2216,7 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     });
     const routeMenu = container?.querySelector('[data-preview-route-menu="true"]');
     expect(routeMenu).not.toBeNull();
-    expect(routeMenu?.querySelector('[data-preview-route-option="/products"]')).not.toBeNull();
+    expect(routeMenu?.querySelector('[data-preview-route-option="/products"]')?.getAttribute('aria-selected')).toBe('true');
     expect(routeMenu?.querySelector('[data-preview-route-option="/checkout"]')).not.toBeNull();
     expect(routeMenu?.querySelector('[data-preview-route-option="/admin"]')).not.toBeNull();
 
@@ -2244,6 +2288,22 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
       firstChip?.click();
     });
     expect(useInputStore.getState().pendingInputText).toBeTruthy();
+    expect(useInputStore.getState().pendingInputMode).toBe('replace');
+  });
+
+  test('hosted Studio suggestions append to a draft instead of discarding its text', async () => {
+    const originalUrl = dom.location.href;
+    try {
+      dom.happyDOM.setURL('https://aba1-studio.localhost/');
+      mount(<AppStudioNextStepSuggestions sessionId={null} />);
+      await flushMicrotasks();
+      const chip = queryButton(container, '[data-next-step-chip]');
+      await act(async () => { chip?.click(); });
+      expect(useInputStore.getState().pendingInputText).toBeTruthy();
+      expect(useInputStore.getState().pendingInputMode).toBe('append');
+    } finally {
+      dom.happyDOM.setURL(originalUrl);
+    }
   });
 
   test('LivePreviewPane uses server defaultTarget when no explicit workspace target is registered and lets explicit overrides win', async () => {
@@ -2255,13 +2315,16 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     mount(<LivePreviewPane />);
     await waitForCondition(() => useAppStudioStageStore.getState().defaultPreviewTarget?.port === 4173);
 
-    const portTrigger = queryButton(container, '[data-preview-port-trigger="true"]');
+    const actions = await openMoreMenu();
+    const portTrigger = actions.querySelector('[data-preview-port-trigger]');
     expect(portTrigger?.textContent).toContain(':4173');
     expect(useAppStudioStageStore.getState().previewPortInput).toBe('4173');
 
     // User editing the port input back to 5173 must not be overwritten by later refreshes.
-    useAppStudioStageStore.getState().setPreviewPortInput('5173');
-    await useAppStudioStageStore.getState().loadPreviewTargets();
+    await act(async () => {
+      useAppStudioStageStore.getState().setPreviewPortInput('5173');
+      await useAppStudioStageStore.getState().loadPreviewTargets();
+    });
     expect(useAppStudioStageStore.getState().previewPortInput).toBe('5173');
 
     const { formatPreviewTargetOrigin } = await import('@/stores/appStudioStageHelpers');
@@ -2275,7 +2338,7 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     });
     await flushMicrotasks();
 
-    expect(queryButton(container, '[data-preview-port-trigger="true"]')?.textContent).toContain(':8080');
+    expect(actions.querySelector('[data-preview-port-trigger]')?.textContent).toContain(':8080');
   });
 
   test('Unified theme customizer emits standard shadcn/Tailwind tokens, toggles Light/Dark, and persists via FDA studio settings', async () => {
@@ -2309,23 +2372,20 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     if (!iframe) return;
     const { posted } = attachIframeMockWindow(iframe);
 
-    const themeTrigger = queryButton(container, '[data-preview-theme-trigger="true"]');
-    await act(async () => {
-      themeTrigger?.click();
-    });
-    expect(container?.querySelector('[data-preview-theme-menu="true"]')).not.toBeNull();
+    await openPreviewSetting('theme');
+    expect(document.querySelector('[data-preview-theme-menu="true"]')).not.toBeNull();
 
-    const linearOption = queryButton(container, '[data-preview-theme-option="linear-app"]');
+    const linearOption = queryButton(document, '[data-preview-theme-option="linear-app"]');
     await act(async () => {
       linearOption?.click();
     });
     await flushMicrotasks();
 
-    const darkBtn = queryButton(container, '[data-theme-mode="dark"]');
+    const darkBtn = queryButton(document, '[data-theme-mode="dark"]');
     await act(async () => {
       darkBtn?.click();
     });
-    const radiusBtn = queryButton(container, '[data-theme-radius="12"]');
+    const radiusBtn = queryButton(document, '[data-theme-radius="12"]');
     await act(async () => {
       radiusBtn?.click();
     });
@@ -2335,12 +2395,12 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     expect(themePosts[themePosts.length - 1]?.payload?.colorMode).toBe('dark');
     expect(String(themePosts[themePosts.length - 1]?.payload?.cssText ?? '')).toContain('--radius: 12px;');
 
-    const persistBtn = queryButton(container, '[data-theme-persist-css="true"]');
+    const persistBtn = queryButton(document, '[data-theme-persist-css="true"]');
     await act(async () => {
       persistBtn?.click();
     });
     await waitForCondition(() =>
-      Boolean(container?.querySelector('[data-theme-save-status="true"]')?.textContent?.includes('tokens.css')),
+      Boolean(document.querySelector('[data-theme-save-status="true"]')?.textContent?.includes('tokens.css')),
     );
     expect(stateRecord.settingsUpdates.some((u) => u.theme_preset === 'linear-app')).toBe(true);
   });
@@ -2593,58 +2653,55 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
 
   test('switches preview role and route via postMessage and role query param in draft HTML prototype mode without error', async () => {
     const targetDir = useAppStudioStore.getState().activeTargetDirectory ?? '/workspace/.worktrees/shop-app/cart-coupon';
-    mount(
-      <LivePreviewPane
-        enabled={false}
-        draftPrototypeUrl="/api/fda/studio/prototype?targetDir=%2Fworkspace%2Fshop-app&sliceId=demo"
-      />,
-    );
-    await flushMicrotasks();
-
-    await act(async () => {
-      useAppStudioStageStore.setState({
-        previewAuthByDir: {
-          [targetDir]: {
-            schema_version: '1',
-            selected_actor_id: null,
-            authenticated: false,
-            access_token: null,
-            token_type: 'bearer',
-            headers: {},
-            storage_state: {},
-            preview_port: null,
-            actors: [
-              { actor_id: 'admin', label: '全局管理员', role: 'admin', available: false, authenticated: true },
-              { actor_id: 'user', label: '普通买家', role: 'user', available: false, authenticated: true },
-              { actor_id: 'guest', label: '游客（未登录）', role: 'anonymous', available: true, authenticated: false },
-            ],
-          },
-        },
-        selectedActorIdByDir: { [targetDir]: null },
-      });
+    const { appStudioApi } = await import('@/lib/app-studio/apiClient');
+    const actors = spyOn(appStudioApi, 'mintPreviewAuth').mockImplementationOnce(async ({ targetDir: directory }) => {
+      stateRecord.authRequests.push({ target_dir: directory });
+      return {
+        schema_version: '1',
+        selected_actor_id: null,
+        authenticated: false,
+        access_token: null,
+        token_type: 'bearer',
+        headers: {},
+        storage_state: {},
+        preview_port: null,
+        actors: [
+          { actor_id: 'admin', label: 'Admin', role: 'admin', available: false, authenticated: true },
+          { actor_id: 'user', label: 'Buyer', role: 'user', available: false, authenticated: true },
+          { actor_id: 'guest', label: 'Guest', role: 'anonymous', available: true, authenticated: false },
+        ],
+      };
     });
+    try {
+      mount(
+        <LivePreviewPane
+          enabled={false}
+          draftPrototypeUrl="/api/fda/studio/prototype?targetDir=%2Fworkspace%2Fshop-app&sliceId=demo"
+        />,
+      );
+      await flushMicrotasks();
+    } finally {
+      actors.mockRestore();
+    }
+    expect(stateRecord.authRequests).toEqual([{ target_dir: targetDir }]);
 
     const iframe = queryIframe(container, 'iframe[data-app-preview-iframe="true"]');
     expect(iframe).not.toBeNull();
-    const posted: Array<{ message: unknown; targetOrigin: string }> = [];
+    const posted: PostedHostMessage[] = [];
     Object.defineProperty(iframe, 'contentWindow', {
       configurable: true,
       value: {
         postMessage(message: unknown, targetOrigin: string) {
-          posted.push({ message, targetOrigin });
+          const parsed = postedHostMessageSchema.safeParse(message);
+          if (targetOrigin === '*' && parsed.success) posted.push(parsed.data);
         },
       },
     });
 
-    const roleTrigger = queryButton(container, '[data-preview-role-trigger="true"]');
-    expect(roleTrigger).not.toBeNull();
-    await act(async () => {
-      roleTrigger?.click();
-    });
-
-    const adminOption = queryButton(container, '[data-preview-role-option="admin"]');
+    await openPreviewSetting('role');
+    const adminOption = document.querySelector<HTMLElement>('[data-preview-role-option="admin"]');
     expect(adminOption).not.toBeNull();
-    expect(adminOption?.disabled).toBe(false);
+    expect(adminOption?.getAttribute('aria-disabled')).not.toBe('true');
 
     await act(async () => {
       adminOption?.click();
@@ -2652,19 +2709,16 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     await flushMicrotasks();
 
     expect(container?.querySelector('[data-preview-role-error]')).toBeNull();
-    expect(useAppStudioStageStore.getState().selectedActorIdByDir[targetDir]).toBe('admin');
+    expect(useAppStudioStageStore.getState().draftActorIdByDir[targetDir]).toBe('admin');
+    expect(useAppStudioStageStore.getState().selectedActorIdByDir[targetDir]).toBeNull();
+    expect(stateRecord.authRequests).toHaveLength(1);
     expect(iframe?.getAttribute('src')).toBe(
       '/api/fda/studio/prototype?targetDir=%2Fworkspace%2Fshop-app&sliceId=demo&role=admin',
     );
-    expect(
-      posted.some(
-        (entry) =>
-          entry.targetOrigin === '*' &&
-          typeof entry.message === 'object' &&
-          entry.message !== null &&
-          (entry.message as { type?: string }).type === 'set-preview-actor' &&
-          (entry.message as { payload?: { actorId?: string } }).payload?.actorId === 'admin',
-      ),
-    ).toBe(true);
+    expect(posted.some((m) => m.type === 'set-preview-actor' && m.payload?.actorId === 'admin')).toBe(true);
+    await act(async () => {
+      iframe?.dispatchEvent(new Event('load'));
+    });
+    expect(posted.some((m) => m.type === 'set-preview-route' && m.payload?.path === '/orders')).toBe(true);
   });
 });

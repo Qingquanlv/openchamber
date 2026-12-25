@@ -11,7 +11,6 @@ import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { findProjectDirForTarget } from '@/stores/appStudioStageHelpers';
 import { useAppStudioStageStore } from '@/stores/useAppStudioStageStore';
-import { useAppStudioStore } from '@/stores/useAppStudioStore';
 import { formatTimestampCompact } from './insightsModel';
 
 interface QualityReportViewProps {
@@ -20,7 +19,7 @@ interface QualityReportViewProps {
   summary?: QualitySummary | null;
   readOnly?: boolean;
   onRefresh?: () => void;
-  onOpenTests?: () => void;
+  onOpenTests: () => void;
 }
 
 type Choice = IssueDecision['decision'];
@@ -111,7 +110,6 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
   const [showReleaseHelp, setShowReleaseHelp] = React.useState(false);
   const openCodeDrawer = useAppStudioStageStore((state) => state.openCodeDrawer);
   const submitQualityReview = useAppStudioStageStore((state) => state.submitQualityReview);
-  const openTestsHub = useAppStudioStore((state) => state.openTestsHub);
 
   const pendingIssues = React.useMemo(
     () =>
@@ -473,7 +471,7 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
                         <button
                           type="button"
                           data-quality-open-tests={fam.family}
-                          onClick={() => (onOpenTests ? onOpenTests() : openTestsHub())}
+                          onClick={onOpenTests}
                           className="text-[0.6875rem] text-muted-foreground hover:text-foreground hover:underline"
                         >
                           查看测试

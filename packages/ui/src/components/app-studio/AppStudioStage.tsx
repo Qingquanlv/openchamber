@@ -1,19 +1,19 @@
-import { useI18n } from '@/lib/i18n';
+import { useI18n, type I18nKey } from '@/lib/i18n';
 import { resolvePreviewWorkspaceKey } from '@/stores/appStudioStageHelpers';
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
-import type { IconName } from '@/components/icon/icons';
 import { Button } from '@/components/ui/button';
+import { ScrollShadow, ScrollShadowBands } from '@/components/ui/ScrollShadow';
+import { scrollTabsWithWheel } from '@/components/ui/tab-strip-wheel';
 import { useRestoredPreview } from '@/hooks/useAppStudioPreviewBridge';
 import { Spinner } from '@/components/ui/spinner';
 import { useActiveProjectLayoutMode, usePreviewScope } from '@/hooks/useAppStudioSync';
-import { useElementWidth } from '@/hooks/useAppStudioWorkspaceHooks';
+import { useActiveStageTabRef, useElementWidth } from '@/hooks/useAppStudioWorkspaceHooks';
 import { useEffectiveStudioScope } from '@/hooks/useEffectiveStudioScope';
 import { useConsumeHostedInitialPrompt } from '@/hooks/useHostedInitialPrompt';
 import { cn } from '@/lib/utils';
 import { useHostCapabilities } from '@/lib/app-studio/hostCapabilities';
 import { deriveStudioPrimaryCta } from '@/lib/app-studio/studioPrimaryCta';
-import { getAppDownloadUrl } from '@/lib/app-studio/studioHostApi';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
 import { useAppStudioStageStore } from '@/stores/useAppStudioStageStore';
 import { useInputStore } from '@/sync/input-store';
@@ -27,20 +27,19 @@ import {
   normalizeStudioDirectory,
   type ActiveStageTab,
 } from './sidebar/projectRequirementModel';
-import { TestsHubPane } from './tests-hub/TestsHubPane';
+import { StageMoreMenu } from './StageMoreMenu';
 
-const STAGE_TABS: ReadonlyArray<{ id: ActiveStageTab; label: string; icon: IconName }> = [
-  { id: 'preview', label: '页面预览', icon: 'global' },
-  { id: 'spec', label: '架构设计', icon: 'flow-chart' },
-  { id: 'insights', label: '生成与评估', icon: 'bar-chart-box' },
-  { id: 'data-backend', label: '其他配置', icon: 'database-2' },
-  { id: 'tests', label: '接口与验证', icon: 'flask' },
-  { id: 'code', label: '代码', icon: 'code' },
+const STAGE_TABS: ReadonlyArray<{ id: ActiveStageTab; labelKey: I18nKey }> = [
+  { id: 'preview', labelKey: 'studio.stage.preview' },
+  { id: 'spec', labelKey: 'studio.stage.spec' },
+  { id: 'insights', labelKey: 'studio.stage.insights' },
+  { id: 'data-backend', labelKey: 'studio.stage.data' },
+  { id: 'code', labelKey: 'studio.stage.code' },
 ];
 
 export const AppStudioStage: React.FC = () => {
-  const {t}=useI18n();
-  const openQuality=useAppStudioStageStore(state=>state.openQuality);
+  const { t, locale } = useI18n();
+  const openQuality = useAppStudioStageStore((state) => state.openQuality);
   const { activeProject } = useActiveProjectLayoutMode();
   const activeStageTab = useAppStudioStore((state) => state.activeStageTab);
   const setActiveStageTab = useAppStudioStore((state) => state.setActiveStageTab);
@@ -52,7 +51,6 @@ export const AppStudioStage: React.FC = () => {
   const requirementsByProject = useAppStudioStore((state) => state.requirementsByProject);
   const loadProjectRequirements = useAppStudioStore((state) => state.loadProjectRequirements);
 
-  const openCodeDrawer = useAppStudioStageStore((state) => state.openCodeDrawer);
   const runDeepAcceptance = useAppStudioStageStore((state) => state.runDeepAcceptance);
   const runFinalizeSlice = useAppStudioStageStore((state) => state.runFinalizeSlice);
   const deepAcceptanceBySlice = useAppStudioStageStore((state) => state.deepAcceptanceBySlice);
@@ -64,11 +62,6 @@ export const AppStudioStage: React.FC = () => {
   const [previewToolbarSlot, setPreviewToolbarSlot] = React.useState<HTMLDivElement | null>(null);
   const { studioAppId: hostedAppId } = useHostCapabilities();
   useConsumeHostedInitialPrompt(hostedAppId, activeProject);
-  const [measureToolbar, toolbarWidth] = useElementWidth<HTMLDivElement>();
-  const toolbarRef = React.useCallback((slot: HTMLDivElement | null) => {
-    setPreviewToolbarSlot(slot);
-    return measureToolbar(slot);
-  }, [measureToolbar]);
   const activeReq = findRequirementNode(requirementsByProject, activeSliceId, activeTargetDir);
   const workspaceKey = resolvePreviewWorkspaceKey(activeSliceId, activeTargetDir);
   const deepAcceptance = activeSliceId ? deepAcceptanceBySlice[resolvePreviewWorkspaceKey(activeSliceId,activeTargetDir)] : undefined;
@@ -122,14 +115,9 @@ export const AppStudioStage: React.FC = () => {
     }, 5000);
     return () => window.clearInterval(timer);
   }, [activeReq, activeSliceId, isPreviewTab, loadProjectRequirements, previewReloadNonce, projectDir, scopeStatus, showLivePreview]);
-  const hostedOffset = hostedAppId ? 48 : 0;
-  const compactTabs = headerWidth < (isPreviewTab ? 1420 : 920) + hostedOffset;
   const denseHeader = headerWidth > 0 && headerWidth < 460;
-  const stackToolbar = isPreviewTab && headerWidth < 950 + hostedOffset;
-  const tabsOwnRow = headerWidth > 0 && headerWidth < 330;
-  const compactPreviewControls = toolbarWidth < 700;
-  const ultraCompactPreviewControls = toolbarWidth < 410;
-  const compactDrawerLabel = headerWidth < 720 + hostedOffset;
+  const drawerTarget = effectiveTargetDirectory ?? projectDir;
+  const activeTabRef = useActiveStageTabRef(activeStageTab, headerWidth, locale, primaryCta.kind);
 
   return (
     <section
@@ -140,69 +128,42 @@ export const AppStudioStage: React.FC = () => {
       <header
         ref={headerRef}
         data-stage-topbar="true"
-        data-stage-compact={compactTabs ? 'true' : undefined}
-        className={cn(
-          'relative z-20 flex min-h-10 min-w-0 max-w-full shrink-0 flex-wrap items-center justify-between gap-y-1 border-b border-edge-muted bg-background py-1',
-          denseHeader ? 'gap-x-1.5 px-2' : 'gap-x-2 px-2.5',
-        )}
+        className="relative z-20 grid min-h-10 min-w-0 shrink-0 grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-1.5 gap-y-1.5 border-b border-edge-muted bg-background px-2.5 py-1.5"
       >
-        <div
-          role="tablist"
-          aria-label="App Studio 视图切换"
-          className={cn(
-            'inline-flex min-w-0 max-w-full shrink-0 flex-nowrap items-center gap-0.5 overflow-x-auto rounded-lg bg-muted/50 p-0.5',
-            tabsOwnRow && 'basis-full justify-between',
-          )}
-        >
-          {STAGE_TABS.map((tab) => {
-            const active = activeStageTab === tab.id;
-            const showLabel = active || !compactTabs;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                title={tab.label}
-                data-stage-tab={tab.id}
-                onClick={() => setActiveStageTab(tab.id)}
-                className={cn(
-                  'inline-flex h-7 shrink-0 items-center justify-center whitespace-nowrap rounded-md text-xs font-medium transition-colors',
-                  showLabel
-                    ? denseHeader
-                      ? 'gap-1 px-2'
-                      : 'gap-1.5 px-2.5'
-                    : denseHeader
-                      ? 'w-6 px-0'
-                      : 'w-7 px-0',
-                  active
-                    ? 'bg-background text-foreground shadow-2xs'
-                    : 'text-muted-foreground hover:text-foreground',
-                )}
-              >
-                <Icon
-                  name={tab.icon}
-                  className={cn('size-3.5 shrink-0', active ? 'text-foreground' : 'text-muted-foreground')}
-                />
-                <span className={cn(!showLabel && 'sr-only')}>{tab.label}</span>
-              </button>
-            );
-          })}
+        <div className="relative min-w-0">
+          <ScrollShadow
+            orientation="horizontal"
+            surface="var(--background)"
+            role="tablist"
+            aria-label="App Studio"
+            onWheel={scrollTabsWithWheel}
+            className="@container/tabs scrollbar-none flex items-center gap-0.5 overflow-x-auto"
+          >
+            {STAGE_TABS.map((tab) => {
+              const active = activeStageTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  ref={active ? activeTabRef : undefined}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  data-stage-tab={tab.id}
+                  onClick={() => setActiveStageTab(tab.id)}
+                  className={cn(
+                    'inline-flex h-7 shrink-0 items-center whitespace-nowrap rounded-lg px-1 typography-ui-label font-medium transition-colors focus-visible:bg-interactive-hover @max-[22rem]/tabs:px-0.5 @max-[25rem]/tabs:text-xs @min-[26rem]/tabs:px-1.5 @min-[29rem]/tabs:px-2.5',
+                    active ? 'bg-interactive-selection text-foreground' : 'text-muted-foreground hover:bg-interactive-hover hover:text-foreground',
+                  )}
+                >
+                  {t(tab.labelKey)}
+                </button>
+              );
+            })}
+          </ScrollShadow>
+          <ScrollShadowBands orientation="horizontal" surface="var(--background)" size={16} />
         </div>
 
-        {isPreviewTab ? (
-          <div
-            ref={toolbarRef}
-            data-stage-preview-toolbar-slot="true"
-            className={cn(
-              '@container/preview flex min-w-7 flex-1 items-center',
-              stackToolbar && 'order-last',
-              stackToolbar && !tabsOwnRow && 'basis-full',
-            )}
-          />
-        ) : null}
-
-        <div className="ms-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-1.5">
+        <div className="flex items-center gap-1.5">
           {activeReq?.previewDirty && !isRequirementFinalized ? (
             <span
               data-stage-dirty-badge="true"
@@ -215,47 +176,6 @@ export const AppStudioStage: React.FC = () => {
               </span>
             </span>
           ) : null}
-
-          {hostedAppId ? (
-            <Button
-              type="button"
-              size={compactDrawerLabel ? 'icon' : 'sm'}
-              variant="outline"
-              title="Download Code (.zip)"
-              data-stage-download-zip="true"
-              onClick={() => {
-                window.location.assign(getAppDownloadUrl(hostedAppId));
-              }}
-              className={cn(
-                'h-7 shrink-0 whitespace-nowrap text-xs',
-                compactDrawerLabel ? 'w-7 px-0' : 'gap-1.5 px-2',
-              )}
-            >
-              <Icon name="download" className="size-3.5 shrink-0" />
-              <span className={cn(compactDrawerLabel && 'sr-only')}>.zip</span>
-            </Button>
-          ) : null}
-
-          <Button
-            type="button"
-            size={compactDrawerLabel ? 'icon' : 'sm'}
-            variant="ghost"
-            title="查看改动抽屉"
-            data-stage-code-drawer-trigger="true"
-            onClick={() =>
-              openCodeDrawer({
-                mode: 'walkthrough',
-                targetDirectory: effectiveTargetDirectory ?? projectDir,
-              })
-            }
-            className={cn(
-              'h-7 shrink-0 whitespace-nowrap text-xs text-muted-foreground hover:text-foreground',
-              compactDrawerLabel ? 'w-7 px-0' : 'gap-1.5 px-2',
-            )}
-          >
-            <Icon name="git-branch" className="size-3.5 shrink-0" />
-            <span className={cn(compactDrawerLabel && 'sr-only')}>查看改动</span>
-          </Button>
 
           {primaryCta.kind === 'finalized' ? (
             <span
@@ -327,10 +247,7 @@ export const AppStudioStage: React.FC = () => {
               variant="outline"
               data-stage-primary-cta="true"
               data-stage-cta-kind="running"
-              onClick={() => {
-                setActiveInsightsSection('workflow');
-                setActiveStageTab('insights');
-              }}
+              onClick={() => setActiveInsightsSection('workflow')}
               className="h-7 shrink-0 gap-1.5 whitespace-nowrap px-2.5 text-xs"
             >
               <Icon name="loader-4" className="size-3.5 shrink-0 animate-spin" />
@@ -393,6 +310,11 @@ export const AppStudioStage: React.FC = () => {
             </Button>
           ) : null}
         </div>
+        {isPreviewTab ? (
+          <div ref={setPreviewToolbarSlot} data-stage-preview-toolbar-slot="true" className="contents" />
+        ) : (
+          <StageMoreMenu targetDirectory={drawerTarget} />
+        )}
       </header>
 
       {deepAcceptance && deepAcceptance.status !== 'idle' ? (
@@ -454,15 +376,13 @@ export const AppStudioStage: React.FC = () => {
             onRetry={scopeStatus === 'failed' ? retryScope : previewStatus === 'failed' ? reloadTargets : undefined}
             draftPrototypeUrl={draftPrototypeUrl}
             toolbarContainer={previewToolbarSlot}
-            compactToolbar={compactPreviewControls}
-            ultraCompactToolbar={ultraCompactPreviewControls}
+            drawerTarget={drawerTarget}
+            compactToolbar={headerWidth > 0 && headerWidth < 340}
           />
         ) : activeStageTab === 'insights' ? (
           <RunInsightsPane />
         ) : activeStageTab === 'data-backend' ? (
           <DataBackendPane />
-        ) : activeStageTab === 'tests' ? (
-          <TestsHubPane />
         ) : (
           <CodeWorkspacePane />
         )}

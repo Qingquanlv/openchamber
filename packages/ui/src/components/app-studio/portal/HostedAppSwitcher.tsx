@@ -277,14 +277,14 @@ export const HostedStudioTitlebarControls: React.FC<HostedAppSwitcherProps> = ({
           <a
             href={portalHomeHref}
             data-hosted-titlebar-home="true"
-            aria-label={t('sessions.sidebar.header.projectDisplay.all')}
+            aria-label={t('studio.start.home')}
             className="app-region-no-drag inline-flex size-7 shrink-0 items-center justify-center rounded-md text-foreground transition-colors hover:bg-interactive-hover"
           >
             <OpenChamberLogo width={18} height={18} />
           </a>
         </TooltipTrigger>
         <TooltipContent side="bottom">
-          <p>{t('sessions.sidebar.header.projectDisplay.all')}</p>
+          <p>{t('studio.start.home')}</p>
         </TooltipContent>
       </Tooltip>
 
@@ -335,18 +335,18 @@ export const HostedStudioTitlebarControls: React.FC<HostedAppSwitcherProps> = ({
           })}
           <DropdownMenuSeparator />
           <DropdownMenuItem
-            label={t('sessions.sidebar.header.actions.addProject')}
+            label={t('studio.start.newProject')}
             render={<a href={portalHomeHref} data-hosted-menu-new="true" />}
           >
             <Icon name="add" className="size-4" />
-            <span>{t('sessions.sidebar.header.actions.addProject')}</span>
+            <span>{t('studio.start.newProject')}</span>
           </DropdownMenuItem>
           <DropdownMenuItem
-            label={t('sessions.sidebar.header.projectDisplay.all')}
+            label={t('studio.start.allApps')}
             render={<a href={portalAppsHref} data-hosted-menu-apps="true" />}
           >
             <Icon name="apps" className="size-4" />
-            <span>{t('sessions.sidebar.header.projectDisplay.all')}</span>
+            <span>{t('studio.start.allApps')}</span>
           </DropdownMenuItem>
           {appInfo?.owner_is_superuser ? (
             <DropdownMenuItem

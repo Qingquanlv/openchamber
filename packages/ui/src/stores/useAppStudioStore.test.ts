@@ -64,6 +64,22 @@ describe('useAppStudioStore', () => {
     });
   });
 
+  test('restores the previous Tests tab inside Insights and remembers that selection on reload', () => {
+    const { merge, partialize } = useAppStudioStore.persist.getOptions();
+    const initial = useAppStudioStore.getInitialState();
+    const restored = merge?.({ activeStageTab: 'tests' }, initial);
+    expect(restored?.activeStageTab).toBe('insights');
+    expect(restored?.activeInsightsSection).toBe('tests');
+
+    const store = useAppStudioStore.getState();
+    store.setActiveInsightsSection('tests');
+    const saved = partialize?.(useAppStudioStore.getState());
+    expect(merge?.(saved, initial)?.activeInsightsSection).toBe('tests');
+    store.setActiveStageTab('preview');
+    expect(merge?.(partialize?.(useAppStudioStore.getState()), initial)?.activeStageTab).toBe('preview');
+    expect(merge?.({ activeStageTab: 'unknown' }, initial)?.activeStageTab).toBe('preview');
+  });
+
   test('selecting a requirement atomically updates activeTargetDirectory, activeSliceId, and currentSessionId', async () => {
     useProjectsStore.setState({
       projects: [{ id: 'proj-shop', path: '/workspace/shop-app', label: 'shop-app' }],

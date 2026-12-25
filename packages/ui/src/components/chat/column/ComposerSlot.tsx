@@ -224,9 +224,6 @@ export const ComposerSlot: React.FC<{
             )}
             {topExtra ? <div className="chat-input-column mb-3 w-full">{topExtra}</div> : null}
             {active && !pinned ? <ConnectionNoticeHost /> : null}
-            {showComposerSuggestions ? (
-                <div className="chat-input-column mb-1.5 w-full">{composerSuggestions}</div>
-            ) : null}
             {promptReadOnly && messageSelectionActive && currentSessionId ? (
                 <div className="chat-input-column w-full pb-4">
                     <ComposerRecordingSlotContext.Provider value={recordingSlot}>
@@ -256,6 +253,7 @@ export const ComposerSlot: React.FC<{
                                 active={active}
                                 scrollToBottom={scrollToBottomOnSend}
                                 draftPresentationExiting={draftPresentationExiting}
+                                suggestions={showComposerSuggestions ? composerSuggestions : null}
                             />
                         </div>
                     </ComposerPromptReadOnlyContext.Provider>

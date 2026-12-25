@@ -219,7 +219,7 @@ export function useComposerControls({
 
     return {
         pillText, footerIconButtonClass, iconSizeClass, sendIconSizeClass, stopIconSizeClass,
-        openMobileAttachSheet, toggleDictation, startDictation, desktopDictating, iconButtonBaseClass, goalObjectiveLength,
+        openMobileAttachSheet, toggleDictation, startDictation, desktopDictating, iconButtonBaseClass, goalArmed, goalObjectiveLength,
     footerPaddingClass, footerGapClass, abortShortcutReaches, shownPermissionMode, permissionModesLock,
     isPermissionAutoAcceptInteractive,
         handlePermissionModeCycle, setDesktopDictating, waitingForOpenCode,

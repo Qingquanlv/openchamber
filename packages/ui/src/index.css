@@ -1489,6 +1489,18 @@ diffs-container {
   }
 }
 
+/* Studio folds secondary actions into the attachment menu. Without an effort
+   picker the model and agent names fit together down to a 160px control row. */
+@container model-controls (min-width: 10rem) and (max-width: 14rem) {
+  [data-studio-tools] .model-controls__row:not(:has(.model-controls__variant-trigger)) .model-controls__model-label,
+  [data-studio-tools] .model-controls__row:not(:has(.model-controls__variant-trigger)) .model-controls__agent-label {
+    display: block;
+  }
+  [data-studio-tools] .model-controls__agent-label {
+    max-width: 36cqi;
+  }
+}
+
 /* The effort trigger is "/ medium" after the model; only VS Code's narrow
    panel swaps it for its icon. */
 .model-controls__variant-icon {

@@ -44,10 +44,8 @@ export const PreviewThemePopover: React.FC<PreviewThemePopoverProps> = ({
 }) => {
   return (
     <div
-      role="dialog"
-      aria-label="可视化主题与 Token 配置"
       data-preview-theme-menu="true"
-      className="oc-glass-popover oc-glass-floating absolute inset-e-0 top-full z-40 mt-1 flex max-h-[75dvh] w-80 max-w-[calc(100vw-2rem)] flex-col gap-3 overflow-y-auto rounded-xl p-3"
+      className="flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-3 p-3"
     >
       <div className="flex items-center justify-between gap-2">
         <span className="text-xs font-semibold text-foreground">主题与 Design Tokens</span>
