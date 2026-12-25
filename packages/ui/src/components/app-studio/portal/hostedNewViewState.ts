@@ -21,6 +21,13 @@ export function shouldDefaultHostedNewViewOpen(): boolean {
 
 interface HostedNewViewStore {
   hostedNewOpen: boolean;
+  draft: {
+    appId: string;
+    target: string;
+    prompt: string;
+    submitting?: boolean;
+    errorMessage?: string;
+  } | null;
   hostedAppInfo: StudioApp | null;
   openHostedNewView: () => void;
   closeHostedNewView: () => void;
@@ -30,6 +37,7 @@ interface HostedNewViewStore {
 export const useHostedNewViewStore = create<HostedNewViewStore>((set) => ({
   hostedNewOpen: shouldDefaultHostedNewViewOpen(),
   hostedAppInfo: null,
+  draft: null,
   openHostedNewView: () => {
     set({ hostedNewOpen: true });
     useUIStore.getState().setSidebarOpen(true);

@@ -1633,3 +1633,9 @@ After meaningful Git/PR store changes, verify manually:
 - Extracted document attachments share a group id, and removing 1 entry removes the whole group. The message limit controls fetch, active ceiling and Load More together; background trimming derives from that limit.
 - Context-fill accounting prefers the server's final-round-trip `tokens.total` because turn breakdowns accumulate repeated prompt reads across tool calls. Older servers fall back to the breakdown sum. Completed compaction makes context size unknown until a later measured response, since its own request describes pre-compaction input and omits retained context from its output; running or failed compaction preserves the prior measurement.
 - Prefix-cache hit rate uses noncached input plus cache reads and writes as its denominator because upstream `input` excludes cached tokens. No positive inclusive input means no meaningful percentage, so consumers hide that reading.
+
+## Studio exploration handoff
+
+After the current build finishes with a verified preview, `appStudioBuildAction` starts deep acceptance for that workspace. A quality repair owns its own continuation through the preview callback. Failed and superseded builds cannot start acceptance.
+
+`appStudioQualityAction` sends the pending attempt to the bound main session once. The host records the actual child model, completes the draft without sealing it and resumes deep acceptance in the same worktree. FDA owns the check defaults and the next attempt.

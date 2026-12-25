@@ -18,19 +18,17 @@ import { useAppStudioStore } from '@/stores/useAppStudioStore';
 import { useAppStudioStageStore } from '@/stores/useAppStudioStageStore';
 import { useInputStore } from '@/sync/input-store';
 import { CodeWorkspacePane } from './code/CodeWorkspacePane';
-import { DataBackendPane } from './data-backend/DataBackendPane';
+import { DataBackendPane, type DataBackendTarget } from './data-backend/DataBackendPane';
 import { FeatureDiagramHubView } from './data-backend/FeatureDiagramHubView';
 import { RunInsightsPane } from './insights/RunInsightsPane';
 import { LivePreviewPane } from './preview/LivePreviewPane';
 import { normalizeStudioDirectory, type ActiveStageTab, type RequirementRowNode } from './sidebar/projectRequirementModel';
-import { TestsHubPane } from './tests-hub/TestsHubPane';
 
 const STAGE_TABS: ReadonlyArray<{ id: ActiveStageTab; label: string; icon: IconName }> = [
   { id: 'preview', label: '页面预览', icon: 'global' },
   { id: 'spec', label: '架构设计', icon: 'flow-chart' },
   { id: 'insights', label: '生成与评估', icon: 'bar-chart-box' },
   { id: 'data-backend', label: '其他配置', icon: 'database-2' },
-  { id: 'tests', label: '接口与验证', icon: 'flask' },
   { id: 'code', label: '代码', icon: 'code' },
 ];
 
@@ -99,6 +97,11 @@ export const AppStudioStage: React.FC = () => {
   const buildStatus = useAppStudioStageStore((state) => activeSliceId ? state.buildStreamByWorkspace[resolvePreviewWorkspaceKey(activeSliceId, activeTargetDir)]?.status : undefined);
   const [headerRef, headerWidth] = useElementWidth<HTMLElement>();
   const [previewToolbarSlot, setPreviewToolbarSlot] = React.useState<HTMLDivElement | null>(null);
+  const [measureToolbar, toolbarWidth] = useElementWidth<HTMLDivElement>();
+  const toolbarRef = React.useCallback((slot: HTMLDivElement | null) => {
+    setPreviewToolbarSlot(slot);
+    return measureToolbar(slot);
+  }, [measureToolbar]);
   const hostedAppId = React.useMemo(() => extractStudioAppIdFromHostname(), []);
   const portalAppsHref = React.useSyncExternalStore(
     subscribePortalOrigin,
@@ -107,6 +110,11 @@ export const AppStudioStage: React.FC = () => {
   );
   useConsumeHostedInitialPrompt(hostedAppId, activeProject);
   const activeReq = findActiveRequirement(activeSliceId, activeTargetDir, requirementsByProject);
+  const workspaceKey = resolvePreviewWorkspaceKey(activeSliceId, activeTargetDir);
+  const boundPort = useAppStudioStageStore((state) =>
+    state.previewTargets.find((target) => target.workspaceKey === workspaceKey)?.port,
+  );
+  const foreignPort = useAppStudioStageStore((state) => state.foreignPreviewPorts[workspaceKey]);
   const deepAcceptance = activeSliceId ? deepAcceptanceBySlice[resolvePreviewWorkspaceKey(activeSliceId,activeTargetDir)] : undefined;
   const finalizePending = activeSliceId ? Boolean(finalizePendingBySlice[resolvePreviewWorkspaceKey(activeSliceId,activeTargetDir)]) : false;
   const finalizeError = activeSliceId ? finalizeErrorBySlice[resolvePreviewWorkspaceKey(activeSliceId,activeTargetDir)] : null;
@@ -128,7 +136,7 @@ export const AppStudioStage: React.FC = () => {
     previewVerified;
 
   const isBuildingOrVerifying =
-    isDeepAcceptanceRunning || buildStatus === 'building' || buildStatus === 'verifying';
+    isDeepAcceptanceRunning || buildStatus === 'building';
   const canGenerateArchitectureFromPreview =
     Boolean(activeReq) &&
     !isRequirementFinalized &&
@@ -146,15 +154,32 @@ export const AppStudioStage: React.FC = () => {
 
   const projectDir = activeReq?.projectDirectory ?? activeProject?.path ?? null;
   const specDirectory = normalizeStudioDirectory(activeTargetDir ?? projectDir);
+  const showLivePreview = !activeSliceId ||
+    (boundPort ? boundPort !== foreignPort : previewVerified);
   const draftPrototypeUrl =
-    !previewVerified && activeReq?.prototypeReady && activeSliceId && specDirectory
+    !showLivePreview && activeReq?.prototypeReady && activeSliceId && specDirectory
       ? `/api/fda/studio/prototype?targetDir=${encodeURIComponent(specDirectory)}&sliceId=${encodeURIComponent(activeSliceId)}`
       : null;
+  const [configJump, setConfigJump] = React.useState<{ workspaceKey: string; target: DataBackendTarget }>();
+  const configScope = activeTargetDir ? workspaceKey : resolvePreviewWorkspaceKey(activeSliceId, specDirectory);
+  const configTarget = configJump?.workspaceKey === configScope ? configJump.target : undefined;
+  React.useEffect(() => {
+    if (configJump && (!configTarget || activeStageTab !== 'data-backend')) setConfigJump(undefined);
+  }, [activeStageTab, configJump, configTarget]);
+
+  const openConfiguration = (target: DataBackendTarget) => {
+    setConfigJump({ workspaceKey: configScope, target });
+    setActiveStageTab('data-backend');
+  };
   const isPreviewTab = activeStageTab === 'preview';
-  const compactTabs = headerWidth > 0 && headerWidth < 760;
-  const compactPreviewControls = headerWidth > 0 && headerWidth < 960;
-  const ultraCompactPreviewControls = headerWidth > 0 && headerWidth < 560;
-  const compactDrawerLabel = headerWidth > 0 && headerWidth < 720;
+  // The action group varies with the workflow. Only the space left after both
+  // neighbours have laid out is available to the portal.
+  const compactTabs = headerWidth < (isPreviewTab ? 1420 : 920);
+  const stackToolbar = isPreviewTab && headerWidth < 950;
+  const tabsOwnRow = headerWidth < 510;
+  const compactPreviewControls = toolbarWidth < 700;
+  const ultraCompactPreviewControls = toolbarWidth < 410;
+  const compactDrawerLabel = headerWidth < 720;
 
   return (
     <section
@@ -166,7 +191,7 @@ export const AppStudioStage: React.FC = () => {
         ref={headerRef}
         data-stage-topbar="true"
         data-stage-compact={compactTabs ? 'true' : undefined}
-        className="relative z-20 flex h-10 shrink-0 flex-nowrap items-center justify-between gap-2 border-b border-edge-muted bg-background px-2.5"
+        className="relative z-20 flex min-h-10 shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-edge-muted bg-background px-2.5 py-1"
       >
         <div className="flex shrink-0 flex-nowrap items-center gap-1.5">
           {hostedAppId ? (
@@ -183,7 +208,10 @@ export const AppStudioStage: React.FC = () => {
           <div
             role="tablist"
             aria-label="App Studio 视图切换"
-            className="inline-flex shrink-0 flex-nowrap items-center gap-0.5 rounded-lg bg-muted/50 p-0.5"
+            className={cn(
+            'inline-flex max-w-full shrink-0 flex-nowrap items-center gap-0.5 overflow-x-auto rounded-lg bg-muted/50 p-0.5',
+            tabsOwnRow && 'basis-full justify-between',
+          )}
           >
           {STAGE_TABS.map((tab) => {
             const active = activeStageTab === tab.id;
@@ -218,13 +246,17 @@ export const AppStudioStage: React.FC = () => {
 
         {isPreviewTab ? (
           <div
-            ref={setPreviewToolbarSlot}
+            ref={toolbarRef}
             data-stage-preview-toolbar-slot="true"
-            className="flex min-w-0 flex-1 items-center"
+            className={cn(
+              '@container/preview flex min-w-7 flex-1 items-center',
+              stackToolbar && 'order-last',
+              stackToolbar && !tabsOwnRow && 'basis-full',
+            )}
           />
         ) : null}
 
-        <div className="flex shrink-0 flex-nowrap items-center gap-1.5">
+        <div className="ms-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-1.5">
           {activeReq?.previewDirty && !isRequirementFinalized ? (
             <span
               data-stage-dirty-badge="true"
@@ -329,10 +361,7 @@ export const AppStudioStage: React.FC = () => {
                 variant="outline"
                 data-stage-primary-cta="true"
                 data-stage-cta-kind="running"
-                onClick={() => {
-                  setActiveInsightsSection('workflow');
-                  setActiveStageTab('insights');
-                }}
+                onClick={() => setActiveInsightsSection('workflow')}
                 className="h-7 shrink-0 gap-1.5 whitespace-nowrap px-2.5 text-xs"
               >
                 <Icon name="loader-4" className="size-3.5 shrink-0 animate-spin" />
@@ -448,7 +477,11 @@ export const AppStudioStage: React.FC = () => {
       <div className="relative min-h-0 flex-1 overflow-hidden">
         {activeStageTab === 'spec' ? (
           specDirectory ? (
-            <FeatureDiagramHubView targetDirectory={specDirectory} sliceId={activeSliceId} />
+            <FeatureDiagramHubView
+              targetDirectory={specDirectory}
+              sliceId={activeSliceId}
+              onOpenConfiguration={openConfiguration}
+            />
           ) : (
             <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-muted-foreground">
               <Icon name="flow-chart" className="size-7 text-muted-foreground/50" />
@@ -457,7 +490,7 @@ export const AppStudioStage: React.FC = () => {
           )
         ) : activeStageTab === 'preview' ? (
           <LivePreviewPane
-            enabled={!activeSliceId || previewVerified}
+            enabled={showLivePreview}
             draftPrototypeUrl={draftPrototypeUrl}
             toolbarContainer={previewToolbarSlot}
             compactToolbar={compactPreviewControls}
@@ -466,9 +499,11 @@ export const AppStudioStage: React.FC = () => {
         ) : activeStageTab === 'insights' ? (
           <RunInsightsPane />
         ) : activeStageTab === 'data-backend' ? (
-          <DataBackendPane />
-        ) : activeStageTab === 'tests' ? (
-          <TestsHubPane />
+          <DataBackendPane
+            key={configTarget ? configScope : undefined}
+            initialSection={configTarget}
+            fallbackDirectory={configTarget ? specDirectory : undefined}
+          />
         ) : (
           <CodeWorkspacePane />
         )}

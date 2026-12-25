@@ -1,3 +1,4 @@
+import { studioStartI18n } from './studio-start.i18n';
 import { studioQualityI18n } from './studio-quality.i18n';
 import type { I18nKey } from './en';
 import { settingsDict } from './zh-TW.settings';
@@ -240,6 +241,7 @@ export const dict: Record<I18nKey, string> = {
   'gitView.publish.cancelled': '已取消 push，沒有傳送任何內容。',
   'gitView.publish.succeeded': '已 push',
   ...studioQualityI18n['zh-TW'],
+  ...studioStartI18n['zh-TW'],
   ...linearIssuePickerI18n['zh-TW'],
   ...machineWorkI18n['zh-TW'],
   ...referencePickerI18n['zh-TW'],

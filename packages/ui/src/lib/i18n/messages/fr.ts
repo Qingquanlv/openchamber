@@ -1,3 +1,4 @@
+import { studioStartI18n } from './studio-start.i18n';
 import { studioQualityI18n } from './studio-quality.i18n';
 import type { LocaleDictionary } from './en';
 import { settingsDict } from './fr.settings';
@@ -240,6 +241,7 @@ export const dict: LocaleDictionary = {
   'gitView.publish.cancelled': 'Push annulé. Rien n’a été envoyé.',
   'gitView.publish.succeeded': 'Poussé',
   ...studioQualityI18n['fr'],
+  ...studioStartI18n['fr'],
   ...linearIssuePickerI18n.fr,
   ...machineWorkI18n.fr,
   ...referencePickerI18n.fr,

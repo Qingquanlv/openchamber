@@ -1,3 +1,4 @@
+import { studioStartI18n } from './studio-start.i18n';
 import { studioQualityI18n } from './studio-quality.i18n';
 import type { I18nKey } from './en';
 import { settingsDict } from './pt-BR.settings';
@@ -250,6 +251,7 @@ export const dict: Record<I18nKey, string> = {
   'gitView.publish.cancelled': 'Push cancelado. Nada foi enviado.',
   'gitView.publish.succeeded': 'Push feito',
   ...studioQualityI18n['pt-BR'],
+  ...studioStartI18n['pt-BR'],
   ...linearIssuePickerI18n['pt-BR'],
   ...machineWorkI18n['pt-BR'],
   ...referencePickerI18n['pt-BR'],

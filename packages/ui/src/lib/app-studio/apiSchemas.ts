@@ -151,6 +151,28 @@ export const featureDiagramHubSchema = z.object({
   ),
   selected_feature_id: z.string().nullable().default(null),
   component_c4_dsl: z.string().default(''),
+  database_label: z.string().default('SQL DB'),
+  actors: z
+    .array(
+      z.object({
+        actor_id: z.string(),
+        label: z.string(),
+        role: z.string(),
+      }),
+    )
+    .default([]),
+  role_module_edges: z
+    .array(
+      z.object({
+        actor_id: z.string(),
+        feature_id: z.string(),
+        ui_route: z.string().nullable().optional(),
+        access: z.enum(['allow', 'block']).default('allow'),
+        label: z.string().default(''),
+        changed: z.boolean().default(false),
+      }),
+    )
+    .default([]),
   cases: z.array(
     z.object({
       case_id: z.string(),
@@ -173,10 +195,24 @@ export const featureDiagramHubSchema = z.object({
           summary: z.string().default(''),
           detail: z.string().default(''),
           first_divergence: z.boolean().default(false),
+          headline: z.string().default(''),
+          expectation_text: z.string().default(''),
+          operation: z.string().default(''),
+          conn_ref: z.string().default('default'),
+          outbound_kind: z.string().default(''),
         }),
       ),
       first_divergence_step_id: z.string().nullable().optional(),
       first_divergence_detail: z.string().default(''),
+      auth_actor: z.string().default('guest'),
+      baseline_id: z.string().default('seed0'),
+      baseline_version: z.string().default('1'),
+      guarantees: z.array(z.string()).default([]),
+      given: z.string().default(''),
+      when: z.string().default(''),
+      then: z.string().default(''),
+      forbidden_refs: z.array(z.string()).default([]),
+      invariants: z.array(z.string()).default([]),
     }),
   ),
 });
@@ -550,6 +586,7 @@ export const studioSettingsSchema = z.object({
 
 export const previewAuthSchema = z.object({
   schema_version: z.literal('1').default('1'),
+  preview_port: z.number().int().min(1).max(65535).nullish(),
   actors: z.array(
     z.object({
       actor_id: z.string(),
@@ -702,6 +739,7 @@ export const runInsightsSchema = z.object({
   implementation_round: z.number().int().default(0),
   quality_baseline_progress: z.record(z.string(), z.string()).default({}),
   preview_checks: z.record(z.string(), z.string()).default({}),
+  preview_port: z.number().int().min(1).max(65535).nullish(),
   schema_version: z.literal('1').default('1'),
   slice_id: z.string().nullable().default(null),
   lifecycle: z.string(),

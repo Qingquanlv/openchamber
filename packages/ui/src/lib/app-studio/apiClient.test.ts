@@ -29,6 +29,24 @@ afterAll(() => {
 });
 
 describe('appStudioApi', () => {
+  test('keeps managed acceptance defaults and disables isolated replays for external targets', async () => {
+    const requests: unknown[] = [];
+    handler = (_url, init) => {
+      requests.push(JSON.parse(String(init?.body)));
+      return new Response('event: deep_acceptance_finished\ndata: {"passed":true}\n\n', {
+        headers: { 'Content-Type': 'text/event-stream' },
+      });
+    };
+    const targetDir = '/repo/shop';
+    const apiBaseUrl = 'https://api.example.org';
+    await appStudioApi.deepAcceptanceStream('cart', { targetDir }, () => {});
+    await appStudioApi.deepAcceptanceStream('cart', { targetDir, apiBaseUrl }, () => {});
+    expect(requests).toEqual([
+      { target_dir: targetDir },
+      { target_dir: targetDir, api_base_url: apiBaseUrl, include_baselines: false, fuzz_isolated_writes: false },
+    ]);
+  });
+
   beforeEach(() => {
     handler = () => Response.json({ ok: true });
   });

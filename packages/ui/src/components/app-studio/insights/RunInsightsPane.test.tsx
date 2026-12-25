@@ -608,6 +608,7 @@ interface MockInsightsState {
   decideCalls: Array<{ candidateId: string; body: z.infer<typeof retroDecideBodySchema> }>;
   candidates: MockRetroCandidate[];
   qualityReport: MockQualityReport | null;
+  testRuns?: unknown[];
   qualityBaselineProgress: Record<string, string>;
   retroRecord: MockRetroRecord | null;
   retroPatterns: MockRetroPattern[];
@@ -646,6 +647,7 @@ function resetMockState(): void {
   mockState.decideCalls = [];
   mockState.candidates = defaultRetroCandidates();
   mockState.qualityReport = null;
+  mockState.testRuns = undefined;
   mockState.qualityBaselineProgress = {};
   mockState.retroRecord = null;
   mockState.retroPatterns = [];
@@ -817,6 +819,10 @@ function buildInsightsResponse(sliceId: string | null, targetDir: string | null)
         label_en: 'Independent verification',
         execution_kind: 'command',
         status: 'failed',
+        command_runs: [
+          { started_at: '2026-12-14T09:53:00Z', ended_at: '2026-12-14T09:53:04Z', passed: false },
+          { started_at: '2026-12-14T09:54:00Z', ended_at: '2026-12-14T09:54:25Z', passed: false },
+        ],
         attempt_count: 1,
         started_at: '2026-12-14T09:54:00Z',
         ended_at: '2026-12-14T09:54:25Z',
@@ -916,6 +922,7 @@ function buildInsightsResponse(sliceId: string | null, targetDir: string | null)
     retro_items: mockState.candidates,
     retro_counts_by_layer: counts,
     quality_report: mockState.qualityReport,
+    quality_report_summary: mockState.testRuns ? { test_runs: mockState.testRuns } : null,
     retro_record: mockState.retroRecord,
     retro_patterns: mockState.retroPatterns,
     retro_hotspots: mockState.retroHotspots,
@@ -1268,6 +1275,7 @@ function setupStudioContext(overrides?: {
             worktree_dir: '/workspace/.worktrees/shop-app/cart-coupon',
             branch: `slice/${sliceId}`,
             main_session_id: mainSessionId,
+            prototype_ready: false,
             preview_ready: false,
             preview_dirty: false,
             fast_verify_passed: false,
@@ -1309,7 +1317,7 @@ function makeMockSession(input: {
   };
 }
 
-describe('RunInsightsPane (Tab 4 运行洞察)', () => {
+describe('RunInsightsPane', () => {
   beforeEach(() => {
     resetMockState();
     useAppStudioStore.getState().resetStudioStateForTests();
@@ -1373,7 +1381,8 @@ describe('RunInsightsPane (Tab 4 运行洞察)', () => {
     });
     qualityFixture = { saved: false, submissions: [] };
     try {
-      mount(<RunInsightsPane initialSection="report" />);
+      useAppStudioStore.getState().setActiveInsightsSection('report');
+      mount(<RunInsightsPane />);
       await flushMicrotasks();
       expect(container?.querySelectorAll('[data-quality-issue="known-1"]')).toHaveLength(1);
       expect(container?.textContent).toContain('fuzz · 25');
@@ -1441,7 +1450,8 @@ describe('RunInsightsPane (Tab 4 运行洞察)', () => {
     const send = spyOn(opencodeClient, 'sendMessage').mockResolvedValue('ok');
     qualityFixture = { saved: false, conditional: true, submissions: [] };
     try {
-      mount(<RunInsightsPane initialSection="report" />);
+      useAppStudioStore.getState().setActiveInsightsSection('report');
+      mount(<RunInsightsPane />);
       await flushMicrotasks();
       expect(container?.querySelector('textarea')).toBeNull();
       const all = container?.querySelector('select');
@@ -1491,7 +1501,8 @@ describe('RunInsightsPane (Tab 4 运行洞察)', () => {
   test('stale decisions keep the selection visible and report the rejection', async () => {
     qualityFixture = { saved: false, stale: true, submissions: [] };
     try {
-      mount(<RunInsightsPane initialSection="report" />);
+      useAppStudioStore.getState().setActiveInsightsSection('report');
+      mount(<RunInsightsPane />);
       await flushMicrotasks();
       const all = container?.querySelector('select');
       if (!all) throw new Error('Missing bulk control');
@@ -1512,7 +1523,7 @@ describe('RunInsightsPane (Tab 4 运行洞察)', () => {
     }
   });
 
-  test('renders 4 navigation rows in order and wires RunInsightsPane into AppStudioStage Tab 4', async () => {
+  test('lists Test scripts between the execution log and quality report under Insights', async () => {
     useAppStudioStore.setState({ activeStageTab: 'preview' });
     mount(<AppStudioStage />);
     await flushMicrotasks();
@@ -1528,19 +1539,61 @@ describe('RunInsightsPane (Tab 4 运行洞察)', () => {
     const navButtons = Array.from(container?.querySelectorAll('[data-run-insights-nav-item]') ?? []);
     expect(navButtons.map((el) => el.getAttribute('data-run-insights-nav-item'))).toEqual([
       'workflow',
+      'tests',
       'report',
       'eval',
       'retro',
     ]);
     expect(navButtons.map((el) => el.textContent?.trim())).toEqual([
-      '执行日志',
+      'Execution log',
+      'Test scripts',
       'Quality report',
-      'Eval 评测指标',
-      'Retro 复盘指标',
+      'Eval metrics',
+      'Retro metrics',
     ]);
   });
 
-  test('Row 2 QualityReportView renders release recommendation, verdict summary, issue counts, and issue ledger entries', async () => {
+  test('keeps test scripts selected after leaving a quality report and revisiting Insights', async () => {
+    const { resolvePreviewWorkspaceKey } = await import('@/stores/appStudioStageHelpers');
+    const { activeSliceId, activeTargetDirectory } = useAppStudioStore.getState();
+    const workspace = resolvePreviewWorkspaceKey(activeSliceId, activeTargetDirectory);
+    qualityFixture = { saved: false, submissions: [] };
+    try {
+      mount(<AppStudioStage />);
+      await act(async () => {
+        useAppStudioStageStore.getState().openQuality(workspace);
+      });
+      await waitForCondition(() => Boolean(container?.querySelector('[data-quality-open-tests="fuzz"]')));
+      await act(async () => {
+        container?.querySelector<HTMLButtonElement>('[data-quality-open-tests="fuzz"]')?.click();
+      });
+      expect(container?.querySelector('[data-stage-tab="insights"][aria-selected="true"]')).not.toBeNull();
+      expect(container?.querySelector('[data-run-insights-nav-item="tests"][aria-selected="true"]')).not.toBeNull();
+      expect(container?.querySelector('[data-tests-hub-pane]')).not.toBeNull();
+      expect(container?.querySelector('[data-run-insights-refresh]')).toBeNull();
+      await act(async () => {
+        container?.querySelector<HTMLButtonElement>('[data-stage-tab="code"]')?.click();
+      });
+      expect(container?.querySelector('[data-tests-hub-pane]')).toBeNull();
+      await act(async () => {
+        container?.querySelector<HTMLButtonElement>('[data-stage-tab="insights"]')?.click();
+      });
+      expect(container?.querySelector('[data-tests-hub-pane]')).not.toBeNull();
+      await act(async () => {
+        useAppStudioStageStore.getState().openQuality(workspace);
+      });
+      await waitForCondition(() => Boolean(container?.querySelector('[data-quality-open-tests="fuzz"]')));
+      expect(container?.querySelector('[data-run-insights-nav-item="report"][aria-selected="true"]')).not.toBeNull();
+      await act(async () => {
+        container?.querySelector<HTMLButtonElement>('[data-run-insights-nav-item="workflow"]')?.click();
+      });
+      await waitForCondition(() => Boolean(container?.querySelector('[data-workflow-timeline]')));
+    } finally {
+      qualityFixture = null;
+    }
+  });
+
+  test('QualityReportView renders release recommendation, verdict summary, issue counts, and issue ledger entries', async () => {
     mockState.qualityReport = {
       schema_version: '1',
       slice_id: 'items-list-contract',
@@ -1575,7 +1628,8 @@ describe('RunInsightsPane (Tab 4 运行洞察)', () => {
       recorded_at: '2026-12-11T11:32:01Z',
     };
 
-    mount(<RunInsightsPane initialSection="report" />);
+    useAppStudioStore.getState().setActiveInsightsSection('report');
+    mount(<RunInsightsPane />);
     await waitForCondition(() => Boolean(container?.querySelector('[data-quality-report-view="true"]')));
 
     const view = container?.querySelector('[data-quality-report-view="true"]');
@@ -1586,8 +1640,14 @@ describe('RunInsightsPane (Tab 4 运行洞察)', () => {
     expect(view?.textContent).toContain('SCN_LIST_ITEMS');
   });
 
-  test('Row 1 WorkflowTimelineView renders execution log with collapsed failure logs in textbox on expand', async () => {
-    mount(<RunInsightsPane initialSection="workflow" />);
+  test('WorkflowTimelineView renders execution log with collapsed failure logs in textbox on expand', async () => {
+    mockState.testRuns = [
+      { family: 'baseline', included_in: 'e2e', status: 'passed', passed: 4, duration_ms: 2450 },
+      { family: 'fuzz', status: 'failed', passed: 20, failed: 1, duration_ms: null },
+      { family: 'performance', status: 'failed', passed: 10, duration_ms: 3100, p95_ms: 87.5 },
+      { family: 'exploratory', status: 'skipped', skipped: 3 },
+    ];
+    mount(<RunInsightsPane />);
     await flushMicrotasks();
 
     await waitForCondition(() => Boolean(container?.querySelector('[data-workflow-timeline="true"]')));
@@ -1607,6 +1667,17 @@ describe('RunInsightsPane (Tab 4 运行洞察)', () => {
     );
 
     expect(timeline?.querySelector('[data-workflow-execution-log="true"]')).not.toBeNull();
+    expect(timeline?.querySelectorAll('[data-workflow-stage]').length).toBe(7);
+    const commands = timeline?.querySelectorAll('[data-workflow-command]');
+    expect(commands?.length).toBe(2);
+    expect(commands?.[0]?.textContent).toContain('4.0s');
+    expect(commands?.[1]?.textContent).toContain('25.0s');
+    expect(timeline?.querySelector('[data-workflow-stage="verify"] [data-test-run="baseline"]')?.textContent).toContain('2.5s');
+    expect(timeline?.querySelector('[data-test-run="baseline"]')?.textContent).toContain('E2E');
+    expect(timeline?.querySelector('[data-test-run="performance"]')?.textContent).toContain('87.5');
+    expect(timeline?.querySelector('[data-test-run="performance"]')?.getAttribute('data-result')).toBe('failed');
+    expect(timeline?.querySelector('[data-test-run="fuzz"]')?.textContent).not.toContain('0.0s');
+    expect(timeline?.querySelector('[data-test-run="exploratory"]')?.getAttribute('data-result')).toBe('skipped');
 
     const attempts = Array.from(timeline?.querySelectorAll('[data-workflow-attempt]') ?? []);
     expect(attempts.length).toBe(2);
@@ -1629,8 +1700,57 @@ describe('RunInsightsPane (Tab 4 运行洞察)', () => {
     expect(attempts[1]?.querySelectorAll('time').length).toBe(2);
   });
 
-  test('Row 2 EvalMetricsView renders 25 tri-state metrics without faking unavailable as 0% and surfaces live session telemetry with — fallback', async () => {
-    mount(<RunInsightsPane initialSection="eval" />);
+  test('repair attempts follow FDA stage membership even when dispatched as verification', async () => {
+    const { appStudioApi } = await import('@/lib/app-studio/apiClient');
+    const { runInsightsSchema } = await import('@/lib/app-studio/apiSchemas');
+    const getInsights = spyOn(appStudioApi, 'getInsights').mockImplementation(async (target, slice) =>
+      runInsightsSchema.parse({
+        ...buildInsightsResponse(slice ?? null, target),
+        workflow_steps: [
+          { step_number: 7, stage: 'verify', status: 'failed' },
+          { step_number: 8, stage: 'issue-analysis', status: 'passed', attempt_orders: [1] },
+        ],
+        attempts: [{ order: 1, role: 'troubleshooter', stage: 'verify', session_id: 'repair',
+          state: 'completed', started_at: '2026-12-14T09:53:00Z', finished_at: '2026-12-14T09:54:00Z' }],
+      }));
+    try {
+      mount(<RunInsightsPane />);
+      await waitForCondition(() => Boolean(container?.querySelector('[data-workflow-attempt]')));
+      expect(container?.querySelector('[data-workflow-stage="issue-analysis"]')?.textContent).toContain('troubleshooter');
+      expect(container?.querySelectorAll('[data-workflow-attempt]').length).toBe(1);
+    } finally {
+      getInsights.mockRestore();
+    }
+  });
+
+  test('live checks supersede the last report only for the workspace being verified', async () => {
+    const { resolvePreviewWorkspaceKey } = await import('@/stores/appStudioStageHelpers');
+    const { activeSliceId, activeTargetDirectory } = useAppStudioStore.getState();
+    const workspace = resolvePreviewWorkspaceKey(activeSliceId, activeTargetDirectory);
+    mockState.testRuns = [{ family: 'fuzz', status: 'passed', passed: 21, duration_ms: 500 }];
+    mount(<RunInsightsPane />);
+    const fuzz = () => container?.querySelector('[data-test-run="fuzz"]');
+    await waitForCondition(() => fuzz()?.getAttribute('data-result') === 'passed');
+    const start = async (key: string) => {
+      await act(async () => {
+        useAppStudioStageStore.setState({
+          deepAcceptanceBySlice: {
+            [key]: { status: 'running', stages: [{ stage: 'fuzz', status: 'running' }], summary: '', errors: [] },
+          },
+        });
+      });
+    };
+    await start('other-workspace');
+    expect(fuzz()?.textContent).toContain('21/21');
+    await start(workspace);
+    expect(fuzz()?.getAttribute('data-result')).toBe('running');
+    expect(fuzz()?.textContent).not.toContain('500 ms');
+    expect(fuzz()?.textContent).not.toContain('21/21');
+  });
+
+  test('EvalMetricsView renders 25 tri-state metrics without faking unavailable as 0% and surfaces live session telemetry with — fallback', async () => {
+    useAppStudioStore.getState().setActiveInsightsSection('eval');
+    mount(<RunInsightsPane />);
     await flushMicrotasks();
 
     await waitForCondition(() => Boolean(container?.querySelector('[data-eval-metrics-view="true"]')));
@@ -1709,8 +1829,9 @@ describe('RunInsightsPane (Tab 4 运行洞察)', () => {
     expect(filteredRows[0]?.getAttribute('data-eval-metric-key')).toBe('strict_span_match_rate');
   });
 
-  test('Row 3 RetroLedgerView renders 3 layers, handles apply/reject mutations, locks per item while in-flight, and surfaces errors', async () => {
-    mount(<RunInsightsPane initialSection="retro" />);
+  test('RetroLedgerView renders 3 layers, handles apply/reject mutations, locks per item while in-flight, and surfaces errors', async () => {
+    useAppStudioStore.getState().setActiveInsightsSection('retro');
+    mount(<RunInsightsPane />);
     await flushMicrotasks();
 
     await waitForCondition(() => Boolean(container?.querySelector('[data-retro-ledger-view="true"]')));
@@ -1808,7 +1929,8 @@ describe('RunInsightsPane (Tab 4 运行洞察)', () => {
       sliceId: 'cart-coupon',
     });
 
-    mount(<RunInsightsPane initialSection="eval" />);
+    useAppStudioStore.getState().setActiveInsightsSection('eval');
+    mount(<RunInsightsPane />);
     await flushMicrotasks();
 
     await waitForCondition(() => Boolean(container?.querySelector('[data-eval-metrics-view="true"]')));
@@ -1927,6 +2049,7 @@ describe('RunInsightsPane (Tab 4 运行洞察)', () => {
                 worktree_dir: '/workspace/.worktrees/shop-app/cart-coupon',
                 branch: 'slice/cart-coupon',
                 main_session_id: 'ses-shop-main',
+                prototype_ready: false,
                 preview_ready: false,
                 preview_dirty: false,
                 fast_verify_passed: false,
@@ -1953,6 +2076,7 @@ describe('RunInsightsPane (Tab 4 运行洞察)', () => {
                 worktree_dir: otherDir,
                 branch: 'slice/cart-coupon',
                 main_session_id: 'ses-billing-main',
+                prototype_ready: false,
                 preview_ready: false,
                 preview_dirty: false,
                 fast_verify_passed: false,
@@ -2007,9 +2131,10 @@ describe('RunInsightsPane (Tab 4 运行洞察)', () => {
         currentSessionDirectory: null,
       });
 
+      useAppStudioStore.getState().setActiveInsightsSection('eval');
       mount(
         <SyncRuntimeContext.Provider value={runtime}>
-          <RunInsightsPane initialSection="eval" />
+          <RunInsightsPane />
         </SyncRuntimeContext.Provider>,
       );
       await flushMicrotasks();
@@ -2075,9 +2200,10 @@ describe('RunInsightsPane (Tab 4 运行洞察)', () => {
       });
       const initialMutationRevision = useGlobalSessionsStore.getState().mutationRevision;
 
+      useAppStudioStore.getState().setActiveInsightsSection('eval');
       mount(
         <SyncRuntimeContext.Provider value={runtime}>
-          <RunInsightsPane initialSection="eval" />
+          <RunInsightsPane />
         </SyncRuntimeContext.Provider>,
       );
       await flushMicrotasks();
@@ -2131,6 +2257,35 @@ describe('RunInsightsPane (Tab 4 运行洞察)', () => {
     }
   });
 
+  test('a confirmed requirement with a failed review supersedes the stale clarifying headline', async () => {
+    const { appStudioApi } = await import('@/lib/app-studio/apiClient');
+    const { runInsightsSchema } = await import('@/lib/app-studio/apiSchemas');
+    const getInsights = spyOn(appStudioApi, 'getInsights').mockImplementation(async (target, slice) =>
+      runInsightsSchema.parse({
+        ...buildInsightsResponse(slice ?? null, target), slice_id: slice, lifecycle: 'clarifying',
+        workflow_steps: [
+          { step_number: 2, stage: 'clarify', status: 'passed' },
+          { step_number: 3, stage: 'skeleton', status: 'pending' },
+          { step_number: 5, stage: 'spec-review', status: 'failed', label_en: 'Review',
+            error_summary: "reviewed_source_files omits referenced source 'example.ts'.; requirement_gap: missing browser case" },
+        ],
+      }));
+    try {
+      mount(<RunInsightsPane />);
+      await flushMicrotasks();
+      expect(container?.querySelector('[data-workflow-current-step="spec-review"]')?.textContent).toContain('Review');
+      const notice = container?.querySelector('[data-workflow-gate-notice]');
+      await act(async () => {
+        notice?.querySelector<HTMLButtonElement>('[data-workflow-log-toggle="gate"]')?.click();
+      });
+      const reason = notice?.querySelector('[data-workflow-log-box="gate"]')?.textContent;
+      expect(reason).toContain('example.ts');
+      expect(reason).toContain('missing browser case');
+    } finally {
+      getInsights.mockRestore();
+    }
+  });
+
   test('prioritizes failed/blocked workflow steps over earlier waiting gates and formats negative retro deltas without emerald styling', async () => {
     const origGetInsights = mockState.customSteps;
     mockState.customSteps = [
@@ -2161,7 +2316,7 @@ describe('RunInsightsPane (Tab 4 运行洞察)', () => {
       },
     ];
     try {
-      mount(<RunInsightsPane initialSection="workflow" />);
+      mount(<RunInsightsPane />);
       await flushMicrotasks();
       await waitForCondition(() => Boolean(container?.querySelector('[data-workflow-gate-notice="true"]')));
       await act(async () => {
@@ -2184,7 +2339,7 @@ describe('RunInsightsPane (Tab 4 运行洞察)', () => {
     }
   });
 
-  test('Row 3 RetroLedgerView displays retro_record summary, artifacts, and observed retro_patterns when proposals are empty', async () => {
+  test('RetroLedgerView displays retro_record summary, artifacts, and observed retro_patterns when proposals are empty', async () => {
     mockState.candidates = [];
     mockState.retroRecord = {
       schema_version: '1',
@@ -2232,7 +2387,8 @@ describe('RunInsightsPane (Tab 4 运行洞察)', () => {
       },
     ];
 
-    mount(<RunInsightsPane initialSection="retro" />);
+    useAppStudioStore.getState().setActiveInsightsSection('retro');
+    mount(<RunInsightsPane />);
     await waitForCondition(() => Boolean(container?.querySelector('[data-retro-observation-summary="true"]')));
 
     const summaryEl = container?.querySelector('[data-retro-observation-summary="true"]');
@@ -2243,6 +2399,27 @@ describe('RunInsightsPane (Tab 4 运行洞察)', () => {
     expect(patternEl).not.toBeNull();
     expect(patternEl?.textContent).toContain('ignition-blocked');
     expect(patternEl?.textContent).toContain('1/2');
+  });
+
+  test('shows the signed fuzz result separately from a missing historical comparison', async () => {
+    mockState.qualityBaselineProgress = { openapi_fuzz: 'pending' };
+    mockState.testRuns = [{ family: 'fuzz', status: 'passed', passed: 2, baseline_status: 'unavailable' }];
+    mount(
+      <RequirementWorkflowCard
+        sliceId="cart-coupon"
+        targetDirectory="/workspace/.worktrees/shop-app/cart-coupon"
+        title="Cart coupon flow"
+        requirementStatus="preview_ready"
+        build={undefined}
+        sessionBusy={false}
+        driftReasons={[]}
+        onConfirm={() => {}}
+      />,
+    );
+    await waitForCondition(() => Boolean(container?.querySelector('[data-app-studio-workflow="verify"]')));
+    const rows = Array.from(container?.querySelectorAll('details li') ?? []).map((row) => row.textContent);
+    expect(rows).toContain('openapi_fuzz_baselineunavailable');
+    expect(rows).toContain('openapi_fuzzpassed');
   });
 
   test('RequirementWorkflowCard merges build progress, hides step numbers, and folds qualityProgress and internal steps', async () => {
@@ -2259,6 +2436,7 @@ describe('RunInsightsPane (Tab 4 运行洞察)', () => {
         requirementStatus="building"
         build={{
           status: 'preview_ready',
+          blockingStep: null,
           stages: [
             { stage: 'ignite', status: 'passed', detail: 'ok' },
             { stage: 'smoke', status: 'passed', detail: 'ok' },

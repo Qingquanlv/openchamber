@@ -14,13 +14,20 @@ import { attachContextToChat, buildOpenApiDraftPayload } from './chatContextBrid
 import {
   buildSampleValue,
   describeSchemaType,
+  normalizePathAliases,
   parseOpenApiDocument,
   resolveSchemaRef,
   type OpenApiSchemaNode,
   type ParsedOpenApiEndpoint,
 } from './openApiSpecParser';
 
+export interface OpenApiModule {
+  title: string;
+  route_ids: readonly string[];
+}
+
 interface OpenApiDocViewProps {
+  initialModule?: OpenApiModule;
   targetDirectory: string;
   sliceId: string | null;
 }
@@ -141,9 +148,10 @@ function buildTryItRequestUrl(
   return fullPath.includes('?') ? `${fullPath}&${qs}` : `${fullPath}?${qs}`;
 }
 
-const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sliceId }) => {
+const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sliceId, initialModule }) => {
   const [onlyChanged, setOnlyChanged] = React.useState(false);
-  const [searchQuery, setSearchQuery] = React.useState('');
+  const [searchQuery, setSearchQuery] = React.useState<string | null>(null);
+  const moduleFilter = searchQuery === null ? initialModule : undefined;
   const [selectedEndpointId, setSelectedEndpointId] = React.useState<string | null>(null);
   const [tryOpen, setTryOpen] = React.useState(false);
   const [baseUrlOverride, setBaseUrlOverride] = React.useState<string | null>(null);
@@ -188,7 +196,11 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
 
   const filteredEndpoints = React.useMemo(() => {
     const endpoints = parsedDoc?.endpoints ?? [];
-    const needle = searchQuery.trim().toLowerCase();
+    if (moduleFilter) {
+      const routes = new Set(moduleFilter.route_ids.map((id) => id.replace(/^api:/, '').trim()));
+      return endpoints.filter((ep) => normalizePathAliases(ep.method, ep.path).some((alias) => routes.has(alias)));
+    }
+    const needle = searchQuery?.trim().toLowerCase();
     if (!needle) return endpoints;
     return endpoints.filter(
       (ep) =>
@@ -197,7 +209,7 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
         ep.summary.toLowerCase().includes(needle) ||
         ep.tag.toLowerCase().includes(needle),
     );
-  }, [parsedDoc, searchQuery]);
+  }, [parsedDoc, searchQuery, moduleFilter]);
 
   const activeEndpoint = React.useMemo(() => {
     if (filteredEndpoints.length === 0) return null;
@@ -336,11 +348,14 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
             <button
               type="button"
               data-openapi-filter="all"
-              aria-pressed={!onlyChanged}
-              onClick={() => setOnlyChanged(false)}
+              aria-pressed={!onlyChanged && !moduleFilter}
+              onClick={() => {
+                setOnlyChanged(false);
+                if (moduleFilter) setSearchQuery('');
+              }}
               className={cn(
                 'rounded px-2 py-1 text-[0.6875rem] font-medium transition-colors',
-                !onlyChanged
+                !onlyChanged && !moduleFilter
                   ? 'bg-background text-foreground shadow-2xs'
                   : 'text-muted-foreground hover:text-foreground',
               )}
@@ -366,8 +381,8 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
           <div className="relative flex items-center">
             <Icon name="search" className="pointer-events-none absolute inset-s-2 size-3.5 text-muted-foreground" />
             <input
-              type="text"
-              value={searchQuery}
+              type="search"
+              value={searchQuery ?? moduleFilter?.title ?? ''}
               onChange={(event) => setSearchQuery(event.target.value)}
               placeholder="筛选路径或方法..."
               aria-label="筛选接口"
@@ -431,6 +446,7 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
                         key={ep.id}
                         type="button"
                         data-openapi-endpoint={ep.signature}
+                        aria-pressed={selected}
                         onClick={() => handleSelectEndpoint(ep)}
                         className={cn(
                           'flex flex-col gap-1 rounded-md px-2.5 py-1.5 text-start transition-colors',
@@ -761,12 +777,13 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
   );
 };
 
-export const OpenApiDocView: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sliceId }) => {
+export const OpenApiDocView: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sliceId, initialModule }) => {
   const normalizedTargetDirectory = normalizeStudioDirectory(targetDirectory) || targetDirectory;
   const scopeKey = `${normalizedTargetDirectory}::${sliceId ?? ''}`;
   return (
     <OpenApiDocContent
       key={scopeKey}
+      initialModule={initialModule}
       targetDirectory={normalizedTargetDirectory}
       sliceId={sliceId}
     />

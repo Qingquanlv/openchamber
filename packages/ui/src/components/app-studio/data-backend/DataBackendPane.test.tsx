@@ -118,6 +118,7 @@ interface MockDataBackendState {
   totalOrderCount: number | null;
   emptyPreviewTargets: boolean;
   stallCouponsDiagram: boolean;
+  enableMultiRoleC4: boolean;
   releaseCouponsDiagram: (() => void) | null;
   envVars: { [key: string]: string };
   missingEnvKeys: string[];
@@ -144,6 +145,7 @@ const mockState: MockDataBackendState = {
   totalOrderCount: null,
   emptyPreviewTargets: false,
   stallCouponsDiagram: false,
+  enableMultiRoleC4: false,
   releaseCouponsDiagram: null,
   envVars: {
     DATABASE_URL: 'postgresql://postgres:postgres@127.0.0.1:5432/shop',
@@ -173,6 +175,7 @@ function resetMockState(): void {
   mockState.totalOrderCount = null;
   mockState.emptyPreviewTargets = false;
   mockState.stallCouponsDiagram = false;
+  mockState.enableMultiRoleC4 = false;
   mockState.releaseCouponsDiagram = null;
   mockState.envVars = {
     DATABASE_URL: 'postgresql://postgres:postgres@127.0.0.1:5432/shop',
@@ -287,6 +290,19 @@ const ORDERS_CASES = [
         phase: 'act',
         status: 'PASS',
         summary: 'expect HTTP 200',
+        detail: '',
+        first_divergence: false,
+      },
+      {
+        step_id: 's3',
+        kind: 'db',
+        def_ref: 'table:orders',
+        phase: 'assert',
+        status: 'PASS',
+        operation: 'UPDATE',
+        conn_ref: 'default',
+        headline: '更新订单折扣',
+        summary: 'orders.discount_amount = 10.50',
         detail: '',
         first_divergence: false,
       },
@@ -842,11 +858,15 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
     const targetDir = url.searchParams.get('targetDir');
     const sliceId = url.searchParams.get('sliceId');
     const featureId = url.searchParams.get('featureId');
-    mockState.diagramCalls.push({ targetDir, sliceId, featureId });
+    const featureIds = url.searchParams.get('featureIds');
+    mockState.diagramCalls.push({ targetDir, sliceId, featureId: featureId ?? featureIds });
     if (targetDir?.includes('billing-ws')) {
       return Response.json({
         schema_version: '1',
         slice_id: sliceId,
+        database_label: 'PostgreSQL',
+        actors: [],
+        role_module_edges: [],
         features: [
           {
             feature_id: 'invoices',
@@ -869,15 +889,29 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
       });
     }
     const selectedFeature = featureId ?? 'orders';
+    const includeMultiRole = Boolean(mockState.enableMultiRoleC4);
     return Response.json({
       schema_version: '1',
       slice_id: sliceId,
+      database_label: 'PostgreSQL',
+      actors: includeMultiRole
+        ? [
+            { actor_id: 'user', label: '普通用户', role: 'user' },
+            { actor_id: 'guest', label: '游客', role: 'anonymous' },
+          ]
+        : [],
+      role_module_edges: includeMultiRole
+        ? [
+            { actor_id: 'user', feature_id: 'orders', ui_route: '/orders', access: 'allow', label: '', changed: true },
+            { actor_id: 'guest', feature_id: 'orders', ui_route: '/orders', access: 'block', label: '401', changed: false },
+          ]
+        : [],
       features: [
         {
           feature_id: 'orders',
           title: '订单与核销',
           change: 'modified',
-          route_ids: ['POST /api/v1/coupons/apply'],
+          route_ids: ['api:POST /api/v1/coupons/apply/'],
           table_ids: ['table:orders'],
           ui_routes: ['ui-route:/orders'],
           case_count: 2,
@@ -1403,88 +1437,291 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
     expect(container?.querySelector('[data-erd-edge="orders.coupon_id->coupons.id"]')).not.toBeNull();
   });
 
-  test('Row 3 FeatureDiagramHubView defaults to 流程图 with origin filter & node-to-chat, removes DSL button, and hides Case tree in 组件图 mode', async () => {
+  test('lists System architecture first, selects it by default and updates both labels on locale change', async () => {
+    const { useI18nStore } = await import('@/lib/i18n');
+    const { locale, setLocale } = useI18nStore.getState();
+    mockState.enableMultiRoleC4 = true;
+    useAppStudioStore.setState({ activeStageTab: 'spec' });
+    try {
+      await setLocale('zh-CN');
+      mount(<AppStudioStage />);
+      await flushMicrotasks();
+      const [architectureTab, casesTab] = Array.from(container?.querySelectorAll('[data-diagram-mode]') ?? []);
+      expect(architectureTab?.getAttribute('aria-selected')).toBe('true');
+      expect(architectureTab?.textContent?.trim()).toBe('系统架构');
+      expect(casesTab?.textContent?.trim()).toBe('时序用例');
+      await waitForCondition(() => Boolean(container?.querySelector('[data-c4-multirole="true"]')));
+      const diagram = container?.querySelector('[data-component-c4-diagram="true"]');
+      expect(diagram?.getAttribute('aria-label')).toBe('系统架构');
+      expect(container?.querySelector('[data-case-tree]')).toBeNull();
+      await act(async () => { await setLocale('en'); });
+      expect(architectureTab?.textContent?.trim()).toBe('System architecture');
+      expect(casesTab?.textContent?.trim()).toBe('Sequence cases');
+      expect(diagram?.getAttribute('aria-label')).toBe('System architecture');
+    } finally {
+      await act(async () => { await setLocale(locale); });
+    }
+  });
+
+  async function openArchitectureCard(id: string, key?: string) {
+    const selector = `[data-c4-component-node="${id}"]`;
+    await waitForCondition(() => Boolean(container?.querySelector(selector)));
+    const card = container?.querySelector(selector);
+    await act(async () => {
+      card?.dispatchEvent(key
+        ? new KeyboardEvent('keydown', { key, bubbles: true })
+        : new MouseEvent('click', { bubbles: true }));
+    });
+    await flushMicrotasks();
+  }
+
+  test('architecture opens the module routes in Other configuration and the filter can be cleared', async () => {
+    mockState.enableMultiRoleC4 = true;
+    useAppStudioStore.setState({ activeStageTab: 'spec' });
+    mount(<AppStudioStage />);
+    await openArchitectureCard('mod:orders');
+    expect(container?.querySelector('[data-data-backend-nav-item="openapi"][aria-selected="true"]')).not.toBeNull();
+    const routes = () => Array.from(container?.querySelectorAll('[data-openapi-endpoint]') ?? [],
+      (el) => el.getAttribute('data-openapi-endpoint'));
+    await waitForCondition(() => routes().length > 0);
+    expect(routes()).toEqual(['POST /api/v1/coupons/apply']);
+    expect(mockState.tryItCalls).toHaveLength(0);
+    await act(async () => { container?.querySelector<HTMLButtonElement>('[data-openapi-filter="all"]')?.click(); });
+    expect(routes()).toContain('GET /api/v1/orders');
+  });
+
+  test('architecture opens the requested table without adding a chat draft or changing the default tab', async () => {
+    mockState.enableMultiRoleC4 = true;
+    useAppStudioStore.setState({ activeStageTab: 'spec' });
+    mount(<AppStudioStage />);
+    await openArchitectureCard('table:coupons', 'Enter');
+    expect(container?.querySelector('[data-data-backend-nav-item="database"][aria-selected="true"]')).not.toBeNull();
+    await waitForCondition(() => Boolean(container?.querySelector('[data-db-cell="10:code"]')));
+    expect(container?.querySelector<HTMLSelectElement>('[data-db-table-select]')?.value).toBe('coupons');
+    expect(useInlineCommentDraftStore.getState().getDrafts({
+      directory: '/workspace/.worktrees/shop-app/cart-coupon', sessionKey: 'draft',
+    })).toHaveLength(0);
+    for (const tab of ['spec', 'data-backend']) {
+      await act(async () => { container?.querySelector<HTMLButtonElement>(`[data-stage-tab="${tab}"]`)?.click(); });
+    }
+    expect(container?.querySelector('[data-openapi-doc-view]')).not.toBeNull();
+  });
+
+  test('a project diagram opens API configuration in its project before a requirement is selected', async () => {
+    mockState.enableMultiRoleC4 = true;
+    useAppStudioStore.setState({ activeStageTab: 'spec', activeSliceId: null, activeTargetDirectory: null });
+    mount(<AppStudioStage />);
+    await openArchitectureCard('mod:orders');
+    expect(mockState.diagramCalls.at(-1)?.targetDir).toBe('/workspace/shop-app');
+    expect(mockState.openApiCalls.at(-1)?.targetDir).toBe('/workspace/shop-app');
+  });
+
+  test('a configuration jump is consumed once, even when returning to the same workspace', async () => {
+    mockState.enableMultiRoleC4 = true;
+    useAppStudioStore.setState({ activeStageTab: 'spec' });
+    mount(<AppStudioStage />);
+    await openArchitectureCard('table:coupons');
+    expect(container?.querySelector('[data-db-table-select]')).not.toBeNull();
+    for (const slice of ['billing-ws', 'cart-coupon']) {
+      await act(async () => {
+        useAppStudioStore.setState({
+          activeTargetDirectory: `/workspace/.worktrees/shop-app/${slice}`,
+          activeSliceId: slice,
+        });
+      });
+      expect(container?.querySelector('[data-openapi-doc-view]')).not.toBeNull();
+    }
+  });
+
+  test('a missing table never selects the first table and the user can still choose another', async () => {
+    mount(<DataBackendPane initialSection={{ section: 'database', table: 'removed' }} />);
+    await waitForCondition(() => Boolean(container?.querySelector('option[value="orders"]')));
+    const select = container?.querySelector<HTMLSelectElement>('[data-db-table-select]');
+    expect(select?.value).toBe('');
+    expect(select?.selectedOptions[0]?.textContent).toContain('removed');
+    expect(container?.querySelector('[data-db-cell]')).toBeNull();
+    expect(container?.querySelector('[role="status"]')?.textContent).toContain('removed');
+    if (select) setInputValue(select, 'orders');
+    await waitForCondition(() => Boolean(container?.querySelector('[data-db-cell="1:status"]')));
+  });
+
+  test('architecture opens the UI route even when the preview URL still points to another page', async () => {
+    mockState.enableMultiRoleC4 = true;
+    useAppStudioStore.setState({ activeStageTab: 'spec' });
+    const original = window.location.href;
+    try {
+      window.history.replaceState(null, '', '/?session=test&preview-path=%2Fprevious');
+      mount(<AppStudioStage />);
+      await openArchitectureCard('ui:/orders');
+      expect(useAppStudioStore.getState().activeStageTab).toBe('preview');
+      expect(useAppStudioStore.getState().previewPath).toBe('/orders');
+      const params = new URL(window.location.href).searchParams;
+      expect(params.get('preview-path')).toBe('/orders');
+      expect(params.get('session')).toBe('test');
+      expect(container?.querySelector('[data-app-preview-iframe]')?.getAttribute('src'))
+        .toContain(`/__app_preview/${cartPreviewKey()}/orders`);
+    } finally {
+      window.history.replaceState(null, '', original);
+    }
+  });
+
+  test('a component diagram without actors also links the domain to its documented API', async () => {
+    useAppStudioStore.setState({ activeStageTab: 'spec' });
+    mount(<AppStudioStage />);
+    await openArchitectureCard('app.api.orders', ' ');
+    expect(container?.querySelector('[data-openapi-doc-view]')).not.toBeNull();
+    await waitForCondition(() => Boolean(container?.querySelector('[data-openapi-endpoint]')));
+    expect(container?.querySelector('[data-openapi-endpoint]')?.getAttribute('data-openapi-endpoint'))
+      .toBe('POST /api/v1/coupons/apply');
+  });
+
+  test('Row 3 FeatureDiagramHubView renders shared Role/Module dropdowns, verdict-free Case tree, DB-level Sequence Diagram, AA Text toggle, and Multi-Role C4 view', async () => {
+    mockState.enableMultiRoleC4 = true;
     useAppStudioStore.setState({ activeStageTab: 'spec' });
     mount(<AppStudioStage />);
     await flushMicrotasks();
 
-    await waitForCondition(() => Boolean(container?.querySelector('[data-case-tree="true"]')));
+    await act(async () => {
+      container?.querySelector('[data-diagram-mode="flowchart"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await waitForCondition(() => Boolean(container?.querySelector('[data-case-item="apply_coupon_happy"]')));
 
-    expect(container?.querySelector('[data-feature-node="orders"]')).not.toBeNull();
-    expect(container?.querySelector('[data-feature-node="coupons"]')).not.toBeNull();
+    // Shared top multi-select Role & Module dropdowns replace the old left Feature tree sidebar
+    expect(container?.querySelector('[data-feature-tree="true"]')).toBeNull();
+    expect(container?.querySelector('[data-diagram-role-trigger="true"]')).not.toBeNull();
+    expect(container?.querySelector('[data-diagram-module-trigger="true"]')).not.toBeNull();
     expect(container?.querySelector('[data-case-origin-filter-bar="true"]')).not.toBeNull();
 
+    // Open Module dropdown and verify both modules are listed
+    await act(async () => {
+      container
+        ?.querySelector('[data-diagram-module-trigger="true"]')
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(container?.querySelector('[data-diagram-module-option="orders"]')).not.toBeNull();
+    expect(container?.querySelector('[data-diagram-module-option="coupons"]')).not.toBeNull();
+    // Close dropdown
+    await act(async () => {
+      container
+        ?.querySelector('[data-diagram-module-trigger="true"]')
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+
+    // Verdict-free Case tree
     const caseTree = container?.querySelector('[data-case-tree="true"]');
     const caseItems = Array.from(caseTree?.querySelectorAll('[data-case-item]') ?? []);
     expect(caseItems.map((el) => el.getAttribute('data-case-item'))).toEqual([
       'apply_coupon_happy',
       'reject_expired_coupon',
     ]);
-    expect(caseTree?.querySelectorAll('ul ul').length).toBe(0);
+    expect(caseTree?.textContent ?? '').not.toContain('未运行');
+    expect(caseTree?.textContent ?? '').not.toContain('通过');
+    expect(caseTree?.textContent ?? '').not.toContain('失败');
 
-    expect(container?.querySelector('[data-case-vertical-svg="true"]')?.innerHTML).toContain('case-1');
+    const seqSvg = container?.querySelector('[data-case-sequence-diagram="true"]');
+    expect(seqSvg).not.toBeNull();
+    expect(seqSvg?.textContent ?? '').toContain('PostgreSQL');
+    const lifelines = seqSvg?.querySelectorAll<HTMLElement>('[data-sequence-lifeline]') ?? [];
+    expect(lifelines).toHaveLength(seqSvg?.querySelectorAll('[data-sequence-participant]').length ?? 0);
+    for (const line of lifelines) {
+      expect(line.style.borderLeftStyle).toBe('solid');
+    }
 
-    // Switch to 组件图 mode and verify DSL toggle is removed and Case tree is hidden
+    // Click a sequence step arrow to pin into Left Chat composer
+    const firstSeqStep = container?.querySelector('[data-sequence-step]');
+    await act(async () => {
+      firstSeqStep?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(container?.querySelector('[data-spec-pinned-hint="true"]')?.textContent).toContain('已引用到左侧对话');
+
+    // Toggle to AA Text Steps view
+    const aaToggle = container?.querySelector('[data-case-render-mode="aa-text"]');
+    expect(aaToggle instanceof HTMLButtonElement).toBe(true);
+    await act(async () => {
+      aaToggle?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    const aaView = container?.querySelector('[data-case-aa-text="true"]');
+    expect(aaView).not.toBeNull();
+    expect(aaView?.textContent ?? '').toContain('目标');
+    expect(aaView?.textContent ?? '').toContain('前置条件');
+    expect(aaView?.textContent ?? '').toContain('步骤');
+
     const componentToggle = container?.querySelector('[data-diagram-mode="component"]');
     expect(componentToggle instanceof HTMLButtonElement).toBe(true);
     await act(async () => {
       componentToggle?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
     await waitForCondition(() => Boolean(container?.querySelector('[data-component-c4-diagram="true"]')));
+    expect(container?.querySelector('[data-c4-multirole="true"]')).not.toBeNull();
     expect(container?.querySelector('[data-case-tree="true"]')).toBeNull();
-    expect(container?.querySelector('[data-c4-level="context"]')).toBeNull();
-    expect(container?.querySelector('[data-c4-level="container"]')).toBeNull();
     const dslBtn = Array.from(container?.querySelectorAll('button') ?? []).find(
       (btn) => btn.textContent?.trim() === 'DSL' || btn.textContent?.trim() === '隐藏 DSL',
     );
     expect(dslBtn).toBeUndefined();
 
-    // Switch back to 流程图 mode and verify Case selection, step click-to-chat, and source drawer
-    const flowchartToggle = container?.querySelector('[data-diagram-mode="flowchart"]');
+    // Sequence cases remain available from the mode switch.
     await act(async () => {
-      flowchartToggle?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      container?.querySelector<HTMLButtonElement>('[data-diagram-mode="flowchart"]')?.click();
     });
     await waitForCondition(() => Boolean(container?.querySelector('[data-case-tree="true"]')));
 
+    // Select the second case and verify the divergence alert.
     const secondCaseBtn = container?.querySelector('[data-case-item="reject_expired_coupon"]');
     await act(async () => {
       secondCaseBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
-    await waitForCondition(
-      () =>
-        (container?.querySelector('[data-case-vertical-svg="true"]')?.innerHTML ?? '').includes('case-2'),
-    );
+    await waitForCondition(() => Boolean(container?.querySelector('[data-case-divergence="true"]')));
     expect(container?.querySelector('[data-case-divergence="true"]')?.textContent).toContain('预期 422 校验错误');
 
-    // Click a step to pin into Left Chat composer
-    const firstStep = container?.querySelector('[data-case-step]');
-    await act(async () => {
-      firstStep?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    });
-    expect(container?.querySelector('[data-spec-pinned-hint="true"]')?.textContent).toContain('已引用到左侧对话');
+    expect(container?.querySelector('[data-case-derive-branch]')).toBeNull();
+    expect(container?.querySelector('[data-case-jump-preview]')).not.toBeNull();
 
-    const openSourceBtn = container?.querySelector('[data-case-open-source="true"]');
-    expect(openSourceBtn instanceof HTMLButtonElement).toBe(true);
+    // Filter to coupons module (0 cases) by unchecking orders in the Module dropdown
     await act(async () => {
-      openSourceBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      container
+        ?.querySelector('[data-diagram-module-trigger="true"]')
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
-
-    const stageState = useAppStudioStageStore.getState();
-    expect(stageState.codeDrawerOpen).toBe(true);
-    expect(stageState.codeDrawerMode).toBe('file');
-    expect(stageState.codeDrawerFilePath).toBe('qa/slices/cart-coupon/expired-coupon.case.yaml');
-    expect(stageState.codeDrawerTargetDirectory).toBe('/workspace/.worktrees/shop-app/cart-coupon');
-
-    const couponsFeatureBtn = container?.querySelector('[data-feature-node="coupons"]');
     await act(async () => {
-      couponsFeatureBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      const cb = container?.querySelector('[data-diagram-module-option="orders"] input');
+      if (cb instanceof HTMLInputElement) cb.click();
     });
-    await waitForCondition(
-      () =>
-        mockState.diagramCalls.some((call) => call.featureId === 'coupons') &&
-        (container?.querySelectorAll('[data-case-item]').length ?? 0) === 0,
-    );
-    expect(container?.textContent).toContain('当前 Feature 下暂无关联 Case');
+    // Wait until only coupons is selected (0 cases)
+    await waitForCondition(() => (container?.querySelectorAll('[data-case-item]').length ?? 0) === 0);
+    expect(container?.textContent).toContain('当前筛选条件下暂无关联用例');
+  });
+
+  test('opens the selected sequence case in Code project files without replacing other tabs', async () => {
+    const { useFilesViewTabsStore } = await import('@/stores/useFilesViewTabsStore');
+    const { byRoot, setSelectedPath } = useFilesViewTabsStore.getState();
+    const root = '/workspace/.worktrees/shop-app/cart-coupon';
+    const previous = `${root}/package.json`;
+    const source = `${root}/qa/slices/cart-coupon/expired-coupon.case.yaml`;
+    try {
+      setSelectedPath(root, previous);
+      useAppStudioStore.setState({ activeStageTab: 'spec' });
+      mount(<AppStudioStage />);
+      await flushMicrotasks();
+      await act(async () => {
+        container?.querySelector<HTMLButtonElement>('[data-diagram-mode="flowchart"]')?.click();
+      });
+      await waitForCondition(() => Boolean(container?.querySelector('[data-case-item="reject_expired_coupon"]')));
+      await act(async () => {
+        container?.querySelector<HTMLButtonElement>('[data-case-item="reject_expired_coupon"]')?.click();
+      });
+      await act(async () => {
+        container?.querySelector<HTMLButtonElement>('[data-case-open-source]')?.click();
+      });
+
+      expect(container?.querySelector('[data-stage-tab="code"]')?.getAttribute('aria-selected')).toBe('true');
+      expect(container?.querySelector('[data-code-subview="files"]')?.getAttribute('aria-selected')).toBe('true');
+      expect(container?.querySelector(`[data-code-open-tabs] button[title="${source}"]`)?.textContent).toContain('expired-coupon.case.yaml');
+      expect(useFilesViewTabsStore.getState().byRoot[root]?.selectedPath).toBe(source);
+      expect(useFilesViewTabsStore.getState().byRoot[root]?.openPaths).toEqual([previous, source]);
+      expect(useAppStudioStageStore.getState().codeDrawerOpen).toBe(false);
+    } finally {
+      act(() => useFilesViewTabsStore.setState({ byRoot }));
+    }
   });
 
   test('Row 3 DataBaselinesView lists multiple baselines, opens profile drawer, restores baseline, and prepares a new baseline', async () => {
@@ -1798,10 +2035,6 @@ views {
 
     useAppStudioStore.setState({ activeStageTab: 'spec' });
     mount(<AppStudioStage />);
-    await waitForCondition(() => Boolean(container?.querySelector('[data-diagram-mode="component"]')));
-    await act(async () => {
-      container?.querySelector('[data-diagram-mode="component"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    });
     await waitForCondition(() => Boolean(container?.querySelector('[data-c4-component-node="stripe_pay"]')));
 
     await act(async () => {
@@ -1895,25 +2128,25 @@ views {
       activeStageTab: 'spec',
     });
     mount(<AppStudioStage />);
-    await waitForCondition(() => Boolean(container?.querySelector('[data-diagram-mode="component"]')));
-    await act(async () => {
-      container?.querySelector('[data-diagram-mode="component"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    });
     await waitForCondition(() => Boolean(container?.querySelector('[data-c4-component-node="app.api.orders"]')));
 
-    mockState.stallCouponsDiagram = true;
+    // Switching workspace resets diagram hub state cleanly without flashing stale nodes
     await act(async () => {
-      container?.querySelector('[data-feature-node="coupons"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      useAppStudioStore.setState({
+        activeTargetDirectory: '/workspace/.worktrees/shop-app/billing-ws',
+        activeSliceId: 'billing-ws',
+      });
     });
     await flushMicrotasks();
     expect(container?.querySelector('[data-c4-component-node="app.api.orders"]')).toBeNull();
-    expect(container?.textContent).toContain('正在编译 Component 组件图');
 
     await act(async () => {
-      mockState.releaseCouponsDiagram?.();
-      mockState.releaseCouponsDiagram = null;
+      useAppStudioStore.setState({
+        activeTargetDirectory: '/workspace/.worktrees/shop-app/cart-coupon',
+        activeSliceId: 'cart-coupon',
+      });
     });
-    await waitForCondition(() => Boolean(container?.querySelector('[data-c4-component-node="app.api.coupons"]')));
+    await flushMicrotasks();
 
     await act(async () => {
       container?.querySelector('[data-stage-tab="data-backend"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));

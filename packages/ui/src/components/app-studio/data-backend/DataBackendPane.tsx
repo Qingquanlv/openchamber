@@ -15,7 +15,7 @@ import { DataBaselinesView } from './DataBaselinesView';
 import { DatabaseGridAndErdView } from './DatabaseGridAndErdView';
 import { KnowledgeBaseView } from './KnowledgeBaseView';
 import { MockSandboxView } from './MockSandboxView';
-import { OpenApiDocView } from './OpenApiDocView';
+import { OpenApiDocView, type OpenApiModule } from './OpenApiDocView';
 
 export type DataBackendSectionId =
   | 'openapi'
@@ -30,8 +30,13 @@ export type DataBackendSectionId =
   | 'mock'
   | 'settings';
 
+export type DataBackendTarget =
+  | { section: 'openapi'; module: OpenApiModule }
+  | { section: 'database'; table?: string };
+
 interface DataBackendPaneProps {
-  initialSection?: DataBackendSectionId;
+  initialSection?: DataBackendSectionId | DataBackendTarget;
+  fallbackDirectory?: string;
 }
 
 interface DataBackendNavItem {
@@ -72,9 +77,12 @@ function parseComponentSectionKind(section: DataBackendSectionId): StudioCompone
 
 export const DataBackendPane: React.FC<DataBackendPaneProps> = ({
   initialSection = 'openapi',
+  fallbackDirectory,
 }) => {
-  const [activeSection, setActiveSection] = React.useState<DataBackendSectionId>(initialSection);
-  const activeTargetDirectory = useAppStudioStore((state) => state.activeTargetDirectory);
+  const [selection, setActiveSection] = React.useState(initialSection);
+  const target = typeof selection === 'string' ? undefined : selection;
+  const activeSection = typeof selection === 'string' ? selection : selection.section;
+  const activeTargetDirectory = useAppStudioStore((state) => state.activeTargetDirectory) ?? fallbackDirectory;
   const activeSliceId = useAppStudioStore((state) => state.activeSliceId);
   const normalizedTargetDirectory = activeTargetDirectory
     ? normalizeStudioDirectory(activeTargetDirectory) || activeTargetDirectory
@@ -170,9 +178,17 @@ export const DataBackendPane: React.FC<DataBackendPaneProps> = ({
             <p className="text-xs">请先在左侧选择项目或需求工作区以加载其他配置视图。</p>
           </div>
         ) : activeSection === 'openapi' ? (
-          <OpenApiDocView targetDirectory={normalizedTargetDirectory} sliceId={activeSliceId} />
+          <OpenApiDocView
+            targetDirectory={normalizedTargetDirectory}
+            sliceId={activeSliceId}
+            initialModule={target?.section === 'openapi' ? target.module : undefined}
+          />
         ) : activeSection === 'database' ? (
-          <DatabaseGridAndErdView targetDirectory={normalizedTargetDirectory} sliceId={activeSliceId} />
+          <DatabaseGridAndErdView
+            targetDirectory={normalizedTargetDirectory}
+            sliceId={activeSliceId}
+            initialTable={target?.section === 'database' ? target.table : undefined}
+          />
         ) : activeComponentKind ? (
           <ComponentKindExplorerView
             kind={activeComponentKind}

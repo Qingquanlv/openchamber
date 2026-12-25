@@ -1,3 +1,4 @@
+import { studioStartI18n } from './studio-start.i18n';
 import { studioQualityI18n } from './studio-quality.i18n';
 import { settingsDict } from './de.settings';
 import { linearIssuePickerI18n } from './linear-issue-picker.i18n';
@@ -239,6 +240,7 @@ export const dict = {
   'gitView.publish.cancelled': 'Push abgebrochen. Es wurde nichts gesendet.',
   'gitView.publish.succeeded': 'Gepusht',
   ...studioQualityI18n['de'],
+  ...studioStartI18n['de'],
   ...linearIssuePickerI18n.de,
   ...machineWorkI18n.de,
   ...referencePickerI18n.de,

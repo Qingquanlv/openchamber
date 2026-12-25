@@ -8,28 +8,17 @@ import { useAppStudioRunInsights } from '@/hooks/useAppStudioRunInsights';
 import { cn } from '@/lib/utils';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
 import { normalizeStudioDirectory } from '../sidebar/projectRequirementModel';
+import { TestsHubPane } from '../tests-hub/TestsHubPane';
 import { EvalMetricsView } from './EvalMetricsView';
-import {
-  INSIGHTS_NAV_ITEMS,
-  type InsightsSectionId,
-} from './insightsModel';
+import { INSIGHTS_NAV_ITEMS } from './insightsModel';
 import { QualityReportView } from './QualityReportView';
 import { RetroLedgerView } from './RetroLedgerView';
 import { WorkflowTimelineView } from './WorkflowTimelineView';
 
-interface RunInsightsPaneProps {
-  initialSection?: InsightsSectionId;
-}
-
-export const RunInsightsPane: React.FC<RunInsightsPaneProps> = ({ initialSection }) => {
+export const RunInsightsPane: React.FC = () => {
   const { t } = useI18n();
-  const storeSection = useAppStudioStore((state) => state.activeInsightsSection);
-  const setStoreSection = useAppStudioStore((state) => state.setActiveInsightsSection);
-  const [selection, setSelection] = React.useState<{
-    workspace: string;
-    revision: number;
-    section: InsightsSectionId;
-  }>();
+  const activeSection = useAppStudioStore((state) => state.activeInsightsSection);
+  const handleSelectSection = useAppStudioStore((state) => state.setActiveInsightsSection);
   const activeTargetDirectory = useAppStudioStore((state) => state.activeTargetDirectory);
   const activeSliceId = useAppStudioStore((state) => state.activeSliceId);
   const normalizedTargetDirectory = activeTargetDirectory
@@ -38,27 +27,17 @@ export const RunInsightsPane: React.FC<RunInsightsPaneProps> = ({ initialSection
 
   const finalized = useAppStudioStore((state) => state.activeRequirementStatus === 'finalized');
   const workspace = resolvePreviewWorkspaceKey(activeSliceId, normalizedTargetDirectory);
+  const acceptance = useAppStudioStageStore((state) => state.deepAcceptanceBySlice[workspace]);
+  const liveChecks = acceptance?.status === 'running'
+    ? Object.fromEntries(acceptance.stages.map(({ stage, status }) => [stage, status]))
+    : undefined;
   const revision = useAppStudioStageStore((state) =>
     state.qualityOpen?.workspace === workspace ? state.qualityOpen.revision : 0,
-  );
-  const activeSection: InsightsSectionId =
-    selection?.workspace === workspace && selection.revision === revision
-      ? selection.section
-      : revision
-        ? 'report'
-        : initialSection ?? storeSection ?? 'workflow';
-
-  const handleSelectSection = React.useCallback(
-    (section: InsightsSectionId) => {
-      setSelection({ workspace, revision, section });
-      setStoreSection(section);
-    },
-    [revision, setStoreSection, workspace],
   );
   const { status, data, error, pendingById, decisionErrorById, refresh, decideRetro } =
     useAppStudioRunInsights({
       revision,
-      enabled: Boolean(normalizedTargetDirectory),
+      enabled: Boolean(normalizedTargetDirectory) && activeSection !== 'tests',
       targetDirectory: normalizedTargetDirectory,
       sliceId: activeSliceId,
     });
@@ -107,9 +86,7 @@ export const RunInsightsPane: React.FC<RunInsightsPaneProps> = ({ initialSection
                 name={item.icon}
                 className={cn('size-3.5 shrink-0', active ? 'text-foreground' : 'text-muted-foreground')}
               />
-              <span className="truncate">
-                {item.id === 'report' ? t('studio.quality.report') : item.label}
-              </span>
+              <span className="truncate">{t(item.labelKey)}</span>
             </button>
           );
         })}
@@ -121,6 +98,8 @@ export const RunInsightsPane: React.FC<RunInsightsPaneProps> = ({ initialSection
             <Icon name="bar-chart-box" className="size-7 text-muted-foreground/50" />
             <p className="text-xs">请先在左侧选择项目或需求工作区以加载生成与评估视图。</p>
           </div>
+        ) : activeSection === 'tests' ? (
+          <TestsHubPane key={scopeKey} targetDirectory={normalizedTargetDirectory} sliceId={activeSliceId} />
         ) : (
           <>
             <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-background px-3 py-1.5">
@@ -180,7 +159,9 @@ export const RunInsightsPane: React.FC<RunInsightsPaneProps> = ({ initialSection
                 targetDirectory={normalizedTargetDirectory}
                 sliceId={data.sliceId ?? activeSliceId}
                 lifecycle={data.lifecycle}
-                qualityProgress={data.qualityProgress}
+                qualityProgress={liveChecks}
+                summary={liveChecks ? null : data.qualityReportSummary}
+                performance={liveChecks ? undefined : data.quality?.report.performance}
                 steps={data.workflowSteps}
                 attempts={data.attempts}
               />
@@ -188,6 +169,7 @@ export const RunInsightsPane: React.FC<RunInsightsPaneProps> = ({ initialSection
               <QualityReportView
                 key={scopeKey}
                 targetDirectory={normalizedTargetDirectory}
+                onOpenTests={() => handleSelectSection('tests')}
                 report={data.qualityReport}
                 summary={data.qualityReportSummary}
               >

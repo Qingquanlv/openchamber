@@ -1,5 +1,6 @@
 import { captureRuntimeInstance, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { create } from 'zustand';
+import type { InsightsSectionId } from '@/components/app-studio/insights/insightsModel';
 import { devtools, persist } from 'zustand/middleware';
 import { z } from 'zod';
 import {
@@ -24,23 +25,17 @@ import { useUIStore } from '@/stores/useUIStore';
 import { createDeferredSafeJSONStorage } from '@/stores/utils/safeStorage';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 
-const VALID_STAGE_TABS = new Set<string>(['spec', 'preview', 'insights', 'data-backend', 'tests', 'code']);
-
 function parseStageTab(value: unknown, fallback: ActiveStageTab): ActiveStageTab {
-  if (typeof value === 'string' && VALID_STAGE_TABS.has(value)) {
-    switch (value) {
-      case 'spec':
-      case 'preview':
-      case 'insights':
-      case 'data-backend':
-      case 'tests':
-      case 'code':
-        return value;
-      default:
-        return fallback;
-    }
+  switch (value) {
+    case 'spec':
+    case 'preview':
+    case 'insights':
+    case 'data-backend':
+    case 'code':
+      return value;
+    default:
+      return fallback;
   }
-  return fallback;
 }
 
 interface DirectoryProbeEntry {
@@ -59,7 +54,7 @@ interface AppStudioState {
   layoutModeByProject: { [projectId: string]: WorkspaceLayoutMode };
   detectedSignalsByProject: { [projectId: string]: ProjectLayoutSignals };
   activeStageTab: ActiveStageTab;
-  activeInsightsSection: 'workflow' | 'report' | 'eval' | 'retro';
+  activeInsightsSection: InsightsSectionId;
   activeProjectId: string | null;
   activeTargetDirectory: string | null;
   activeSliceId: string | null;
@@ -68,6 +63,7 @@ interface AppStudioState {
   activeChatScopeKind: 'global-chat' | 'requirement' | null;
   previewPath: string;
   previewPathByScope: { [scopeKey: string]: string };
+  selectedRequirement: { projectId: string; sessionId: string; scope: string } | null;
   requirementsByProject: { [projectDir: string]: ProjectRequirementTreeV1 };
   requirementsLoadingByProject: { [projectDir: string]: boolean };
   requirementsErrorByProject: { [projectDir: string]: string | null };
@@ -83,8 +79,7 @@ interface AppStudioState {
   toggleProjectLayoutMode: (projectId: string) => void;
   setProjectLayoutSignals: (projectId: string, signals: ProjectLayoutSignals) => void;
   setActiveStageTab: (tab: ActiveStageTab) => void;
-  setActiveInsightsSection: (section: 'workflow' | 'report' | 'eval' | 'retro') => void;
-  openTestsHub: () => void;
+  setActiveInsightsSection: (section: InsightsSectionId) => void;
   setPreviewPath: (path: string) => void;
   probeProjectLayoutSignals: (
     projectId: string,
@@ -111,6 +106,7 @@ interface AppStudioState {
     projectId: string;
     projectDirectory: string;
     firstMessage: string;
+    selectOnCreate?: boolean;
   }) => Promise<RequirementRowNode | null>;
   toggleProjectCollapsed: (projectId: string) => void;
   toggleArchivedExpanded: (projectId: string) => void;
@@ -249,6 +245,7 @@ export const useAppStudioStore = create<AppStudioState>()(
         activeRequirementTitle: null,
         activeRequirementStatus: null,
         activeChatScopeKind: null,
+        selectedRequirement: null,
         previewPath: '/',
         previewPathByScope: {},
         requirementsByProject: {},
@@ -322,11 +319,7 @@ export const useAppStudioStore = create<AppStudioState>()(
         },
 
         setActiveInsightsSection: (section) => {
-          set({ activeInsightsSection: section });
-        },
-
-        openTestsHub: () => {
-          set({ activeStageTab: 'tests' });
+          set({ activeStageTab: 'insights', activeInsightsSection: section });
         },
 
         setPreviewPath: (path) => {
@@ -515,6 +508,7 @@ export const useAppStudioStore = create<AppStudioState>()(
             activeRequirementTitle: '全局对话（快速微调）',
             activeRequirementStatus: null,
             activeChatScopeKind: 'global-chat',
+            selectedRequirement: null,
             previewPath: state.previewPathByScope[key] ?? '/',
           }));
           syncHostNavigation(projectId, dir, dir, sessionId);
@@ -530,6 +524,7 @@ export const useAppStudioStore = create<AppStudioState>()(
             activeRequirementTitle: req.title,
             activeRequirementStatus: req.status,
             activeChatScopeKind: 'requirement',
+            selectedRequirement: req.sessionId ? { projectId: req.projectId, sessionId: req.sessionId, scope: key } : null,
             previewPath: state.previewPathByScope[key] ?? '/',
           }));
           syncHostNavigation(
@@ -595,6 +590,20 @@ export const useAppStudioStore = create<AppStudioState>()(
             }));
           };
 
+          // A single conversation can drive several FDA worktrees. Its original directory
+          // does not identify which requirement the user selected in App Studio.
+          const selection = current.selectedRequirement;
+          if (selection && currentSessionId === selection.sessionId) {
+            const group = groups.find((item) => item.projectId === selection.projectId);
+            const selected = group && [...group.activeRequirements, ...group.archivedRequirements].find((item) =>
+              item.sessionId === currentSessionId && scopeKeyFor(item.worktreeDir, item.sliceId) === selection.scope,
+            );
+            if (selected) {
+              applyRequirementScope(selected, normalizeStudioDirectory(selected.worktreeDir));
+              return;
+            }
+          }
+
           for (const group of groups) {
             const groupDir = normalizeStudioDirectory(group.directory);
             const matchingReqs = [
@@ -651,7 +660,7 @@ export const useAppStudioStore = create<AppStudioState>()(
           applyGlobalScope(null, dir);
         },
 
-        createRequirementFromMessage: async ({ projectId, projectDirectory, firstMessage }) => {
+        createRequirementFromMessage: async ({ projectId, projectDirectory, firstMessage, selectOnCreate = true }) => {
           const dir = normalizeStudioDirectory(projectDirectory) || projectDirectory;
           const trimmed = firstMessage.trim();
           if (!dir || !trimmed) return null;
@@ -688,7 +697,7 @@ export const useAppStudioStore = create<AppStudioState>()(
             };
             get().setProjectLayoutSignals(projectId, { hasFdaMetadata: true });
             set({ creatingRequirement: false, newRequirementProjectDir: null });
-            get().selectRequirement(node, { initialPrompt: trimmed });
+            if (selectOnCreate) get().selectRequirement(node, { initialPrompt: trimmed });
             return node;
           } catch (error) {
             const msg = error instanceof Error ? error.message : String(error);
@@ -754,6 +763,7 @@ export const useAppStudioStore = create<AppStudioState>()(
             activeRequirementTitle: null,
             activeRequirementStatus: null,
             activeChatScopeKind: null,
+            selectedRequirement: null,
             previewPath: '/',
             previewPathByScope: {},
             requirementsByProject: {},
@@ -776,17 +786,21 @@ export const useAppStudioStore = create<AppStudioState>()(
             return currentState;
           }
           const rawTab = 'activeStageTab' in persistedState ? persistedState.activeStageTab : undefined;
-          const migratedTab = parseStageTab(rawTab, currentState.activeStageTab);
           return {
             ...currentState,
             ...persistedState,
-            activeStageTab: migratedTab,
+            activeStageTab: rawTab === 'tests' ? 'insights' : parseStageTab(rawTab, currentState.activeStageTab),
+            activeInsightsSection: rawTab === 'tests' ? 'tests' : currentState.activeInsightsSection,
           };
         },
         partialize: (state) => ({
           layoutModeByProject: state.layoutModeByProject,
-          activeStageTab: state.activeStageTab,
+          // Keep the stored destination compatible with sessions saved before tests moved into Insights.
+          activeStageTab: state.activeStageTab === 'insights' && state.activeInsightsSection === 'tests'
+            ? 'tests'
+            : state.activeStageTab,
           previewPathByScope: state.previewPathByScope,
+          selectedRequirement: state.selectedRequirement,
           collapsedProjectIds: state.collapsedProjectIds,
           archivedExpandedByProject: state.archivedExpandedByProject,
         }),

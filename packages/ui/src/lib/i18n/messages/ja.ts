@@ -1,3 +1,4 @@
+import { studioStartI18n } from './studio-start.i18n';
 import { studioQualityI18n } from './studio-quality.i18n';
 import type { I18nKey } from './en';
 import { settingsDict } from './ja.settings';
@@ -240,6 +241,7 @@ export const dict: Record<I18nKey, string> = {
   'gitView.publish.cancelled': 'push をキャンセルしました。何も送信していません。',
   'gitView.publish.succeeded': 'push しました',
   ...studioQualityI18n['ja'],
+  ...studioStartI18n['ja'],
   ...linearIssuePickerI18n.ja,
   ...machineWorkI18n.ja,
   ...referencePickerI18n.ja,

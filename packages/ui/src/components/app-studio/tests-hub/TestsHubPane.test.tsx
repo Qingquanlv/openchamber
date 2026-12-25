@@ -347,6 +347,10 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
     });
   }
 
+  if (url.pathname === '/api/fda/studio/insights') {
+    return Response.json({ error: 'Log unavailable' }, { status: 503 });
+  }
+
   if (url.pathname === '/api/fda/studio/tests') {
     const targetDir = url.searchParams.get('targetDir');
     const sliceId = url.searchParams.get('sliceId');
@@ -455,7 +459,7 @@ const { useAppStudioStore } = await import('@/stores/useAppStudioStore');
 const { useAppStudioStageStore } = await import('@/stores/useAppStudioStageStore');
 const { useInputStore } = await import('@/sync/input-store');
 const { AppStudioStage } = await import('../AppStudioStage');
-const { TestsHubPane } = await import('./TestsHubPane');
+const { RunInsightsPane } = await import('../insights/RunInsightsPane');
 
 let container: HTMLDivElement | null = null;
 let mountedRoot: Root | null = null;
@@ -537,7 +541,8 @@ function setupStudioContext(targetDir = '/workspace/.worktrees/shop-app/cart-cou
   });
   useAppStudioStore.setState({
     layoutModeByProject: { [testProjectId]: 'app-studio' },
-    activeStageTab: 'tests',
+    activeStageTab: 'insights',
+    activeInsightsSection: 'tests',
     activeProjectId: testProjectId,
     activeTargetDirectory: targetDir,
     activeSliceId: sliceId,
@@ -575,7 +580,7 @@ function setupStudioContext(targetDir = '/workspace/.worktrees/shop-app/cart-cou
   });
 }
 
-describe('TestsHubPane (Tab 3 接口与验证)', () => {
+describe('TestsHubPane', () => {
   beforeEach(() => {
     resetMockState();
     useAppStudioStore.getState().resetStudioStateForTests();
@@ -609,16 +614,21 @@ describe('TestsHubPane (Tab 3 接口与验证)', () => {
     void dom.happyDOM.close();
   });
 
-  test('mounts inside AppStudioStage Tab 3, renders 5 non-wrapping category tabs with live counts, and filters by category, search, and outcome', async () => {
-    useAppStudioStore.setState({ activeStageTab: 'preview' });
+  test('opens under Insights when the log is unavailable, renders 5 non-wrapping category tabs with live counts, and filters by category, search, and outcome', async () => {
+    useAppStudioStore.setState({ activeStageTab: 'preview', activeInsightsSection: 'workflow' });
     mount(<AppStudioStage />);
     await flushMicrotasks();
 
-    const testsStageTab = container?.querySelector('[data-stage-tab="tests"]');
-    expect(testsStageTab).not.toBeNull();
+    expect(container?.querySelector('[data-stage-tab="tests"]')).toBeNull();
     await act(async () => {
-      testsStageTab?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      container?.querySelector<HTMLButtonElement>('[data-stage-tab="insights"]')?.click();
     });
+    await waitForCondition(() => Boolean(container?.querySelector('[data-run-insights-error]')));
+    expect(mockState.getCalls).toHaveLength(0);
+    await act(async () => {
+      container?.querySelector<HTMLButtonElement>('[data-run-insights-nav-item="tests"]')?.click();
+    });
+    expect(container?.querySelector('[data-run-insights-error]')).toBeNull();
 
     await waitForCondition(() => Boolean(container?.querySelector('[data-test-row="api:apply_coupon_happy:0"]')));
     expect(container?.querySelector('[data-tests-hub-pane="true"]')).not.toBeNull();
@@ -683,7 +693,7 @@ describe('TestsHubPane (Tab 3 接口与验证)', () => {
   });
 
   test('switches from full-width list to master-detail split on row click, renders AA detail sections, opens CodeWalkthroughDrawer without line suffix, and attaches AI Fix prompt', async () => {
-    mount(<TestsHubPane />);
+    mount(<RunInsightsPane />);
     await waitForCondition(() => Boolean(container?.querySelector('[data-test-row="e2e:checkout_coupon_flow:1"]')));
 
     const splitContainer = container?.querySelector('[data-tests-split]');
@@ -768,7 +778,7 @@ describe('TestsHubPane (Tab 3 接口与验证)', () => {
 
   test('streams SSE live status updates (running -> passed/failed) for batch and single-case runs and refreshes unified tests on completion', async () => {
     mockState.holdStreamUntilManualClose = true;
-    mount(<TestsHubPane />);
+    mount(<RunInsightsPane />);
     await waitForCondition(() => Boolean(container?.querySelector('[data-test-row="e2e:checkout_coupon_flow:1"]')));
 
     const e2eTab = container?.querySelector('[data-tests-family-tab="e2e"]');
@@ -945,7 +955,7 @@ describe('TestsHubPane (Tab 3 接口与验证)', () => {
 
   test('calls stopTestRun(runId) and aborts client SSE stream cleanly when clicking stop button', async () => {
     mockState.holdStreamUntilManualClose = true;
-    mount(<TestsHubPane />);
+    mount(<RunInsightsPane />);
     await waitForCondition(() => Boolean(container?.querySelector('[data-test-row="api:apply_coupon_happy:0"]')));
 
     await act(async () => {
@@ -1039,7 +1049,7 @@ describe('TestsHubPane (Tab 3 接口与验证)', () => {
 
   test('renders workspace-empty guidance and API load error banners cleanly', async () => {
     mockState.getTestsErrorMessage = 'Tests projection temporarily unavailable';
-    mount(<TestsHubPane />);
+    mount(<RunInsightsPane />);
     await waitForCondition(() => Boolean(container?.querySelector('[data-tests-error-banner="true"]')));
     expect(container?.querySelector('[data-tests-error-banner="true"]')?.textContent).toContain(
       'Tests projection temporarily unavailable',
@@ -1061,7 +1071,7 @@ describe('TestsHubPane (Tab 3 接口与验证)', () => {
     });
     mockState.holdStreamUntilManualClose = true;
 
-    mount(<TestsHubPane />);
+    mount(<RunInsightsPane />);
     await waitForCondition(() => Boolean(container?.querySelector('[data-test-row="e2e:checkout_coupon_flow:1"]')));
     expect(mockState.getCalls[0]).toEqual({
       targetDir: '/workspace/.worktrees/shop-app/cart-coupon',
@@ -1149,7 +1159,7 @@ describe('TestsHubPane (Tab 3 接口与验证)', () => {
       },
     ];
 
-    mount(<TestsHubPane />);
+    mount(<RunInsightsPane />);
     await waitForCondition(() => Boolean(container?.querySelector('[data-test-row="api:apply_coupon_happy:0"]')));
     expect(container?.querySelector('[data-tests-split]')?.getAttribute('data-tests-split')).toBe('closed');
 
@@ -1204,7 +1214,7 @@ describe('TestsHubPane (Tab 3 接口与验证)', () => {
 
   test('stopping before run_started arrives aborts the SSE stream and triggers at most one post-run refresh', async () => {
     mockState.holdStreamUntilManualClose = true;
-    mount(<TestsHubPane />);
+    mount(<RunInsightsPane />);
     await waitForCondition(() => Boolean(container?.querySelector('[data-test-row="api:apply_coupon_happy:0"]')));
 
     const getsBeforeRun = mockState.getCalls.length;
@@ -1297,7 +1307,7 @@ describe('TestsHubPane (Tab 3 接口与验证)', () => {
       },
     ];
 
-    mount(<TestsHubPane />);
+    mount(<RunInsightsPane />);
     await waitForCondition(() => Boolean(container?.querySelector('[data-test-row="e2e:shared_coupon_case:1"]')));
 
     await act(async () => {

@@ -332,3 +332,7 @@ A connect link may carry request headers for an instance behind an auth proxy (`
 `desktopRuntime.ts` reads Electron shell identity and the native alpha-channel
 capability from the preload globals. Shared theme rendering uses that capability
 without importing desktop settings or transport code.
+
+## Studio acceptance
+
+`appStudioApi.deepAcceptanceStream` leaves managed checks to FDA. An explicit runtime or endpoint disables project baseline replay and write fuzzing. FDA validates isolation before opening any database clone.

@@ -5,12 +5,14 @@ import { Button } from '@/components/ui/button';
 import { useStudioErd, useStudioTablesAndRows } from '@/hooks/useAppStudioDataBackend';
 import { appStudioApi, AppStudioApiError } from '@/lib/app-studio/apiClient';
 import type { JsonValue, StudioBaselineEntryV1 } from '@/lib/app-studio/apiSchemas';
+import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { normalizeStudioDirectory } from '../sidebar/projectRequirementModel';
 import { attachContextToChat, buildTableDraftPayload } from './chatContextBridge';
 import { DatabaseErdCanvas } from './DatabaseErdCanvas';
 
 interface DatabaseGridAndErdViewProps {
+  initialTable?: string;
   targetDirectory: string;
   sliceId: string | null;
 }
@@ -100,9 +102,11 @@ function buildRowKey(
 const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
   targetDirectory,
   sliceId,
+  initialTable,
 }) => {
   const [viewMode, setViewMode] = React.useState<'grid' | 'erd'>('grid');
-  const [selectedTable, setSelectedTable] = React.useState<string | null>(null);
+  const { t } = useI18n();
+  const [selectedTable, setSelectedTable] = React.useState<string | null>(initialTable ?? null);
   const [offset, setOffset] = React.useState(0);
   const limit = 25;
 
@@ -319,7 +323,10 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
                 disabled={tables.length === 0}
                 className="h-7 rounded-md border border-border/80 bg-background px-2 font-mono text-xs text-foreground"
               >
-                {tables.length === 0 ? (
+                {selectedTable && !effectiveTable && tablesStatus === 'loaded' ? (
+                  <option value="" disabled>{selectedTable} · {t('common.unavailable')}</option>
+                ) : null}
+                {tables.length === 0 && !selectedTable ? (
                   <option value="">暂无数据表</option>
                 ) : (
                   tables.map((tbl) => (
@@ -517,6 +524,10 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
             <div className="flex flex-1 items-center justify-center gap-2 text-xs text-muted-foreground">
               <Icon name="loader-4" className="size-4 animate-spin" />
               <span>正在读取项目数据库定义...</span>
+            </div>
+          ) : tablesStatus === 'loaded' && selectedTable && !effectiveTable ? (
+            <div role="status" className="flex flex-1 items-center justify-center p-6 text-xs text-muted-foreground">
+              {selectedTable} · {t('common.unavailable')}
             </div>
           ) : tables.length === 0 ? (
             <div className="flex flex-1 items-center justify-center p-6 text-xs text-muted-foreground">
@@ -745,11 +756,13 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
 export const DatabaseGridAndErdView: React.FC<DatabaseGridAndErdViewProps> = ({
   targetDirectory,
   sliceId,
+  initialTable,
 }) => {
   const normalizedTargetDirectory = normalizeStudioDirectory(targetDirectory) || targetDirectory;
   return (
     <DatabaseGridAndErdContent
       key={normalizedTargetDirectory}
+      initialTable={initialTable}
       targetDirectory={normalizedTargetDirectory}
       sliceId={sliceId}
     />

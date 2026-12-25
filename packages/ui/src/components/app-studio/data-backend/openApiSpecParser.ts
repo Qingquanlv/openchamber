@@ -131,7 +131,7 @@ const HTTP_METHOD_MAP = new Map<string, ParsedOpenApiEndpoint['method']>([
   ['head', 'HEAD'],
 ]);
 
-function normalizePathAliases(method: string, routePath: string): string[] {
+export function normalizePathAliases(method: string, routePath: string): string[] {
   const upper = method.toUpperCase();
   const stripped = routePath.replace(/\/+$/, '') || '/';
   const withSlash = routePath === '/' ? '/' : `${stripped}/`;

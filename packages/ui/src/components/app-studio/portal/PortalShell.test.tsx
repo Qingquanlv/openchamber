@@ -135,6 +135,7 @@ function setTextareaValue(el: HTMLTextAreaElement, value: string): void {
 }
 
 beforeEach(() => {
+  useHostedNewViewStore.setState(useHostedNewViewStore.getInitialState());
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
@@ -575,7 +576,7 @@ describe('PortalShell', () => {
     expect(container?.textContent ?? '').toContain('admin@demoso.example.com');
   });
 
-  test('HostedAppSwitcher keeps dropdown to apps only while HostedSidebarFooterNav renders All apps and 配置 at bottom', async () => {
+  test('HostedAppSwitcher keeps dropdown to apps only with app and settings links in the footer', async () => {
     useHostedNewViewStore.setState({ hostedNewOpen: false, hostedAppInfo: null });
     const getAppSpy = spyOn(platformApi, 'getApp').mockResolvedValue({
       ...SAMPLE_APPS[0],
@@ -601,11 +602,12 @@ describe('PortalShell', () => {
     await flushUi();
 
     const newNavBtn = container?.querySelector<HTMLButtonElement>('[data-hosted-new-nav="true"]');
-    expect(newNavBtn?.textContent).toContain('New');
+    expect(newNavBtn?.textContent).toContain('New request');
     await act(async () => {
       newNavBtn?.click();
     });
     expect(useHostedNewViewStore.getState().hostedNewOpen).toBe(true);
+    expect(newNavBtn?.getAttribute('aria-current')).toBe('page');
 
     const trigger = container?.querySelector<HTMLButtonElement>(
       '[data-hosted-app-switcher-trigger="true"]',
@@ -617,8 +619,9 @@ describe('PortalShell', () => {
     });
     await flushUi();
 
-    const menu = container?.querySelector('[data-hosted-app-switcher-menu="true"]');
+    const menu = document.querySelector('[data-hosted-app-switcher-menu="true"]');
     expect(menu).not.toBeNull();
+    expect(menu?.querySelector('[aria-current="page"]')?.textContent).toContain('Invoice Tracker');
     expect(menu?.textContent).toContain('CRM Board');
     expect(menu?.textContent).not.toContain('New workspace');
     expect(menu?.textContent).not.toContain('All apps');
@@ -632,9 +635,58 @@ describe('PortalShell', () => {
     const footerAdmin = container?.querySelector<HTMLAnchorElement>('[data-hosted-footer-admin="true"]');
     expect(footerApps?.textContent).toContain('All apps');
     expect(footerApps?.getAttribute('href')).toBe('http://43.133.109.79.nip.io/apps');
-    expect(footerAdmin?.textContent).toContain('配置');
+    expect(footerAdmin?.textContent).toContain('Settings');
     expect(footerAdmin?.getAttribute('href')).toBe('http://43.133.109.79.nip.io/admin');
     setCachedPortalOrigin(null);
+  });
+
+  test('a quick start edits the draft, survives leaving the page, and retries a failed creation once', async () => {
+    const app = { ...SAMPLE_APPS[0], portal_origin: null, owner_is_superuser: false, switcher_apps: [] };
+    useHostedNewViewStore.setState({ hostedNewOpen: true, hostedAppInfo: app });
+    const create = spyOn(platformApi, 'createSiblingApp')
+      .mockRejectedValueOnce(new Error('Project limit reached'))
+      .mockResolvedValue({ ...app, id: 'new-studio' });
+    spies.push(create);
+    const destinations: string[] = [];
+    const show = async () => {
+      await act(async () => {
+        root?.render(
+          <I18nProvider>
+            <HostedNewView appId="app-1" onNavigateToUrl={(href) => destinations.push(href)} />
+          </I18nProvider>,
+        );
+      });
+      await flushUi();
+    };
+    await show();
+    await act(async () => {
+      container?.querySelector<HTMLButtonElement>('[data-hosted-new-project]')?.click();
+    });
+    await act(async () => {
+      container?.querySelector<HTMLButtonElement>('[data-hosted-example]')?.click();
+    });
+    const input = () => container?.querySelector<HTMLTextAreaElement>('[data-hosted-new-prompt-input]');
+    expect(input()?.value).toBe('Build a landing page');
+    expect(create).toHaveBeenCalledTimes(0);
+
+    await act(async () => {
+      const el = input();
+      if (el) setTextareaValue(el, '  Make a catalog  ');
+    });
+    await act(async () => { root?.render(null); });
+    await show();
+    expect(input()?.value).toBe('  Make a catalog  ');
+    expect(container?.querySelector('[data-hosted-project-picker-trigger]')?.textContent).toContain('New project');
+
+    const send = () => container?.querySelector<HTMLButtonElement>('[data-hosted-new-submit]')?.click();
+    await act(async () => { send(); });
+    expect(container?.querySelector('[role="alert"]')?.textContent).toContain('Project limit reached');
+    expect(input()?.value).toBe('  Make a catalog  ');
+    expect(destinations).toEqual([]);
+    await act(async () => { send(); });
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(destinations).toHaveLength(1);
+    expect(useHostedNewViewStore.getState().draft).toBeNull();
   });
 
   test('HostedNewView project picker switches between existing projects and New Project creation', async () => {
@@ -690,7 +742,16 @@ describe('PortalShell', () => {
       pickerTrigger?.click();
     });
     await flushUi();
-    const crmOption = container?.querySelector<HTMLButtonElement>(
+    const search = document.querySelector<HTMLInputElement>('[data-hosted-project-search]');
+    expect(search).not.toBeNull();
+    await act(async () => {
+      const setValue = Object.getOwnPropertyDescriptor(dom.HTMLInputElement.prototype, 'value')?.set;
+      setValue?.call(search, 'crm-board');
+      search?.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await flushUi();
+    expect(document.querySelector('[data-hosted-project-option="app-1"]')).toBeNull();
+    const crmOption = document.querySelector<HTMLElement>(
       '[data-hosted-project-option="app-2"]',
     );
     expect(crmOption?.textContent).toContain('CRM Board');
@@ -720,10 +781,11 @@ describe('PortalShell', () => {
       pickerTrigger?.click();
     });
     await flushUi();
-    const newProjOption = container?.querySelector<HTMLButtonElement>(
+    expect(document.querySelector<HTMLInputElement>('[data-hosted-project-search]')?.value).toBe('');
+    const newProjOption = document.querySelector<HTMLElement>(
       '[data-hosted-project-option="__new__"]',
     );
-    expect(newProjOption?.textContent).toContain('新建项目');
+    expect(newProjOption?.textContent).toContain('New project');
     await act(async () => {
       newProjOption?.click();
     });

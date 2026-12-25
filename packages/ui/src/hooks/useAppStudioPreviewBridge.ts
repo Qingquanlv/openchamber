@@ -11,7 +11,10 @@ import {
   extractStudioAppIdFromHostname,
   platformApi,
 } from '@/lib/app-studio/platformApi';
-import { subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
+import { captureRuntimeInstance, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
+import { fetchDevServers } from '@/lib/browser/devServers';
+import { isLoopbackHttpUrl } from '@/lib/url';
+import { resolvePreviewWorkspaceKey } from '@/stores/appStudioStageHelpers';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
 import {
   buildPreviewIframeSrc,
@@ -565,6 +568,47 @@ export function usePreviewPostMessageBridge(options: {
   }, [enabled, iframeRef]);
 }
 
+/** Reconnect after a managed verification outside the current browser's build stream. */
+export function useVerifiedStudioPreview(sliceId: string, directory: string, port: number | null) {
+  const workspaceKey = resolvePreviewWorkspaceKey(sliceId, directory);
+  const loaded = useAppStudioStageStore((state) => state.previewTargetsLoaded);
+  const boundPort = useAppStudioStageStore((state) =>
+    state.previewTargets.find((target) => target.workspaceKey === workspaceKey)?.port,
+  );
+
+  React.useEffect(() => {
+    if (!loaded || !port || !isAbsolutePath(directory)) return;
+    const current = captureRuntimeInstance();
+    const controller = new AbortController();
+    void fetchDevServers(controller.signal, directory).then((result) => {
+      if (!current() || controller.signal.aborted || result.kind !== 'ready') return;
+      // A persisted port can be reused by a different project. Never trust it on its own.
+      const belongsToWorktree = (candidate: number) => result.servers.some((server) =>
+        server.port === candidate && isLoopbackHttpUrl(server.url) &&
+        server.directory && isPathWithinRoot(server.directory, directory),
+      );
+      const active = useAppStudioStore.getState();
+      if (resolvePreviewWorkspaceKey(active.activeSliceId, active.activeTargetDirectory) !== workspaceKey) return;
+      const studio = useAppStudioStageStore.getState();
+      if (studio.previewTargetRegistration ||
+        studio.previewTargets.find((target) => target.workspaceKey === workspaceKey)?.port !== boundPort) return;
+      if (boundPort && belongsToWorktree(boundPort)) {
+        if (studio.foreignPreviewPorts[workspaceKey]) {
+          useAppStudioStageStore.setState({ foreignPreviewPorts: { ...studio.foreignPreviewPorts, [workspaceKey]: undefined } });
+        }
+        return;
+      }
+      if (boundPort === port && result.servers.some((server) => server.port === port && server.directory)) {
+        // Don't display a reused port even if it still equals the recorded FDA port.
+        useAppStudioStageStore.setState({ foreignPreviewPorts: { ...studio.foreignPreviewPorts, [workspaceKey]: port } });
+        return;
+      }
+      if (boundPort !== port && belongsToWorktree(port)) void studio.registerPreviewTarget({ workspaceKey, port });
+    });
+    return () => controller.abort();
+  }, [boundPort, directory, loaded, port, workspaceKey]);
+}
+
 export function useAppStudioRuntimeBootstrap(options: {
   enabled: boolean;
   targetDirectory: string | null;
@@ -593,7 +637,7 @@ type ScopedFileResolution =
   | { ok: true; rootDirectory: string; resolvedPath: string; relativePath: string }
   | { ok: false; rootDirectory: string; reason: string };
 
-function resolveFilePathWithinDirectory(
+export function resolveFilePathWithinDirectory(
   targetDirectory: string | null,
   filePath: string | null,
 ): ScopedFileResolution {

@@ -4,7 +4,6 @@ import { Button } from '@/components/ui/button';
 import type { QualityReport, QualityReportSummary } from '@/hooks/useAppStudioRunInsights';
 import { cn } from '@/lib/utils';
 import { useAppStudioStageStore } from '@/stores/useAppStudioStageStore';
-import { useAppStudioStore } from '@/stores/useAppStudioStore';
 import { formatTimestampCompact } from './insightsModel';
 
 interface QualityReportViewProps {
@@ -12,7 +11,7 @@ interface QualityReportViewProps {
   targetDirectory?: string;
   report: QualityReport | null;
   summary?: QualityReportSummary | null;
-  onOpenTests?: () => void;
+  onOpenTests: () => void;
 }
 
 const RECOMMENDATION_META = {
@@ -97,7 +96,6 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
 }) => {
   const [showReleaseHelp, setShowReleaseHelp] = React.useState(false);
   const openCodeDrawer = useAppStudioStageStore((state) => state.openCodeDrawer);
-  const openTestsHub = useAppStudioStore((state) => state.openTestsHub);
 
   if (!report && children) return <div className="overflow-y-auto">{children}</div>;
   if (!report) {
@@ -337,7 +335,7 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
                         <button
                           type="button"
                           data-quality-open-tests={fam.family}
-                          onClick={() => (onOpenTests ? onOpenTests() : openTestsHub())}
+                          onClick={onOpenTests}
                           className="text-[0.6875rem] text-muted-foreground hover:text-foreground hover:underline"
                         >
                           查看测试

@@ -9,7 +9,7 @@ import type { Metadata } from '@/lib/opencode/model';
 import { normalizePath } from '@/lib/pathNormalization';
 
 export type WorkspaceLayoutMode = 'app-studio' | 'standard-ide';
-export type ActiveStageTab = 'preview' | 'spec' | 'insights' | 'data-backend' | 'tests' | 'code';
+export type ActiveStageTab = 'preview' | 'spec' | 'insights' | 'data-backend' | 'code';
 
 export interface ProjectLayoutSignals {
   hasFrontendPackageJson?: boolean;

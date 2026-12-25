@@ -1,3 +1,4 @@
+import { studioStartI18n } from './studio-start.i18n';
 import { studioQualityI18n } from './studio-quality.i18n';
 import type { I18nKey } from './en';
 import { settingsDict } from './ar.settings';
@@ -4058,6 +4059,7 @@ export const dict: Record<I18nKey, string> = {
   ...selectionApprovalI18n.ar,
   ...pendingSteerI18n.ar,
   ...studioQualityI18n['ar'],
+  ...studioStartI18n['ar'],
   ...linearIssuePickerI18n.ar,
   ...machineWorkI18n.ar,
   ...referencePickerI18n.ar,

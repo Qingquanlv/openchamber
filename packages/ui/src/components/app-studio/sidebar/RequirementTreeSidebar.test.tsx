@@ -91,7 +91,7 @@ const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input, ini
           branch: 'slice/cart-coupon',
           main_session_id: 'ses-cart-main',
           preview_ready: true,
-          preview_dirty: false,
+          preview_dirty: true,
           fast_verify_passed: true,
           deep_acceptance_passed: false,
           archived: false,
@@ -182,6 +182,7 @@ const { useSessionUIStore } = await import('@/sync/session-ui-store');
 const { AppStudioRequirementSwitcher } = await import('./AppStudioHeaderControls');
 const { I18nProvider } = await import('@/lib/i18n');
 const { RequirementTreeSidebar } = await import('./RequirementTreeSidebar');
+const { useHostedNewViewStore } = await import('../portal/hostedNewViewState');
 
 let mountedRoot: Root | null = null;
 let container: HTMLDivElement | null = null;
@@ -259,7 +260,7 @@ describe('RequirementTreeSidebar & AppStudioHeaderControls', () => {
     expect(text).toContain('购物车优惠券');
     expect(text).toContain('修复结算超时');
     expect(text).toContain('Awaiting merge');
-    expect(text).toContain('已完成归档 (1)');
+    expect(text).toContain('Archive (1)');
     expect(text).not.toContain('用户登录认证');
 
     const archiveToggle = queryButton(container, `[data-archived-toggle="${projectId}"]`);
@@ -271,6 +272,7 @@ describe('RequirementTreeSidebar & AppStudioHeaderControls', () => {
 
     const cartBtn = queryButton(container, '[data-requirement-slice-id="cart-coupon"]');
     expect(cartBtn).not.toBeNull();
+    expect(cartBtn?.querySelector('[title="Needs rechecking"]')?.textContent).toBe('Needs rechecking');
     await act(async () => {
       cartBtn?.click();
     });
@@ -308,6 +310,69 @@ describe('RequirementTreeSidebar & AppStudioHeaderControls', () => {
     ]);
     expect(useAppStudioStore.getState().activeSliceId).toBe('wishlist');
     expect(useAppStudioStore.getState().activeTargetDirectory).toBe('/workspace/.worktrees/shop-app/wishlist');
+  });
+
+  test('hosted search reveals an archived requirement and clearing search restores the collapsed archive', async () => {
+    const originalUrl = dom.location.href;
+    dom.happyDOM.setURL('http://aba1-studio.localhost/');
+    try {
+      await act(async () => {
+        mountedRoot?.render(<I18nProvider><RequirementTreeSidebar isVisible /></I18nProvider>);
+      });
+      await flushMicrotasks();
+      const input = queryInput(container, '[data-session-search-input] input');
+      expect(input).not.toBeNull();
+      const search = async (query: string) => {
+        await act(async () => {
+          const setter = Object.getOwnPropertyDescriptor(dom.HTMLInputElement.prototype, 'value')?.set;
+          setter?.call(input, query);
+          input?.dispatchEvent(new Event('input', { bubbles: true }));
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        });
+      };
+      const result = () => queryButton(container, '[data-requirement-slice-id="auth-login"]');
+      expect(result()).toBeNull();
+      await search('用户登录认证');
+      expect(result()?.textContent).toContain('用户登录认证');
+      await search('');
+      expect(result()).toBeNull();
+    } finally {
+      dom.happyDOM.setURL(originalUrl);
+      await act(async () => {
+        useHostedNewViewStore.setState(useHostedNewViewStore.getInitialState());
+      });
+    }
+  });
+
+  test('returning to New clears the highlight on an expanded archived requirement', async () => {
+    const originalUrl = dom.location.href;
+    dom.happyDOM.setURL('http://aba1-studio.localhost/');
+    try {
+      await act(async () => {
+        mountedRoot?.render(<I18nProvider><RequirementTreeSidebar isVisible /></I18nProvider>);
+      });
+      await flushMicrotasks();
+      await act(async () => {
+        queryButton(container, '[data-archived-toggle]')?.click();
+      });
+      const archived = queryButton(container, '[data-requirement-slice-id="auth-login"]');
+      await act(async () => {
+        archived?.click();
+      });
+      expect(archived?.getAttribute('aria-current')).toBe('page');
+
+      const newNav = queryButton(container, '[data-hosted-new-nav]');
+      await act(async () => {
+        newNav?.click();
+      });
+      expect(newNav?.getAttribute('aria-current')).toBe('page');
+      expect(archived?.hasAttribute('aria-current')).toBe(false);
+    } finally {
+      dom.happyDOM.setURL(originalUrl);
+      await act(async () => {
+        useHostedNewViewStore.setState(useHostedNewViewStore.getInitialState());
+      });
+    }
   });
 
   test('renders requirement switcher without legacy mode toggle', async () => {
@@ -350,7 +415,7 @@ describe('RequirementTreeSidebar & AppStudioHeaderControls', () => {
 
     expect(requirementsRequestCount).toBe(1);
 
-    const refreshBtn = queryButton(container, '[aria-label="刷新需求树"]');
+    const refreshBtn = queryButton(container, '[aria-label="Refresh"]');
     expect(refreshBtn).not.toBeNull();
     await act(async () => {
       refreshBtn?.click();

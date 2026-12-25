@@ -1,3 +1,4 @@
+import type { ActiveStageTab } from '../sidebar/projectRequirementModel';
 import type { PreviewRuntimeErrorState } from '@/stores/useAppStudioStageStore';
 
 export interface NextStepSuggestion {
@@ -18,7 +19,7 @@ export interface NextStepSuggestionContext {
   previewDirty?: boolean;
   deepAcceptancePassed?: boolean;
   isArchived?: boolean;
-  activeStageTab?: 'spec' | 'preview' | 'insights' | 'data-backend' | 'tests' | 'code';
+  activeStageTab?: ActiveStageTab;
 }
 
 function includesAny(haystack: string, needles: readonly string[]): boolean {

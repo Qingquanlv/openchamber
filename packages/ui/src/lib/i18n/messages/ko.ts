@@ -1,3 +1,4 @@
+import { studioStartI18n } from './studio-start.i18n';
 import { studioQualityI18n } from './studio-quality.i18n';
 import type { I18nKey } from './en';
 import { settingsDict } from './ko.settings';
@@ -240,6 +241,7 @@ export const dict: Record<I18nKey, string> = {
   'gitView.publish.cancelled': 'push를 취소했습니다. 아무것도 보내지 않았습니다.',
   'gitView.publish.succeeded': 'push 완료',
   ...studioQualityI18n['ko'],
+  ...studioStartI18n['ko'],
   ...linearIssuePickerI18n.ko,
   ...machineWorkI18n.ko,
   ...referencePickerI18n.ko,

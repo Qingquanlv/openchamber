@@ -8,8 +8,6 @@ import {
   type TestOutcomeFilter,
 } from '@/hooks/useAppStudioTestsHub';
 import { cn } from '@/lib/utils';
-import { useAppStudioStore } from '@/stores/useAppStudioStore';
-import { normalizeStudioDirectory } from '../sidebar/projectRequirementModel';
 import { TestsHubDetailPanel } from './TestsHubDetailPanel';
 import {
   getFamilyBadgeStyle,
@@ -17,12 +15,12 @@ import {
   TEST_CATEGORY_TABS,
 } from './testsHubBadges';
 
-interface TestsHubContentProps {
+interface TestsHubPaneProps {
   targetDirectory: string;
   sliceId: string | null;
 }
 
-const TestsHubContent: React.FC<TestsHubContentProps> = ({
+export const TestsHubPane: React.FC<TestsHubPaneProps> = ({
   targetDirectory,
   sliceId,
 }) => {
@@ -79,7 +77,7 @@ const TestsHubContent: React.FC<TestsHubContentProps> = ({
   return (
     <div
       data-tests-hub-pane="true"
-      className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-background"
+      className="@container flex h-full min-h-0 w-full flex-col overflow-hidden bg-background"
     >
       <div className="shrink-0 overflow-x-auto border-b border-border/60 bg-background px-3 py-1.5">
         <div
@@ -128,7 +126,7 @@ const TestsHubContent: React.FC<TestsHubContentProps> = ({
         data-tests-toolbar="true"
         className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border/60 bg-background px-3 py-2"
       >
-        <div className="relative flex min-w-[12rem] flex-1 items-center">
+        <div className="relative flex min-w-0 flex-[1_1_12rem] items-center">
           <Icon
             name="search"
             className="pointer-events-none absolute inset-s-2.5 size-3.5 text-muted-foreground"
@@ -240,15 +238,15 @@ const TestsHubContent: React.FC<TestsHubContentProps> = ({
       <div
         data-tests-split={detailOpen ? 'open' : 'closed'}
         className={cn(
-          'grid min-h-0 flex-1 overflow-hidden',
-          detailOpen ? 'grid-cols-1 md:grid-cols-2' : 'grid-cols-1',
+          'grid min-h-0 flex-1 grid-cols-1 overflow-hidden',
+          detailOpen && '@min-[44rem]:grid-cols-2',
         )}
       >
         <div
           data-tests-list-pane="true"
           className={cn(
-            'min-h-0 overflow-y-auto p-3',
-            detailOpen && 'hidden md:block md:border-e md:border-border/80',
+            '@container min-h-0 overflow-y-auto p-3',
+            detailOpen && 'hidden border-e border-border/80 @min-[44rem]:block',
           )}
         >
           {loadStatus === 'loading' && items.length === 0 ? (
@@ -281,13 +279,13 @@ const TestsHubContent: React.FC<TestsHubContentProps> = ({
                     aria-pressed={selected}
                     onClick={() => setSelectedItemId(item.id)}
                     className={cn(
-                      'flex w-full items-center justify-between gap-3 rounded-lg border px-3 py-2 text-start transition-colors',
+                      'flex w-full items-center justify-between gap-3 rounded-lg border px-3 py-2 text-start transition-colors @max-[22rem]:flex-col @max-[22rem]:items-start @max-[22rem]:gap-1.5',
                       selected
                         ? 'border-border bg-interactive-selection text-foreground'
                         : 'border-border/60 bg-background hover:bg-interactive-hover/60',
                     )}
                   >
-                    <div className="min-w-0 flex-1">
+                    <div className="min-w-0 flex-1 @max-[22rem]:w-full">
                       <div className="truncate text-xs font-medium text-foreground">
                         {item.title}
                       </div>
@@ -345,34 +343,5 @@ const TestsHubContent: React.FC<TestsHubContentProps> = ({
         ) : null}
       </div>
     </div>
-  );
-};
-
-export const TestsHubPane: React.FC = () => {
-  const activeTargetDirectory = useAppStudioStore((state) => state.activeTargetDirectory);
-  const activeSliceId = useAppStudioStore((state) => state.activeSliceId);
-  const normalizedTargetDirectory = activeTargetDirectory
-    ? normalizeStudioDirectory(activeTargetDirectory) || activeTargetDirectory
-    : null;
-
-  if (!normalizedTargetDirectory) {
-    return (
-      <div
-        data-tests-hub-pane="true"
-        className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-muted-foreground"
-      >
-        <Icon name="flask" className="size-7 text-muted-foreground/50" />
-        <p className="text-xs">请先在左侧选择项目或需求工作区以加载接口与验证视图。</p>
-      </div>
-    );
-  }
-
-  const scopeKey = `${normalizedTargetDirectory}::${activeSliceId ?? ''}`;
-  return (
-    <TestsHubContent
-      key={scopeKey}
-      targetDirectory={normalizedTargetDirectory}
-      sliceId={activeSliceId}
-    />
   );
 };

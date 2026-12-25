@@ -19,6 +19,8 @@ import {
 } from '@/hooks/useAppStudioPreviewDesign';
 import { useActiveProjectLayoutMode } from '@/hooks/useAppStudioSync';
 import { usePreviewDiscoveredRoutes } from '@/hooks/useAppStudioWorkspaceHooks';
+import { useI18n } from '@/lib/i18n';
+import { afterDelay } from '@/lib/timing/afterDelay';
 import { cn } from '@/lib/utils';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
 import {
@@ -50,6 +52,38 @@ import {
   type StagedVisualEdit,
 } from './visualEditTypes';
 
+// The same-origin bridge reloads after the last storage update. Posting a
+// message alone doesn't prove the frame had installed its listener yet.
+function applyPreviewIdentity(frame: HTMLIFrameElement, entries: ReturnType<typeof extractStorageAuthEntries>) {
+  return new Promise<boolean>((resolve) => {
+    const finish = (ok: boolean) => {
+      cancelTimeout();
+      frame.removeEventListener('load', onLoad);
+      resolve(ok);
+    };
+    const onLoad = () => {
+      try {
+        const storage = frame.contentWindow?.localStorage;
+        finish(Boolean(storage && entries.every(({ name, value }) => (storage.getItem(name) ?? '') === value)));
+      } catch {
+        finish(false);
+      }
+    };
+    const cancelTimeout = afterDelay(10000, () => finish(false));
+    frame.addEventListener('load', onLoad);
+    const sent = entries.every((entry, index) => postMessageToPreviewFrame(frame, {
+      source: 'oc-app-preview-host',
+      type: 'apply-auth-token',
+      payload: {
+        token: entry.value,
+        storageKey: entry.name,
+        reload: index === entries.length - 1,
+      },
+    }));
+    if (!sent) finish(false);
+  });
+}
+
 interface LivePreviewPaneProps {
   enabled?: boolean;
   draftPrototypeUrl?: string | null;
@@ -66,6 +100,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
   compactToolbar = false,
   ultraCompactToolbar = false,
 }) => {
+  const { t } = useI18n();
   const { activeProject } = useActiveProjectLayoutMode();
   const activeSliceId = useAppStudioStore((state) => state.activeSliceId);
   const activeTargetDir = useAppStudioStore((state) => state.activeTargetDirectory);
@@ -108,6 +143,8 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
   const matchedTarget = resolveEffectivePreviewTarget(previewTargets, defaultPreviewTarget, workspaceKey);
 
   const themeRequestGenRef = React.useRef(0);
+  const actorRequest = React.useRef(0);
+  const [actorError, setActorError] = React.useState(false);
   const [drawMode, setDrawMode] = React.useState(false);
   const {
     resizingWidth,
@@ -129,6 +166,8 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
 
   useResetOnWorkspaceChange(workspaceKey, () => {
     themeRequestGenRef.current += 1;
+    actorRequest.current += 1;
+    setActorError(false);
     setDrawMode(false);
     setActiveInspection(null);
     setStagedEditsBySelector({});
@@ -288,21 +327,23 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
   };
 
   const handleSelectActor = async (actorId: string) => {
-    if (!activeTargetDir) return;
-    const auth = await selectPreviewActor(activeTargetDir, actorId);
-    if (!auth) return;
-    const entries = extractStorageAuthEntries(auth);
-    entries.forEach((entry, index) => {
-      postMessageToPreviewFrame(iframeRef.current, {
-        source: 'oc-app-preview-host',
-        type: 'apply-auth-token',
-        payload: {
-          token: entry.value,
-          storageKey: entry.name,
-          reload: index === entries.length - 1,
-        },
-      });
+    const request = ++actorRequest.current;
+    const frame = iframeRef.current;
+    const actor = actors.find((item) => item.actor_id === actorId);
+    if (!activeTargetDir || !enabled || !frame || !actor?.available) {
+      setActorError(true);
+      return;
+    }
+    setActorError(false);
+    const current = () => request === actorRequest.current && frame === iframeRef.current;
+    const applied = await selectPreviewActor(activeTargetDir, actorId, async (auth) => {
+      if (!current() || auth.authenticated !== actor.authenticated) return false;
+      if (auth.preview_port && auth.preview_port !== matchedTarget?.port) return false;
+      const entries = extractStorageAuthEntries(auth);
+      if (auth.authenticated && !entries.some((entry) => entry.value)) return false;
+      return await applyPreviewIdentity(frame, entries) && current();
     });
+    if (current()) setActorError(!applied);
   };
 
   const pushThemeDraftToIframe = (nextDraft: ThemeCustomizerDraft) => {
@@ -571,6 +612,11 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
   return (
     <div data-live-preview-pane="true" className="relative flex h-full min-h-0 flex-col bg-background">
       {toolbarContainer ? createPortal(toolbarNode, toolbarContainer) : toolbarNode}
+      {actorError && (
+        <div role="alert" data-preview-role-error className="shrink-0 border-b border-edge-muted px-3 py-1 text-xs text-destructive">
+          {t('studio.preview.roleFailed')}
+        </div>
+      )}
 
       {isDraftPrototype ? (
         <div
@@ -651,11 +697,12 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
             className="absolute inset-y-0 inset-s-0 z-10 w-1.5 cursor-ew-resize bg-transparent transition-colors hover:bg-primary/40"
           />
           <iframe
-            key={`${workspaceKey}:${previewReloadNonce}`}
+            key={`${workspaceKey}:${previewReloadNonce}:${isDraftPrototype ? 'draft' : 'live'}`}
             ref={iframeRef}
             title="App Studio Live Preview"
             data-app-preview-iframe="true"
             src={iframeSrc}
+            sandbox={isDraftPrototype ? 'allow-scripts allow-forms' : undefined}
             onLoad={handleIframeLoad}
             className={cn('h-full w-full border-0 bg-background', resizingWidth && 'pointer-events-none')}
           />

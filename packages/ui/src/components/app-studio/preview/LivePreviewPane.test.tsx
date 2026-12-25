@@ -104,6 +104,8 @@ interface RecordedFetchState {
   intakeRequests: number;
   guardRequests: Array<z.infer<typeof guardReqSchema>>;
   previewTargetsRegistered: Array<{ workspaceKey: string; port: number }>;
+  managedDirectory?: string;
+  previousDirectory?: string;
   previewTargetsOverride: {
     targets: Array<{ workspaceKey: string; port: number; host: string; protocol: 'http' | 'https' }>;
     defaultTarget?: { port: number; host: string; protocol: 'http' | 'https' } | null;
@@ -150,6 +152,8 @@ function resetFetchState(): void {
   stateRecord.guardRequests = [];
   stateRecord.previewTargetsRegistered = [];
   stateRecord.previewTargetsOverride = null;
+  stateRecord.managedDirectory = undefined;
+  stateRecord.previousDirectory = undefined;
   stateRecord.sliceStatus = 'preview_ready';
   stateRecord.previewReady = true;
   stateRecord.previewDirty = false;
@@ -406,12 +410,19 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
     });
   }
 
+  if (url.pathname === '/api/dev-servers') {
+    return Response.json({ servers: [
+      { port: 7101, url: 'http://localhost:7101/', directory: stateRecord.managedDirectory, command: 'vite' },
+      { port: 5173, url: 'http://localhost:5173/', directory: stateRecord.previousDirectory, command: 'vite' },
+    ] });
+  }
   if (url.pathname === '/api/fda/studio/insights') {
     const clarifying = stateRecord.sliceStatus === 'clarifying';
     return Response.json({
       schema_version: '1',
       slice_id: 'cart-coupon',
       lifecycle: clarifying ? 'clarifying' : 'verified',
+      preview_port: stateRecord.managedDirectory ? 7101 : null,
       workflow_steps: clarifying
         ? [
             {
@@ -478,6 +489,10 @@ const { useGlobalSessionsStore } = await import('@/stores/useGlobalSessionsStore
 const { useInlineCommentDraftStore } = await import('@/stores/useInlineCommentDraftStore');
 const { useInputStore } = await import('@/sync/input-store');
 const { useSessionUIStore } = await import('@/sync/session-ui-store');
+const { SyncRuntimeContext } = await import('@/sync/sync-runtime-context');
+const { ChildStoreManager } = await import('@/sync/child-store');
+const { SessionMessageLoader } = await import('@/sync/session-message-loader');
+const { OpenCode } = await import('@opencode/client');
 const { useProjectsStore } = await import('@/stores/useProjectsStore');
 const { createProjectIdFromPath } = await import('@/lib/projectId');
 testProjectId = createProjectIdFromPath('/workspace/shop-app') ?? 'proj-shop';
@@ -561,11 +576,26 @@ async function waitForCondition(predicate: () => boolean): Promise<void> {
   }
 }
 
+const childStores = new ChildStoreManager();
+const runtimeKey = 'studio-preview-test';
+const syncRuntime = {
+  childStores,
+  runtimeKey,
+  sdk: OpenCode.make({ baseUrl: 'https://local.test/' }),
+  messageLoader: new SessionMessageLoader(childStores, {
+    sdk: { getSessionMessages: async () => ({ items: [], cursor: {} }) },
+    runtimeKey,
+  }),
+  currentDirectory: { get: () => '/workspace/.worktrees/shop-app/cart-coupon', subscribe: () => () => undefined },
+};
+
 function mount(element: React.ReactElement): void {
   act(() => {
     mountedRoot?.render(
       <I18nProvider>
-        <TooltipProvider>{element}</TooltipProvider>
+        <SyncRuntimeContext.Provider value={syncRuntime}>
+          <TooltipProvider>{element}</TooltipProvider>
+        </SyncRuntimeContext.Provider>
       </I18nProvider>,
     );
   });
@@ -604,6 +634,7 @@ function setupStudioContext(): void {
             worktree_dir: '/workspace/.worktrees/shop-app/cart-coupon',
             branch: 'slice/cart-coupon',
             main_session_id: 'ses-cart-main',
+            prototype_ready: false,
             preview_ready: stateRecord.previewReady,
             preview_dirty: stateRecord.previewDirty,
             fast_verify_passed: stateRecord.previewReady,
@@ -691,6 +722,7 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
       });
       mountedRoot = null;
     }
+    childStores.disposeAll();
     container?.remove();
     container = null;
   });
@@ -863,7 +895,94 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     }
   });
 
-  test('AppStudioStage renders single-line non-wrapping 5-pill topbar with merged preview toolbar, permanent code tab, dynamic CTA transitions, and opens CodeWalkthroughDrawer', async () => {
+  test('binds the verified FDA port after resume only for the active worktree', async () => {
+    stateRecord.previewTargetsOverride = { targets: [] };
+    stateRecord.managedDirectory = '/workspace/.worktrees/shop-app/cart-coupon/frontend';
+    mount(<AppStudioMainSplit><AppStudioChatCards /></AppStudioMainSplit>);
+    await flushMicrotasks();
+    expect(stateRecord.previewTargetsRegistered).toEqual([{ workspaceKey: cartPreviewKey(), port: 7101 }]);
+    expect(queryIframe(container, 'iframe[data-app-preview-iframe="true"]')?.getAttribute('src'))
+      .toBe(`/__app_preview/${cartPreviewKey()}/orders`);
+  });
+
+  test('replaces an old port occupied by a sibling worktree with the current verified port', async () => {
+    stateRecord.managedDirectory = '/workspace/.worktrees/shop-app/cart-coupon/frontend';
+    stateRecord.previousDirectory = '/workspace/.worktrees/shop-app/cart-coupon-old';
+    mount(<AppStudioMainSplit><AppStudioChatCards /></AppStudioMainSplit>);
+    await flushMicrotasks();
+    expect(stateRecord.previewTargetsRegistered).toEqual([{ workspaceKey: cartPreviewKey(), port: 7101 }]);
+  });
+
+  test('stops displaying a matching saved port when it is now owned by a sibling', async () => {
+    stateRecord.previewTargetsOverride = { targets: [
+      { workspaceKey: cartPreviewKey(), port: 7101, host: '127.0.0.1', protocol: 'http' },
+    ] };
+    stateRecord.managedDirectory = '/workspace/.worktrees/shop-app/cart-coupon-old/frontend';
+    mount(<AppStudioMainSplit><AppStudioChatCards /></AppStudioMainSplit>);
+    await flushMicrotasks();
+    expect(queryIframe(container, 'iframe[data-app-preview-iframe="true"]')?.getAttribute('src')).toBe('about:blank');
+    expect(stateRecord.previewTargetsRegistered).toEqual([]);
+  });
+
+  test('keeps an explicit live preview owned by the same worktree', async () => {
+    stateRecord.managedDirectory = '/workspace/.worktrees/shop-app/cart-coupon/frontend';
+    stateRecord.previousDirectory = '/workspace/.worktrees/shop-app/cart-coupon';
+    mount(<AppStudioMainSplit><AppStudioChatCards /></AppStudioMainSplit>);
+    await flushMicrotasks();
+    expect(stateRecord.previewTargetsRegistered).toEqual([]);
+  });
+
+  test('rejects a reused preview port from a sibling worktree with a shared prefix', async () => {
+    stateRecord.previewTargetsOverride = { targets: [] };
+    stateRecord.managedDirectory = '/workspace/.worktrees/shop-app/cart-coupon-old/frontend';
+    mount(<AppStudioMainSplit><AppStudioChatCards /></AppStudioMainSplit>);
+    await flushMicrotasks();
+    expect(stateRecord.previewTargetsRegistered).toEqual([]);
+  });
+
+  test('shows the explicitly bound workspace while FDA verification is blocked without changing the gate', async () => {
+    stateRecord.previewReady = false;
+    setupStudioContext();
+    mount(<AppStudioMainSplit><AppStudioChatCards /></AppStudioMainSplit>);
+    await flushMicrotasks();
+    expect(queryIframe(container, 'iframe[data-app-preview-iframe="true"]')?.getAttribute('src'))
+      .toBe(`/__app_preview/${cartPreviewKey()}/orders`);
+    expect(useAppStudioStore.getState().requirementsByProject['/workspace/shop-app'].active[0].preview_ready).toBe(false);
+  });
+
+  test('keeps the active tab, moves preview controls into available space and exposes roles through More', async () => {
+    mount(<AppStudioMainSplit><div>Chat</div></AppStudioMainSplit>);
+    await flushMicrotasks();
+    expect(container?.querySelector('[data-stage-topbar]')?.getAttribute('data-stage-compact')).toBe('true');
+    expect(container?.querySelector('[data-stage-tab="preview"] span')?.className).not.toContain('sr-only');
+    expect(container?.querySelector('[data-stage-tab="spec"] span')?.className).toContain('sr-only');
+    expect(container?.querySelector('[data-stage-preview-toolbar-slot]')?.className).toContain('basis-full');
+    await act(async () => queryButton(container, '[data-preview-more-trigger]')?.click());
+    expect(queryButton(container, '[data-preview-role-option="admin"]')).not.toBeNull();
+  });
+
+  test('a failed actor change keeps the applied role, reports the failure and sends no credential', async () => {
+    const { appStudioApi } = await import('@/lib/app-studio/apiClient');
+    mount(<LivePreviewPane />);
+    await flushMicrotasks();
+    const iframe = queryIframe(container, 'iframe[data-app-preview-iframe]');
+    if (!iframe) throw new Error('Missing live preview');
+    const { posted } = attachIframeMockWindow(iframe);
+    const mint = spyOn(appStudioApi, 'mintPreviewAuth').mockRejectedValueOnce(new Error('do not expose response'));
+    try {
+      await act(async () => queryButton(container, '[data-preview-role-trigger]')?.click());
+      await act(async () => queryButton(container, '[data-preview-role-option="admin"]')?.click());
+      await flushMicrotasks();
+      expect(container?.querySelector('[data-preview-role-error]')?.textContent).toBeTruthy();
+      expect(container?.textContent).not.toContain('do not expose response');
+      expect(queryButton(container, '[data-preview-role-trigger]')?.textContent).toContain('普通会员');
+      expect(posted.filter((m) => m.type === 'apply-auth-token')).toHaveLength(0);
+    } finally {
+      mint.mockRestore();
+    }
+  });
+
+  test('AppStudioStage renders a responsive five-tab topbar with merged preview toolbar, dynamic CTA transitions, and opens CodeWalkthroughDrawer', async () => {
     mount(
       <AppStudioMainSplit>
         <div data-mock-chat="true">Chat Pane</div>
@@ -880,13 +999,12 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     expect(topbar?.querySelector('[data-preview-toolbar="true"]')).not.toBeNull();
 
     const tabs = Array.from(container?.querySelectorAll('[role="tab"]') ?? []);
-    expect(tabs.length).toBe(6);
+    expect(tabs.length).toBe(5);
     expect(tabs.map((tab) => tab.textContent?.trim())).toEqual([
       '页面预览',
       '架构设计',
       '生成与评估',
       '其他配置',
-      '接口与验证',
       '代码',
     ]);
     for (const tab of tabs) {
@@ -900,12 +1018,6 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     });
     expect(container?.querySelector('[data-code-workspace-pane="true"]')).not.toBeNull();
     expect(topbar?.querySelector('[data-preview-toolbar="true"]')).toBeNull();
-
-    const testsTab = queryButton(container, '[data-stage-tab="tests"]');
-    await act(async () => {
-      testsTab?.click();
-    });
-    expect(container?.querySelector('[data-tests-hub-pane="true"]')).not.toBeNull();
 
     const specTab = queryButton(container, '[data-stage-tab="spec"]');
     await act(async () => {
@@ -1080,6 +1192,28 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     expect(posted.some((m) => m.type === 'navigate' && m.payload?.path === '/pricing')).toBe(true);
   });
 
+  test('does not deliver a managed identity for a different preview port', async () => {
+    const { appStudioApi } = await import('@/lib/app-studio/apiClient');
+    mount(<LivePreviewPane />);
+    await flushMicrotasks();
+    const iframe = queryIframe(container, 'iframe[data-app-preview-iframe]');
+    if (!iframe) throw new Error('Missing live preview');
+    const { posted } = attachIframeMockWindow(iframe);
+    const mint = appStudioApi.mintPreviewAuth;
+    const mock = spyOn(appStudioApi, 'mintPreviewAuth').mockImplementationOnce(async (input) => ({
+      ...await mint(input), preview_port: 49123,
+    }));
+    try {
+      await act(async () => queryButton(container, '[data-preview-role-trigger]')?.click());
+      await act(async () => queryButton(container, '[data-preview-role-option="admin"]')?.click());
+      await flushMicrotasks();
+      expect(container?.querySelector('[data-preview-role-error]')).not.toBeNull();
+      expect(posted.filter((m) => m.type === 'apply-auth-token')).toHaveLength(0);
+    } finally {
+      mock.mockRestore();
+    }
+  });
+
   test('LivePreviewPane switches preview roles, vendors all 22 themes, and shows runtime-error overlay with AI fix button', async () => {
     expect(DESIGN_THEME_PRESETS.length).toBe(22);
 
@@ -1111,6 +1245,13 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
       ),
     ).toBe(true);
 
+    // Posting to a loading frame does not mean the new actor was applied.
+    expect(roleTrigger?.textContent).toContain('普通会员');
+    await act(async () => {
+      frameWindow.localStorage.setItem('access_token', 'token-for-admin');
+      iframe.dispatchEvent(new Event('load'));
+    });
+    expect(roleTrigger?.textContent).toContain('管理员');
     const themeTrigger = queryButton(container, '[data-preview-theme-trigger="true"]');
     await act(async () => {
       themeTrigger?.click();
@@ -1148,6 +1289,128 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
       fixBtn?.click();
     });
     expect(useInputStore.getState().pendingInputText).toContain('HTTP 500 from /api/coupons/apply');
+  });
+
+  test('shows the failed FDA review after confirmation even with an older pending step and a stale build stream', async () => {
+    const { appStudioApi } = await import('@/lib/app-studio/apiClient');
+    const { runInsightsSchema } = await import('@/lib/app-studio/apiSchemas');
+    const reason = 'Missing browser case for clearing the search field';
+    const review = runInsightsSchema.parse({
+      slice_id: 'cart-coupon', lifecycle: 'clarifying',
+      workflow_steps: [
+        { step_number: 1, stage: 'ignite', status: 'passed' },
+        { step_number: 2, stage: 'clarify', status: 'passed' },
+        { step_number: 3, stage: 'skeleton', status: 'pending' },
+        { step_number: 4, stage: 'spec', status: 'passed' },
+        { step_number: 5, stage: 'spec-review', label_en: 'Review', label_zh: '评审', status: 'failed', error_summary: reason },
+        { step_number: 6, stage: 'implement', status: 'pending' },
+      ],
+      attempts: [], eval_summary: null, retro_ledger: {}, retro_items: [], retro_counts_by_layer: {},
+    });
+    const insights = spyOn(appStudioApi, 'getInsights').mockResolvedValue(review);
+    try {
+      useAppStudioStore.setState({ activeRequirementStatus: 'clarifying' });
+      mount(<AppStudioChatCards />);
+      await flushMicrotasks();
+      expect(Boolean(container?.querySelector('[data-app-studio-confirm-build]'))).toBe(false);
+      expect(container?.querySelector('[data-app-studio-workflow="spec-review"]')?.textContent).toContain(reason);
+      await act(async () => {
+        useAppStudioStore.setState({ activeRequirementStatus: 'needs_attention' });
+        useAppStudioStageStore.setState({ buildStreamByWorkspace: {
+          [cartPreviewKey()]: {
+            status: 'awaiting_agent_stage', stages: [], summary: 'Waiting for skeleton', errors: [], blockingStep: 'skeleton',
+          },
+        } });
+      });
+      await flushMicrotasks();
+      expect(container?.textContent).toContain(reason);
+      expect(container?.textContent).not.toContain('Waiting for skeleton');
+      insights.mockResolvedValue({ ...review, workflow_steps: [
+        ...review.workflow_steps.slice(0, 4),
+        { step_number: 5, stage: 'spec-review', status: 'passed' },
+        { step_number: 6, stage: 'implement', status: 'running' },
+      ] });
+      await act(async () => { queryButton(container, '[data-app-studio-workflow-refresh]')?.click(); });
+      await flushMicrotasks();
+      expect(container?.querySelector('[data-app-studio-workflow="implement"]')).not.toBeNull();
+      expect(container?.textContent).not.toContain(reason);
+      expect(stateRecord.buildRequests).toBe(0);
+    } finally {
+      insights.mockRestore();
+    }
+  });
+
+  test('an unavailable FDA snapshot cannot authorize a build, and retry reads the current requirement', async () => {
+    const { appStudioApi } = await import('@/lib/app-studio/apiClient');
+    const insights = spyOn(appStudioApi, 'getInsights').mockRejectedValueOnce(new Error('Offline'));
+    try {
+      stateRecord.sliceStatus = 'clarifying';
+      useAppStudioStore.setState({ activeRequirementStatus: 'clarifying' });
+      mount(<AppStudioChatCards />);
+      await flushMicrotasks();
+      expect(Boolean(container?.querySelector('[data-app-studio-confirm-build]'))).toBe(false);
+      await act(async () => { queryButton(container, '[data-app-studio-workflow-refresh]')?.click(); });
+      await flushMicrotasks();
+      expect(container?.querySelector('[data-app-studio-confirm-build]')).not.toBeNull();
+      expect(stateRecord.buildRequests).toBe(0);
+    } finally {
+      insights.mockRestore();
+    }
+  });
+
+  test('shows the next pending step after preview and keeps build retry separate from confirmation', async () => {
+    const { appStudioApi } = await import('@/lib/app-studio/apiClient');
+    const { runInsightsSchema } = await import('@/lib/app-studio/apiSchemas');
+    const snapshot = runInsightsSchema.parse({
+      slice_id: 'cart-coupon', lifecycle: 'active',
+      workflow_steps: [
+        { step_number: 2, stage: 'clarify', status: 'passed' },
+        { step_number: 6, stage: 'implement', status: 'passed' },
+        { step_number: 7, stage: 'verify', status: 'pending', summary: 'Waiting for a test environment' },
+      ],
+      attempts: [], eval_summary: null, retro_ledger: {}, retro_items: [], retro_counts_by_layer: {},
+    });
+    const insights = spyOn(appStudioApi, 'getInsights').mockResolvedValue(snapshot);
+    const setBuild = (status: 'failed' | 'preview_ready') => useAppStudioStageStore.setState({
+      buildStreamByWorkspace: { [cartPreviewKey()]: { status, stages: [], summary: '', errors: [], blockingStep: null } },
+    });
+    try {
+      setBuild('preview_ready');
+      mount(<AppStudioChatCards />);
+      await flushMicrotasks();
+      expect(container?.querySelector('[data-app-studio-workflow="verify"]')?.textContent).toContain('Waiting for a test environment');
+      insights.mockResolvedValue({
+        ...snapshot,
+        workflow_steps: [
+          ...snapshot.workflow_steps.slice(0, 2),
+          { step_number: 7, stage: 'verify', status: 'failed', latest_session_id: 'review-new' },
+        ],
+        attempts: [
+          { order: 1, session_id: 'review-new', role: 'tester', stage: 'verify', state: 'failed', started_at: '', error_summary: 'Current diagnostic' },
+          { order: 2, session_id: 'other', role: 'tester', stage: 'verify', state: 'failed', started_at: '', error_summary: 'Unrelated diagnostic' },
+        ],
+      });
+      await act(async () => { setBuild('failed'); });
+      await flushMicrotasks();
+      expect(container?.textContent).toContain('Current diagnostic');
+      expect(container?.textContent).not.toContain('Unrelated diagnostic');
+      expect(container?.querySelector('[data-app-studio-retry-build]')).not.toBeNull();
+      expect(Boolean(container?.querySelector('[data-app-studio-confirm-build]'))).toBe(false);
+      await act(async () => {
+        useAppStudioStageStore.setState({ buildStreamByWorkspace: {
+          [cartPreviewKey()]: {
+            status: 'failed', stages: [], errors: [], blockingStep: 'verify', summary: 'Repair in progress',
+            pendingRepair: { round: 1, targetDir: '/workspace/.worktrees/shop-app/cart-coupon', runtimeKey: 'test' },
+          },
+        } });
+      });
+      await flushMicrotasks();
+      expect(container?.textContent).toContain('Repair in progress');
+      expect(Boolean(container?.querySelector('[data-app-studio-retry-build]'))).toBe(false);
+      expect(stateRecord.buildRequests).toBe(0);
+    } finally {
+      insights.mockRestore();
+    }
   });
 
   test('AppStudioChatCards handles Plan Confirmation SSE stream, Missing Env card, Global Guard pre-send + upgrade card, and Turn revert/diff actions', async () => {
@@ -2359,5 +2622,26 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     expect(prompt).toContain('620px');
     expect(prompt).toContain('把这两个卡片改成两列对齐');
     expect(prompt).toContain('div.product-card');
+  });
+
+  test('renders draft HTML prototype banner and sandboxes iframe when enabled is false and draftPrototypeUrl is set', async () => {
+    mount(
+      <LivePreviewPane
+        enabled={false}
+        draftPrototypeUrl="/api/app-studio/studio/prototype?targetDir=%2Fworkspace%2Fshop-app"
+      />,
+    );
+    await flushMicrotasks();
+
+    const banner = container?.querySelector('[data-draft-prototype-banner="true"]');
+    expect(banner).not.toBeNull();
+    expect(banner?.textContent).toContain('草稿 HTML 原型预览');
+
+    const iframe = queryIframe(container, 'iframe[data-app-preview-iframe="true"]');
+    expect(iframe).not.toBeNull();
+    expect(iframe?.getAttribute('src')).toBe(
+      '/api/app-studio/studio/prototype?targetDir=%2Fworkspace%2Fshop-app',
+    );
+    expect(iframe?.getAttribute('sandbox')).toBe('allow-scripts allow-forms');
   });
 });
