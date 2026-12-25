@@ -31,6 +31,9 @@ import {
   type CodeDrawerMode,
   type DefaultPreviewTarget,
   type DeepAcceptanceProgressState,
+  type DiagramRoleChoice,
+  emptyStudioPreviewRoles,
+  type StudioPreviewRoleState,
   type PickedPreviewElementChip,
   type PreviewAuthData,
   type PreviewRuntimeErrorState,
@@ -57,7 +60,7 @@ export {
 const inFlightSettingsLoads = new Map<string, Promise<StudioSettingsData | null>>();
 const restorableChipsByDraftId = new Map<string, PickedPreviewElementChip>();
 
-export interface AppStudioStageState {
+export interface AppStudioStageState extends StudioPreviewRoleState {
   codeDrawerOpen: boolean;
   codeDrawerMode: CodeDrawerMode;
   codeDrawerFilePath: string | null;
@@ -81,9 +84,7 @@ export interface AppStudioStageState {
   settingsByDir: { [dir: string]: StudioSettingsData };
   settingsLoadingByDir: { [dir: string]: boolean };
   settingsSaving: boolean;
-  previewAuthByDir: { [dir: string]: PreviewAuthData };
-  selectedActorIdByDir: { [dir: string]: string | null };
-  draftActorIdByDir: { [dir: string]: string | null };
+  setDiagramRole: (workspace: string, choice: DiagramRoleChoice | undefined) => void;
   buildStreamByWorkspace: { [sliceId: string]: SliceBuildProgressState };
   submitQualityReview: (input:Review)=>Promise<void>;
   qualityOpen: {workspace:string; revision:number} | null;
@@ -180,9 +181,7 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
   settingsByDir: {},
   settingsLoadingByDir: {},
   settingsSaving: false,
-  previewAuthByDir: {},
-  selectedActorIdByDir: {},
-  draftActorIdByDir: {},
+  ...emptyStudioPreviewRoles(),
   buildStreamByWorkspace: {},
   qualityOpen: null,
   deepAcceptanceBySlice: {},
@@ -514,6 +513,12 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
     }
   },
 
+  setDiagramRole: (workspace, choice) => {
+    set((state) => ({
+      diagramRoleByWorkspace: { ...state.diagramRoleByWorkspace, [workspace]: choice },
+    }));
+  },
+
   setDraftPreviewActor: (targetDir, actorId) => {
     const norm = normalizeStudioDirectory(targetDir) || targetDir;
     if (!norm) return;
@@ -707,9 +712,7 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
       settingsByDir: {},
       settingsLoadingByDir: {},
       settingsSaving: false,
-      previewAuthByDir: {},
-      selectedActorIdByDir: {},
-      draftActorIdByDir: {},
+      ...emptyStudioPreviewRoles(),
       buildStreamByWorkspace: {},
       qualityOpen: null,
       deepAcceptanceBySlice: {},
@@ -782,6 +785,7 @@ subscribeRuntimeEndpointChanged(() => {
     previewOrigin: null,
     previewTargetsStatus: 'pending',
     previewPortInput: '5173',
+    ...emptyStudioPreviewRoles(),
     deepAcceptanceBySlice: {},
     qualityOpen: null,
     finalizePendingBySlice: {},

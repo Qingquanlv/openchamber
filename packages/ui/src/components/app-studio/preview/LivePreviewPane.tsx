@@ -30,8 +30,10 @@ import {
 } from '@/stores/useAppStudioStageStore';
 import { useInputStore } from '@/sync/input-store';
 import { useSessionUIStore } from '@/sync/session-ui-store';
+import { normalizeStudioDirectory } from '../sidebar/projectRequirementModel';
+import { diagramRoleId } from '../diagramRoles';
 import { PreviewDrawOverlay } from './PreviewDrawOverlay';
-import { applyPreviewIdentity } from './previewIdentity';
+import { applyPreviewIdentity, sendDraftActor } from './previewIdentity';
 import { normalizeRoutePath } from './previewRoutes';
 import { PreviewToolbar } from './PreviewToolbar';
 import { PreviewVisualInspector } from './PreviewVisualInspector';
@@ -81,12 +83,10 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
   const previewPickMode = useAppStudioStageStore((state) => state.previewPickMode);
   const setPreviewPickMode = useAppStudioStageStore((state) => state.setPreviewPickMode);
   const openCodeDrawer = useAppStudioStageStore((state) => state.openCodeDrawer);
-  const effectiveTargetDir = activeTargetDir || activeProject?.path || null;
+  const effectiveTargetDir = normalizeStudioDirectory(activeTargetDir || activeProject?.path) || null;
   const workspaceKey = resolvePreviewWorkspaceKey(activeSliceId, effectiveTargetDir);
   const previewReloadNonce = useAppStudioStageStore((state) => state.previewReloadByWorkspace[workspaceKey] ?? 0);
   const bumpPreviewReload = useAppStudioStageStore((state) => state.bumpPreviewReload);
-  const previewTargets = useAppStudioStageStore((state) => state.previewTargets);
-  const defaultPreviewTarget = useAppStudioStageStore((state) => state.defaultPreviewTarget);
   const previewPickedChips = useAppStudioStageStore((state) => state.previewPickedChips);
   const removePickedElement = useAppStudioStageStore((state) => state.removePickedElement);
   const previewRuntimeError = useAppStudioStageStore((state) => state.previewRuntimeError);
@@ -94,10 +94,12 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
   const dispatchAiFix = useAppStudioStageStore((state) => state.dispatchAiFix);
   const settingsByDir = useAppStudioStageStore((state) => state.settingsByDir);
   const applyThemePreset = useAppStudioStageStore((state) => state.applyThemePreset);
-  const previewAuthByDir = useAppStudioStageStore((state) => state.previewAuthByDir);
+  const activeAuth = useAppStudioStageStore((state) =>
+    effectiveTargetDir ? state.previewAuthByDir[effectiveTargetDir] : undefined,
+  );
   const selectedActorId = useAppStudioStageStore((state) => {
-    if (!activeTargetDir) return null;
-    return enabled ? state.selectedActorIdByDir[activeTargetDir] : state.draftActorIdByDir[activeTargetDir];
+    if (!effectiveTargetDir) return null;
+    return enabled ? state.selectedActorIdByDir[effectiveTargetDir] : state.draftActorIdByDir[effectiveTargetDir];
   });
   const setDraftPreviewActor = useAppStudioStageStore((state) => state.setDraftPreviewActor);
   const selectPreviewActor = useAppStudioStageStore((state) => state.selectPreviewActor);
@@ -105,7 +107,6 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
   const iframeRef = React.useRef<HTMLIFrameElement | null>(null);
   const canvasHostRef = React.useRef<HTMLDivElement | null>(null);
   const frameBoxRef = React.useRef<HTMLDivElement | null>(null);
-  const matchedTarget = resolveEffectivePreviewTarget(previewTargets, defaultPreviewTarget, workspaceKey);
 
   const themeRequestGenRef = React.useRef(0);
   const actorRequest = React.useRef(0);
@@ -158,7 +159,6 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
   });
   const isDraftPrototype = !enabled && Boolean(draftPrototypeUrl);
   const activeSettings = activeTargetDir ? settingsByDir[activeTargetDir] : undefined;
-  const activeAuth = activeTargetDir ? previewAuthByDir[activeTargetDir] : undefined;
   const draftIframeSrc = React.useMemo(() => {
     if (!draftPrototypeUrl) return 'about:blank';
     if (!selectedActorId) return draftPrototypeUrl;
@@ -222,7 +222,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
 
   useAppStudioRuntimeBootstrap({
     enabled: true,
-    targetDirectory: enabled || isDraftPrototype ? activeTargetDir : null,
+    targetDirectory: enabled || isDraftPrototype ? effectiveTargetDir : null,
     previewMode: isDraftPrototype ? 'draft' : 'live',
   });
   usePreviewPostMessageBridge({
@@ -278,22 +278,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
   const handleIframeLoad = () => {
     if (isDraftPrototype) {
       const currentActor = toolbarActors.find((item) => item.actor_id === selectedActorId);
-      if (currentActor) {
-        postMessageToPreviewFrame(
-          iframeRef.current,
-          {
-            source: 'oc-app-preview-host',
-            type: 'set-preview-actor',
-            payload: {
-              actorId: currentActor.actor_id,
-              role: currentActor.role,
-              label: currentActor.label,
-              authenticated: currentActor.authenticated,
-            },
-          },
-          '*',
-        );
-      }
+      if (currentActor) sendDraftActor(iframeRef.current, currentActor);
       postMessageToPreviewFrame(
         iframeRef.current,
         {
@@ -307,6 +292,10 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
     }
     if (!enabled) return;
     markIframeLoaded();
+    const choice = useAppStudioStageStore.getState().diagramRoleByWorkspace[workspaceKey];
+    if (frameSrc !== 'about:blank' && choice?.roleId && choice.pendingPreviewActorId) {
+      void handleSelectActor(choice.pendingPreviewActorId, choice.roleId);
+    }
     if (previewPickMode) {
       postMessageToPreviewFrame(iframeRef.current, {
         source: 'oc-app-preview-host',
@@ -342,7 +331,10 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
     navigateToRoute(routeDraft);
   };
 
-  const handleSelectActor = async (actorId: string) => {
+  const handleSelectActor = async (actorId: string, diagramRole?: string) => {
+    const stage = useAppStudioStageStore.getState();
+    const choice = stage.diagramRoleByWorkspace[workspaceKey];
+    if (choice?.pendingPreviewActorId) stage.setDiagramRole(workspaceKey, { roleId: choice.roleId });
     const request = ++actorRequest.current;
     const frame = iframeRef.current;
     const actor = toolbarActors.find((item) => item.actor_id === actorId);
@@ -352,41 +344,34 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
         return;
       }
       setActorError(false);
-      if (activeTargetDir) {
-        setDraftPreviewActor(activeTargetDir, actor.actor_id);
+      if (effectiveTargetDir) {
+        setDraftPreviewActor(effectiveTargetDir, actor.actor_id);
+        stage.setDiagramRole(workspaceKey, undefined);
       }
-      if (frame) {
-        postMessageToPreviewFrame(
-          frame,
-          {
-            source: 'oc-app-preview-host',
-            type: 'set-preview-actor',
-            payload: {
-              actorId: actor.actor_id,
-              role: actor.role,
-              label: actor.label,
-              authenticated: actor.authenticated,
-            },
-          },
-          '*',
-        );
-      }
+      sendDraftActor(frame, actor);
       return;
     }
-    if (!activeTargetDir || !enabled || !frame || !actor?.available) {
+    if (!effectiveTargetDir || !enabled || !frame || (!diagramRole && !actor?.available)) {
       setActorError(true);
       return;
     }
     setActorError(false);
     const current = () => request === actorRequest.current && frame === iframeRef.current;
-    const applied = await selectPreviewActor(activeTargetDir, actorId, async (auth) => {
-      if (!current() || auth.authenticated !== actor.authenticated) return false;
-      if (auth.preview_port && auth.preview_port !== matchedTarget?.port) return false;
+    const applied = await selectPreviewActor(effectiveTargetDir, actorId, async (auth) => {
+      if (!current()) return false;
+      const account = auth.actors.find((item) => item.actor_id === actorId);
+      if (!account?.available || account.authenticated !== auth.authenticated) return false;
+      if (diagramRole ? diagramRoleId(account.role) !== diagramRole : actor?.authenticated !== auth.authenticated) return false;
+      const { previewTargets, defaultPreviewTarget } = useAppStudioStageStore.getState();
+      const target = resolveEffectivePreviewTarget(previewTargets, defaultPreviewTarget, workspaceKey);
+      if (auth.preview_port && auth.preview_port !== target?.port) return false;
       const entries = extractStorageAuthEntries(auth);
       if (auth.authenticated && !entries.some((entry) => entry.value)) return false;
       return await applyPreviewIdentity(frame, entries) && current();
     });
-    if (current()) setActorError(!applied);
+    if (!current()) return;
+    setActorError(!applied);
+    if (applied) stage.setDiagramRole(workspaceKey, undefined);
   };
 
   const pushThemeDraftToIframe = (nextDraft: ThemeCustomizerDraft) => {
@@ -653,7 +638,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
       onSubmitRoute={handleRouteSubmit}
       onSelectActor={(id) => void handleSelectActor(id)}
       onOpenActors={() => {
-        if (enabled && activeTargetDir) void useAppStudioStageStore.getState().loadPreviewActors(activeTargetDir);
+        if (enabled && effectiveTargetDir) void useAppStudioStageStore.getState().loadPreviewActors(effectiveTargetDir);
       }}
       onSelectTheme={(id) => void handleSelectTheme(id)}
       onChangeThemeMode={(mode: ThemeColorMode) => handleUpdateThemeDraft({ mode })}

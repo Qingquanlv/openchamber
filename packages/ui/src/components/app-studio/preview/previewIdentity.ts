@@ -2,7 +2,20 @@ import { z } from 'zod';
 import { postMessageToPreviewFrame, resolvePreviewPeerOrigin } from '@/hooks/useAppStudioPreviewBridge';
 import { afterDelay } from '@/lib/timing/afterDelay';
 import { generateUuid } from '@/lib/uuid';
-import type { PreviewAuthEntry } from '@/stores/appStudioStageHelpers';
+import type { PreviewAuthData, PreviewAuthEntry } from '@/stores/appStudioStageHelpers';
+
+export function sendDraftActor(frame: HTMLIFrameElement | null, actor: PreviewAuthData['actors'][number]) {
+  postMessageToPreviewFrame(frame, {
+    source: 'oc-app-preview-host',
+    type: 'set-preview-actor',
+    payload: {
+      actorId: actor.actor_id,
+      role: actor.role,
+      label: actor.label,
+      authenticated: actor.authenticated,
+    },
+  }, '*');
+}
 
 const authReceipt = z.object({
   source: z.literal('oc-app-preview'),

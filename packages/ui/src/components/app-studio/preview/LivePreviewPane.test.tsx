@@ -1442,6 +1442,59 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     expect(posted.some((m) => m.type === 'navigate' && m.payload?.path === '/pricing')).toBe(true);
   });
 
+  test('applies the requested diagram role once and waits for the reloaded frame before switching', async () => {
+    const workspace = cartPreviewKey();
+    const stage = useAppStudioStageStore;
+    stage.getState().setDiagramRole(workspace, { roleId: 'admin', pendingPreviewActorId: 'admin' });
+    mount(<LivePreviewPane />);
+    await flushMicrotasks();
+    const iframe = queryIframe(container, 'iframe[data-app-preview-iframe]');
+    if (!iframe) throw new Error('Missing live preview');
+    const { frameWindow, posted } = attachIframeMockWindow(iframe);
+    await act(async () => { iframe.dispatchEvent(new Event('load')); });
+    await flushMicrotasks();
+    expect(posted.filter((message) => message.type === 'apply-auth-token')).toHaveLength(1);
+    expect(container?.querySelector('[data-preview-role-trigger]')?.textContent).toContain('普通会员');
+    await act(async () => {
+      frameWindow.localStorage.setItem('access_token', 'token-for-admin');
+      iframe.dispatchEvent(new Event('load'));
+    });
+    expect(container?.querySelector('[data-preview-role-trigger]')?.textContent).toContain('管理员');
+    expect(stateRecord.authRequests.filter((input) => input.actor_id)).toHaveLength(1);
+    expect(stage.getState().diagramRoleByWorkspace[workspace]).toBeUndefined();
+  });
+
+  test('a manual preview choice before the first load replaces the earlier diagram request', async () => {
+    useAppStudioStageStore.getState().setDiagramRole(cartPreviewKey(), { roleId: 'admin', pendingPreviewActorId: 'admin' });
+    mount(<LivePreviewPane />);
+    await flushMicrotasks();
+    const iframe = queryIframe(container, 'iframe[data-app-preview-iframe]');
+    if (!iframe) throw new Error('Missing live preview');
+    attachIframeMockWindow(iframe);
+    await openPreviewSetting('role');
+    await act(async () => document.querySelector<HTMLElement>('[data-preview-role-option="guest"]')?.click());
+    await flushMicrotasks();
+    await act(async () => { iframe.dispatchEvent(new Event('load')); });
+    await flushMicrotasks();
+    expect(stateRecord.authRequests.map((input) => input.actor_id).filter(Boolean)).toEqual(['guest']);
+    expect(container?.querySelector('[data-preview-role-trigger]')?.textContent).toContain('游客');
+  });
+
+  test('rejects a stale account mapping and keeps the previous preview identity', async () => {
+    useAppStudioStageStore.getState().setDiagramRole(cartPreviewKey(), { roleId: 'seller', pendingPreviewActorId: 'admin' });
+    mount(<LivePreviewPane />);
+    await flushMicrotasks();
+    const iframe = queryIframe(container, 'iframe[data-app-preview-iframe]');
+    if (!iframe) throw new Error('Missing live preview');
+    const { posted } = attachIframeMockWindow(iframe);
+    await act(async () => { iframe.dispatchEvent(new Event('load')); });
+    await flushMicrotasks();
+    expect(posted.some((message) => message.type === 'apply-auth-token')).toBe(false);
+    expect(container?.querySelector('[data-preview-role-error]')).not.toBeNull();
+    expect(container?.querySelector('[data-preview-role-trigger]')?.textContent).toContain('普通会员');
+    expect(useAppStudioStageStore.getState().diagramRoleByWorkspace[cartPreviewKey()]).toEqual({ roleId: 'seller' });
+  });
+
   test('does not deliver a managed identity for a different preview port', async () => {
     const { appStudioApi } = await import('@/lib/app-studio/apiClient');
     mount(<LivePreviewPane />);

@@ -264,6 +264,8 @@ views {
 const ORDERS_CASES = [
   {
     case_id: 'apply_coupon_happy',
+    auth_actor: 'user',
+    ui_route: '/orders',
     title: '满减券核销成功路径',
     feature_id: 'orders',
     capability_id: 'orders.apply_coupon',
@@ -312,6 +314,8 @@ const ORDERS_CASES = [
   },
   {
     case_id: 'reject_expired_coupon',
+    auth_actor: 'auditor',
+    ui_route: '/audit',
     title: '过期优惠券拒绝扣减',
     feature_id: 'orders',
     capability_id: 'orders.reject_expired',
@@ -896,12 +900,19 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
       database_label: 'PostgreSQL',
       actors: includeMultiRole
         ? [
-            { actor_id: 'user', label: '普通用户', role: 'user' },
+            { actor_id: 'user', label: '普通用户', role: 'user', preview_actor_id: 'demo_user', preview_available: true },
+            { actor_id: 'auditor', label: '审计员', role: 'auditor', preview_actor_id: null, preview_available: false },
+            { actor_id: 'seller', label: '卖家', role: 'seller', preview_actor_id: 'demo_shop', preview_available: true },
             { actor_id: 'guest', label: '游客', role: 'anonymous' },
           ]
         : [],
       role_module_edges: includeMultiRole
         ? [
+            {
+              actor_id: 'auditor', feature_id: 'orders', ui_route: '/audit', access: 'block', label: '403',
+              origin: 'case', declared_routes: [{ route_id: 'GET /api/v1/audit' }],
+            },
+            { actor_id: 'seller', feature_id: 'coupons', ui_route: null, origin: 'source', declared_routes: [{ route_id: 'GET /api/v1/coupons' }] },
             { actor_id: 'user', feature_id: 'orders', ui_route: '/orders', access: 'allow', label: '', changed: true },
             { actor_id: 'guest', feature_id: 'orders', ui_route: '/orders', access: 'block', label: '401', changed: false },
           ]
@@ -911,16 +922,16 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
           feature_id: 'orders',
           title: '订单与核销',
           change: 'modified',
-          route_ids: ['POST /api/v1/coupons/apply'],
+          route_ids: ['POST /api/v1/coupons/apply', 'GET /api/v1/audit'],
           table_ids: ['table:orders'],
-          ui_routes: ['ui-route:/orders'],
+          ui_routes: ['ui-route:/orders', 'ui-route:/audit'],
           case_count: 2,
         },
         {
           feature_id: 'coupons',
           title: '优惠券管理',
           change: 'added',
-          route_ids: ['GET /api/v1/coupons'],
+          route_ids: ['GET /api/v1/coupons', 'POST /api/v1/coupons'],
           table_ids: ['table:coupons'],
           ui_routes: ['ui-route:/coupons'],
           case_count: 0,
@@ -1462,6 +1473,71 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
     }
   });
 
+  test('browsing a fallback requirement from the project root never queues its preview account', async () => {
+    mockState.enableMultiRoleC4 = true;
+    useAppStudioStore.setState({
+      activeStageTab: 'spec', activeTargetDirectory: '/workspace/shop-app',
+      activeSliceId: null, activeChatScopeKind: 'global-chat',
+    });
+    mount(<AppStudioStage />);
+    await waitForCondition(() => Boolean(container?.querySelector('[data-diagram-role-trigger]')));
+    await act(async () => container?.querySelector<HTMLButtonElement>('[data-diagram-role-trigger]')?.click());
+    await act(async () => document.querySelector<HTMLElement>('[data-diagram-role-option="seller"]')?.click());
+    expect(container?.querySelector('[data-diagram-role-trigger]')?.textContent).toContain('卖家');
+    expect(Object.values(useAppStudioStageStore.getState().diagramRoleByWorkspace).some((c) => c?.pendingPreviewActorId)).toBe(false);
+    await act(async () => {
+      useAppStudioStore.setState({
+        activeTargetDirectory: '/workspace/.worktrees/shop-app/cart-coupon',
+        activeSliceId: 'cart-coupon', activeChatScopeKind: 'requirement',
+      });
+    });
+    await waitForCondition(() => Boolean(container?.querySelector('[data-diagram-role-trigger]')));
+    expect(container?.querySelector('[data-c4-feature-card="orders"]')).not.toBeNull();
+  });
+
+  test('links the preview account to its role and lets a role without an account inspect blocked cases', async () => {
+    mockState.enableMultiRoleC4 = true;
+    const dir = '/workspace/.worktrees/shop-app/cart-coupon';
+    useAppStudioStore.setState({ activeStageTab: 'spec' });
+    useAppStudioStageStore.setState({ selectedActorIdByDir: { [dir]: 'demo_shop' } });
+    mount(<AppStudioStage />);
+    await waitForCondition(() => Boolean(container?.querySelector('[data-c4-feature-card="coupons"]')));
+    const trigger = container?.querySelector<HTMLButtonElement>('[data-diagram-role-trigger]');
+    if (!trigger) throw new Error('Missing architecture role menu');
+    expect(trigger.textContent).toContain('卖家');
+    expect(container?.querySelector('[data-c4-feature-card="coupons"]')?.textContent).toContain('1 API');
+    expect(container?.querySelector('[data-c4-feature-card="orders"]')).toBeNull();
+    expect(container?.querySelector('[data-c4-component-node="ui:/coupons"]')).toBeNull();
+    expect(container?.querySelector('[data-c4-edge="actor:seller->mod:coupons"]')).not.toBeNull();
+
+    await act(async () => trigger.click());
+    const auditor = document.querySelector<HTMLElement>('[data-diagram-role-option="auditor"]');
+    if (!auditor) throw new Error('Missing role without a demo account');
+    await act(async () => auditor.click());
+    expect(trigger.textContent).toContain('审计员');
+    expect(container?.querySelector('[data-c4-feature-card="orders"]')?.textContent).toContain('1 API');
+    expect(container?.querySelector('[data-c4-feature-card="coupons"]')).toBeNull();
+    expect(container?.querySelector('[data-c4-component-node="ui:/orders"]')).toBeNull();
+    expect(container?.querySelector('[data-c4-edge="actor:auditor->ui:/audit"]')?.textContent).toContain('403');
+    await act(async () => container?.querySelector<HTMLButtonElement>('[data-diagram-mode="flowchart"]')?.click());
+    expect(container?.querySelector('[data-case-item="reject_expired_coupon"]')).not.toBeNull();
+    expect(container?.querySelector('[data-case-item="apply_coupon_happy"]')).toBeNull();
+    expect(useAppStudioStageStore.getState().selectedActorIdByDir[dir]).toBe('demo_shop');
+    expect(Object.values(useAppStudioStageStore.getState().diagramRoleByWorkspace)).toEqual([{ roleId: 'auditor' }]);
+
+    await act(async () => trigger.click());
+    await act(async () => document.querySelector<HTMLElement>('[data-diagram-role-option="user"]')?.click());
+    expect(container?.querySelector('[data-case-item="apply_coupon_happy"]')).not.toBeNull();
+    expect(container?.querySelector('[data-case-item="reject_expired_coupon"]')).toBeNull();
+    expect(Object.values(useAppStudioStageStore.getState().diagramRoleByWorkspace)).toEqual([
+      { roleId: 'user', pendingPreviewActorId: 'demo_user' },
+    ]);
+    await act(async () => trigger.click());
+    await act(async () => document.querySelector<HTMLElement>('[data-diagram-role-select-all]')?.click());
+    expect(container?.querySelectorAll('[data-case-item]')).toHaveLength(2);
+    expect(useAppStudioStageStore.getState().selectedActorIdByDir[dir]).toBe('demo_shop');
+  });
+
   test('Row 3 FeatureDiagramHubView renders shared Role/Module dropdowns, verdict-free Case tree, DB-level Sequence Diagram, AA Text toggle, and Multi-Role C4 view', async () => {
     mockState.enableMultiRoleC4 = true;
     useAppStudioStore.setState({ activeStageTab: 'spec' });
@@ -1473,7 +1549,7 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
     });
     await waitForCondition(() => Boolean(container?.querySelector('[data-case-item="apply_coupon_happy"]')));
 
-    // Shared top multi-select Role & Module dropdowns replace the old left Feature tree sidebar
+    // Shared top Role & Module dropdowns replace the old left Feature tree sidebar
     expect(container?.querySelector('[data-feature-tree="true"]')).toBeNull();
     expect(container?.querySelector('[data-diagram-role-trigger="true"]')).not.toBeNull();
     expect(container?.querySelector('[data-diagram-module-trigger="true"]')).not.toBeNull();

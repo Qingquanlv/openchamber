@@ -17,6 +17,28 @@ export type PreviewViewportMode = 'desktop' | 'tablet' | 'mobile' | 'custom';
 export type StudioSettingsData = Awaited<ReturnType<typeof appStudioApi.getSettings>>;
 export type PreviewAuthData = Awaited<ReturnType<typeof appStudioApi.mintPreviewAuth>>;
 export type PreviewTargetEntry = Awaited<ReturnType<typeof appStudioApi.listPreviewTargets>>['targets'][number];
+
+export interface DiagramRoleChoice {
+  roleId: string | null;
+  pendingPreviewActorId?: string;
+}
+
+export interface StudioPreviewRoleState {
+  previewAuthByDir: { [dir: string]: PreviewAuthData };
+  selectedActorIdByDir: { [dir: string]: string | null };
+  draftActorIdByDir: { [dir: string]: string | null };
+  diagramRoleByWorkspace: Record<string, DiagramRoleChoice | undefined>;
+}
+
+export function emptyStudioPreviewRoles(): StudioPreviewRoleState {
+  return {
+    previewAuthByDir: {},
+    selectedActorIdByDir: {},
+    draftActorIdByDir: {},
+    diagramRoleByWorkspace: {},
+  };
+}
+
 export interface DefaultPreviewTarget {
   port: number;
   host: string;

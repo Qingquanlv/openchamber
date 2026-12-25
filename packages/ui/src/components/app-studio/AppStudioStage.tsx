@@ -88,7 +88,7 @@ export const AppStudioStage: React.FC = () => {
   const previewReloadNonce = useAppStudioStageStore((state) => state.previewReloadByWorkspace[workspaceKey] ?? 0);
 
   const projectDir = activeReq?.projectDirectory ?? activeProject?.path ?? null;
-  const { effectiveTargetDirectory, effectiveSliceId } = useEffectiveStudioScope(null, projectDir);
+  const { effectiveTargetDirectory, effectiveSliceId, fallbackSlice } = useEffectiveStudioScope(null, projectDir);
   const previewTargetDirectory = normalizeStudioDirectory(activeTargetDir ?? projectDir);
   const restoredPreview = useRestoredPreview(workspaceKey, previewTargetDirectory, previewVerified);
   const { status: scopeStatus, retry: retryScope } = usePreviewScope();
@@ -363,7 +363,11 @@ export const AppStudioStage: React.FC = () => {
       <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
         {activeStageTab === 'spec' ? (
           effectiveTargetDirectory ? (
-            <FeatureDiagramHubView targetDirectory={effectiveTargetDirectory} sliceId={effectiveSliceId} />
+            <FeatureDiagramHubView
+              targetDirectory={effectiveTargetDirectory}
+              sliceId={effectiveSliceId}
+              previewMode={fallbackSlice ? 'detached' : draftPrototypeUrl ? 'draft' : 'live'}
+            />
           ) : (
             <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-muted-foreground">
               <Icon name="flow-chart" className="size-7 text-muted-foreground/50" />

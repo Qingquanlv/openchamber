@@ -1637,3 +1637,5 @@ After meaningful Git/PR store changes, verify manually:
 ### Studio preview roles
 
 Opening the role menu refreshes the account list because generation may have finished after preview startup. A refresh preserves the active account only for the same available actor and preview port. Applying a different role waits for the target frame to verify the declared storage entries after reload. Legacy providers that supply only a token use the local storage key `access_token`.
+
+Architecture keeps its role choice per workspace. An explicit all-roles view or a role without a demo binding leaves the preview account intact. Only a loaded live frame can apply a pending account once. A verified preview selection resumes following the account. Switching servers clears both the diagram choice and the preview identities.
