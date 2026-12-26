@@ -65,6 +65,19 @@ interface BridgeMessagePayload {
   fileLine?: string | null;
   kind?: string;
   message?: string;
+  method?: string;
+  url?: string;
+  sameOrigin?: boolean;
+  status?: number;
+  ok?: boolean;
+  durationMs?: number;
+  timestamp?: number;
+  route?: string;
+  error?: string;
+  filename?: string;
+  lineno?: number;
+  colno?: number;
+  stack?: string;
 }
 
 interface BridgePostedMessage {
@@ -1512,6 +1525,160 @@ process.on('SIGTERM', () => process.exit(0));
     expect(PREVIEW_BRIDGE_SCRIPT).toContain('apply-element-preview-edit');
     expect(PREVIEW_BRIDGE_SCRIPT).toContain('reset-all-preview-edits');
     expect(PREVIEW_BRIDGE_SCRIPT).toContain('element-text-edited');
+  });
+
+  it('preview bridge script emits sanitized http-request metadata on fetch calls', async () => {
+    const { PREVIEW_BRIDGE_SCRIPT } = await import('./preview-bridge-client.js');
+    const postedMessages: BridgePostedMessage[] = [];
+    const listeners = new Map<string, Array<(event: FakeBridgeEvent & { reason?: unknown }) => void>>();
+    const addListener = (type: string, fn: (event: FakeBridgeEvent & { reason?: unknown }) => void) => {
+      const list = listeners.get(type) ?? [];
+      list.push(fn);
+      listeners.set(type, list);
+    };
+    const fetchImpl = async (
+      input: string,
+      _init?: { method?: string; headers?: { Authorization?: string; Cookie?: string }; body?: string },
+    ) => {
+      if (input.includes('/api/v1/fail')) {
+        throw new Error('Network down');
+      }
+      if (input.startsWith('https://api.example.com/')) {
+        return { status: 502, ok: false };
+      }
+      return { status: 200, ok: true };
+    };
+    const fakeWindow = {
+      location: {
+        origin: 'http://127.0.0.1:5173',
+        pathname: '/__app_preview/ws1/orders',
+        search: '?tab=active',
+        hash: '#summary',
+        assign: () => {},
+        reload: () => {},
+      },
+      parent: {
+        postMessage: (msg: BridgePostedMessage) => {
+          postedMessages.push(msg);
+        },
+      },
+      fetch: fetchImpl,
+      addEventListener: addListener,
+      setTimeout,
+      clearTimeout,
+    };
+    const fakeDocument = {
+      title: 'Orders',
+      getElementById: () => null,
+      documentElement: { style: { cursor: '' } },
+      body: { appendChild: () => {}, querySelector: () => null },
+      addEventListener: addListener,
+      querySelector: () => null,
+    };
+    vm.runInNewContext(PREVIEW_BRIDGE_SCRIPT, {
+      window: fakeWindow,
+      document: fakeDocument,
+      history: { pushState: () => {}, replaceState: () => {} },
+      URL,
+      URLSearchParams,
+    });
+
+    await fakeWindow.fetch('/__app_preview/ws1/api/v1/items?page=2&token=raw-secret-tok', {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer hdr-secret',
+        Cookie: 'sid=cookie-secret',
+      },
+      body: '{"secret":"body-val"}',
+    });
+    await fakeWindow.fetch('/@vite/client');
+    await fakeWindow.fetch('/__vite_ping');
+    await fakeWindow.fetch('/__app_preview/ws1/@react-refresh');
+    await fakeWindow.fetch('https://api.example.com/v2/users?api_key=ext-secret&sort=asc');
+    await expect(
+      fakeWindow.fetch('/__app_preview/ws1/api/v1/fail?access_token=tok2'),
+    ).rejects.toThrow('Network down');
+
+    const httpRequests = postedMessages.filter((m) => m.type === 'http-request');
+    expect(httpRequests).toHaveLength(3);
+
+    expect(httpRequests[0]?.payload).toMatchObject({
+      method: 'POST',
+      url: '/api/v1/items?page=2&token=[redacted]',
+      pathname: '/api/v1/items',
+      sameOrigin: true,
+      status: 200,
+      ok: true,
+      route: '/orders?tab=active#summary',
+    });
+    expect(httpRequests[0]?.payload.durationMs).toBeGreaterThanOrEqual(0);
+    expect(httpRequests[0]?.payload.timestamp).toBeGreaterThan(0);
+
+    const serializedHttp = JSON.stringify(httpRequests);
+    expect(serializedHttp).not.toContain('raw-secret-tok');
+    expect(serializedHttp).not.toContain('hdr-secret');
+    expect(serializedHttp).not.toContain('cookie-secret');
+    expect(serializedHttp).not.toContain('body-val');
+    expect(serializedHttp).not.toContain('ext-secret');
+    expect(serializedHttp).not.toContain('tok2');
+    expect(Object.keys(httpRequests[0]?.payload ?? {})).not.toContain('headers');
+    expect(Object.keys(httpRequests[0]?.payload ?? {})).not.toContain('body');
+
+    expect(httpRequests[1]?.payload).toMatchObject({
+      method: 'GET',
+      url: 'https://api.example.com/v2/users?api_key=[redacted]&sort=asc',
+      pathname: '/v2/users',
+      sameOrigin: false,
+      status: 502,
+      ok: false,
+      route: '/orders?tab=active#summary',
+    });
+
+    expect(httpRequests[2]?.payload).toMatchObject({
+      method: 'GET',
+      url: '/api/v1/fail?access_token=[redacted]',
+      pathname: '/api/v1/fail',
+      sameOrigin: true,
+      status: 0,
+      ok: false,
+      route: '/orders?tab=active#summary',
+      error: 'Network down',
+    });
+
+    const errorHandler = listeners.get('error')?.[0];
+    errorHandler?.({
+      message: 'ReferenceError: x is not defined',
+      filename: 'src/Orders.tsx',
+      lineno: 14,
+      colno: 3,
+    });
+    const rejectionHandler = listeners.get('unhandledrejection')?.[0];
+    rejectionHandler?.({ reason: new Error('Async boom') });
+
+    const runtimeErrors = postedMessages.filter((m) => m.type === 'runtime-error');
+    expect(runtimeErrors).toHaveLength(3);
+    expect(runtimeErrors[0]?.payload).toMatchObject({
+      kind: 'http-error',
+      status: 502,
+      url: 'https://api.example.com/v2/users?api_key=[redacted]&sort=asc',
+      route: '/orders?tab=active#summary',
+    });
+    expect(runtimeErrors[0]?.payload.timestamp).toBeGreaterThan(0);
+    expect(runtimeErrors[1]?.payload).toMatchObject({
+      kind: 'error',
+      message: 'ReferenceError: x is not defined',
+      filename: 'src/Orders.tsx',
+      lineno: 14,
+      colno: 3,
+      route: '/orders?tab=active#summary',
+    });
+    expect(runtimeErrors[1]?.payload.timestamp).toBeGreaterThan(0);
+    expect(runtimeErrors[2]?.payload).toMatchObject({
+      kind: 'unhandledrejection',
+      message: 'Async boom',
+      route: '/orders?tab=active#summary',
+    });
+    expect(runtimeErrors[2]?.payload.timestamp).toBeGreaterThan(0);
   });
 
   it('GET /api/app-studio/backend-logs handles missing file, ignores path override, filters/redacts safely, and rejects symlinks/directories', async () => {
