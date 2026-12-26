@@ -3781,6 +3781,11 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
     expect(toolbar?.className.includes('flex-nowrap')).toBe(true);
     expect(toolbar?.className.includes('flex-wrap')).toBe(false);
 
+    const searchInput = container?.querySelector<HTMLInputElement>('[data-permissions-search="true"]');
+    expect(searchInput?.className.includes('h-8')).toBe(true);
+    expect(searchInput?.className.includes('pe-8')).toBe(true);
+    expect(searchInput?.className.includes('pe-7')).toBe(false);
+
     const auditorHeader = container?.querySelector('[data-permission-role-header="auditor"]');
     expect(auditorHeader instanceof HTMLButtonElement).toBe(false);
     expect(auditorHeader?.getAttribute('aria-disabled')).toBe('true');
@@ -4052,6 +4057,18 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
     expect(group?.textContent).toContain('Demo Member');
     expect(group?.textContent).toContain('Guest');
     expect(group?.textContent).toContain('Unavailable Admin');
+
+    const userRow = container?.querySelector('[data-identity-row="demo_user"]');
+    const envCodes = Array.from(userRow?.querySelectorAll('p code[dir="ltr"]') ?? []).map((el) =>
+      el.textContent?.trim(),
+    );
+    expect(envCodes).toEqual(['DEMO_USER_EMAIL', 'DEMO_USER_PASSWORD']);
+    const loginPathSpan = userRow?.querySelector('[data-identity-login-path="demo_user"]');
+    expect(loginPathSpan?.textContent).toBe('Login path: /api/v1/login');
+    expect(loginPathSpan?.getAttribute('dir') === null).toBe(true);
+    expect(loginPathSpan?.className.includes('font-mono')).toBe(false);
+    expect(loginPathSpan?.parentElement?.getAttribute('dir') === null).toBe(true);
+    expect(loginPathSpan?.parentElement?.className.includes('font-mono')).toBe(false);
 
     const unavailableSwitch = container?.querySelector<HTMLButtonElement>(
       '[data-identity-switch="disabled_admin"]',

@@ -235,14 +235,13 @@ const PermissionsMatrixContent: React.FC<PermissionsMatrixViewProps> = ({
               className="pointer-events-none absolute inset-s-2 size-3.5 text-muted-foreground"
             />
             <Input
-              inputSize="compact"
               type="text"
               value={searchQuery}
               onChange={(event) => setSearchQuery(event.target.value)}
               placeholder={t('studio.appMgmt.permissions.searchPlaceholder')}
               aria-label={t('studio.appMgmt.permissions.searchAria')}
               data-permissions-search="true"
-              className="pe-7 ps-7"
+              className="pe-8 ps-7"
             />
             {searchQuery ? (
               <Button

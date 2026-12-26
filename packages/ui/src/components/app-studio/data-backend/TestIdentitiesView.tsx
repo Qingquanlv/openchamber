@@ -130,14 +130,10 @@ const TestIdentitiesContent: React.FC<TestIdentitiesViewProps> = ({
                 const authBadge = studioBadge(actor.authenticated ? 'success' : 'neutral');
                 const unavailableBadge = studioBadge('warning');
                 const currentBadge = studioBadge('info');
-                const metadataParts: string[] = [];
-                if (actor.email_env) metadataParts.push(actor.email_env);
-                if (actor.password_env) metadataParts.push(actor.password_env);
-                if (actor.login_path) {
-                  metadataParts.push(
-                    t('studio.appMgmt.identities.loginPathLabel', { path: actor.login_path }),
-                  );
-                }
+                const envVarNames: string[] = [];
+                if (actor.email_env) envVarNames.push(actor.email_env);
+                if (actor.password_env) envVarNames.push(actor.password_env);
+                const hasMetadata = envVarNames.length > 0 || Boolean(actor.login_path);
 
                 return (
                   <article
@@ -196,12 +192,26 @@ const TestIdentitiesContent: React.FC<TestIdentitiesViewProps> = ({
                         ) : null}
                       </div>
 
-                      {metadataParts.length > 0 ? (
-                        <p
-                          dir="ltr"
-                          className="truncate font-mono typography-micro text-muted-foreground"
-                        >
-                          {metadataParts.join(' · ')}
+                      {hasMetadata ? (
+                        <p className="truncate typography-micro text-muted-foreground">
+                          {envVarNames.map((envName, index) => (
+                            <React.Fragment key={envName}>
+                              {index > 0 ? <span aria-hidden="true"> · </span> : null}
+                              <code dir="ltr" className="font-mono">
+                                {envName}
+                              </code>
+                            </React.Fragment>
+                          ))}
+                          {envVarNames.length > 0 && actor.login_path ? (
+                            <span aria-hidden="true"> · </span>
+                          ) : null}
+                          {actor.login_path ? (
+                            <span data-identity-login-path={actor.actor_id}>
+                              {t('studio.appMgmt.identities.loginPathLabel', {
+                                path: actor.login_path,
+                              })}
+                            </span>
+                          ) : null}
                         </p>
                       ) : null}
                     </div>
