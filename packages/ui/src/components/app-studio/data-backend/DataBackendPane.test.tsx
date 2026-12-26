@@ -153,6 +153,14 @@ interface MockDataBackendState {
   releaseCouponsDiagram: (() => void) | null;
   envVars: { [key: string]: string };
   missingEnvKeys: string[];
+  protectedEnvKeys: string[];
+  settingsPostOverride:
+    | ((body: {
+        target_dir: string;
+        env_updates?: { [key: string]: string };
+      }) => Response | null)
+    | null;
+  databaseStatusOverride: (() => Response) | null;
   mockSandbox: { [key: string]: TestJsonValue };
   externalRequests: string[];
   authorizationCalls: number;
@@ -222,6 +230,9 @@ const mockState: MockDataBackendState = {
     OPENAI_API_KEY: 'sk-test-secret-1234',
   },
   missingEnvKeys: ['STRIPE_WEBHOOK_SECRET'],
+  protectedEnvKeys: [],
+  settingsPostOverride: null,
+  databaseStatusOverride: null,
   mockSandbox: { enabled: true, default_status: 200 },
   externalRequests: [],
   authorizationCalls: 0,
@@ -265,6 +276,9 @@ function resetMockState(): void {
     OPENAI_API_KEY: 'sk-test-secret-1234',
   };
   mockState.missingEnvKeys = ['STRIPE_WEBHOOK_SECRET'];
+  mockState.protectedEnvKeys = [];
+  mockState.settingsPostOverride = null;
+  mockState.databaseStatusOverride = null;
   mockState.mockSandbox = { enabled: true, default_status: 200 };
   mockState.externalRequests = [];
   mockState.authorizationCalls = 0;
@@ -598,6 +612,21 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
       return Response.json({ ok: true, code: parsed.code, discount_cents: 500 });
     }
     return Response.json({ items: mockState.orderRows });
+  }
+
+  if (url.pathname === '/api/fda/studio/data/status') {
+    if (mockState.databaseStatusOverride) {
+      return mockState.databaseStatusOverride();
+    }
+    return Response.json({
+      schema_version: '1',
+      configured: true,
+      reachable: true,
+      engine: 'postgresql',
+      read_only_override: false,
+      code: null,
+      error: null,
+    });
   }
 
   if (url.pathname === '/api/fda/studio/data/tables') {
@@ -1053,6 +1082,10 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
     if (method === 'POST') {
       const parsed = settingsPostReqSchema.parse(JSON.parse(String(init?.body ?? '{}')));
       mockState.settingsUpdates.push(parsed);
+      if (mockState.settingsPostOverride) {
+        const overridden = mockState.settingsPostOverride(parsed);
+        if (overridden) return overridden;
+      }
       if (parsed.env_updates) {
         mockState.envVars = { ...mockState.envVars, ...parsed.env_updates };
         mockState.missingEnvKeys = mockState.missingEnvKeys.filter(
@@ -1084,6 +1117,7 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
         is_secret: key.includes('KEY') || key.includes('SECRET'),
       })),
       missing_env_keys: isBilling ? ['BILLING_WEBHOOK_SECRET'] : mockState.missingEnvKeys,
+      protected_env_keys: mockState.protectedEnvKeys,
       design_md_path: 'knowledge/ui/DESIGN.md',
       tokens_css_path: 'knowledge/ui/tokens.css',
       theme_preset: 'editorial',
@@ -1507,9 +1541,11 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
     await waitForCondition(() => Boolean(container?.querySelector('[data-database-grid-erd-view] [role="alert"]')));
     expect(container?.textContent).not.toContain('暂无数据表');
     expect(container?.textContent).not.toContain('暂未检测到');
-    await act(async () => container?.querySelector<HTMLButtonElement>('[data-data-backend-nav-item="settings"]')?.click());
+    await act(async () => container?.querySelector<HTMLButtonElement>('[data-data-backend-nav-item="env"]')?.click());
     await waitForCondition(() => Boolean(container?.querySelector('[data-settings-env-section] [role="alert"]')));
     expect(container?.textContent).not.toContain('暂无配置项');
+    await act(async () => container?.querySelector<HTMLButtonElement>('[data-data-backend-nav-item="settings"]')?.click());
+    await waitForCondition(() => Boolean(container?.querySelector('[data-settings-devserver-section]')));
     expect(container?.querySelector('[data-settings-devserver-section]')).not.toBeNull();
   });
 
@@ -1528,7 +1564,7 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
     expect(mockState.settingsUpdates).toHaveLength(0);
 
     mockState.unavailable = true;
-    await act(async () => container?.querySelector<HTMLButtonElement>('[data-data-backend-nav-item="settings"]')?.click());
+    await act(async () => container?.querySelector<HTMLButtonElement>('[data-data-backend-nav-item="env"]')?.click());
     await waitForCondition(() => Boolean(container?.querySelector('[data-settings-env-section] [role="alert"]')));
     expect(container?.querySelector('[data-env-missing-key]')).not.toBeNull();
     expect(container?.querySelector<HTMLButtonElement>('[data-settings-save-env]')?.disabled).toBe(true);
@@ -1562,19 +1598,35 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
 
     const navButtons = Array.from(container?.querySelectorAll('[data-data-backend-nav-item]') ?? []);
     expect(navButtons.map((el) => el.getAttribute('data-data-backend-nav-item'))).toEqual([
-      'openapi',
+      'overview',
+      'users',
+      'permissions',
       'database',
+      'openapi',
+      'identities',
       'baselines',
-      'kb',
       'mock',
+      'errors',
+      'logs',
+      'requests',
+      'kb',
+      'env',
       'settings',
     ]);
-    expect(navButtons.map((el) => el.textContent?.trim())).toEqual([
-      'OpenAPI docs',
+    expect(navButtons.map((el) => el.querySelector('span')?.textContent?.trim())).toEqual([
+      'Overview',
+      'App users',
+      'Permissions',
       'Tables',
+      'OpenAPI docs',
+      'Test identities',
       'Baselines',
-      'Knowledge base',
       'Mock sandbox',
+      'Runtime errors',
+      'Backend logs',
+      'HTTP requests',
+      'Knowledge base',
+      'Environment variables',
       'App settings',
     ]);
   });
@@ -2142,6 +2194,7 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
   });
 
   test('Row 5 & 6 MockSandboxView and AppSettingsView configure mock_sandbox, webhook trigger, .env, and dev server', async () => {
+    mockState.healthReadOnly = false;
     const devAction = {
       id: 'dev',
       name: 'Dev Server',
@@ -2218,7 +2271,7 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
 
     await act(async () => {
       container
-        ?.querySelector('[data-data-backend-nav-item="settings"]')
+        ?.querySelector('[data-data-backend-nav-item="env"]')
         ?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
     await waitForCondition(() => Boolean(container?.querySelector('[data-env-missing-key="STRIPE_WEBHOOK_SECRET"]')));
@@ -2238,6 +2291,12 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
     const envUpdate = mockState.settingsUpdates.find((entry) => Boolean(entry.env_updates));
     expect(envUpdate?.env_updates?.STRIPE_WEBHOOK_SECRET).toBe('whsec_test_999');
 
+    await act(async () => {
+      container
+        ?.querySelector('[data-data-backend-nav-item="settings"]')
+        ?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await waitForCondition(() => Boolean(container?.querySelector('[data-devserver-start="true"]')));
     const startBtn = container?.querySelector('[data-devserver-start="true"]');
     await act(async () => {
       startBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
@@ -2427,7 +2486,7 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
     await waitForCondition(() => container?.querySelector('[data-settings-webhook-deliveries="true"]') === null);
 
     await act(async () => {
-      container?.querySelector('[data-data-backend-nav-item="settings"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      container?.querySelector('[data-data-backend-nav-item="env"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
     await waitForCondition(() => Boolean(container?.querySelector('[data-env-input="STRIPE_WEBHOOK_SECRET"]')));
     const stripeInput = container?.querySelector('[data-env-input="STRIPE_WEBHOOK_SECRET"]');
@@ -2440,7 +2499,7 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
       activeSliceId: 'cart-coupon',
     });
 
-    mount(<DataBackendPane initialSection="settings" />);
+    mount(<DataBackendPane initialSection="env" />);
     await flushMicrotasks();
 
     await waitForCondition(() => Boolean(container?.querySelector('[data-env-missing-key="STRIPE_WEBHOOK_SECRET"]')));
@@ -2721,18 +2780,26 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
     });
   });
 
-  test('keeps strictly 6 base sidebar rows when /studio/components returns empty counts', async () => {
+  test('keeps strictly base 6-group sidebar rows when /studio/components returns empty counts', async () => {
     mount(<DataBackendPane />);
     await waitForCondition(() => mockState.componentsCalls.length >= 1);
     await flushMicrotasks();
 
     const navButtons = Array.from(container?.querySelectorAll('[data-data-backend-nav-item]') ?? []);
     expect(navButtons.map((el) => el.getAttribute('data-data-backend-nav-item'))).toEqual([
-      'openapi',
+      'overview',
+      'users',
+      'permissions',
       'database',
+      'openapi',
+      'identities',
       'baselines',
-      'kb',
       'mock',
+      'errors',
+      'logs',
+      'requests',
+      'kb',
+      'env',
       'settings',
     ]);
   });
@@ -2855,14 +2922,22 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
 
     const navButtons = Array.from(container?.querySelectorAll('[data-data-backend-nav-item]') ?? []);
     expect(navButtons.map((el) => el.getAttribute('data-data-backend-nav-item'))).toEqual([
-      'openapi',
+      'overview',
+      'users',
+      'permissions',
       'database',
+      'openapi',
       'component:http',
       'component:mq',
       'component:redis',
+      'identities',
       'baselines',
-      'kb',
       'mock',
+      'errors',
+      'logs',
+      'requests',
+      'kb',
+      'env',
       'settings',
     ]);
     expect(container?.querySelector('[data-data-backend-nav-item="component:email"]')).toBeNull();
@@ -3503,22 +3578,42 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
     expect(container?.textContent).not.toContain('Mock 已启用');
   });
 
-  test('hides App Settings nav item and falls back from settings section in hosted studio mode', async () => {
+  test('keeps kb, env, and settings nav items visible in hosted studio mode', async () => {
     dom.happyDOM.setURL(
       'https://12345678-1234-1234-1234-1234567890ab-studio.demoso.example.com/',
     );
     mockState.emptyPreviewTargets = true;
     try {
       mount(<DataBackendPane initialSection="settings" />);
-      await waitForCondition(() => Boolean(container?.querySelector('[data-openapi-endpoint]')));
+      await waitForCondition(() => Boolean(container?.querySelector('[data-app-settings-view="true"]')));
 
       const navIds = Array.from(container?.querySelectorAll('[data-data-backend-nav-item]') ?? []).map(
         (el) => el.getAttribute('data-data-backend-nav-item'),
       );
-      expect(navIds).toEqual(['openapi', 'database', 'baselines', 'kb', 'mock']);
-      expect(container?.querySelector('[data-data-backend-nav-item="settings"]')).toBeNull();
-      expect(container?.querySelector('[data-app-settings-view="true"]')).toBeNull();
+      expect(navIds).toEqual([
+        'overview',
+        'users',
+        'permissions',
+        'database',
+        'openapi',
+        'identities',
+        'baselines',
+        'mock',
+        'errors',
+        'logs',
+        'requests',
+        'kb',
+        'env',
+        'settings',
+      ]);
+      expect(container?.querySelector('[data-data-backend-nav-item="kb"]') !== null).toBe(true);
+      expect(container?.querySelector('[data-data-backend-nav-item="env"]') !== null).toBe(true);
+      expect(container?.querySelector('[data-data-backend-nav-item="settings"]') !== null).toBe(true);
 
+      await act(async () => {
+        container?.querySelector<HTMLButtonElement>('[data-data-backend-nav-item="openapi"]')?.click();
+      });
+      await waitForCondition(() => Boolean(container?.querySelector('[data-openapi-endpoint]')));
       const tryToggle = container?.querySelector('[data-openapi-try-toggle="true"]');
       if (tryToggle instanceof HTMLButtonElement) {
         await act(async () => {
@@ -4833,5 +4928,356 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
     expect(container?.querySelector('[data-openapi-try-error="true"]')?.textContent).toBe(
       'Bind a preview port in App settings or enter a target Base URL above before sending a request.',
     );
+  });
+
+  test('renders finalized 6-group navigation order with DB engine label and dynamic components under apis', async () => {
+    const cartDir = '/workspace/.worktrees/shop-app/cart-coupon';
+    mockState.componentsPayloadByDir[cartDir] = {
+      schema_version: '1',
+      source_digest: 'digest-nav-6',
+      egress_guard: 'block_unmocked',
+      sandbox_enabled: true,
+      counts: { http: 2, email: 0, mq: 1, redis: 0, storage: 0 },
+      items: [],
+    };
+    mount(<DataBackendPane />);
+    await waitForCondition(() =>
+      Boolean(container?.querySelector('[data-data-backend-nav-item="component:mq"]')),
+    );
+    await waitForCondition(() =>
+      Boolean(container?.querySelector('[data-data-backend-db-engine="postgresql"]')),
+    );
+
+    const groups = Array.from(container?.querySelectorAll('[data-data-backend-nav-group]') ?? []);
+    expect(groups.map((el) => el.getAttribute('data-data-backend-nav-group'))).toEqual([
+      'usersAccess',
+      'data',
+      'apis',
+      'testing',
+      'runtime',
+      'settings',
+    ]);
+    const groupItems = groups.map((group) =>
+      Array.from(group.querySelectorAll('[data-data-backend-nav-item]')).map((btn) =>
+        btn.getAttribute('data-data-backend-nav-item'),
+      ),
+    );
+    expect(groupItems).toEqual([
+      ['users', 'permissions'],
+      ['database'],
+      ['openapi', 'component:http', 'component:mq'],
+      ['identities', 'baselines', 'mock'],
+      ['errors', 'logs', 'requests'],
+      ['kb', 'env', 'settings'],
+    ]);
+    expect(container?.querySelector('[data-data-backend-nav-item="overview"]') !== null).toBe(true);
+    expect(
+      container?.querySelector('[data-data-backend-db-engine="postgresql"]')?.textContent,
+    ).toContain('PostgreSQL');
+  });
+
+  test('sidebar search matches column names, auto-expands the table tree, and selects the clicked table in database view', async () => {
+    mount(<DataBackendPane initialSection="overview" />);
+    await waitForCondition(() =>
+      Boolean(container?.querySelector('[data-data-backend-nav-search="true"]')),
+    );
+    const searchInput = container?.querySelector<HTMLInputElement>(
+      '[data-data-backend-nav-search="true"]',
+    );
+    if (!searchInput) throw new Error('Missing nav search input');
+
+    await waitForCondition(() =>
+      Boolean(container?.querySelector('[data-data-backend-db-engine="postgresql"]')),
+    );
+    expect(container?.querySelector('[data-data-backend-table-tree="true"]') === null).toBe(true);
+
+    setInputValue(searchInput, 'discount_amount');
+    await waitForCondition(() =>
+      Boolean(container?.querySelector('[data-data-backend-table-item="orders"]')),
+    );
+    expect(container?.querySelector('[data-data-backend-table-item="coupons"]') === null).toBe(true);
+
+    await act(async () => {
+      container?.querySelector<HTMLButtonElement>('[data-data-backend-table-item="orders"]')?.click();
+    });
+    await waitForCondition(() =>
+      Boolean(container?.querySelector('[data-database-grid-erd-view="true"]')),
+    );
+    await waitForCondition(() =>
+      Boolean(container?.querySelector('[data-db-cell="1:discount_amount"]')),
+    );
+  });
+
+  test('keeps kb, env, and settings visible in Hosted Studio and enforces protected_env_keys locking and 403 handling', async () => {
+    dom.happyDOM.setURL(
+      'https://12345678-1234-1234-1234-1234567890ab-studio.demoso.example.com/',
+    );
+    mockState.healthReadOnly = false;
+    mockState.protectedEnvKeys = ['DATABASE_URL'];
+    try {
+      mount(<DataBackendPane initialSection="env" />);
+      await waitForCondition(() =>
+        Boolean(container?.querySelector('[data-env-secrets-view="true"]')),
+      );
+      await waitForCondition(() =>
+        Boolean(container?.querySelector('[data-env-input="DATABASE_URL"]')),
+      );
+
+      expect(container?.querySelector('[data-data-backend-nav-item="kb"]') !== null).toBe(true);
+      expect(container?.querySelector('[data-data-backend-nav-item="env"]') !== null).toBe(true);
+      expect(container?.querySelector('[data-data-backend-nav-item="settings"]') !== null).toBe(true);
+
+      const protectedInput = container?.querySelector<HTMLInputElement>(
+        '[data-env-input="DATABASE_URL"]',
+      );
+      expect(protectedInput?.disabled).toBe(true);
+      expect(container?.querySelector('[data-env-protected-key="DATABASE_URL"]') !== null).toBe(
+        true,
+      );
+
+      const secretInput = container?.querySelector<HTMLInputElement>(
+        '[data-env-input="OPENAI_API_KEY"]',
+      );
+      expect(secretInput?.type).toBe('password');
+      await act(async () => {
+        container
+          ?.querySelector<HTMLButtonElement>('button[aria-label="Show OPENAI_API_KEY"]')
+          ?.click();
+      });
+      expect(secretInput?.type).toBe('text');
+
+      const newKeyInput = container?.querySelector<HTMLInputElement>('[data-env-new-key="true"]');
+      const newValueInput = container?.querySelector<HTMLInputElement>('[data-env-new-value="true"]');
+      if (!newKeyInput || !newValueInput) throw new Error('Missing new env inputs');
+      setInputValue(newKeyInput, 'DATABASE_URL');
+      setInputValue(newValueInput, 'postgres://hijack');
+      await act(async () => {
+        container?.querySelector<HTMLButtonElement>('[data-settings-save-env="true"]')?.click();
+      });
+      await waitForCondition(() => Boolean(container?.querySelector('[role="alert"]')));
+      expect(mockState.settingsUpdates).toHaveLength(0);
+      expect(container?.querySelector('[role="alert"]')?.textContent).toContain('DATABASE_URL');
+
+      setInputValue(newKeyInput, 'CUSTOM_FLAG');
+      setInputValue(newValueInput, '1');
+      mockState.settingsPostOverride = () =>
+        Response.json(
+          { code: 'protected_env_key', error: 'Protected env key: CUSTOM_FLAG' },
+          { status: 403 },
+        );
+      await act(async () => {
+        container?.querySelector<HTMLButtonElement>('[data-settings-save-env="true"]')?.click();
+      });
+      await waitForCondition(() =>
+        Boolean(container?.querySelector('[role="alert"]')?.textContent?.includes('CUSTOM_FLAG')),
+      );
+      expect(mockState.settingsUpdates).toHaveLength(1);
+    } finally {
+      dom.happyDOM.setURL('https://local.test/');
+    }
+  });
+
+  test('switching sliceId in the same directory resets search, table selection, usersMissingLive, and pagination while preserving active section', async () => {
+    const sharedDir = '/workspace/.worktrees/shop-app/shared-slice-dir';
+    mockState.proxyReadOverride = (body) => {
+      const currentSlice = useAppStudioStore.getState().activeSliceId;
+      if (currentSlice === 'slice-missing') {
+        return Response.json({
+          status: 404,
+          ok: false,
+          durationMs: 2,
+          contentType: 'application/json',
+          bodyText: '{"detail":"Not Found"}',
+          redirected: false,
+          redirectLocation: null,
+        });
+      }
+      if (body.path.includes('offset=20')) {
+        return Response.json({
+          status: 200,
+          ok: true,
+          durationMs: 4,
+          contentType: 'application/json',
+          bodyText: JSON.stringify({
+            items: [{ id: 21, email: 'page2@example.com', name: 'Page Two', role: 'user', is_active: true }],
+            total: 21,
+            limit: 20,
+            offset: 20,
+          }),
+          redirected: false,
+          redirectLocation: null,
+        });
+      }
+      return Response.json({
+        status: 200,
+        ok: true,
+        durationMs: 4,
+        contentType: 'application/json',
+        bodyText: JSON.stringify({
+          items: [{ id: 1, email: 'page1@example.com', name: 'Page One', role: 'user', is_active: true }],
+          total: 21,
+          limit: 20,
+          offset: 0,
+        }),
+        redirected: false,
+        redirectLocation: null,
+      });
+    };
+
+    useAppStudioStore.setState({
+      activeTargetDirectory: sharedDir,
+      activeSliceId: 'slice-a',
+    });
+    mount(<DataBackendPane initialSection="users" />);
+    await waitForCondition(() => Boolean(container?.textContent?.includes('page1@example.com')));
+
+    const searchInput = container?.querySelector<HTMLInputElement>(
+      '[data-data-backend-nav-search="true"]',
+    );
+    if (!searchInput) throw new Error('Missing nav search input');
+    setInputValue(searchInput, 'coupons');
+    await waitForCondition(() =>
+      Boolean(container?.querySelector('[data-data-backend-table-item="coupons"]')),
+    );
+
+    const nextPageBtn = container?.querySelector<HTMLButtonElement>(
+      'button[aria-label="Next page of users"]',
+    );
+    await act(async () => {
+      nextPageBtn?.click();
+    });
+    await waitForCondition(() => Boolean(container?.textContent?.includes('page2@example.com')));
+
+    await act(async () => {
+      useAppStudioStore.setState({
+        activeTargetDirectory: sharedDir,
+        activeSliceId: 'slice-missing',
+      });
+    });
+    await waitForCondition(() => Boolean(container?.querySelector('[data-app-overview-view="true"]')));
+    expect(container?.querySelector('[data-data-backend-nav-item="users"]') === null).toBe(true);
+    expect(
+      container?.querySelector<HTMLInputElement>('[data-data-backend-nav-search="true"]')?.value,
+    ).toBe('');
+
+    await act(async () => {
+      useAppStudioStore.setState({
+        activeTargetDirectory: sharedDir,
+        activeSliceId: 'slice-b',
+      });
+    });
+    await waitForCondition(() => Boolean(container?.querySelector('[data-data-backend-nav-item="users"]')));
+    await act(async () => {
+      container?.querySelector<HTMLButtonElement>('[data-data-backend-nav-item="users"]')?.click();
+    });
+    await waitForCondition(() => Boolean(container?.textContent?.includes('page1@example.com')));
+    expect(container?.textContent).not.toContain('page2@example.com');
+
+    await act(async () => {
+      container?.querySelector<HTMLButtonElement>('[data-data-backend-nav-item="settings"]')?.click();
+    });
+    await waitForCondition(() => Boolean(container?.querySelector('[data-app-settings-view="true"]')));
+    await act(async () => {
+      useAppStudioStore.setState({
+        activeTargetDirectory: sharedDir,
+        activeSliceId: 'slice-c',
+      });
+    });
+    await waitForCondition(() => Boolean(container?.querySelector('[data-app-settings-view="true"]')));
+  });
+
+  test('AppOverviewView distinguishes identity load errors from unconfigured empty state', async () => {
+    mockState.previewAuthOverride = () =>
+      Response.json({ error: 'identity service down' }, { status: 503 });
+
+    mount(<DataBackendPane initialSection="overview" />);
+    await waitForCondition(() =>
+      Boolean(container?.querySelector('[data-overview-identities-error="true"]')),
+    );
+    expect(container?.querySelector('[data-overview-identities-error="true"]')?.textContent).toContain(
+      'identity service down',
+    );
+    expect(container?.querySelector('[data-overview-identities-empty="true"]') === null).toBe(true);
+
+    mockState.previewAuthOverride = () =>
+      Response.json({
+        schema_version: '1',
+        actors: [],
+        selected_actor_id: null,
+        authenticated: false,
+        access_token: null,
+        token_type: 'bearer',
+        headers: {},
+        storage_state: {},
+      });
+
+    await act(async () => {
+      container
+        ?.querySelector<HTMLButtonElement>('[data-overview-identities-error="true"] button')
+        ?.click();
+    });
+    await waitForCondition(() =>
+      Boolean(container?.querySelector('[data-overview-identities-empty="true"]')),
+    );
+    expect(container?.querySelector('[data-overview-identities-error="true"]') === null).toBe(true);
+  });
+
+  test('clears previous project diagnostics when switching projects without clearing diagnostics on slice switches', async () => {
+    const projectADir = '/workspace/shop-app';
+    const projectBDir = '/workspace/other-app';
+    const projectBId = createProjectIdFromPath(projectBDir) ?? 'proj-other';
+    useProjectsStore.setState({
+      projects: [
+        { id: testProjectId, path: projectADir, label: 'shop-app' },
+        { id: projectBId, path: projectBDir, label: 'other-app' },
+      ],
+      activeProjectId: testProjectId,
+    });
+    useAppStudioDiagnosticsStore.getState().recordRuntimeError(`${projectADir}::root`, {
+      id: 'err-proj-a',
+      kind: 'error',
+      message: 'Project A boom',
+      previewPath: '/',
+      occurredAt: 100,
+    });
+    useAppStudioStore.setState({
+      activeProjectId: testProjectId,
+      activeTargetDirectory: projectADir,
+      activeSliceId: 'slice-1',
+    });
+
+    mount(<DataBackendPane initialSection="overview" />);
+    await waitForCondition(() => Boolean(container?.querySelector('[data-app-overview-view="true"]')));
+
+    await act(async () => {
+      useAppStudioStore.setState({ activeSliceId: 'slice-2' });
+    });
+    await flushMicrotasks();
+    expect(
+      useAppStudioDiagnosticsStore.getState().runtimeErrorsByScope[`${projectADir}::root`],
+    ).toHaveLength(1);
+
+    await act(async () => {
+      useAppStudioStore.setState({
+        activeProjectId: projectBId,
+        activeTargetDirectory: projectBDir,
+        activeSliceId: null,
+      });
+    });
+    await flushMicrotasks();
+    expect(
+      useAppStudioDiagnosticsStore.getState().runtimeErrorsByScope[`${projectADir}::root`],
+    ).toBeUndefined();
+  });
+
+  test('AppSettingsView links to Environment variables & Secrets view', async () => {
+    mount(<DataBackendPane initialSection="settings" />);
+    await waitForCondition(() => Boolean(container?.querySelector('[data-app-settings-view="true"]')));
+    const envShortcut = container?.querySelector<HTMLButtonElement>('[data-settings-open-env="true"]');
+    expect(envShortcut !== null).toBe(true);
+    await act(async () => {
+      envShortcut?.click();
+    });
+    await waitForCondition(() => Boolean(container?.querySelector('[data-env-secrets-view="true"]')));
   });
 });

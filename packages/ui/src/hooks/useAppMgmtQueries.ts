@@ -145,6 +145,46 @@ export function useStudioAdminPreviewAuth(options: {
   };
 }
 
+export function useEnsureStudioHealth(enabled: boolean): void {
+  React.useEffect(() => {
+    if (!enabled) return;
+    void useAppStudioDiagnosticsStore.getState().loadStudioHealth();
+  }, [enabled]);
+}
+
+export function useClearDiagnosticsOnProjectChange(
+  projectPath: string | null,
+  worktreesBucket?: string | null,
+): void {
+  const prevRef = React.useRef<{ projectPath: string | null; worktreesBucket: string | null }>({
+    projectPath,
+    worktreesBucket: worktreesBucket ?? null,
+  });
+
+  React.useEffect(() => {
+    const prev = prevRef.current;
+    prevRef.current = {
+      projectPath,
+      worktreesBucket: worktreesBucket ?? null,
+    };
+    if (prev.projectPath && prev.projectPath !== projectPath) {
+      const store = useAppStudioDiagnosticsStore.getState();
+      store.clearProjectDiagnostics(prev.projectPath);
+      if (prev.worktreesBucket) {
+        store.clearProjectDiagnostics(prev.worktreesBucket);
+      }
+    }
+  }, [projectPath, worktreesBucket]);
+}
+
+export function useEnsureStudioSettings(enabled: boolean, targetDirectory: string | null): void {
+  const normalizedTargetDir = normalizeTargetDir(targetDirectory);
+  React.useEffect(() => {
+    if (!enabled || !normalizedTargetDir) return;
+    void useAppStudioStageStore.getState().loadSettings(normalizedTargetDir, { force: true });
+  }, [enabled, normalizedTargetDir]);
+}
+
 export function useStudioReadOnly(): boolean {
   const studioHealthStatus = useAppStudioDiagnosticsStore((state) => state.studioHealthStatus);
   const studioReadOnly = useAppStudioDiagnosticsStore((state) => state.studioReadOnly);

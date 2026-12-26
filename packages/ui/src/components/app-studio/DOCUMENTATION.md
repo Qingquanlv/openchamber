@@ -15,6 +15,9 @@ FDA supplies role declarations, account bindings, database metadata, and case ev
 - Single-shot request replay and app-user reads go exclusively through `POST /api/app-studio/preview/proxy-read` with `GET` or `HEAD`, never follow redirects, and forward only explicit `appAuthorization` and allowlisted `appHeaders` without leaking host cookies or tokens.
 - Recorded diagnostics in `useAppStudioDiagnosticsStore` never persist bearer tokens, cookies, or request bodies, normalize preview filenames before opening the Code drawer, and treat Hosted `previewOrigin` URLs as `sameOrigin: true`.
 - Replaying a request requires explicit confirmation showing the active identity (localized Guest label when unauthenticated), never overwrites the original request record, and aborts via `AbortController` on workspace change or unmount.
+- `DataBackendPane` lifts `activeSection` above its keyed content subtree (`${normalizedTarget || '__none__'}::${effectiveSliceId || ''}`), so switching `sliceId` in the same directory keeps the user on the current section while resetting search, table selection, `usersMissingLive`, and `AppUsersView` pagination.
+- Hosted Studio keeps `kb`, `env`, and `settings` visible. `EnvSecretsView` locks `protected_env_keys`, omits them from submitted updates, blocks adding protected names client-side, and maps HTTP 403 `protected_env_key` responses directly without hiding the error behind the stage store.
+- `AppOverviewView` keeps identity, database, baseline, and authorization load failures distinct from empty or unconfigured states.
 
 ## Decisions
 
@@ -25,3 +28,7 @@ Architecture can be inspected without a running app. Applying an account while b
 ### Why isolate `preview/proxy-read` from `/__app_preview/*`
 
 The `/__app_preview/*` proxy serves interactive iframe traffic and may forward mutations or redirects. App management reads and diagnostics replay must remain strictly read-only, stop at 3xx redirects, and keep host session credentials isolated from the target app.
+
+### Why split `EnvSecretsView` from `AppSettingsView`
+
+Splitting `.env` editing from dev-server controls lets Hosted Studio expose `kb`, `env`, and `settings` uniformly while keeping managed keys locked with `protected_env_keys`. `AppSettingsView` keeps a shortcut card pointing to `env` so existing settings workflows stay discoverable.

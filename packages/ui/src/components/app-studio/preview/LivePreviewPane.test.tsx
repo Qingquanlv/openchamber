@@ -1298,6 +1298,17 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
       'App management',
       'Code',
     ]);
+    const { useI18nStore } = await import('@/lib/i18n/store');
+    await act(async () => {
+      await useI18nStore.getState().setLocale('zh-CN');
+    });
+    try {
+      expect(container?.querySelector('[data-stage-tab="data-backend"]')?.textContent?.trim()).toBe('应用管理');
+    } finally {
+      await act(async () => {
+        await useI18nStore.getState().setLocale('en');
+      });
+    }
     for (const tab of tabs) {
       expect(tab.className).toContain('whitespace-nowrap');
       expect(tab.className).toContain('shrink-0');
