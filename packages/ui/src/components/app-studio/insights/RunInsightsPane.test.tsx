@@ -937,6 +937,8 @@ function buildInsightsResponse(sliceId: string | null, targetDir: string | null)
 const testProjectId = 'proj-shop';
 
 let qualityFixture: {
+  round?: number;
+  missing?: boolean;
   conditional?: boolean;
   approved?: boolean;
   stale?: boolean;
@@ -1056,7 +1058,7 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
     }
     if (qualityFixture) {
       const { saved, waiting, conditional, approved } = qualityFixture;
-      const round_number = saved ? 2 : 1;
+      const round_number = qualityFixture.round ?? (saved ? 2 : 1);
       return Response.json({
         ...buildInsightsResponse(sliceId, targetDir),
         implementation_round: qualityFixture.dispatched ? 2 : 1,
@@ -1064,7 +1066,7 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
           order, role: 'implement', stage: 'implement', session_id: 'impl-' + order,
           state: 'completed', started_at: '2026-12-14T09:52:00Z',
         })),
-        quality_report: {
+        quality_report: qualityFixture.missing ? null : {
           slice_id: sliceId,
           round_number,
           verdict_summary: saved ? 'Retested' : 'Early block',
@@ -1078,8 +1080,10 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
             retest: saved ? 'passed' : null,
           })),
         },
-        quality_report_summary: {
+        quality_report_summary: qualityFixture.missing ? null : {
           round_number,
+          collected_tests: 5, passed_tests: 3, failed_tests: 1, skipped_tests: 1,
+          test_runs: [{ family: 'baseline', status: 'failed', duration_ms: 231 }],
           approved,
           mandatory_passed: Boolean(conditional || saved),
           history: [
@@ -1426,6 +1430,119 @@ describe('RunInsightsPane', () => {
     expect(mockState.decideCalls).toHaveLength(0);
   });
 
+  async function authorizeRepair() {
+    const selectors = Array.from(container?.querySelectorAll('select') ?? []);
+    expect(selectors).toHaveLength(4);
+    for (const [index, value] of [
+      [0, 'known_issue'],
+      [2, 'not_issue'],
+      [3, 'fix_now'],
+    ] as const) {
+      await act(async () => {
+        selectors[index].value = value;
+        selectors[index].dispatchEvent(new Event('change', { bubbles: true }));
+      });
+    }
+    const confirm = Array.from(container?.querySelectorAll('button') ?? []).find((button) =>
+      button.textContent?.includes('rerun (1)'),
+    );
+    expect(confirm).toBeDefined();
+    await act(async () => {
+      confirm?.click();
+    });
+    expect(qualityFixture?.submissions).toHaveLength(0);
+    const dialog = document.querySelector('[role="dialog"]');
+    expect(dialog?.textContent).toContain('1');
+    expect(dialog?.textContent).toContain('tokens');
+    const submit = dialog?.querySelector<HTMLButtonElement>('[data-confirm-repair]');
+    expect(submit).toBeDefined();
+    await act(async () => {
+      submit?.click();
+      submit?.click();
+    });
+    await flushMicrotasks();
+  }
+
+  test('conditional reason counts trimmed Unicode code points', async () => {
+    const { validReason } = await import('./QualityReportView');
+    expect([' ', '甲', '甲'.repeat(4096), '甲'.repeat(4097), '  ' + '🌱'.repeat(4096)].map(validReason))
+      .toEqual([false, true, true, false, true]);
+  });
+
+  test('accepted decisions stay frozen after a failed dispatch and a stale readback', async () => {
+    const { opencodeClient } = await import('@/lib/opencode/client');
+    const { useSelectionStore } = await import('@/sync/selection-store');
+    const { appStudioApi } = await import('@/lib/app-studio/apiClient');
+    useSelectionStore.getState().saveSessionModelSelection('ses-cart-main', 'openai', 'model-a');
+    const decide = spyOn(appStudioApi, 'decideIssues');
+    const send = spyOn(opencodeClient, 'sendMessage').mockRejectedValueOnce(new Error('private instruction'));
+    qualityFixture = { saved: false, submissions: [] };
+    try {
+      useAppStudioStore.getState().setActiveInsightsSection('report');
+      mount(<RunInsightsPane />);
+      await flushMicrotasks();
+      await authorizeRepair();
+      await waitForCondition(() => Boolean(container?.querySelector('[role="alert"]')));
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(container?.textContent).toContain('Decisions recorded');
+      expect(container?.textContent).not.toContain('private instruction');
+      expect(container?.querySelector('[data-retry-decision]')).toBeNull();
+      qualityFixture.waiting = false;
+      await refreshReport();
+      await act(async () => { useAppStudioStore.getState().setActiveInsightsSection('eval'); });
+      await act(async () => { useAppStudioStore.getState().setActiveInsightsSection('report'); });
+      expect(container?.querySelector('select:enabled')).toBeNull();
+      expect(decide.mock.calls).toHaveLength(1);
+    } finally {
+      decide.mockRestore();
+      send.mockRestore();
+      qualityFixture = null;
+    }
+  });
+
+  async function refreshReport() {
+    await act(async () => { container?.querySelector<HTMLButtonElement>('[data-run-insights-refresh]')?.click(); });
+    await flushMicrotasks();
+  }
+
+  test('a missing report keeps only the scoped read-only copy and a new round clears decisions', async () => {
+    qualityFixture = { saved: false, submissions: [] };
+    try {
+      useAppStudioStore.getState().setActiveInsightsSection('report');
+      mount(<RunInsightsPane />);
+      await flushMicrotasks();
+      expect(container?.querySelector('[data-quality-report-overview]')?.textContent).toContain('3/5');
+      expect(container?.textContent).toContain('Failed 1 · Skipped 1');
+      const choose = async () => {
+        const selector = container?.querySelectorAll('select')[1];
+        if (!selector) throw new Error('Missing issue decision');
+        await act(async () => {
+          selector.value = 'not_issue';
+          selector.dispatchEvent(new Event('change', { bubbles: true }));
+        });
+      };
+      await choose();
+      qualityFixture.round = 2;
+      await refreshReport();
+      expect(container?.querySelectorAll('select')[1]?.value).toBe('');
+      await choose();
+      await act(async () => { setupStudioContext({ sliceId: 'other' }); });
+      await flushMicrotasks();
+      expect(container?.querySelectorAll('select')[1]?.value).toBe('');
+      qualityFixture.missing = true;
+      await refreshReport();
+      expect(container?.textContent).toContain('Early block');
+      expect(container?.textContent).toContain('Read-only');
+      expect(container?.querySelector('select:enabled')).toBeNull();
+      await act(async () => { setupStudioContext(); });
+      await flushMicrotasks();
+      expect(container?.textContent).not.toContain('Early block');
+      expect(qualityFixture.submissions).toHaveLength(0);
+    } finally {
+      qualityFixture = null;
+    }
+  });
+
   test('submits all choices in one batch, sends only the authorized repair to the bound session and refreshes', async () => {
     const { opencodeClient } = await import('@/lib/opencode/client');
     const { useSelectionStore } = await import('@/sync/selection-store');
@@ -1461,25 +1578,7 @@ describe('RunInsightsPane', () => {
       await flushMicrotasks();
       expect(container?.querySelectorAll('[data-quality-issue="known-1"]')).toHaveLength(1);
       expect(container?.textContent).toContain('fuzz · 25');
-      const selectors = Array.from(container?.querySelectorAll('select') ?? []);
-      expect(selectors).toHaveLength(4);
-      for (const [index, value] of [
-        [0, 'known_issue'],
-        [2, 'not_issue'],
-        [3, 'fix_now'],
-      ] as const) {
-        await act(async () => {
-          selectors[index].value = value;
-          selectors[index].dispatchEvent(new Event('change', { bubbles: true }));
-        });
-      }
-      const confirm = Array.from(container?.querySelectorAll('button') ?? []).find((button) =>
-        button.textContent?.includes('rerun (1)'),
-      );
-      expect(confirm).toBeDefined();
-      await act(async () => {
-        confirm?.click();
-      });
+      await authorizeRepair();
       await waitForCondition(() => Boolean(container?.textContent?.includes('repair_required')));
       expect(calls).toEqual([]);
       await act(async () => { useAppStudioStore.getState().setActiveInsightsSection('workflow'); });
@@ -1567,6 +1666,7 @@ describe('RunInsightsPane', () => {
       });
       expect(send).not.toHaveBeenCalled();
       expect(container?.querySelector('textarea')).toBeNull();
+      expect(container?.textContent).toContain('Approval covers this report only');
       await act(async () => {
         container?.querySelector<HTMLButtonElement>('[data-run-insights-nav-item="report"]')?.click();
       });
@@ -1575,9 +1675,33 @@ describe('RunInsightsPane', () => {
       });
       expect(container?.textContent).toContain('implement model-a');
       expect(container?.textContent).toContain('80.0% (n=30)');
-      expect(container?.textContent).toContain('— (n=0)');
+      expect(container?.textContent).toContain('Not collected');
+      expect(container?.textContent).toContain('231 ms');
     } finally {
       send.mockRestore();
+      qualityFixture = null;
+    }
+  });
+
+  test('an unknown decision response refreshes without replaying a repair', async () => {
+    const { appStudioApi } = await import('@/lib/app-studio/apiClient');
+    const decide = spyOn(appStudioApi, 'decideIssues').mockRejectedValueOnce(new Error('private instruction'));
+    qualityFixture = { saved: false, submissions: [] };
+    try {
+      useAppStudioStore.getState().setActiveInsightsSection('report');
+      mount(<RunInsightsPane />);
+      await flushMicrotasks();
+      const reads = mockState.getCalls.length;
+      await authorizeRepair();
+      expect(mockState.getCalls.length).toBeGreaterThan(reads);
+      expect(container?.textContent).toContain('Submission unconfirmed');
+      expect(container?.textContent).not.toContain('Decisions recorded');
+      expect(container?.textContent).not.toContain('private instruction');
+      await refreshReport();
+      expect(container?.querySelector('select:enabled')).toBeNull();
+      expect(decide.mock.calls).toHaveLength(1);
+    } finally {
+      decide.mockRestore();
       qualityFixture = null;
     }
   });
@@ -1602,6 +1726,7 @@ describe('RunInsightsPane', () => {
       await flushMicrotasks();
       expect(container?.querySelector('[role="alert"]')?.textContent).toContain('Stale quality report');
       expect(container?.querySelectorAll('select')[1].value).toBe('not_issue');
+      expect(container?.querySelectorAll('select')[1].disabled).toBe(true);
     } finally {
       qualityFixture = null;
     }
@@ -1740,6 +1865,7 @@ describe('RunInsightsPane', () => {
     const view = container?.querySelector('[data-quality-report-view="true"]');
     expect(view?.textContent).toContain('Formal verification passed and all issues are closed.');
     expect(view?.textContent).toContain('可发布');
+    expect(view?.querySelector('[data-quality-pass-rate]')?.textContent).toBe('Not calculated');
     expect(view?.textContent).toContain('ISS-1234567890abcdef');
     expect(view?.textContent).toContain('Missing pagination total field');
     expect(view?.textContent).toContain('SCN_LIST_ITEMS');
@@ -2167,7 +2293,7 @@ describe('RunInsightsPane', () => {
     expect(fuzz()?.textContent).not.toContain('21/21');
   });
 
-  test('EvalMetricsView renders 25 tri-state metrics without faking unavailable as 0% and surfaces live session telemetry with — fallback', async () => {
+  test('EvalMetricsView renders 25 tri-state metrics without faking unavailable as 0% and surfaces live session telemetry with a missing-data label', async () => {
     useAppStudioStore.getState().setActiveInsightsSection('eval');
     mount(<RunInsightsPane />);
     await flushMicrotasks();
@@ -2179,7 +2305,7 @@ describe('RunInsightsPane', () => {
 
     const unavailRow = container?.querySelector('[data-eval-metric-key="strict_span_match_rate"]');
     expect(unavailRow?.getAttribute('data-eval-metric-status')).toBe('unavailable');
-    expect(unavailRow?.textContent).toContain('—');
+    expect(unavailRow?.textContent).toContain('Not collected');
     expect(unavailRow?.textContent).not.toContain('0%');
     expect(unavailRow?.textContent).toContain('No complete strict comparison');
 
@@ -2193,7 +2319,7 @@ describe('RunInsightsPane', () => {
     expect(zeroMeasuredRow?.textContent).toContain('0%');
 
     const telemetryPanel = container?.querySelector('[data-eval-live-telemetry="true"]');
-    expect(telemetryPanel?.textContent).toContain('—');
+    expect(telemetryPanel?.textContent).toContain('Not collected');
     expect(telemetryPanel?.textContent).not.toContain('$0.00');
 
     await act(async () => {
@@ -2631,7 +2757,7 @@ describe('RunInsightsPane', () => {
         Boolean(container?.querySelector('[data-eval-live-telemetry="true"]')),
       );
       const beforeText = container?.querySelector('[data-eval-live-telemetry="true"]')?.textContent ?? '';
-      expect(beforeText).toContain('—');
+      expect(beforeText).toContain('Not collected');
       expect(beforeText).not.toContain('$0.08');
 
       const streamedAssistantMsg: Message = {
@@ -2884,6 +3010,9 @@ describe('RunInsightsPane', () => {
       const retainedSelectors = Array.from(container?.querySelectorAll('select') ?? []);
       expect(retainedSelectors).toHaveLength(4);
       expect(retainedSelectors[1].value).toBe('known_issue');
+      expect(retainedSelectors[1].disabled).toBe(true);
+      await refreshReport();
+      expect(retainedSelectors[1].disabled).toBe(false);
 
       await act(async () => {
         retainedSelectors[1].value = '';

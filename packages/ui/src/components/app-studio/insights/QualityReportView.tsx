@@ -1,6 +1,8 @@
 import { studioBadge } from '../studioStatus';
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from '@/components/ui/dialog';
+import type { Review } from '@/stores/appStudioQualityAction';
 import { Button } from '@/components/ui/button';
 import {
   isQualityDigest,
@@ -19,7 +21,8 @@ interface QualityReportViewProps {
   report: QualityReport | null;
   summary?: QualitySummary | null;
   readOnly?: boolean;
-  onRefresh?: () => void;
+  disabled: boolean;
+  onSubmit: (input: Review) => Promise<void>;
   onOpenTests: () => void;
 }
 
@@ -88,23 +91,26 @@ const FAMILY_LABELS: Record<string, string> = {
   exploratory: '探索性测试',
 };
 
-const formatPercent = (passed: number, total: number): string => {
-  if (total <= 0) return '—';
-  return `${Math.round((passed / total) * 100)}%`;
-};
+export function validReason(value: string): boolean {
+  const length = Array.from(value.trim()).length;
+  return length >= 1 && length <= 4096;
+}
 
 export const QualityReportView: React.FC<QualityReportViewProps> = ({
   targetDirectory = '',
   report,
   summary = null,
   readOnly = false,
-  onRefresh,
+  disabled,
+  onSubmit,
   onOpenTests,
 }) => {
   const { t } = useI18n();
   const [showReleaseHelp, setShowReleaseHelp] = React.useState(false);
   const openCodeDrawer = useAppStudioStageStore((state) => state.openCodeDrawer);
-  const submitQualityReview = useAppStudioStageStore((state) => state.submitQualityReview);
+  const [confirming, setConfirming] = React.useState(false);
+  const formatPercent = (passed: number, total: number) =>
+    total > 0 ? `${Math.round((passed / total) * 100)}%` : t('studio.quality.notCalculated');
 
   const pendingIssues = React.useMemo(
     () =>
@@ -114,24 +120,10 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
     [report],
   );
 
-  const reportDigestKey = `${report?.slice_id ?? ''}:${summary?.report_sha256 ?? ''}:${summary?.round_number ?? 0}`;
   const [selected, setSelected] = React.useState<Map<string, Choice | null | undefined>>(
     () => new Map(pendingIssues.map((i) => [i.issue_id, i.decision])),
   );
   const [reason, setReason] = React.useState('');
-  const [busy, setBusy] = React.useState(false);
-  const [reviewError, setReviewError] = React.useState('');
-  const prevDigestKeyRef = React.useRef(reportDigestKey);
-
-  React.useEffect(() => {
-    if (prevDigestKeyRef.current !== reportDigestKey) {
-      prevDigestKeyRef.current = reportDigestKey;
-      setSelected(new Map(pendingIssues.map((i) => [i.issue_id, i.decision])));
-      setReason('');
-      setReviewError('');
-    }
-  }, [pendingIssues, reportDigestKey]);
-
   if (!report) {
     return (
       <div
@@ -139,7 +131,7 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
         className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-muted-foreground"
       >
         <Icon name="file-code" className="size-7 text-muted-foreground/50" />
-        <p className="text-xs">当前 Slice 尚未生成质量报告（quality-report.yaml）。</p>
+        <p className="text-xs">{t('studio.flow.awaiting')}</p>
       </div>
     );
   }
@@ -154,7 +146,7 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
 
   const validDigest = isQualityDigest(summary?.report_sha256) ? summary.report_sha256 : null;
   const canReview = Boolean(
-    !readOnly && validDigest && summary && !summary.sealed && summary.awaiting_decision,
+    !readOnly && validDigest && summary && !summary.sealed && summary.awaiting_decision && pendingIssues.length > 0,
   );
   const canApprove = Boolean(
     !readOnly &&
@@ -173,32 +165,26 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
   }
   const fixNowCount = decisions.filter((item) => item.decision === 'fix_now').length;
 
-  const handleSaveReview = async () => {
-    if (busy || !validDigest || !summary || (!canReview && !canApprove)) return;
-    setBusy(true);
-    setReviewError('');
-    try {
-      const scope = {
-        round: summary.round_number,
-        targetDir: targetDirectory,
-        sliceId: report.slice_id,
-        digest: validDigest,
-      };
-      await submitQualityReview(
-        canApprove ? { ...scope, reason: reason.trim() } : { ...scope, decisions },
-      );
-      onRefresh?.();
-    } catch (cause) {
-      setReviewError(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      setBusy(false);
-    }
+  const locked = disabled || readOnly;
+  const reasonValid = validReason(reason);
+  const needsRepair = !canApprove && fixNowCount > 0;
+  const canSubmit = !locked && (canApprove ? reasonValid : canReview && decisions.length === pendingIssues.length);
+  const handleSaveReview = () => {
+    if (!canSubmit || !validDigest || !summary || (needsRepair && !confirming)) return;
+    setConfirming(false);
+    const scope = {
+      round: summary.round_number,
+      targetDir: targetDirectory,
+      sliceId: report.slice_id,
+      digest: validDigest,
+    };
+    void onSubmit(canApprove ? { ...scope, reason: reason.trim() } : { ...scope, decisions });
   };
 
   const renderDecisionSelector = (issueId?: string) => (
     <select
       className="rounded-md border border-border bg-background p-1 text-xs"
-      disabled={busy}
+      disabled={locked}
       value={issueId ? (selected.get(issueId) ?? '') : ''}
       aria-label={issueId ?? t('studio.quality.all')}
       onChange={(event) => {
@@ -271,9 +257,10 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
                 {summary.verify_mode}
               </span>
             ) : null}
+            {locked && <span role="status" className="typography-micro text-muted-foreground">{t('studio.flow.readOnly')}</span>}
             {showRoundHeader && summary ? (
               <span className="rounded-md bg-muted/60 px-1.5 py-0.5 font-mono typography-micro text-muted-foreground">
-                {summary.closure_state} {summary.approved ? '✓' : ''}
+                {summary.closure_state} {summary.approved && t('studio.quality.approvedScope')}
               </span>
             ) : null}
           </div>
@@ -381,7 +368,7 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
                 <div
                   className={cn(
                     'h-full rounded-full transition-all',
-                    failed === 0 ? 'bg-[var(--status-success)]' : passed > 0 ? 'bg-[var(--status-warning)]' : 'bg-[var(--status-error)]',
+                    passed === collected && !failed && !skipped ? 'bg-[var(--status-success)]' : passed > 0 ? 'bg-[var(--status-warning)]' : 'bg-[var(--status-error)]',
                   )}
                   style={{ width: `${passRatio}%` }}
                 />
@@ -395,7 +382,7 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
               {report.verify_fix_cycles_used} / {report.max_verify_fix_cycles}
             </div>
             <div className="mt-0.5 typography-micro text-muted-foreground">
-              {failed > 0 || skipped > 0 ? `失败 ${failed} · 跳过 ${skipped}` : '无失败用例'}
+              {summary && <>{t('studio.quality.failed')} {failed} · {t('studio.quality.skipped')} {skipped}</>}
             </div>
           </div>
 
@@ -457,7 +444,9 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
               {summary.families.map((fam) => {
                 const pct =
                   fam.collected > 0 ? Math.max(0, Math.min(100, (fam.passed / fam.collected) * 100)) : 0;
-                const allPassed = fam.failed === 0 && fam.collected > 0;
+                const allPassed = fam.passed === fam.collected && fam.collected > 0 && !fam.failed && !fam.skipped;
+                const tone = allPassed ? 'bg-[var(--status-success)]'
+                  : fam.failed ? 'bg-[var(--status-error)]' : 'bg-[var(--status-warning)]';
                 const familyLabel = FAMILY_LABELS[fam.family];
                 return (
                   <div
@@ -498,23 +487,16 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
                         </div>
                         <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-muted/70">
                           <div
-                            className={cn(
-                              'h-full rounded-full',
-                              allPassed ? 'bg-[var(--status-success)]' : 'bg-[var(--status-error)]',
-                            )}
+                            className={cn('h-full rounded-full', tone)}
                             style={{ width: `${pct}%` }}
                           />
                         </div>
                       </div>
 
                       <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-muted/60 px-1.5 py-0.5 typography-micro font-medium text-foreground">
-                        <span
-                          className={cn(
-                            'size-1.5 rounded-full',
-                            allPassed ? 'bg-[var(--status-success)]' : 'bg-[var(--status-error)]',
-                          )}
-                        />
-                        <span>{allPassed ? '通过' : '失败'}</span>
+                        <span className={cn('size-1.5 rounded-full', tone)} />
+                        <span>{allPassed ? t('studio.quality.passed') : fam.failed ? t('studio.quality.failed')
+                          : fam.skipped ? t('studio.quality.skipped') : t('studio.quality.notCalculated')}</span>
                       </span>
                     </div>
                   </div>
@@ -861,7 +843,7 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
                           className="inline-flex max-w-full items-center gap-1 rounded border border-border/60 bg-muted/20 px-1.5 py-0.5 font-mono typography-micro text-muted-foreground hover:bg-interactive-hover hover:text-foreground"
                         >
                           <Icon name="file-code" className="size-3 shrink-0" />
-                          <span className="truncate">{refPath}</span>
+                          <span className="truncate">{refPath.split(/[\\/]/).at(-1)}</span>
                         </button>
                       ))}
                       {known && projectDir && issue.decision === 'known_issue' && /^[\w-]+$/.test(known.module) ? (
@@ -888,17 +870,13 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
           </div>
         )}
 
-        {reviewError ? (
-          <p role="alert" className="text-xs text-[var(--status-error-text)]">
-            {reviewError}
-          </p>
-        ) : null}
-
         {canApprove ? (
           <label className="flex flex-col gap-1 text-xs">
-            <span>{t('studio.quality.reason')}</span>
+            <span>{t('studio.quality.reason')} (1–4096)</span>
             <textarea
               className="rounded-md border border-border bg-background p-2 text-xs"
+              disabled={locked}
+              aria-invalid={reason.length > 0 && !reasonValid}
               value={reason}
               onChange={(e) => setReason(e.currentTarget.value)}
             />
@@ -909,11 +887,8 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
           <div className="pt-1">
             <Button
               size="sm"
-              onClick={() => void handleSaveReview()}
-              disabled={
-                busy ||
-                (canApprove ? !reason.trim() : decisions.length !== pendingIssues.length)
-              }
+              onClick={() => needsRepair ? setConfirming(true) : handleSaveReview()}
+              disabled={!canSubmit}
             >
               {canApprove
                 ? t('studio.quality.approve')
@@ -921,6 +896,20 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
                   ? `${t('studio.quality.rerun')} (${fixNowCount})`
                   : t('studio.quality.save')}
             </Button>
+            <Dialog open={confirming && canSubmit} onOpenChange={setConfirming}>
+              <DialogContent>
+                <DialogTitle>{t('studio.quality.rerun')}</DialogTitle>
+                <DialogDescription>{t('studio.quality.authorizeRepair', { count: fixNowCount })}</DialogDescription>
+                <DialogFooter>
+                  <Button variant="outline" onClick={() => setConfirming(false)}>
+                    {t('dialog.common.actions.cancel')}
+                  </Button>
+                  <Button data-confirm-repair disabled={!canSubmit} onClick={handleSaveReview}>
+                    {t('studio.quality.rerun')}
+                  </Button>
+                </DialogFooter>
+              </DialogContent>
+            </Dialog>
           </div>
         ) : null}
       </section>

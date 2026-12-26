@@ -1,3 +1,6 @@
+import { captureRuntimeInstance } from '@/lib/runtime-switch';
+import { AppStudioApiError } from '@/lib/app-studio/apiClient';
+import { RepairDispatchUnconfirmedError, type Review } from '@/stores/appStudioQualityAction';
 import { useI18n } from '@/lib/i18n';
 import { useAppStudioStageStore, resolvePreviewWorkspaceKey } from '@/stores/useAppStudioStageStore';
 import React from 'react';
@@ -66,6 +69,76 @@ function stepAdvanced(before: ParsedRunInsights, data: ParsedRunInsights, stage:
   return !prior || prior.status !== current.status || current.attempt_count > prior.attempt_count ||
     (current.attempt_orders?.at(-1) ?? 0) > (prior.attempt_orders?.at(-1) ?? 0) ||
     Boolean(current.ended_at && current.ended_at !== prior.ended_at);
+}
+
+// Keep the last readable report and the write receipt across tab switches in this pane only.
+function useReportEvidence(workspace: string, data: ParsedRunInsights | null, refresh: () => void) {
+  const submitQualityReview = useAppStudioStageStore((state) => state.submitQualityReview);
+  const report = data?.qualityReport;
+  const summary = data?.qualityReportSummary;
+  const [owner, setOwner] = React.useState(() => ({ workspace, current: captureRuntimeInstance() }));
+  if (owner.workspace !== workspace || !owner.current()) {
+    setOwner({ workspace, current: captureRuntimeInstance() });
+  }
+
+  const [copy, setCopy] = React.useState<{
+    owner: typeof owner;
+    report: NonNullable<typeof report>;
+    summary: NonNullable<typeof summary>;
+  } | null>(null);
+  if (copy && (copy.owner !== owner || (summary && summary.round_number > copy.summary.round_number))) {
+    setCopy(null);
+  } else if (report && summary && report.slice_id === data?.sliceId && report.round_number === summary.round_number &&
+    summary.round_number > 0 && isQualityDigest(summary.report_sha256) && copy?.report !== report) {
+    setCopy({ owner, report, summary });
+  }
+
+  type Outcome = 'pending' | 'recorded' | 'dispatchUnknown' | 'decisionUnknown' | 'staleReport';
+  const [receipt, setReceipt] = React.useState<{
+    owner: typeof owner; digest: string; round: number; outcome: Outcome;
+  } | null>(null);
+  if (receipt && (receipt.owner !== owner || (summary && summary.round_number > receipt.round))) {
+    setReceipt(null);
+  }
+  const lock = React.useRef<typeof owner | null>(null);
+  const active = React.useRef<typeof owner | null>(null);
+  React.useLayoutEffect(() => {
+    active.current = owner;
+    return () => { active.current = null; };
+  }, [owner]);
+
+  const submit = async (input: Review) => {
+    if (lock.current === owner || active.current !== owner || !owner.current()) return;
+    lock.current = owner;
+    const request = { owner, digest: input.digest, round: input.round };
+    setReceipt({ ...request, outcome: 'pending' });
+    let outcome: Outcome = 'recorded';
+    try {
+      await submitQualityReview(input);
+    } catch (cause) {
+      outcome = cause instanceof RepairDispatchUnconfirmedError ? 'dispatchUnknown'
+        : cause instanceof AppStudioApiError && (cause.status === 409 || cause.status === 422)
+          ? 'staleReport' : 'decisionUnknown';
+    } finally {
+      if (lock.current === owner) lock.current = null;
+    }
+    if (active.current !== owner || !owner.current()) return;
+    setReceipt((last) => last?.owner === owner ? { ...request, outcome } : last);
+    refresh();
+  };
+
+  const held = !report ? copy : null;
+  const matches = receipt && (receipt.digest === summary?.report_sha256 || held ||
+    receipt.outcome === 'pending' || receipt.outcome === 'dispatchUnknown');
+  const outcome = matches ? receipt.outcome : null;
+  return {
+    report: report ?? copy?.report ?? null,
+    summary: held ? held.summary : summary,
+    held: Boolean(held),
+    frozen: outcome !== null,
+    warning: outcome === 'recorded' || outcome === 'pending' ? null : outcome,
+    submit,
+  };
 }
 
 export const RunInsightsPane: React.FC = () => {
@@ -170,6 +243,8 @@ export const RunInsightsPane: React.FC = () => {
     data?.lifecycle === 'finalized' || summary?.closure_state === 'finalized';
   const readOnly = Boolean(archived || conflict || incomplete || interrupted || stale || checking || building || !effectiveSliceId ||
     data?.workflowSteps.some((step) => step.status === 'running') || summary?.closure_state === 'repair_required');
+
+  const evidence = useReportEvidence(workspace, data, refresh);
 
   const previous = React.useRef({ workspace, building, checking, revision });
   React.useEffect(() => {
@@ -358,15 +433,21 @@ export const RunInsightsPane: React.FC = () => {
                     </Tabs.Tab>
                   ))}
                 </Tabs.List>
-                <Tabs.Panel value="report" className="min-h-0 flex-1">
+                <Tabs.Panel value="report" className="flex min-h-0 flex-1 flex-col">
+                  {evidence.warning && (
+                    <p role="alert" className="mx-4 mt-2 shrink-0 rounded-lg bg-[var(--status-warning-background)] p-3 text-xs text-[var(--status-warning-text)]">
+                      {t(`studio.quality.${evidence.warning}`)}
+                    </p>
+                  )}
                   <QualityReportView
-                    key={`${scopeKey}:${data.qualityReportSummary?.report_sha256 ?? ''}`}
+                    key={JSON.stringify([workspace, evidence.summary?.round_number, evidence.summary?.report_sha256])}
                     targetDirectory={effectiveTargetDirectory}
-                    report={data.qualityReport}
-                    summary={data.qualityReportSummary}
-                    readOnly={readOnly}
+                    report={evidence.report}
+                    summary={evidence.summary}
+                    readOnly={readOnly || evidence.held}
+                    disabled={status !== 'loaded' || evidence.frozen}
+                    onSubmit={evidence.submit}
                     onOpenTests={() => handleSelectSection('tests')}
-                    onRefresh={refresh}
                   />
                 </Tabs.Panel>
                 <Tabs.Panel value="eval" className="min-h-0 flex-1">

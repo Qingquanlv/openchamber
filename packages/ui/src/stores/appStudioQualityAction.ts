@@ -20,6 +20,13 @@ export type Review = { round: number; sliceId: string; targetDir: string; digest
   | { reason: string }
 );
 
+export class RepairDispatchUnconfirmedError extends Error {
+  constructor(cause: unknown) {
+    super('Repair dispatch unconfirmed', { cause });
+    this.name = 'RepairDispatchUnconfirmedError';
+  }
+}
+
 async function submitQualityReview(input: Review, onRepair: (round: number, afterOrder: number, projectDir: string, runtimeKey: string) => void) {
   const { sliceId, targetDir, digest } = input;
   const current = captureRuntimeInstance();
@@ -43,17 +50,24 @@ async function submitQualityReview(input: Review, onRepair: (round: number, afte
       throw new Error('FDA authorization mismatch');
     }
     if (result.fix_now.length) {
-      if (!result.dispatch_id || !current()) throw new Error('FDA dispatch unavailable');
-      const before = await appStudioApi.getInsights(targetDir, sliceId);
-      if (!current() || before.slice_id !== sliceId) throw new Error('FDA slice mismatch');
-      await dispatchBoundStudioRepair({
-        projectDir,
-        targetDir,
-        sliceId,
-        runtimeKey,
-        dispatchId: 'quality/' + result.dispatch_id,
-        text: `Delegate implementation to the implementation Agent. Repair only FDA issues ${JSON.stringify(result.fix_now)} authorized for ${sliceId} in report ${digest}. Read their evidence and retest anchors from FDA. Use fda_role_prepare for implement, delegate once, submit fda_role_complete for that attempt with seal=True and stop. Studio runs Step 6 checks, preview smoke and deep acceptance. Do not verify, approve or finalize.`,
-      });
+      let before;
+      try {
+        if (!result.dispatch_id || !current()) throw new Error('FDA dispatch unavailable');
+        before = await appStudioApi.getInsights(targetDir, sliceId);
+        if (!current() || before.slice_id !== sliceId || before.quality_report_summary?.round_number !== input.round) {
+          throw new Error('FDA repair scope changed');
+        }
+        await dispatchBoundStudioRepair({
+          projectDir,
+          targetDir,
+          sliceId,
+          runtimeKey,
+          dispatchId: 'quality/' + result.dispatch_id,
+          text: `Delegate implementation to the implementation Agent. Repair only FDA issues ${JSON.stringify(result.fix_now)} authorized for ${sliceId} in report ${digest}. Read their evidence and retest anchors from FDA. Use fda_role_prepare for implement, delegate once, submit fda_role_complete for that attempt with seal=True and stop. Studio runs Step 6 checks, preview smoke and deep acceptance. Do not verify, approve or finalize.`,
+        });
+      } catch (cause) {
+        throw new RepairDispatchUnconfirmedError(cause);
+      }
       if (current()) onRepair(before.implementation_round, before.attempts.at(-1)?.order ?? 0, projectDir, runtimeKey);
     }
   }

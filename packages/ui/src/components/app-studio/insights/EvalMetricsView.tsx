@@ -23,7 +23,7 @@ import {
 interface EvalMetricsViewProps {
   targetDirectory: string;
   sliceId: string | null;
-  quality?:QualitySummary;
+  quality?: QualitySummary;
   evalSummary: EvalSummary | null;
   attemptSessionIds: readonly string[];
 }
@@ -43,7 +43,9 @@ export const EvalMetricsView: React.FC<EvalMetricsViewProps> = ({
     attemptSessionIds,
   });
 
-  const {t}=useI18n();
+  const { t } = useI18n();
+  const missing = t('studio.quality.notCollected');
+  const tokens = (value: number | null) => value === null ? missing : formatTokenCount(value);
   const metrics = React.useMemo(() => evalSummary?.metrics ?? [], [evalSummary]);
   const filteredMetrics = React.useMemo(() => {
     if (statusFilter === 'all') return metrics;
@@ -62,8 +64,6 @@ export const EvalMetricsView: React.FC<EvalMetricsViewProps> = ({
     }
     return counts;
   }, [metrics]);
-
-  const breakdown = evalSummary?.overall.issue_breakdown;
 
   return (
     <div
@@ -90,7 +90,7 @@ export const EvalMetricsView: React.FC<EvalMetricsViewProps> = ({
           <div className="min-w-0">
             <div className="typography-micro text-muted-foreground">总 Token 消耗</div>
             <div className="mt-1 typography-ui-header font-semibold text-foreground tabular-nums">
-              {formatTokenCount(telemetry.totalTokens)}
+              {tokens(telemetry.totalTokens)}
             </div>
           </div>
 
@@ -98,22 +98,22 @@ export const EvalMetricsView: React.FC<EvalMetricsViewProps> = ({
             <div className="typography-micro text-muted-foreground">输入 / 输出 Token</div>
             <div className="mt-1 typography-ui-header font-semibold text-foreground tabular-nums">
               {telemetry.inputTokens === null && telemetry.outputTokens === null
-                ? '—'
-                : `${formatTokenCount(telemetry.inputTokens)} / ${formatTokenCount(telemetry.outputTokens)}`}
+                ? missing
+                : `${tokens(telemetry.inputTokens)} / ${tokens(telemetry.outputTokens)}`}
             </div>
           </div>
 
           <div className="min-w-0">
             <div className="typography-micro text-muted-foreground">Prompt 缓存命中率</div>
             <div className="mt-1 typography-ui-header font-semibold text-foreground tabular-nums">
-              {formatCacheHitPercent(telemetry.cacheHitPercent)}
+              {telemetry.cacheHitPercent === null ? missing : formatCacheHitPercent(telemetry.cacheHitPercent)}
             </div>
           </div>
 
           <div className="min-w-0">
             <div className="typography-micro text-muted-foreground">累计模型费用 (USD)</div>
             <div className="mt-1 typography-ui-header font-semibold text-foreground tabular-nums">
-              {formatUsdCost(telemetry.costUsd)}
+              {telemetry.costUsd === null ? missing : formatUsdCost(telemetry.costUsd)}
             </div>
           </div>
         </div>
@@ -122,14 +122,20 @@ export const EvalMetricsView: React.FC<EvalMetricsViewProps> = ({
       {quality && (
         <section className="space-y-3 text-xs tabular-nums">
           <dl>
+            {quality.test_runs.map((run, index) => (
+              <div key={index} className="flex justify-between gap-2">
+                <dt>{t(`studio.workflow.${run.family}`)} {run.included_in?.toUpperCase()} · {t('studio.workflow.testTime')}</dt>
+                <dd>{run.duration_ms == null ? missing : <bdi>{run.duration_ms} ms</bdi>}</dd>
+              </div>
+            ))}
             {Object.entries(quality.quality_metrics).map(([key, value]) => (
               <div key={key} className="flex justify-between">
                 <dt>{key}</dt>
-                <dd>{value ?? '—'}</dd>
+                <dd>{value ?? missing}</dd>
               </div>
             ))}
           </dl>
-          {!quality.history.length && <p>{t('studio.quality.recent')} · —</p>}
+          {!quality.history.length && <p>{t('studio.quality.recent')} · {missing}</p>}
           {quality.history.map((group) => (
             <div key={JSON.stringify([group.role, group.model])} className="min-w-0 overflow-x-auto">
               <table className="w-full text-start">
@@ -143,13 +149,14 @@ export const EvalMetricsView: React.FC<EvalMetricsViewProps> = ({
                   </tr>
                 </thead>
                 <tbody>
-                  {Object.keys(group.lifetime).map((metric) => (
+                  {Array.from(new Set([...Object.keys(group.lifetime), ...Object.keys(group.recent)])).map((metric) => (
                     <tr key={metric} className="border-t border-edge-muted">
                       <td className="py-1 [overflow-wrap:anywhere]">{metric}</td>
                       {[group.lifetime[metric], group.recent[metric]].map((rate, index) => (
                         <td key={index} className="text-center">
-                          {rate?.samples && rate.value !== null ? (rate.value * 100).toFixed(1) + '%' : '—'} (n=
-                          {rate?.samples ?? 0})
+                          {rate && rate.samples > 0 && rate.value !== null
+                            ? <bdi>{(rate.value * 100).toFixed(1)}% (n={rate.samples})</bdi>
+                            : missing}
                         </td>
                       ))}
                     </tr>
@@ -167,7 +174,7 @@ export const EvalMetricsView: React.FC<EvalMetricsViewProps> = ({
         >
           <Icon name="bar-chart-box" className="size-7 text-muted-foreground/60" />
           <p className="font-medium text-foreground">暂无 Eval 评测摘要</p>
-          <p>完成至少一个阶段检查或封存验证后，Host 将自动投影 25 项确定性指标。</p>
+          <p>{missing}</p>
         </div>
       ) : (
         <>
@@ -196,13 +203,13 @@ export const EvalMetricsView: React.FC<EvalMetricsViewProps> = ({
                   <span>已采集指标</span>
                 </div>
                 <div className="mt-1 typography-ui-header font-semibold text-foreground tabular-nums">
-                  {evalSummary.overall.measured} / {metrics.length || 25}
+                  {metrics.length ? `${filterCounts.get('measured')} / ${metrics.length}` : missing}
                 </div>
               </div>
               <div className="min-w-0">
                 <div className="typography-micro text-muted-foreground">不适用 (N/A)</div>
                 <div className="mt-1 typography-ui-header font-semibold text-foreground tabular-nums">
-                  {evalSummary.overall.not_applicable}
+                  {metrics.length ? filterCounts.get('not_applicable') : missing}
                 </div>
               </div>
               <div className="min-w-0">
@@ -211,13 +218,14 @@ export const EvalMetricsView: React.FC<EvalMetricsViewProps> = ({
                   <span>数据缺失</span>
                 </div>
                 <div className="mt-1 typography-ui-header font-semibold text-foreground tabular-nums">
-                  {evalSummary.overall.unavailable}
+                  {metrics.length ? filterCounts.get('unavailable') : missing}
                 </div>
               </div>
               <div className="min-w-0">
                 <div className="typography-micro text-muted-foreground">场景通过情况</div>
                 <div className="mt-1 typography-ui-header font-semibold text-foreground tabular-nums">
-                  {evalSummary.overall.passed_scenarios} / {evalSummary.overall.total_scenarios}
+                  {evalSummary.overall.total_scenarios > 0
+                    ? `${evalSummary.overall.passed_scenarios} / ${evalSummary.overall.total_scenarios}` : missing}
                   {evalSummary.overall.failed_scenarios > 0 ? (
                     <span className="ms-1.5 text-xs text-[var(--status-error-text)]">
                       ({evalSummary.overall.failed_scenarios} 失败)
@@ -226,19 +234,6 @@ export const EvalMetricsView: React.FC<EvalMetricsViewProps> = ({
                 </div>
               </div>
             </div>
-
-            {breakdown ? (
-              <div className="flex flex-wrap items-center gap-1.5 border-t border-edge-muted pt-2 typography-micro">
-                <span className="font-medium text-muted-foreground">归因路由分布:</span>
-                <span className="rounded bg-muted px-1.5 py-0.5 font-mono">L0 环境: {breakdown.l0_env}</span>
-                <span className="rounded bg-muted px-1.5 py-0.5 font-mono">
-                  L1 适配器: {breakdown.l1_adapter}
-                </span>
-                <span className="rounded bg-muted px-1.5 py-0.5 font-mono">L2 Spec: {breakdown.l2_spec}</span>
-                <span className="rounded bg-muted px-1.5 py-0.5 font-mono">L3 代码: {breakdown.l3_code}</span>
-                <span className="rounded bg-muted px-1.5 py-0.5 font-mono">未归因: {breakdown.unknown}</span>
-              </div>
-            ) : null}
           </section>
 
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -287,7 +282,7 @@ export const EvalMetricsView: React.FC<EvalMetricsViewProps> = ({
                 className="inline-flex min-w-0 items-center gap-1 font-mono typography-micro text-muted-foreground hover:text-foreground hover:underline"
               >
                 <Icon name="file-code" className="size-3.5 shrink-0" />
-                <span>{evalSummary.source_path}</span>
+                <span>{evalSummary.source_path.split(/[\\/]/).at(-1)}</span>
               </button>
             ) : null}
           </div>
@@ -325,8 +320,10 @@ export const EvalMetricsView: React.FC<EvalMetricsViewProps> = ({
                           className: 'bg-muted/60 text-muted-foreground',
                           dotClassName: 'bg-muted-foreground/50',
                         };
-                        const formattedValue = formatEvalMetricValue(metric);
-                        const ratioDetail = formatEvalRatioDetail(metric);
+                        const unavailable = metric.status === 'unavailable' || (metric.status === 'measured' &&
+                          (metric.value === null || (metric.kind === 'rate' && metric.denominator === 0)));
+                        const formattedValue = unavailable ? missing : formatEvalMetricValue(metric);
+                        const ratioDetail = unavailable ? null : formatEvalRatioDetail(metric);
                         const displayName = EVAL_METRIC_LABELS.get(metric.key) ?? metric.key;
 
                         return (
