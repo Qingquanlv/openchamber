@@ -10,7 +10,7 @@ import {
   type QualityReport,
   type QualitySummary,
 } from '@/lib/app-studio/apiSchemas';
-import { useI18n } from '@/lib/i18n';
+import { useI18n, type I18nKey } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { findProjectDirForTarget } from '@/stores/appStudioStageHelpers';
 import { useAppStudioStageStore } from '@/stores/useAppStudioStageStore';
@@ -31,42 +31,39 @@ const CHOICES: readonly Choice[] = ['known_issue', 'not_issue', 'fix_now'];
 
 const RECOMMENDATION_META = {
   ready: {
-    label: '可发布',
-    desc: '所有封存验证用例通过且无阻断性未关闭问题，可按当前版本交付。',
+    label: 'studio.quality.ready',
     ...studioBadge('success'),
     borderClassName: 'border-s-[var(--status-success)]',
   },
   conditional: {
-    label: '需人工复核',
-    desc: '存在覆盖边界、停机限制或待审候选，需人工确认后再放行。',
+    label: 'studio.flow.confirmation',
     ...studioBadge('warning'),
     borderClassName: 'border-s-[var(--status-warning)]',
   },
   block: {
-    label: '阻断发布',
-    desc: '存在未关闭阻断缺陷或验证失败，修复并重新通过前禁止发布。',
+    label: 'chat.goal.status.blocked',
     ...studioBadge('error'),
     borderClassName: 'border-s-[var(--status-error)]',
   },
 } satisfies Record<
   QualityReport['release_recommendation'],
-  { label: string; desc: string; className: string; dotClassName: string; borderClassName: string }
+  { label: I18nKey; className: string; dotClassName: string; borderClassName: string }
 >;
 
 const ISSUE_STATUS_META: Record<
   string,
-  { label: string; className: string; dotClassName: string }
+  { label: I18nKey; className: string; dotClassName: string }
 > = {
   resolved: {
-    label: '已解决',
+    label: 'studio.quality.resolved',
     ...studioBadge('success'),
   },
   open: {
-    label: '未关闭',
+    label: 'studio.quality.open',
     ...studioBadge('error'),
   },
   dismissed: {
-    label: '已忽略',
+    label: 'studio.quality.dismissed',
     ...studioBadge('neutral'),
   },
 };
@@ -136,6 +133,14 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
     );
   }
 
+  // FDA supplies these two stock recommendations when there are no issue-specific actions.
+  const conditionalFallback = '请人工确认覆盖边界与停机原因后再批准发布。';
+  const recommendations = summary?.recommendations.filter((rec) => !summary.approved || rec.action !== conditionalFallback) ?? [];
+  const recommendationText = (action: string) => {
+    if (action === '所有封存验证用例均已通过且无未关闭问题，可按当前版本交付发布。') return t('studio.quality.readyHelp');
+    if (action === conditionalFallback) return t('studio.quality.conditionalHelp');
+    return action;
+  };
   const recMeta = RECOMMENDATION_META[report.release_recommendation];
   const collected = summary?.collected_tests ?? 0;
   const passed = summary?.passed_tests ?? 0;
@@ -244,25 +249,10 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
             <span className="typography-ui-label font-semibold text-foreground">
               {showRoundHeader
                 ? `${t('studio.quality.report')} #${report.round_number}`
-                : '质量总览'}
+                : t('studio.quality.report')}
             </span>
-            <span className="rounded-md bg-muted/60 px-1.5 py-0.5 font-mono typography-micro text-muted-foreground">
-              {report.slice_id}
-            </span>
-            <span className="rounded-md bg-muted/60 px-1.5 py-0.5 font-mono typography-micro text-muted-foreground">
-              {report.track}
-            </span>
-            {summary?.verify_mode ? (
-              <span className="rounded-md bg-muted/60 px-1.5 py-0.5 font-mono typography-micro text-muted-foreground">
-                {summary.verify_mode}
-              </span>
-            ) : null}
             {locked && <span role="status" className="typography-micro text-muted-foreground">{t('studio.flow.readOnly')}</span>}
-            {showRoundHeader && summary ? (
-              <span className="rounded-md bg-muted/60 px-1.5 py-0.5 font-mono typography-micro text-muted-foreground">
-                {summary.closure_state} {summary.approved && t('studio.quality.approvedScope')}
-              </span>
-            ) : null}
+            {summary?.approved && <span className="typography-micro text-muted-foreground">{t('studio.quality.approvedScope')}</span>}
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
@@ -274,11 +264,11 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
               )}
             >
               <span className={cn('size-1.5 shrink-0 rounded-full', recMeta.dotClassName)} />
-              <span>{recMeta.label}</span>
+              <span>{t(summary?.approved ? 'studio.flow.recorded' : recMeta.label)}</span>
             </span>
             <button
               type="button"
-              aria-label="发布建议说明"
+              aria-label={t('chat.permissionCard.showDetails')}
               aria-expanded={showReleaseHelp}
               data-quality-release-help-toggle="true"
               onClick={() => setShowReleaseHelp((prev) => !prev)}
@@ -294,7 +284,7 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
             data-quality-release-help-panel="true"
             className="space-y-1.5 oc-tile-inset rounded-md p-2.5 typography-micro"
           >
-            <div className="font-semibold text-foreground">发布建议判定说明</div>
+            <div className="font-semibold text-foreground">{t('studio.insights.report.results')}</div>
             {(['ready', 'conditional', 'block'] as const).map((status) => {
               const meta = RECOMMENDATION_META[status];
               return (
@@ -307,9 +297,8 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
                 >
                   <span className={cn('mt-1 size-1.5 shrink-0 rounded-full', meta.dotClassName)} />
                   <div className="min-w-0 flex-1">
-                    <span className="font-mono font-medium text-foreground">{status}</span>
-                    <span className="mx-1 text-muted-foreground">· {meta.label}：</span>
-                    <span className="text-muted-foreground">{meta.desc}</span>
+                    <span className="font-medium text-foreground">{t(meta.label)} · </span>
+                    <span className="text-muted-foreground">{t(`studio.quality.${status}Help`)}</span>
                   </div>
                 </div>
               );
@@ -318,19 +307,18 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
         ) : null}
 
         <div className="flex flex-wrap items-center justify-between gap-2 typography-micro text-muted-foreground">
-          <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-            {report.recorded_at ? (
-              <span>生成时间: {formatTimestampCompact(report.recorded_at)}</span>
-            ) : null}
-            {report.verified_commit_sha ? (
-              <span className="font-mono">Commit: {report.verified_commit_sha.slice(0, 12)}</span>
-            ) : null}
-            {summary?.report_sha256 ? (
-              <span title={summary.report_sha256} className="font-mono">
-                SHA: {summary.report_sha256.slice(0, 12)}
-              </span>
-            ) : null}
-          </div>
+          <details className="min-w-0">
+            <summary className="cursor-pointer hover:text-foreground">{t('chat.permissionCard.showDetails')}</summary>
+            <div className="mt-1 flex flex-wrap items-center gap-2 font-mono" dir="ltr">
+              <span>{report.slice_id}</span>
+              <span>{report.track}</span>
+              {summary?.verify_mode && <span>{summary.verify_mode}</span>}
+              {summary?.closure_state && <span>{summary.closure_state}</span>}
+              {report.recorded_at && <span>{formatTimestampCompact(report.recorded_at)}</span>}
+              {report.verified_commit_sha && <span>{report.verified_commit_sha.slice(0, 12)}</span>}
+              {summary?.report_sha256 && <span title={summary.report_sha256}>{summary.report_sha256.slice(0, 12)}</span>}
+            </div>
+          </details>
 
           {summary?.report_path && targetDirectory ? (
             <Button
@@ -656,7 +644,7 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
       ) : null}
 
       {/* Block 4: Residual Risks & Action Recommendations */}
-      {summary && (summary.risks.length > 0 || summary.recommendations.length > 0) ? (
+      {summary && (summary.risks.length > 0 || recommendations.length > 0) ? (
         <section
           data-quality-report-risks="true"
           className="space-y-3 oc-tile rounded-xl p-4"
@@ -685,11 +673,6 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
                             <span>{pMeta.label}</span>
                           </span>
                         ) : null}
-                        {risk.category ? (
-                          <span className="rounded bg-muted/60 px-1.5 py-0.5 font-mono typography-micro text-muted-foreground">
-                            {risk.category}
-                          </span>
-                        ) : null}
                         <span className="font-medium text-foreground">{risk.summary}</span>
                       </div>
                       {risk.impact ? (
@@ -702,13 +685,13 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
             )}
           </div>
 
-          {summary.recommendations.length > 0 ? (
+          {recommendations.length > 0 ? (
             <div className="space-y-1.5">
               <div className="typography-micro font-medium text-muted-foreground">
-                行动建议 ({summary.recommendations.length})
+                行动建议 ({recommendations.length})
               </div>
               <div className="flex flex-col gap-1.5">
-                {summary.recommendations.map((rec, idx) => (
+                {recommendations.map((rec, idx) => (
                   <div
                     key={`${rec.horizon}-${idx}`}
                     className="flex items-start gap-2 oc-tile-inset rounded-md px-2.5 py-2 text-xs"
@@ -720,9 +703,9 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
                           rec.horizon === 'before_release' ? 'bg-[var(--status-warning)]' : 'bg-[var(--status-info)]',
                         )}
                       />
-                      <span>{rec.horizon === 'before_release' ? '发布前' : '发布后'}</span>
+                      <span>{t(rec.horizon === 'before_release' ? 'studio.quality.prior' : 'studio.quality.followUp')}</span>
                     </span>
-                    <span className="min-w-0 flex-1 text-foreground/90">{rec.action}</span>
+                    <span className="min-w-0 flex-1 text-foreground/90">{recommendationText(rec.action)}</span>
                   </div>
                 ))}
               </div>
@@ -735,10 +718,8 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
       <section className="space-y-2.5 oc-tile rounded-xl p-4">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-edge-muted pb-2">
           <div className="flex items-center gap-2">
-            <h3 className="typography-ui-label font-semibold text-foreground">问题账本 (Issues)</h3>
-            <span className="font-mono typography-micro text-muted-foreground">
-              共 {report.issues.length} 项
-            </span>
+            <h3 className="typography-ui-label font-semibold text-foreground">{t('studio.quality.issues')}</h3>
+            <span className="font-mono typography-micro text-muted-foreground">{report.issues.length}</span>
           </div>
           {canReview ? renderDecisionSelector() : null}
         </div>
@@ -751,7 +732,7 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
           <div className="space-y-2">
             {report.issues.map((issue) => {
               const statusMeta = ISSUE_STATUS_META[issue.status] ?? {
-                label: issue.status,
+                label: 'studio.flow.review',
                 ...studioBadge('neutral'),
               };
               const known = issue.known_issue_confirmation;
@@ -762,22 +743,9 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
                   className="space-y-1.5 oc-tile-inset rounded-lg p-3"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                      <span className="font-mono typography-micro font-semibold text-foreground">
-                        {issue.issue_id}
-                      </span>
-                      <span className="rounded bg-muted/60 px-1.5 py-0.5 font-mono typography-micro text-muted-foreground">
-                        {issue.origin}
-                      </span>
-                      <span className="rounded bg-muted/60 px-1.5 py-0.5 font-mono typography-micro text-muted-foreground">
-                        {issue.category}
-                      </span>
-                      {issue.route ? (
-                        <span className="rounded bg-muted/60 px-1.5 py-0.5 font-mono typography-micro text-muted-foreground">
-                          route: {issue.route}
-                        </span>
-                      ) : null}
-                    </div>
+                    <p dir="auto" className="min-w-0 flex-[1_1_12rem] text-xs font-medium text-foreground">
+                      {issue.title || issue.issue_id}
+                    </p>
                     <div className="flex shrink-0 items-center gap-2">
                       {canReview && selected.has(issue.issue_id) ? (
                         renderDecisionSelector(issue.issue_id)
@@ -793,12 +761,10 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
                         )}
                       >
                         <span className={cn('size-1.5 rounded-full', statusMeta.dotClassName)} />
-                        <span>{statusMeta.label}</span>
+                        <span>{t(statusMeta.label)}</span>
                       </span>
                     </div>
                   </div>
-
-                  <p className="text-xs font-medium text-foreground">{issue.title}</p>
 
                   {issue.expected || issue.actual ? (
                     <div className="space-y-0.5 typography-micro text-muted-foreground">
@@ -808,13 +774,6 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
                       <p>
                         {t('studio.quality.actual')} · {issue.actual || '—'}
                       </p>
-                    </div>
-                  ) : null}
-
-                  {issue.first_seen_anchor || issue.sample_ids.length > 0 ? (
-                    <div className="truncate font-mono typography-micro text-muted-foreground">
-                      锚点: {issue.first_seen_anchor}
-                      {issue.sample_ids.length > 0 ? ` · ${issue.sample_ids.join(', ')}` : ''}
                     </div>
                   ) : null}
 
@@ -831,6 +790,14 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
                   {known?.confirmed_root_cause ? (
                     <p className="typography-micro text-muted-foreground">{known.confirmed_root_cause}</p>
                   ) : null}
+
+                  <details className="typography-micro text-muted-foreground">
+                    <summary className="cursor-pointer hover:text-foreground">{t('chat.permissionCard.showDetails')}</summary>
+                    <p dir="ltr" className="mt-1 font-mono">
+                      {[issue.issue_id, issue.origin, issue.category, issue.route, issue.first_seen_anchor,
+                        ...issue.sample_ids].filter(Boolean).join(' · ')}
+                    </p>
+                  </details>
 
                   {(issue.evidence_refs.length > 0 || (known && projectDir && issue.decision === 'known_issue' && /^[\w-]+$/.test(known.module))) &&
                   targetDirectory ? (

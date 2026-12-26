@@ -942,6 +942,9 @@ let qualityFixture: {
   conditional?: boolean;
   approved?: boolean;
   stale?: boolean;
+  refused?: boolean;
+  afterDecision?: 'changed' | 'sealed';
+  lostApproval?: boolean;
   waiting?: boolean;
   dispatched?: boolean;
   implemented?: boolean;
@@ -977,6 +980,9 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
   }
   if (qualityFixture && url.pathname.endsWith('/issue-decisions')) {
     qualityFixture.submissions.push(JSON.parse(String(init?.body)));
+    if (qualityFixture.refused) return Response.json({
+      code: 'validation_error', error: 'Selected issues require diagnosed repair targets',
+    }, { status: 422 });
     if (qualityFixture.stale) return Response.json({ error: 'Stale quality report' }, { status: 422 });
     if (qualityFixture.conditional) {
       qualityFixture.saved = true;
@@ -1000,6 +1006,7 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
   if (qualityFixture && url.pathname.endsWith('/report-approve')) {
     qualityFixture.submissions.push(JSON.parse(String(init?.body)));
     qualityFixture.approved = true;
+    if (qualityFixture.lostApproval) throw new Error('lost response');
     return Response.json({ ok: true, report_sha256: 'b'.repeat(64) });
   }
   if (url.pathname === '/api/fda/projects/requirements') {
@@ -1057,7 +1064,8 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
       return Response.json({ error: mockState.getErrorMessage }, { status: 500 });
     }
     if (qualityFixture) {
-      const { saved, waiting, conditional, approved } = qualityFixture;
+      const { saved, waiting, conditional, approved, afterDecision } = qualityFixture;
+      const sealed = saved || (waiting && afterDecision === 'sealed');
       const round_number = qualityFixture.round ?? (saved ? 2 : 1);
       return Response.json({
         ...buildInsightsResponse(sliceId, targetDir),
@@ -1094,10 +1102,13 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
               recent: { fixed_rate: { samples: 0, value: null } },
             },
           ],
-          report_sha256: (saved ? 'b' : 'a').repeat(64),
-          closure_state: saved ? 'sealed' : waiting ? 'repair_required' : 'awaiting_decision',
+          recommendations: conditional ? [{
+            horizon: 'before_release', action: '请人工确认覆盖边界与停机原因后再批准发布。',
+          }] : [],
+          report_sha256: (saved || (waiting && afterDecision === 'changed') ? 'b' : 'a').repeat(64),
+          closure_state: sealed ? 'sealed' : waiting ? 'repair_required' : 'awaiting_decision',
           awaiting_decision: !saved && !waiting,
-          sealed: saved,
+          sealed,
           families: [{ family: 'fuzz', collected: 25, passed: 24, failed: 1, skipped: 0, warnings: 1 }],
         },
       });
@@ -1469,6 +1480,28 @@ describe('RunInsightsPane', () => {
       .toEqual([false, true, true, false, true]);
   });
 
+  for (const afterDecision of ['changed', 'sealed'] as const) {
+    test(`a ${afterDecision} report after authorization cannot dispatch a repair`, async () => {
+      const { opencodeClient } = await import('@/lib/opencode/client');
+      const { useSelectionStore } = await import('@/sync/selection-store');
+      useSelectionStore.getState().saveSessionModelSelection('ses-cart-main', 'openai', 'model-a');
+      const send = spyOn(opencodeClient, 'sendMessage').mockRejectedValue(new Error('unexpected repair'));
+      qualityFixture = { saved: false, submissions: [], afterDecision };
+      try {
+        useAppStudioStore.getState().setActiveInsightsSection('report');
+        mount(<RunInsightsPane />);
+        await flushMicrotasks();
+        await authorizeRepair();
+        await waitForCondition(() => Boolean(container?.querySelector('[role="alert"]')));
+        expect(qualityFixture.submissions).toHaveLength(1);
+        expect(send).not.toHaveBeenCalled();
+      } finally {
+        send.mockRestore();
+        qualityFixture = null;
+      }
+    });
+  }
+
   test('accepted decisions stay frozen after a failed dispatch and a stale readback', async () => {
     const { opencodeClient } = await import('@/lib/opencode/client');
     const { useSelectionStore } = await import('@/sync/selection-store');
@@ -1625,63 +1658,69 @@ describe('RunInsightsPane', () => {
     }
   });
 
-  test('saves a zero-fix batch, then approves the sealed conditional digest separately without delivery to an agent', async () => {
-    const { opencodeClient } = await import('@/lib/opencode/client');
-    const send = spyOn(opencodeClient, 'sendMessage').mockResolvedValue('ok');
-    qualityFixture = { saved: false, conditional: true, submissions: [] };
-    try {
-      useAppStudioStore.getState().setActiveInsightsSection('report');
-      mount(<RunInsightsPane />);
-      await flushMicrotasks();
-      expect(container?.querySelector('textarea')).toBeNull();
-      const all = container?.querySelector('select');
-      if (!all) throw new Error('Missing bulk control');
-      await act(async () => {
-        all.value = 'known_issue';
-        all.dispatchEvent(new Event('change', { bubbles: true }));
-      });
-      const button = (name: string) =>
-        Array.from(container?.querySelectorAll('button') ?? []).find((b) => b.textContent === name);
-      await act(async () => {
-        button('Save decisions')?.click();
-      });
-      await flushMicrotasks();
-      expect(qualityFixture.submissions).toHaveLength(1);
-      const reason = container?.querySelector('textarea');
-      if (!reason) throw new Error('Missing approval reason');
-      expect(button('Approve release')?.disabled).toBe(true);
-      await act(async () => {
-        const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(reason), 'value')?.set;
-        setter?.call(reason, 'risk accepted');
-        reason.dispatchEvent(new Event('input', { bubbles: true }));
-      });
-      await act(async () => {
-        button('Approve release')?.click();
-      });
-      await flushMicrotasks();
-      expect(qualityFixture.submissions[1]).toEqual({
-        target_dir: '/workspace/.worktrees/shop-app/cart-coupon',
-        report_sha256: 'b'.repeat(64),
-        reason: 'risk accepted',
-      });
-      expect(send).not.toHaveBeenCalled();
-      expect(container?.querySelector('textarea')).toBeNull();
-      expect(container?.textContent).toContain('Approval covers this report only');
-      await act(async () => {
-        container?.querySelector<HTMLButtonElement>('[data-run-insights-nav-item="report"]')?.click();
-      });
-      await act(async () => {
-        container?.querySelector<HTMLButtonElement>('[data-report-tab="eval"]')?.click();
-      });
-      expect(container?.textContent).toContain('implement model-a');
-      expect(container?.textContent).toContain('80.0% (n=30)');
-      expect(container?.textContent).toContain('Not collected');
-      expect(container?.textContent).toContain('231 ms');
-    } finally {
-      send.mockRestore();
-      qualityFixture = null;
-    }
-  });
+  for (const result of ['received', 'lost']) {
+    test(`a conditional approval uses the readback after a zero-fix batch, response ${result}`, async () => {
+      const { opencodeClient } = await import('@/lib/opencode/client');
+      const send = spyOn(opencodeClient, 'sendMessage').mockResolvedValue('ok');
+      qualityFixture = { saved: false, conditional: true, submissions: [], lostApproval: result === 'lost' };
+      try {
+        useAppStudioStore.getState().setActiveInsightsSection('report');
+        mount(<RunInsightsPane />);
+        await flushMicrotasks();
+        expect(container?.querySelector('textarea')).toBeNull();
+        const all = container?.querySelector('select');
+        if (!all) throw new Error('Missing bulk control');
+        await act(async () => {
+          all.value = 'known_issue';
+          all.dispatchEvent(new Event('change', { bubbles: true }));
+        });
+        const button = (name: string) =>
+          Array.from(container?.querySelectorAll('button') ?? []).find((b) => b.textContent === name);
+        await act(async () => {
+          button('Save decisions')?.click();
+        });
+        await flushMicrotasks();
+        expect(qualityFixture.submissions).toHaveLength(1);
+        const reason = container?.querySelector('textarea');
+        if (!reason) throw new Error('Missing approval reason');
+        expect(button('Confirm report')?.disabled).toBe(true);
+        await act(async () => {
+          const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(reason), 'value')?.set;
+          setter?.call(reason, 'risk accepted');
+          reason.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        await act(async () => {
+          button('Confirm report')?.click();
+        });
+        await flushMicrotasks();
+        expect(qualityFixture.submissions[1]).toEqual({
+          target_dir: '/workspace/.worktrees/shop-app/cart-coupon',
+          report_sha256: 'b'.repeat(64),
+          reason: 'risk accepted',
+        });
+        expect(send).not.toHaveBeenCalled();
+        expect(container?.querySelector('textarea')).toBeNull();
+        expect(container?.textContent).toContain('Approval covers this report only');
+        expect(container?.querySelector('[role="alert"]')).toBeNull();
+        expect(container?.textContent).not.toContain('发布');
+        expect(container?.textContent).not.toContain('Approve release');
+        expect(container?.textContent).not.toContain('Confirmation needed');
+        await act(async () => {
+          container?.querySelector<HTMLButtonElement>('[data-run-insights-nav-item="report"]')?.click();
+        });
+        await act(async () => {
+          container?.querySelector<HTMLButtonElement>('[data-report-tab="eval"]')?.click();
+        });
+        expect(container?.textContent).toContain('implement model-a');
+        expect(container?.textContent).toContain('80.0% (n=30)');
+        expect(container?.textContent).toContain('Not collected');
+        expect(container?.textContent).toContain('231 ms');
+      } finally {
+        send.mockRestore();
+        qualityFixture = null;
+      }
+    });
+  }
 
   test('an unknown decision response refreshes without replaying a repair', async () => {
     const { appStudioApi } = await import('@/lib/app-studio/apiClient');
@@ -1702,6 +1741,25 @@ describe('RunInsightsPane', () => {
       expect(decide.mock.calls).toHaveLength(1);
     } finally {
       decide.mockRestore();
+      qualityFixture = null;
+    }
+  });
+
+  test('a rejected repair permits editing after an unchanged authoritative read', async () => {
+    qualityFixture = { saved: false, refused: true, submissions: [] };
+    try {
+      useAppStudioStore.getState().setActiveInsightsSection('report');
+      mount(<RunInsightsPane />);
+      await flushMicrotasks();
+      const reads = mockState.getCalls.length;
+      await authorizeRepair();
+      expect(mockState.getCalls.length).toBeGreaterThan(reads);
+      expect(container?.querySelector('[role="alert"]')?.textContent).toContain('Submission rejected');
+      const selector = container?.querySelectorAll('select')[3];
+      expect(selector?.value).toBe('fix_now');
+      expect(selector?.disabled).toBe(false);
+      expect(qualityFixture.submissions).toHaveLength(1);
+    } finally {
       qualityFixture = null;
     }
   });
@@ -1864,7 +1922,10 @@ describe('RunInsightsPane', () => {
 
     const view = container?.querySelector('[data-quality-report-view="true"]');
     expect(view?.textContent).toContain('Formal verification passed and all issues are closed.');
-    expect(view?.textContent).toContain('可发布');
+    expect(view?.textContent).not.toContain('发布');
+    expect(view?.querySelector('[data-quality-report-recommendation]')?.textContent).toBe('No blockers');
+    expect(view?.querySelector('[data-quality-issue] details:not([open])')?.textContent).toContain('fix_code');
+    expect(view?.querySelector('[data-quality-report-overview] details:not([open])')?.textContent).toContain('feature');
     expect(view?.querySelector('[data-quality-pass-rate]')?.textContent).toBe('Not calculated');
     expect(view?.textContent).toContain('ISS-1234567890abcdef');
     expect(view?.textContent).toContain('Missing pagination total field');
@@ -2647,6 +2708,16 @@ describe('RunInsightsPane', () => {
             cacheWrite: 0,
           }),
           makeMockSession({
+            id: 'unrelated-shop-chat',
+            directory: '/workspace/.worktrees/shop-app/cart-coupon',
+            cost: 0.7,
+            inputTokens: 5000,
+            outputTokens: 1000,
+            reasoningTokens: 0,
+            cacheRead: 0,
+            cacheWrite: 0,
+          }),
+          makeMockSession({
             id: 'ses-billing-main',
             directory: otherDir,
             cost: 0.9,
@@ -2693,6 +2764,10 @@ describe('RunInsightsPane', () => {
       expect(liveText).not.toContain('$1.35');
       expect(liveText).not.toContain('$2.85');
       expect(liveText).toContain('已关联 1 个活跃/历史会话');
+      await act(async () => {
+        useSessionUIStore.setState({ currentSessionId: 'unrelated-shop-chat', currentSessionDirectory: null });
+      });
+      expect(container?.querySelector('[data-eval-live-telemetry]')?.textContent).toContain('$0.05');
     } finally {
       if (mountedRoot) {
         await act(async () => {
@@ -2728,6 +2803,7 @@ describe('RunInsightsPane', () => {
         session: [
           makeMockSession({
             id: 'ses-stream-only',
+            parentID: 'ses-impl-1',
             directory: shopWorktree,
             cost: 0,
             inputTokens: 0,

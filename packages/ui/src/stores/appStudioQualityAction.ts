@@ -54,7 +54,11 @@ async function submitQualityReview(input: Review, onRepair: (round: number, afte
       try {
         if (!result.dispatch_id || !current()) throw new Error('FDA dispatch unavailable');
         before = await appStudioApi.getInsights(targetDir, sliceId);
-        if (!current() || before.slice_id !== sliceId || before.quality_report_summary?.round_number !== input.round) {
+        const summary = before.quality_report_summary;
+        if (
+          !current() || before.slice_id !== sliceId || summary?.round_number !== input.round ||
+          summary.report_sha256 !== digest || summary.closure_state !== 'repair_required' || summary.sealed
+        ) {
           throw new Error('FDA repair scope changed');
         }
         await dispatchBoundStudioRepair({

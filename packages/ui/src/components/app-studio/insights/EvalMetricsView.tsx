@@ -182,14 +182,12 @@ export const EvalMetricsView: React.FC<EvalMetricsViewProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="typography-ui-label font-semibold text-foreground">
-                  Tier-1 确定性评测总览
+                  {t('studio.insights.report.metrics')}
                 </span>
-                <span className="rounded-md bg-muted/60 px-1.5 py-0.5 font-mono typography-micro text-muted-foreground">
-                  {evalSummary.eval_version}
-                </span>
-                <span className="rounded-md bg-muted/60 px-1.5 py-0.5 typography-micro text-muted-foreground">
-                  {evalSummary.track} · {evalSummary.verify_mode}
-                </span>
+                <details className="typography-micro text-muted-foreground">
+                  <summary className="cursor-pointer hover:text-foreground">{t('chat.permissionCard.showDetails')}</summary>
+                  <p dir="ltr" className="font-mono">{evalSummary.eval_version} · {evalSummary.track} · {evalSummary.verify_mode}</p>
+                </details>
               </div>
               <span className="typography-micro text-muted-foreground">
                 更新于 {formatTimestampCompact(evalSummary.computed_at)}

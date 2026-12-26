@@ -4,7 +4,6 @@ import type { Message, Session } from '@/lib/opencode/model';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { computeCacheHitRate } from '@/stores/utils/tokenUtils';
-import { useSessionUIStore } from '@/sync/session-ui-store';
 import { SyncRuntimeContext, type SyncRuntime } from '@/sync/sync-runtime-context';
 import type { State as DirectorySyncState } from '@/sync/types';
 
@@ -139,11 +138,8 @@ export function useAppStudioSessionTelemetry(options: {
     ? normalizeStudioDirectory(targetDirectory) || targetDirectory
     : '';
 
-  const currentSessionId = useSessionUIStore((state) => state.currentSessionId);
-  const currentSessionDirectory = useSessionUIStore((state) => state.currentSessionDirectory);
   const requirementsByProject = useAppStudioStore((state) => state.requirementsByProject);
   const entityById = useGlobalSessionsStore((state) => state.entityById);
-  const sessionsByDirectory = useGlobalSessionsStore((state) => state.sessionsByDirectory);
   const mutationRevision = useGlobalSessionsStore((state) => state.mutationRevision);
   const activeChildrenByParentId = useGlobalSessionsStore(
     (state) => state.structure.activeChildrenByParentId,
@@ -176,47 +172,17 @@ export function useAppStudioSessionTelemetry(options: {
     }
 
     const seedIds = new Set<string>();
-    const currentSessionRecord = currentSessionId
-      ? liveSessionsById.get(currentSessionId) ?? entityById.get(currentSessionId)
-      : undefined;
-    const normCurrentDir = normalizeStudioDirectory(
-      currentSessionDirectory || currentSessionRecord?.directory,
-    );
-    if (currentSessionId && (!normalizedDir || !normCurrentDir || normCurrentDir === normalizedDir)) {
-      seedIds.add(currentSessionId);
-    }
-
     for (const sid of attemptIdsKey ? attemptIdsKey.split('\0') : []) {
       if (sid.trim()) seedIds.add(sid.trim());
     }
 
     for (const tree of Object.values(requirementsByProject)) {
-      const treeProjectDir = normalizeStudioDirectory(tree.project_dir);
       for (const item of [...tree.active, ...tree.archived]) {
-        const itemWorktreeDir = normalizeStudioDirectory(item.worktree_dir);
-        const matchesWorktree = Boolean(normalizedDir && itemWorktreeDir === normalizedDir);
-        const matchesProjectSlice = Boolean(
-          normalizedDir &&
-            treeProjectDir === normalizedDir &&
-            (!sliceId || item.slice_id === sliceId),
-        );
-        const matchesUnscopedSlice = Boolean(!normalizedDir && sliceId && item.slice_id === sliceId);
         if (
-          (matchesWorktree || matchesProjectSlice || matchesUnscopedSlice) &&
-          item.main_session_id
+          sliceId && item.slice_id === sliceId && normalizedDir &&
+          normalizeStudioDirectory(item.worktree_dir) === normalizedDir && item.main_session_id
         ) {
           seedIds.add(item.main_session_id);
-        }
-      }
-    }
-
-    if (normalizedDir) {
-      for (const session of sessionsByDirectory.get(normalizedDir) ?? []) {
-        seedIds.add(session.id);
-      }
-      for (const session of liveSessionsById.values()) {
-        if (normalizeStudioDirectory(session.directory) === normalizedDir) {
-          seedIds.add(session.id);
         }
       }
     }
@@ -340,14 +306,11 @@ export function useAppStudioSessionTelemetry(options: {
   }, [
     activeChildrenByParentId,
     attemptIdsKey,
-    currentSessionDirectory,
-    currentSessionId,
     entityById,
     liveChildStoreRevision,
     mutationRevision,
     normalizedDir,
     requirementsByProject,
-    sessionsByDirectory,
     sliceId,
     syncRuntime,
   ]);
