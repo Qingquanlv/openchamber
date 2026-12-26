@@ -155,6 +155,14 @@ interface MockDataBackendState {
   missingEnvKeys: string[];
   mockSandbox: { [key: string]: TestJsonValue };
   externalRequests: string[];
+  authorizationCalls: number;
+  authorizationOverride: (() => Response) | null;
+  previewAuthCalls: Array<{ target_dir: string; actor_id?: string }>;
+  previewAuthOverride: ((body: { target_dir: string; actor_id?: string }) => Response) | null;
+  proxyReadCalls: Array<{ workspaceKey: string; method: string; path: string; appAuthorization?: string }>;
+  proxyReadOverride:
+    | ((body: { workspaceKey: string; method: string; path: string; appAuthorization?: string }) => Response)
+    | null;
 }
 
 const mockState: MockDataBackendState = {
@@ -188,6 +196,12 @@ const mockState: MockDataBackendState = {
   missingEnvKeys: ['STRIPE_WEBHOOK_SECRET'],
   mockSandbox: { enabled: true, default_status: 200 },
   externalRequests: [],
+  authorizationCalls: 0,
+  authorizationOverride: null,
+  previewAuthCalls: [],
+  previewAuthOverride: null,
+  proxyReadCalls: [],
+  proxyReadOverride: null,
 };
 
 function resetMockState(): void {
@@ -222,6 +236,12 @@ function resetMockState(): void {
   mockState.missingEnvKeys = ['STRIPE_WEBHOOK_SECRET'];
   mockState.mockSandbox = { enabled: true, default_status: 200 };
   mockState.externalRequests = [];
+  mockState.authorizationCalls = 0;
+  mockState.authorizationOverride = null;
+  mockState.previewAuthCalls = [];
+  mockState.previewAuthOverride = null;
+  mockState.proxyReadCalls = [];
+  mockState.proxyReadOverride = null;
 }
 
 const COMPONENT_DSL_ORDERS = `specification {
@@ -1092,7 +1112,84 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
     });
   }
 
+  if (url.pathname === '/api/fda/studio/authorization') {
+    mockState.authorizationCalls += 1;
+    if (mockState.authorizationOverride) {
+      return mockState.authorizationOverride();
+    }
+    return Response.json({
+      schema_version: '1',
+      slice_id: url.searchParams.get('sliceId'),
+      source_digest: 'auth-digest-1',
+      roles: [
+        { code: 'superuser', name: 'Superuser', source_file: 'backend/app/auth.py', line: 10 },
+        { code: 'user', name: 'Member', source_file: 'backend/app/auth.py', line: 15 },
+        { code: 'auditor', name: 'Auditor', source_file: 'backend/app/auth.py', line: 20 },
+      ],
+      routes: [
+        {
+          route_id: 'GET /api/v1/orders',
+          method: 'GET',
+          path: '/api/v1/orders',
+          module: 'orders',
+          source_file: 'backend/app/routes/orders.py',
+          line: 42,
+          mode: 'permission',
+          permission: 'orders.read',
+          all_records: false,
+          source_dependency: 'get_current_user',
+          cells: { superuser: 'all', user: 'own', auditor: 'deny' },
+        },
+        {
+          route_id: 'GET /api/v1/audit',
+          method: 'GET',
+          path: '/api/v1/audit',
+          module: 'audit',
+          source_file: 'backend/app/routes/audit.py',
+          line: 18,
+          mode: 'superuser',
+          permission: null,
+          all_records: true,
+          source_dependency: 'require_superuser',
+          cells: { superuser: 'all', user: 'deny', auditor: 'unknown' },
+        },
+      ],
+    });
+  }
+
+  if (url.pathname === '/api/app-studio/preview/proxy-read') {
+    const bodySchema = z.object({
+      workspaceKey: z.string(),
+      method: z.string(),
+      path: z.string(),
+      appAuthorization: z.string().optional(),
+    });
+    const body = bodySchema.parse(JSON.parse(String(init?.body ?? '{}')));
+    mockState.proxyReadCalls.push(body);
+    if (mockState.proxyReadOverride) {
+      return mockState.proxyReadOverride(body);
+    }
+    return Response.json({
+      status: 200,
+      ok: true,
+      durationMs: 5,
+      contentType: 'application/json',
+      bodyText: JSON.stringify({ items: [], total: 0, limit: 20, offset: 0 }),
+      redirected: false,
+      redirectLocation: null,
+    });
+  }
+
   if (url.pathname === '/api/fda/studio/preview-auth') {
+    const authReqSchema = z.object({
+      target_dir: z.string(),
+      actor_id: z.string().optional(),
+    });
+    const parsedReq = authReqSchema.parse(JSON.parse(String(init?.body ?? '{}')));
+    mockState.previewAuthCalls.push(parsedReq);
+    if (mockState.previewAuthOverride) {
+      return mockState.previewAuthOverride(parsedReq);
+    }
     return Response.json({
       schema_version: '1',
       actors: [
@@ -1151,6 +1248,9 @@ testProjectId = createProjectIdFromPath('/workspace/shop-app') ?? 'proj-shop';
 const { DataBackendPane } = await import('./DataBackendPane');
 const { DatabaseGridAndErdView } = await import('./DatabaseGridAndErdView');
 const { DataBaselinesView } = await import('./DataBaselinesView');
+const { PermissionsMatrixView } = await import('./PermissionsMatrixView');
+const { AppUsersView } = await import('./AppUsersView');
+const { TestIdentitiesView } = await import('./TestIdentitiesView');
 const { AppStudioStage } = await import('../AppStudioStage');
 
 let mountedRoot: Root | null = null;
@@ -3630,5 +3730,376 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
     const emptyText = container?.querySelector('[data-baselines-empty="true"]')?.textContent ?? '';
     expect(emptyText).toContain('read-only');
     expect(emptyText).not.toContain('下方');
+  });
+
+  test('permissions matrix loads preview actors directly, queues pendingPreviewActorId to preview, opens code drawer without line suffix, and keeps single-row toolbar', async () => {
+    const cartDir = '/workspace/.worktrees/shop-app/cart-coupon';
+    mockState.previewAuthOverride = () =>
+      Response.json({
+        schema_version: '1',
+        preview_port: 5173,
+        actors: [
+          {
+            actor_id: 'demo_user',
+            label: 'Demo Member',
+            role: 'user',
+            available: true,
+            authenticated: true,
+          },
+          {
+            actor_id: 'demo_admin',
+            label: 'Demo Admin',
+            role: 'superuser_account',
+            available: true,
+            authenticated: true,
+          },
+        ],
+        selected_actor_id: 'demo_user',
+        authenticated: true,
+        access_token: 'tok-user',
+        token_type: 'bearer',
+        headers: { Authorization: 'Bearer tok-user' },
+        storage_state: {},
+      });
+
+    mount(
+      React.createElement(PermissionsMatrixView, {
+        targetDirectory: cartDir,
+        sliceId: 'cart-coupon',
+      }),
+    );
+    await waitForCondition(() =>
+      Boolean(container?.querySelector('[data-permission-route="GET /api/v1/orders"]')),
+    );
+    await waitForCondition(() =>
+      Boolean(useAppStudioStageStore.getState().previewAuthByDir[cartDir]?.actors?.length),
+    );
+
+    expect(mockState.previewAuthCalls.length > 0).toBe(true);
+    const toolbar = container?.querySelector('[data-permissions-toolbar="true"]');
+    expect(toolbar !== null).toBe(true);
+    expect(toolbar?.className.includes('flex-nowrap')).toBe(true);
+    expect(toolbar?.className.includes('flex-wrap')).toBe(false);
+
+    const auditorHeader = container?.querySelector('[data-permission-role-header="auditor"]');
+    expect(auditorHeader instanceof HTMLButtonElement).toBe(false);
+    expect(auditorHeader?.getAttribute('aria-disabled')).toBe('true');
+
+    const sourceBtn = container?.querySelector<HTMLButtonElement>(
+      '[data-permission-source="backend/app/routes/orders.py:42"]',
+    );
+    expect(sourceBtn !== null).toBe(true);
+    await act(async () => {
+      sourceBtn?.click();
+    });
+    expect(useAppStudioStageStore.getState().codeDrawerOpen).toBe(true);
+    expect(useAppStudioStageStore.getState().codeDrawerMode).toBe('file');
+    expect(useAppStudioStageStore.getState().codeDrawerFilePath).toBe('backend/app/routes/orders.py');
+    expect(useAppStudioStageStore.getState().codeDrawerTargetDirectory).toBe(cartDir);
+
+    const superuserHeader = container?.querySelector<HTMLButtonElement>(
+      '[data-permission-role-header="superuser"]',
+    );
+    expect(superuserHeader instanceof HTMLButtonElement).toBe(true);
+    await act(async () => {
+      superuserHeader?.click();
+    });
+    const choice = useAppStudioStageStore.getState().diagramRoleByWorkspace[cartPreviewKey()];
+    expect(choice?.roleId).toBe('superuser');
+    expect(choice?.pendingPreviewActorId).toBe('demo_admin');
+    expect(Boolean(choice?.pendingPreviewActorId?.trim())).toBe(true);
+    expect(useAppStudioStore.getState().activeStageTab).toBe('preview');
+  });
+
+  test('permissions matrix keeps load failure distinct from empty routes', async () => {
+    const cartDir = '/workspace/.worktrees/shop-app/cart-coupon';
+    mockState.authorizationOverride = () =>
+      Response.json({ error: 'auth matrix boom' }, { status: 500 });
+
+    mount(
+      React.createElement(PermissionsMatrixView, {
+        targetDirectory: cartDir,
+        sliceId: 'cart-coupon',
+      }),
+    );
+    await waitForCondition(() =>
+      Boolean(container?.querySelector('[data-permissions-matrix-view="true"] [role="alert"]')),
+    );
+    expect(container?.textContent).not.toContain('No authorization routes');
+  });
+
+  test('app users fetches via proxy-read with minted admin Authorization, paginates with aria-labels, handles 404 hide signal, and blocks without admin identity', async () => {
+    const cartDir = '/workspace/.worktrees/shop-app/cart-coupon';
+    useAppStudioStageStore.setState({ selectedActorIdByDir: { [cartDir]: 'demo_user' } });
+
+    mockState.previewAuthOverride = (req) => {
+      if (req.actor_id === 'demo_admin') {
+        return Response.json({
+          schema_version: '1',
+          preview_port: 5173,
+          actors: [
+            { actor_id: 'demo_user', label: 'Member', role: 'user', available: true, authenticated: true },
+            { actor_id: 'demo_admin', label: 'Site Admin', role: 'superuser', available: true, authenticated: true },
+          ],
+          selected_actor_id: 'demo_admin',
+          authenticated: true,
+          access_token: 'tok-admin-secret',
+          token_type: 'bearer',
+          headers: { Authorization: 'Bearer tok-admin-secret' },
+          storage_state: {},
+        });
+      }
+      return Response.json({
+        schema_version: '1',
+        preview_port: 5173,
+        actors: [
+          { actor_id: 'demo_user', label: 'Member', role: 'user', available: true, authenticated: true },
+          { actor_id: 'demo_admin', label: 'Site Admin', role: 'superuser', available: true, authenticated: true },
+        ],
+        selected_actor_id: 'demo_user',
+        authenticated: true,
+        access_token: 'tok-user-only',
+        token_type: 'bearer',
+        headers: { Authorization: 'Bearer tok-user-only' },
+        storage_state: {},
+      });
+    };
+
+    mockState.proxyReadOverride = (body) => {
+      if (body.path.includes('offset=20')) {
+        return Response.json({
+          status: 200,
+          ok: true,
+          durationMs: 4,
+          contentType: 'application/json',
+          bodyText: JSON.stringify({
+            items: [{ id: 21, email: 'page2@example.com', name: 'Page Two', role: 'user', is_active: true }],
+            total: 21,
+            limit: 20,
+            offset: 20,
+          }),
+          redirected: false,
+          redirectLocation: null,
+        });
+      }
+      return Response.json({
+        status: 200,
+        ok: true,
+        durationMs: 4,
+        contentType: 'application/json',
+        bodyText: JSON.stringify({
+          items: [{ id: 1, email: 'alice@example.com', name: 'Alice', role: 'admin', is_active: true, is_superuser: true }],
+          total: 21,
+          limit: 20,
+          offset: 0,
+        }),
+        redirected: false,
+        redirectLocation: null,
+      });
+    };
+
+    const notFoundCalls: number[] = [];
+    const UsersNavHarness = (props: { dir: string; slice: string }) => {
+      const [usersVisible, setUsersVisible] = React.useState(true);
+      return React.createElement(
+        'div',
+        null,
+        usersVisible
+          ? React.createElement('button', { type: 'button', 'data-data-backend-nav-item': 'users' }, 'App users')
+          : null,
+        React.createElement(AppUsersView, {
+          targetDirectory: props.dir,
+          sliceId: props.slice,
+          onNotFound: () => {
+            notFoundCalls.push(1);
+            setUsersVisible(false);
+          },
+        }),
+      );
+    };
+
+    mount(React.createElement(UsersNavHarness, { dir: cartDir, slice: 'cart-coupon' }));
+    await waitForCondition(() => Boolean(container?.textContent?.includes('alice@example.com')));
+
+    expect(mockState.rowCalls).toHaveLength(0);
+    expect(mockState.tryItCalls).toHaveLength(0);
+    expect(mockState.proxyReadCalls[0]?.path).toContain('/api/v1/users/');
+    expect(mockState.proxyReadCalls[0]?.path).toContain('limit=20');
+    expect(mockState.proxyReadCalls[0]?.path).toContain('offset=0');
+    expect(mockState.proxyReadCalls[0]?.appAuthorization).toBe('Bearer tok-admin-secret');
+    expect(useAppStudioStageStore.getState().selectedActorIdByDir[cartDir]).toBe('demo_user');
+
+    const banner = container?.querySelector('[data-app-users-admin-banner="true"]');
+    expect(banner !== null).toBe(true);
+    expect(banner?.textContent).toContain('Site Admin');
+
+    const toolbar = container?.querySelector('[data-app-users-toolbar="true"]');
+    expect(toolbar?.className.includes('flex-nowrap')).toBe(true);
+    expect(toolbar?.className.includes('flex-wrap')).toBe(false);
+
+    const prevBtn = container?.querySelector<HTMLButtonElement>('button[aria-label="Previous page of users"]');
+    const nextBtn = container?.querySelector<HTMLButtonElement>('button[aria-label="Next page of users"]');
+    expect(prevBtn !== null).toBe(true);
+    expect(nextBtn !== null).toBe(true);
+    expect(prevBtn?.className.includes('size-7')).toBe(false);
+    expect(nextBtn?.className.includes('size-7')).toBe(false);
+    expect(prevBtn?.disabled).toBe(true);
+    expect(nextBtn?.disabled).toBe(false);
+
+    await act(async () => {
+      nextBtn?.click();
+    });
+    await waitForCondition(() => Boolean(container?.textContent?.includes('page2@example.com')));
+    expect(mockState.proxyReadCalls.some((call) => call.path.includes('offset=20'))).toBe(true);
+
+    mockState.proxyReadOverride = () =>
+      Response.json({
+        status: 404,
+        ok: false,
+        durationMs: 2,
+        contentType: 'application/json',
+        bodyText: '{"detail":"Not Found"}',
+        redirected: false,
+        redirectLocation: null,
+      });
+
+    mount(React.createElement(UsersNavHarness, { dir: '/workspace/.worktrees/shop-app/missing-users', slice: 'missing-users' }));
+    await waitForCondition(() => Boolean(container?.querySelector('[data-app-users-not-found="true"]')));
+    expect(notFoundCalls.length).toBe(1);
+    expect(container?.querySelector('[data-data-backend-nav-item="users"]') === null).toBe(true);
+
+    mockState.proxyReadCalls = [];
+    mockState.previewAuthOverride = () =>
+      Response.json({
+        schema_version: '1',
+        preview_port: 5173,
+        actors: [
+          { actor_id: 'demo_user', label: 'Member', role: 'user', available: true, authenticated: true },
+        ],
+        selected_actor_id: 'demo_user',
+        authenticated: true,
+        access_token: 'tok-user',
+        token_type: 'bearer',
+        headers: { Authorization: 'Bearer tok-user' },
+        storage_state: {},
+      });
+
+    mount(
+      React.createElement(AppUsersView, {
+        targetDirectory: '/workspace/.worktrees/shop-app/no-admin',
+        sliceId: 'no-admin',
+      }),
+    );
+    await waitForCondition(() => Boolean(container?.querySelector('[data-app-users-blocked="true"]')));
+    expect(mockState.proxyReadCalls).toHaveLength(0);
+  });
+
+  test('test identities groups under Test environment, distinguishes load failure from empty config, and switches to preview', async () => {
+    const cartDir = '/workspace/.worktrees/shop-app/cart-coupon';
+    mockState.previewAuthOverride = () =>
+      Response.json({
+        schema_version: '1',
+        preview_port: 5173,
+        actors: [
+          {
+            actor_id: 'demo_user',
+            label: 'Demo Member',
+            role: 'user',
+            email_env: 'DEMO_USER_EMAIL',
+            password_env: 'DEMO_USER_PASSWORD',
+            login_path: '/api/v1/login',
+            available: true,
+            authenticated: true,
+          },
+          {
+            actor_id: 'guest',
+            label: 'Guest',
+            role: 'anonymous',
+            available: true,
+            authenticated: false,
+          },
+          {
+            actor_id: 'disabled_admin',
+            label: 'Unavailable Admin',
+            role: 'superuser',
+            available: false,
+            authenticated: true,
+          },
+        ],
+        selected_actor_id: 'guest',
+        authenticated: false,
+        access_token: null,
+        token_type: 'bearer',
+        headers: {},
+        storage_state: {},
+      });
+
+    mount(
+      React.createElement(TestIdentitiesView, {
+        targetDirectory: cartDir,
+        sliceId: 'cart-coupon',
+      }),
+    );
+    await waitForCondition(() => Boolean(container?.querySelector('[data-identity-row="demo_user"]')));
+
+    const toolbar = container?.querySelector('[data-identities-toolbar="true"]');
+    expect(toolbar?.className.includes('flex-nowrap')).toBe(true);
+    expect(toolbar?.className.includes('flex-wrap')).toBe(false);
+
+    const group = container?.querySelector('[data-identities-group="test-env"]');
+    expect(group !== null).toBe(true);
+    expect(group?.textContent).toContain('Test environment');
+    expect(group?.textContent).toContain('Demo Member');
+    expect(group?.textContent).toContain('Guest');
+    expect(group?.textContent).toContain('Unavailable Admin');
+
+    const unavailableSwitch = container?.querySelector<HTMLButtonElement>(
+      '[data-identity-switch="disabled_admin"]',
+    );
+    expect(unavailableSwitch?.disabled).toBe(true);
+
+    const userSwitch = container?.querySelector<HTMLButtonElement>(
+      '[data-identity-switch="demo_user"]',
+    );
+    await act(async () => {
+      userSwitch?.click();
+    });
+    const choice = useAppStudioStageStore.getState().diagramRoleByWorkspace[cartPreviewKey()];
+    expect(choice?.roleId).toBe('user');
+    expect(choice?.pendingPreviewActorId).toBe('demo_user');
+    expect(useAppStudioStore.getState().activeStageTab).toBe('preview');
+
+    mockState.previewAuthOverride = () =>
+      Response.json({ error: 'preview auth offline' }, { status: 500 });
+    mount(
+      React.createElement(TestIdentitiesView, {
+        targetDirectory: '/workspace/.worktrees/shop-app/auth-err',
+        sliceId: 'auth-err',
+      }),
+    );
+    await waitForCondition(() => Boolean(container?.querySelector('[data-identities-error="true"]')));
+    expect(container?.querySelector('[data-identities-empty="true"]') === null).toBe(true);
+    expect(container?.textContent).toContain('preview auth offline');
+
+    mockState.previewAuthOverride = () =>
+      Response.json({
+        schema_version: '1',
+        preview_port: 5173,
+        actors: [],
+        selected_actor_id: null,
+        authenticated: false,
+        access_token: null,
+        token_type: 'bearer',
+        headers: {},
+        storage_state: {},
+      });
+    mount(
+      React.createElement(TestIdentitiesView, {
+        targetDirectory: '/workspace/.worktrees/shop-app/auth-empty',
+        sliceId: 'auth-empty',
+      }),
+    );
+    await waitForCondition(() => Boolean(container?.querySelector('[data-identities-empty="true"]')));
+    expect(container?.querySelector('[data-identities-error="true"]') === null).toBe(true);
   });
 });

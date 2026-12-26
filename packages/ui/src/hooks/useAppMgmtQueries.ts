@@ -20,6 +20,7 @@ import {
   EMPTY_RUNTIME_ERRORS,
   useAppStudioDiagnosticsStore,
 } from '@/stores/useAppStudioDiagnosticsStore';
+import { useAppStudioStageStore } from '@/stores/useAppStudioStageStore';
 
 type StudioTableSchema = Awaited<ReturnType<typeof appStudioApi.listTables>>['tables'][number];
 type PreviewActor = PreviewAuthData['actors'][number];
@@ -60,6 +61,70 @@ function fingerprintCredentials(appAuthorization: string | undefined, headerKey:
     hash = BigInt.asUintN(64, (hash ^ BigInt(byte)) * 0x100000001b3n);
   }
   return `cred-${hash.toString(16)}`;
+}
+
+export function extractPreviewAuthHeader(auth: PreviewAuthData | null | undefined): string | null {
+  if (!auth || !auth.authenticated) return null;
+  for (const [key, value] of Object.entries(auth.headers)) {
+    if (key.toLowerCase() === 'authorization' && value.trim()) {
+      return value.trim();
+    }
+  }
+  const token = auth.access_token?.trim();
+  if (!token) return null;
+  const tokenType = auth.token_type?.trim();
+  const scheme = !tokenType || tokenType.toLowerCase() === 'bearer' ? 'Bearer' : tokenType;
+  return `${scheme} ${token}`;
+}
+
+export function useStudioAdminPreviewAuth(options: {
+  enabled: boolean;
+  targetDirectory: string | null;
+  defaultAuth: PreviewAuthData | null;
+  adminActorId: string | null;
+}) {
+  const { t } = useI18n();
+  const { enabled, targetDirectory, defaultAuth, adminActorId } = options;
+  const normalizedTargetDir = normalizeTargetDir(targetDirectory);
+  const defaultHeader =
+    adminActorId && defaultAuth?.selected_actor_id === adminActorId
+      ? extractPreviewAuthHeader(defaultAuth)
+      : null;
+  const needsMint = Boolean(enabled && normalizedTargetDir && adminActorId && !defaultHeader);
+  const scopeKey = needsMint ? `${normalizedTargetDir}::${adminActorId}` : '';
+
+  const query = useScopedStudioQuery<PreviewAuthData>({
+    enabled: needsMint,
+    scopeKey,
+    errorFallback: t('studio.appMgmt.error.identities'),
+    resetDataOnError: true,
+    fetcher: async () => {
+      const minted = await appStudioApi.mintPreviewAuth({
+        targetDir: normalizedTargetDir ?? '',
+        actorId: adminActorId ?? undefined,
+      });
+      if (minted.selected_actor_id !== adminActorId) {
+        throw new Error(t('studio.appMgmt.error.identities'));
+      }
+      return minted;
+    },
+  });
+
+  if (defaultHeader) {
+    return {
+      status: 'loaded' as const,
+      authorization: defaultHeader,
+      error: null,
+      refresh: query.refresh,
+    };
+  }
+
+  return {
+    status: query.status,
+    authorization: extractPreviewAuthHeader(query.data),
+    error: query.error,
+    refresh: query.refresh,
+  };
 }
 
 export function useStudioReadOnly(): boolean {
@@ -165,6 +230,10 @@ export function useStudioAuthorization(options: {
     scopeKey,
     errorFallback: t('studio.appMgmt.error.authorization'),
     resetDataOnError: false,
+    onBeforeFetch: () => {
+      if (!normalizedTargetDir) return;
+      void useAppStudioStageStore.getState().loadPreviewActors(normalizedTargetDir);
+    },
     fetcher: (signal) =>
       appStudioApi.getAuthorization(normalizedTargetDir ?? '', sliceId ?? undefined, signal),
   });
@@ -322,6 +391,7 @@ export function useStudioAppUsers(options: {
   offset?: number;
   appAuthorization?: string;
   appHeaders?: { [key: string]: string };
+  onNotFound?: () => void;
 }) {
   const { t } = useI18n();
   const {
@@ -332,6 +402,7 @@ export function useStudioAppUsers(options: {
     offset = 0,
     appAuthorization,
     appHeaders,
+    onNotFound,
   } = options;
   const trimmedKey = workspaceKey?.trim() ?? '';
   const trimmedPath = path?.trim() ?? '';
@@ -342,6 +413,9 @@ export function useStudioAppUsers(options: {
     enabled && trimmedKey && requestPath
       ? `${trimmedKey}::${requestPath}::${credentialFingerprint}`
       : '';
+  const onNotFoundRef = React.useRef(onNotFound);
+  onNotFoundRef.current = onNotFound;
+  const [httpError, setHttpError] = React.useState<{ scopeKey: string; status: number } | null>(null);
 
   const redirectBlockedText = t('studio.appMgmt.users.redirectBlocked');
   const invalidPayloadText = t('studio.appMgmt.users.invalidPayload');
@@ -365,6 +439,9 @@ export function useStudioAppUsers(options: {
         signal,
       );
       if (result.redirected) {
+        if (!signal.aborted) {
+          setHttpError(null);
+        }
         throw new Error(
           result.redirectLocation
             ? t('studio.appMgmt.users.redirectBlockedWithLocation', {
@@ -374,6 +451,12 @@ export function useStudioAppUsers(options: {
         );
       }
       if (!result.ok) {
+        if (!signal.aborted) {
+          setHttpError({ scopeKey, status: result.status });
+          if (result.status === 404) {
+            onNotFoundRef.current?.();
+          }
+        }
         throw new Error(
           t('studio.appMgmt.users.requestFailed', {
             status: result.status,
@@ -382,17 +465,27 @@ export function useStudioAppUsers(options: {
       }
       const parsed = parseStudioAppUsersBody(result.bodyText, limit, offset, requestPath);
       if (!parsed) {
+        if (!signal.aborted) {
+          setHttpError(null);
+        }
         throw new Error(invalidPayloadText);
+      }
+      if (!signal.aborted) {
+        setHttpError(null);
       }
       return parsed;
     },
   });
+
+  const httpStatus = query.status === 'error' && httpError?.scopeKey === scopeKey ? httpError.status : null;
 
   return {
     status: query.status,
     page: query.data,
     users: query.data?.items ?? EMPTY_APP_USERS,
     error: query.error,
+    httpStatus,
+    notFound: httpStatus === 404,
     refresh: query.refresh,
   };
 }
