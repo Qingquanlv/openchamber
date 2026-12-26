@@ -10,7 +10,9 @@ import {
   type StudioAuthorizationV1,
   type StudioBackendLogsResponse,
   type StudioDatabaseStatusV1,
+  type StudioPreviewReadResult,
 } from '@/lib/app-studio/appMgmtSchemas';
+import { formatCaughtError, isAbortCause } from '@/lib/app-studio/appStudioUtils';
 import { useI18n } from '@/lib/i18n';
 import { everyDelay } from '@/lib/timing/everyDelay';
 import type { PreviewAuthData } from '@/stores/appStudioStageHelpers';
@@ -75,6 +77,22 @@ export function extractPreviewAuthHeader(auth: PreviewAuthData | null | undefine
   const tokenType = auth.token_type?.trim();
   const scheme = !tokenType || tokenType.toLowerCase() === 'bearer' ? 'Bearer' : tokenType;
   return `${scheme} ${token}`;
+}
+
+export function extractPreviewAppHeaders(
+  auth: PreviewAuthData | null | undefined,
+): { [key: string]: string } | undefined {
+  if (!auth || !auth.authenticated) return undefined;
+  const headers: { [key: string]: string } = {};
+  let count = 0;
+  for (const [rawKey, rawValue] of Object.entries(auth.headers)) {
+    const key = rawKey.trim();
+    const value = rawValue.trim();
+    if (!key || !value || key.toLowerCase() === 'authorization') continue;
+    headers[key] = value;
+    count += 1;
+  }
+  return count > 0 ? headers : undefined;
 }
 
 export function useStudioAdminPreviewAuth(options: {
@@ -487,5 +505,112 @@ export function useStudioAppUsers(options: {
     httpStatus,
     notFound: httpStatus === 404,
     refresh: query.refresh,
+  };
+}
+
+export interface SafePreviewReplayState {
+  scopeKey: string;
+  requestId: string;
+  status: 'loading' | 'loaded' | 'error';
+  result: StudioPreviewReadResult | null;
+  error: string | null;
+}
+
+export function useSafePreviewReplay(scopeKey: string) {
+  const abortRef = React.useRef<AbortController | null>(null);
+  const scopeRef = React.useRef(scopeKey);
+  scopeRef.current = scopeKey;
+  const [replayState, setReplayState] = React.useState<SafePreviewReplayState | null>(null);
+
+  React.useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+      abortRef.current = null;
+    };
+  }, [scopeKey]);
+
+  const cancelReplay = React.useCallback(() => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setReplayState(null);
+  }, []);
+
+  const startReplay = React.useCallback(
+    (input: {
+      requestId: string;
+      workspaceKey: string;
+      method: 'GET' | 'HEAD';
+      path: string;
+      appAuthorization?: string;
+      appHeaders?: { [key: string]: string };
+      errorFallback: string;
+    }) => {
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
+      const capturedScope = scopeRef.current;
+
+      setReplayState({
+        scopeKey: capturedScope,
+        requestId: input.requestId,
+        status: 'loading',
+        result: null,
+        error: null,
+      });
+
+      void appStudioApi
+        .previewRead(
+          {
+            workspaceKey: input.workspaceKey,
+            method: input.method,
+            path: input.path,
+            appAuthorization: input.appAuthorization,
+            appHeaders: input.appHeaders,
+          },
+          controller.signal,
+        )
+        .then((result) => {
+          if (
+            controller.signal.aborted ||
+            abortRef.current !== controller ||
+            scopeRef.current !== capturedScope
+          ) {
+            return;
+          }
+          abortRef.current = null;
+          setReplayState({
+            scopeKey: capturedScope,
+            requestId: input.requestId,
+            status: 'loaded',
+            result,
+            error: null,
+          });
+        })
+        .catch((cause) => {
+          if (
+            controller.signal.aborted ||
+            isAbortCause(cause) ||
+            abortRef.current !== controller ||
+            scopeRef.current !== capturedScope
+          ) {
+            return;
+          }
+          abortRef.current = null;
+          setReplayState({
+            scopeKey: capturedScope,
+            requestId: input.requestId,
+            status: 'error',
+            result: null,
+            error: formatCaughtError(cause, input.errorFallback),
+          });
+        });
+    },
+    [],
+  );
+
+  return {
+    activeReplay: replayState && replayState.scopeKey === scopeKey ? replayState : null,
+    startReplay,
+    cancelReplay,
   };
 }

@@ -5,7 +5,6 @@ import { Input } from '@/components/ui/input';
 import { useOpenApiDocument } from '@/hooks/useAppStudioDataBackend';
 import { useHostCapabilities } from '@/lib/app-studio/hostCapabilities';
 import { useI18n } from '@/lib/i18n';
-import { runtimeFetch } from '@/lib/runtime-fetch';
 import { afterDelay } from '@/lib/timing/afterDelay';
 import { cn } from '@/lib/utils';
 import {
@@ -25,6 +24,7 @@ import {
   type OpenApiSchemaNode,
   type ParsedOpenApiEndpoint,
 } from './openApiSpecParser';
+import { executeTryItRequest, type TryItResponseState } from './openApiTryItHelpers';
 
 interface OpenApiDocViewProps {
   targetDirectory: string;
@@ -138,36 +138,6 @@ function renderSchemaFields(
   );
 }
 
-function buildTryItRequestUrl(
-  baseUrl: string,
-  endpoint: ParsedOpenApiEndpoint,
-  paramDrafts: { [key: string]: string },
-): string {
-  let pathPart = endpoint.path;
-  const queryEntries: Array<[string, string]> = [];
-
-  for (const param of endpoint.parameters) {
-    const val = (paramDrafts[param.name] ?? '').trim();
-    if (param.in === 'path') {
-      pathPart = pathPart.replace(`{${param.name}}`, encodeURIComponent(val || param.name));
-    } else if (param.in === 'query' && val) {
-      queryEntries.push([param.name, val]);
-    }
-  }
-
-  pathPart = pathPart.replace(/\{([^}]+)\}/g, (_, rawName: string) => {
-    const val = (paramDrafts[rawName] ?? '').trim();
-    return encodeURIComponent(val || rawName);
-  });
-
-  const cleanBase = baseUrl.trim().replace(/\/+$/, '');
-  const cleanPath = pathPart.startsWith('/') ? pathPart : `/${pathPart}`;
-  const fullPath = `${cleanBase}${cleanPath}`;
-  if (queryEntries.length === 0) return fullPath;
-  const qs = new URLSearchParams(queryEntries).toString();
-  return fullPath.includes('?') ? `${fullPath}&${qs}` : `${fullPath}?${qs}`;
-}
-
 const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sliceId }) => {
   const { t } = useI18n();
   const detailRef = React.useRef<HTMLDivElement>(null);
@@ -185,16 +155,11 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
   const [pendingEndpoint, setPendingEndpoint] = React.useState<string | null>(null);
   const [tryError, setTryError] = React.useState<{ endpoint: string; message: string } | null>(null);
   const [lastPinnedHint, setLastPinnedHint] = React.useState<string | null>(null);
-  const [tryResponse, setTryResponse] = React.useState<{
-    endpoint: string;
-    status: number;
-    durationMs: number;
-    url: string;
-    bodyText: string;
-  } | null>(null);
+  const [tryResponse, setTryResponse] = React.useState<TryItResponseState | null>(null);
 
   const previewTargets = useAppStudioStageStore((state) => state.previewTargets);
   const defaultPreviewTarget = useAppStudioStageStore((state) => state.defaultPreviewTarget);
+  const previewOrigin = useAppStudioStageStore((state) => state.previewOrigin);
   const previewAuth = useAppStudioStageStore((state) => state.previewAuthByDir[targetDirectory]);
 
   const workspaceKey = resolvePreviewWorkspaceKey(sliceId, targetDirectory);
@@ -281,58 +246,26 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
     if (!activeEndpoint || pendingEndpoint) return;
     const endpoint = activeEndpoint.id;
     setTryResponse(null);
-    if (!cleanBaseUrl) {
-      setTryError({
-        endpoint,
-        message: isHostedStudio
-          ? '尚未就绪 Preview 服务地址，请在上方填写目标服务 Base URL 后再发送请求。'
-          : '请先在“应用设置”中绑定 Preview 端口，或在上方填写目标服务 Base URL 后再发送请求。',
-      });
-      return;
-    }
-    const headers = new Headers({ Accept: 'application/json' });
-    if (bearerToken.trim()) {
-      try {
-        headers.set('Authorization', `Bearer ${bearerToken.trim()}`);
-      } catch {
-        setTryError({ endpoint, message: t('studio.api.invalidToken') });
-        return;
-      }
-    }
-    const hasBodyMethod = activeEndpoint.method !== 'GET' && activeEndpoint.method !== 'HEAD';
-    const requestInit: RequestInit = {
-      method: activeEndpoint.method,
-      headers,
-    };
-    if (hasBodyMethod && activeBodyDraft.trim()) {
-      headers.set('Content-Type', 'application/json');
-      requestInit.body = activeBodyDraft;
-    }
-
     setPendingEndpoint(endpoint);
     setTryError(null);
-    const startedAt = performance.now();
     try {
-      const requestUrl = buildTryItRequestUrl(cleanBaseUrl, activeEndpoint, activeParamDrafts);
-      const response = await runtimeFetch(requestUrl, requestInit);
-      const rawText = await response.text();
-      let formattedBody = rawText;
-      if (rawText.trim()) {
-        try {
-          formattedBody = JSON.stringify(JSON.parse(rawText), null, 2);
-        } catch {
-          formattedBody = rawText;
-        }
-      }
-      setTryResponse({
-        endpoint,
-        status: response.status,
-        durationMs: Math.round(performance.now() - startedAt),
-        url: requestUrl,
-        bodyText: formattedBody,
+      const outcome = await executeTryItRequest({
+        targetDirectory,
+        sliceId,
+        cleanBaseUrl,
+        isHostedStudio,
+        endpoint: activeEndpoint,
+        paramDrafts: activeParamDrafts,
+        bearerToken,
+        bodyDraft: activeBodyDraft,
+        previewOrigin,
+        invalidTokenMessage: t('studio.api.invalidToken'),
       });
-    } catch (err) {
-      setTryError({ endpoint, message: err instanceof Error ? err.message : '请求执行失败' });
+      if ('error' in outcome) {
+        setTryError({ endpoint, message: outcome.error });
+      } else {
+        setTryResponse(outcome.response);
+      }
     } finally {
       setPendingEndpoint(null);
     }

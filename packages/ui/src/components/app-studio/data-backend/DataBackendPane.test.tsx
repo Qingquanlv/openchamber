@@ -159,9 +159,37 @@ interface MockDataBackendState {
   authorizationOverride: (() => Response) | null;
   previewAuthCalls: Array<{ target_dir: string; actor_id?: string }>;
   previewAuthOverride: ((body: { target_dir: string; actor_id?: string }) => Response) | null;
-  proxyReadCalls: Array<{ workspaceKey: string; method: string; path: string; appAuthorization?: string }>;
+  proxyReadCalls: Array<{
+    workspaceKey: string;
+    method: string;
+    path: string;
+    appAuthorization?: string;
+    appHeaders?: { [key: string]: string };
+  }>;
   proxyReadOverride:
-    | ((body: { workspaceKey: string; method: string; path: string; appAuthorization?: string }) => Response)
+    | ((
+        body: {
+          workspaceKey: string;
+          method: string;
+          path: string;
+          appAuthorization?: string;
+          appHeaders?: { [key: string]: string };
+        },
+        signal?: AbortSignal | null,
+      ) => Response | Promise<Response>)
+    | null;
+  previewOriginOverride: string | null;
+  backendLogsCalls: Array<{
+    limit: string | null;
+    level: string | null;
+    search: string | null;
+  }>;
+  backendLogsOverride:
+    | ((query: {
+        limit: string | null;
+        level: string | null;
+        search: string | null;
+      }) => Response)
     | null;
 }
 
@@ -202,6 +230,9 @@ const mockState: MockDataBackendState = {
   previewAuthOverride: null,
   proxyReadCalls: [],
   proxyReadOverride: null,
+  previewOriginOverride: null,
+  backendLogsCalls: [],
+  backendLogsOverride: null,
 };
 
 function resetMockState(): void {
@@ -242,6 +273,9 @@ function resetMockState(): void {
   mockState.previewAuthOverride = null;
   mockState.proxyReadCalls = [];
   mockState.proxyReadOverride = null;
+  mockState.previewOriginOverride = null;
+  mockState.backendLogsCalls = [];
+  mockState.backendLogsOverride = null;
 }
 
 const COMPONENT_DSL_ORDERS = `specification {
@@ -1109,6 +1143,7 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
       targets: mockState.emptyPreviewTargets
         ? []
         : [{ workspaceKey: cartPreviewKey(), port: 5173, host: '127.0.0.1', protocol: 'http' }],
+      previewOrigin: mockState.previewOriginOverride,
     });
   }
 
@@ -1157,17 +1192,39 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
     });
   }
 
+  if (url.pathname === '/api/app-studio/backend-logs') {
+    const query = {
+      limit: url.searchParams.get('limit'),
+      level: url.searchParams.get('level'),
+      search: url.searchParams.get('search'),
+    };
+    mockState.backendLogsCalls.push(query);
+    if (mockState.backendLogsOverride) {
+      return mockState.backendLogsOverride(query);
+    }
+    return Response.json({
+      exists: true,
+      truncated: false,
+      totalLines: 2,
+      entries: [
+        { id: 1, raw: '2026-12-26 10:00:00 INFO Server ready', level: 'info', timestamp: '2026-12-26 10:00:00' },
+        { id: 2, raw: '2026-12-26 10:00:05 ERROR Upstream timeout on /orders', level: 'error', timestamp: '2026-12-26 10:00:05' },
+      ],
+    });
+  }
+
   if (url.pathname === '/api/app-studio/preview/proxy-read') {
     const bodySchema = z.object({
       workspaceKey: z.string(),
       method: z.string(),
       path: z.string(),
       appAuthorization: z.string().optional(),
+      appHeaders: z.record(z.string(), z.string()).optional(),
     });
     const body = bodySchema.parse(JSON.parse(String(init?.body ?? '{}')));
     mockState.proxyReadCalls.push(body);
     if (mockState.proxyReadOverride) {
-      return mockState.proxyReadOverride(body);
+      return mockState.proxyReadOverride(body, init?.signal);
     }
     return Response.json({
       status: 200,
@@ -1251,6 +1308,10 @@ const { DataBaselinesView } = await import('./DataBaselinesView');
 const { PermissionsMatrixView } = await import('./PermissionsMatrixView');
 const { AppUsersView } = await import('./AppUsersView');
 const { TestIdentitiesView } = await import('./TestIdentitiesView');
+const { FrontendErrorsView } = await import('./FrontendErrorsView');
+const { BackendLogsView } = await import('./BackendLogsView');
+const { RequestHistoryReplayView } = await import('./RequestHistoryReplayView');
+const { OpenApiDocView } = await import('./OpenApiDocView');
 const { AppStudioStage } = await import('../AppStudioStage');
 
 let mountedRoot: Root | null = null;
@@ -4118,5 +4179,506 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
     );
     await waitForCondition(() => Boolean(container?.querySelector('[data-identities-empty="true"]')));
     expect(container?.querySelector('[data-identities-error="true"]') === null).toBe(true);
+  });
+
+  test('runtime diagnostics FrontendErrorsView filters by time window, kind chips, and route keyword, and normalizes source path', async () => {
+    const cartDir = '/workspace/.worktrees/shop-app/cart-coupon';
+    const scopeKey = `${cartDir}::cart-coupon`;
+    const now = Date.now();
+    const diag = useAppStudioDiagnosticsStore.getState();
+    diag.recordRuntimeError(scopeKey, {
+      kind: 'error',
+      message: 'Cannot read orders',
+      filename: 'http://127.0.0.1:5173/__app_preview/ws1/frontend/src/Orders.tsx?t=1',
+      lineno: 42,
+      colno: 7,
+      route: '/orders',
+      previewPath: '/orders',
+      occurredAt: now - 2 * 60_000,
+    });
+    diag.recordRuntimeError(scopeKey, {
+      kind: 'unhandledrejection',
+      message: 'Cart promise rejected',
+      route: '/cart',
+      previewPath: '/cart',
+      occurredAt: now - 10 * 60_000,
+    });
+    diag.recordRuntimeError(scopeKey, {
+      kind: 'http-error',
+      message: 'GET /api/v1/orders failed',
+      status: 500,
+      route: '/orders',
+      previewPath: '/orders',
+      occurredAt: now - 30 * 60_000,
+    });
+    diag.recordRuntimeError(scopeKey, {
+      kind: 'compile-error',
+      message: 'Checkout syntax error',
+      route: '/checkout',
+      previewPath: '/checkout',
+      occurredAt: now - 2 * 60 * 60_000,
+    });
+    diag.recordRuntimeError('/workspace/.worktrees/shop-app/other::other', {
+      kind: 'error',
+      message: 'Unrelated workspace error',
+      route: '/orders',
+      previewPath: '/orders',
+      occurredAt: now - 60_000,
+    });
+
+    const pressElement = async (target: Element | null | undefined) => {
+      if (!target) throw new Error('Expected element to press');
+      for (const type of [
+        'pointerover',
+        'pointerenter',
+        'pointermove',
+        'mousemove',
+        'pointerdown',
+        'mousedown',
+        'pointerup',
+        'mouseup',
+        'click',
+      ]) {
+        const init = { bubbles: true, cancelable: true, button: 0 };
+        await act(async () => {
+          target.dispatchEvent(
+            type.startsWith('pointer')
+              ? new PointerEvent(type, { ...init, pointerType: 'mouse' })
+              : new MouseEvent(type, init),
+          );
+        });
+      }
+    };
+
+    mount(
+      React.createElement(FrontendErrorsView, {
+        targetDirectory: cartDir,
+        sliceId: 'cart-coupon',
+      }),
+    );
+    await waitForCondition(() => Boolean(container?.querySelector('[data-frontend-errors-view="true"]')));
+
+    const toolbar = container?.querySelector('[data-errors-toolbar="true"]');
+    expect(toolbar?.className.includes('flex-nowrap')).toBe(true);
+    expect(toolbar?.className.includes('flex-wrap')).toBe(false);
+
+    const routeInput = container?.querySelector<HTMLInputElement>('[data-errors-route-search="true"]');
+    expect(routeInput?.className.includes('h-8')).toBe(true);
+    expect(routeInput?.className.includes('pe-8')).toBe(true);
+
+    expect(container?.querySelectorAll('[data-error-row]').length).toBe(4);
+    expect(container?.textContent).not.toContain('Unrelated workspace error');
+    expect(container?.querySelector('[data-errors-kind-chip="error"]')?.textContent).toContain('JavaScript error');
+    expect(container?.querySelector('[data-errors-kind-chip="unhandledrejection"]')?.textContent).toContain('Unhandled rejection');
+    expect(container?.querySelector('[data-errors-kind-chip="http-error"]')?.textContent).toContain('HTTP server error');
+    expect(container?.querySelector('[data-errors-kind-chip="compile-error"]')?.textContent).toContain('Build error');
+
+    const pickTimeWindow = async (label: string) => {
+      const trigger = container?.querySelector<HTMLButtonElement>('[data-errors-time-filter="true"]');
+      await pressElement(trigger);
+      await waitForCondition(() => Boolean(document.querySelector('[data-slot="select-item"]')));
+      const opt = Array.from(document.querySelectorAll('[data-slot="select-item"]')).find((el) =>
+        el.textContent?.includes(label),
+      );
+      await pressElement(opt);
+    };
+
+    await pickTimeWindow('Last 5 minutes');
+    expect(container?.querySelectorAll('[data-error-row]').length).toBe(1);
+    expect(container?.textContent).toContain('Cannot read orders');
+
+    await pickTimeWindow('Last 15 minutes');
+    expect(container?.querySelectorAll('[data-error-row]').length).toBe(2);
+
+    await pickTimeWindow('Last hour');
+    expect(container?.querySelectorAll('[data-error-row]').length).toBe(3);
+
+    await pickTimeWindow('All time');
+    expect(container?.querySelectorAll('[data-error-row]').length).toBe(4);
+
+    await act(async () => {
+      container?.querySelector<HTMLButtonElement>('[data-errors-kind-chip="http-error"]')?.click();
+    });
+    expect(container?.querySelectorAll('[data-error-row]').length).toBe(1);
+    expect(container?.textContent).toContain('GET /api/v1/orders failed');
+
+    await act(async () => {
+      container?.querySelector<HTMLButtonElement>('[data-errors-kind-chip="all"]')?.click();
+    });
+    expect(container?.querySelectorAll('[data-error-row]').length).toBe(4);
+
+    if (!routeInput) throw new Error('Missing route search input');
+    setInputValue(routeInput, 'orders');
+    expect(container?.querySelectorAll('[data-error-row]').length).toBe(2);
+
+    const sourceLink = container?.querySelector<HTMLButtonElement>('[data-error-source="frontend/src/Orders.tsx"]');
+    expect(sourceLink !== null).toBe(true);
+    await act(async () => {
+      sourceLink?.click();
+    });
+    expect(useAppStudioStageStore.getState().codeDrawerOpen).toBe(true);
+    expect(useAppStudioStageStore.getState().codeDrawerMode).toBe('file');
+    expect(useAppStudioStageStore.getState().codeDrawerFilePath).toBe('frontend/src/Orders.tsx');
+    expect(useAppStudioStageStore.getState().codeDrawerTargetDirectory).toBe(cartDir);
+  });
+
+  test('runtime diagnostics BackendLogsView scopes logs, clears on switch, filters level and keyword, pauses polling, and distinguishes exists: false from error', async () => {
+    const cartDir = '/workspace/.worktrees/shop-app/cart-coupon';
+    const pressElement = async (target: Element | null | undefined) => {
+      if (!target) throw new Error('Expected element to press');
+      for (const type of [
+        'pointerover',
+        'pointerenter',
+        'pointermove',
+        'mousemove',
+        'pointerdown',
+        'mousedown',
+        'pointerup',
+        'mouseup',
+        'click',
+      ]) {
+        const init = { bubbles: true, cancelable: true, button: 0 };
+        await act(async () => {
+          target.dispatchEvent(
+            type.startsWith('pointer')
+              ? new PointerEvent(type, { ...init, pointerType: 'mouse' })
+              : new MouseEvent(type, init),
+          );
+        });
+      }
+    };
+
+    mount(
+      React.createElement(BackendLogsView, {
+        targetDirectory: cartDir,
+        sliceId: 'cart-coupon',
+      }),
+    );
+    await waitForCondition(() => Boolean(container?.textContent?.includes('Server ready')));
+
+    const toolbar = container?.querySelector('[data-logs-toolbar="true"]');
+    expect(toolbar?.className.includes('flex-nowrap')).toBe(true);
+    expect(toolbar?.className.includes('flex-wrap')).toBe(false);
+
+    const searchInput = container?.querySelector<HTMLInputElement>('[data-logs-search="true"]');
+    expect(searchInput?.className.includes('h-8')).toBe(true);
+    expect(searchInput?.className.includes('pe-8')).toBe(true);
+
+    const levelTrigger = container?.querySelector<HTMLButtonElement>('[data-logs-level-select="true"]');
+    await pressElement(levelTrigger);
+    await waitForCondition(() => Boolean(document.querySelector('[data-slot="select-item"]')));
+    const errOption = Array.from(document.querySelectorAll('[data-slot="select-item"]')).find((el) =>
+      el.textContent?.toUpperCase().includes('ERROR'),
+    );
+    await pressElement(errOption);
+    await waitForCondition(() => mockState.backendLogsCalls.some((call) => call.level === 'error'));
+
+    if (!searchInput) throw new Error('Missing log search input');
+    setInputValue(searchInput, 'timeout');
+    await waitForCondition(() => mockState.backendLogsCalls.some((call) => call.search === 'timeout'));
+
+    const pollBtn = container?.querySelector<HTMLButtonElement>('[data-logs-poll-toggle="true"]');
+    expect(pollBtn?.getAttribute('aria-pressed')).toBe('false');
+    await act(async () => {
+      pollBtn?.click();
+    });
+    expect(pollBtn?.getAttribute('aria-pressed')).toBe('true');
+    expect(pollBtn?.textContent).toContain('Resume');
+    await act(async () => {
+      pollBtn?.click();
+    });
+    expect(pollBtn?.getAttribute('aria-pressed')).toBe('false');
+    expect(pollBtn?.textContent).toContain('Pause');
+
+    mockState.backendLogsOverride = () =>
+      Response.json({ exists: false, truncated: false, totalLines: 0, entries: [] });
+    mount(
+      React.createElement(BackendLogsView, {
+        targetDirectory: '/workspace/.worktrees/shop-app/billing-ws',
+        sliceId: 'billing-ws',
+      }),
+    );
+    await waitForCondition(() => Boolean(container?.querySelector('[data-logs-missing="true"]')));
+    expect(container?.textContent).not.toContain('Server ready');
+    expect(container?.querySelector('[role="alert"]') === null).toBe(true);
+
+    mockState.backendLogsOverride = () => Response.json({ error: 'log reader failed' }, { status: 500 });
+    mount(
+      React.createElement(BackendLogsView, {
+        targetDirectory: '/workspace/.worktrees/shop-app/logs-err',
+        sliceId: 'logs-err',
+      }),
+    );
+    await waitForCondition(() => Boolean(container?.querySelector('[role="alert"]')));
+    expect(container?.querySelector('[data-logs-missing="true"]') === null).toBe(true);
+    expect(container?.textContent).toContain('log reader failed');
+  });
+
+  test('runtime diagnostics RequestHistoryReplayView displays guest label, forwards auth and headers on confirmed replay, blocks redirects, and disables POST/external URLs', async () => {
+    const cartDir = '/workspace/.worktrees/shop-app/cart-coupon';
+    const scopeKey = `${cartDir}::cart-coupon`;
+    const diag = useAppStudioDiagnosticsStore.getState();
+    diag.recordHttpRequest(scopeKey, {
+      id: 'req-get-orders',
+      method: 'GET',
+      url: '/api/v1/orders?status=open',
+      pathname: '/api/v1/orders',
+      sameOrigin: true,
+      status: 200,
+      ok: true,
+      durationMs: 12,
+      timestamp: Date.now() - 1000,
+      route: '/orders',
+    });
+    diag.recordHttpRequest(scopeKey, {
+      id: 'req-post-orders',
+      method: 'POST',
+      url: '/api/v1/orders',
+      pathname: '/api/v1/orders',
+      sameOrigin: true,
+      status: 201,
+      ok: true,
+      durationMs: 19,
+      timestamp: Date.now() - 2000,
+      route: '/orders',
+    });
+    diag.recordHttpRequest(scopeKey, {
+      id: 'req-ext',
+      method: 'GET',
+      url: 'https://external.example/data',
+      pathname: '/data',
+      sameOrigin: false,
+      status: 200,
+      ok: true,
+      durationMs: 30,
+      timestamp: Date.now() - 3000,
+      route: '/orders',
+    });
+
+    mockState.previewAuthOverride = () =>
+      Response.json({
+        schema_version: '1',
+        preview_port: 5173,
+        actors: [
+          { actor_id: 'guest', label: 'guest', role: 'anonymous', available: true, authenticated: false },
+        ],
+        selected_actor_id: 'guest',
+        authenticated: false,
+        access_token: null,
+        token_type: 'bearer',
+        headers: {},
+        storage_state: {},
+      });
+
+    mount(
+      React.createElement(RequestHistoryReplayView, {
+        targetDirectory: cartDir,
+        sliceId: 'cart-coupon',
+      }),
+    );
+    await waitForCondition(() => Boolean(container?.querySelector('[data-requests-identity="true"]')));
+
+    const toolbar = container?.querySelector('[data-requests-toolbar="true"]');
+    expect(toolbar?.className.includes('flex-nowrap')).toBe(true);
+    expect(toolbar?.className.includes('flex-wrap')).toBe(false);
+
+    const guestIdentityText = container?.querySelector('[data-requests-identity="true"]')?.textContent ?? '';
+    expect(guestIdentityText).toContain('Guest');
+    expect(guestIdentityText).not.toContain('guest');
+
+    expect(container?.querySelector<HTMLButtonElement>('[data-request-replay="req-post-orders"]')?.disabled).toBe(true);
+    expect(container?.querySelector('[data-request-disabled-reason="req-post-orders"]')?.textContent).toContain('POST');
+    expect(container?.querySelector<HTMLButtonElement>('[data-request-replay="req-ext"]')?.disabled).toBe(true);
+    expect(container?.querySelector('[data-request-disabled-reason="req-ext"]')?.textContent).toContain('external');
+
+    await act(async () => {
+      container?.querySelector<HTMLButtonElement>('[data-request-replay="req-get-orders"]')?.click();
+    });
+    const confirmGuest = container?.querySelector('[data-replay-confirm="req-get-orders"]')?.textContent ?? '';
+    expect(confirmGuest).toContain('Guest');
+    expect(confirmGuest).toContain('/api/v1/orders?status=open');
+    expect(mockState.proxyReadCalls).toHaveLength(0);
+
+    await act(async () => {
+      container?.querySelector<HTMLButtonElement>('[data-replay-confirm-cancel="req-get-orders"]')?.click();
+    });
+
+    mockState.previewAuthOverride = () =>
+      Response.json({
+        schema_version: '1',
+        preview_port: 5173,
+        actors: [
+          { actor_id: 'admin_1', label: 'Replay Admin', role: 'superuser', available: true, authenticated: true },
+        ],
+        selected_actor_id: 'admin_1',
+        authenticated: true,
+        access_token: 'tok-replay-secret',
+        token_type: 'bearer',
+        headers: {
+          Authorization: 'Bearer tok-replay-secret',
+          'X-Tenant-Id': 'tenant-alpha',
+        },
+        storage_state: {},
+      });
+    mockState.proxyReadOverride = () =>
+      Response.json({
+        status: 200,
+        ok: true,
+        durationMs: 7,
+        contentType: 'application/json',
+        bodyText: '{"replayed":true}',
+        redirected: false,
+        redirectLocation: null,
+      });
+
+    await act(async () => {
+      container?.querySelector<HTMLButtonElement>('[aria-label="Refresh test identities"]')?.click();
+    });
+    await waitForCondition(() => Boolean(container?.querySelector('[data-requests-identity="true"]')?.textContent?.includes('Replay Admin')));
+    expect(container?.textContent).not.toContain('tok-replay-secret');
+
+    await act(async () => {
+      container?.querySelector<HTMLButtonElement>('[data-request-replay="req-get-orders"]')?.click();
+    });
+    const confirmAdmin = container?.querySelector('[data-replay-confirm="req-get-orders"]')?.textContent ?? '';
+    expect(confirmAdmin).toContain('Replay Admin');
+    await act(async () => {
+      container?.querySelector<HTMLButtonElement>('[data-replay-confirm-send="req-get-orders"]')?.click();
+    });
+    await waitForCondition(() => Boolean(container?.querySelector('[data-replay-comparison="req-get-orders"]')?.textContent?.includes('replayed')));
+
+    expect(mockState.proxyReadCalls).toHaveLength(1);
+    expect(mockState.proxyReadCalls[0]?.path).toBe('/api/v1/orders?status=open');
+    expect(mockState.proxyReadCalls[0]?.appAuthorization).toBe('Bearer tok-replay-secret');
+    expect(mockState.proxyReadCalls[0]?.appHeaders).toEqual({ 'X-Tenant-Id': 'tenant-alpha' });
+    expect(useAppStudioDiagnosticsStore.getState().recordedRequestsByScope[scopeKey]?.length).toBe(3);
+
+    mockState.proxyReadOverride = () =>
+      Response.json({
+        status: 302,
+        ok: false,
+        durationMs: 4,
+        contentType: 'text/plain',
+        bodyText: '',
+        redirected: true,
+        redirectLocation: 'https://evil.example/steal',
+      });
+    await act(async () => {
+      container?.querySelector<HTMLButtonElement>('[data-request-replay="req-get-orders"]')?.click();
+    });
+    await act(async () => {
+      container?.querySelector<HTMLButtonElement>('[data-replay-confirm-send="req-get-orders"]')?.click();
+    });
+    await waitForCondition(() => Boolean(container?.querySelector('[data-replay-redirect-blocked="true"]')));
+    expect(container?.querySelector('[data-replay-redirect-blocked="true"]')?.textContent).toContain('https://evil.example/steal');
+  });
+
+  test('runtime diagnostics RequestHistoryReplayView aborts in-flight replay on workspace switch', async () => {
+    const cartDir = '/workspace/.worktrees/shop-app/cart-coupon';
+    const scopeKey = `${cartDir}::cart-coupon`;
+    useAppStudioDiagnosticsStore.getState().recordHttpRequest(scopeKey, {
+      id: 'req-slow',
+      method: 'GET',
+      url: '/api/v1/orders',
+      pathname: '/api/v1/orders',
+      sameOrigin: true,
+      status: 200,
+      ok: true,
+      durationMs: 10,
+      timestamp: Date.now(),
+      route: '/orders',
+    });
+
+    let aborted = false;
+    let resolveDeferred: ((response: Response) => void) | null = null;
+    mockState.proxyReadOverride = (_body, signal) =>
+      new Promise<Response>((resolve) => {
+        resolveDeferred = resolve;
+        signal?.addEventListener('abort', () => {
+          aborted = true;
+        });
+      });
+
+    mount(
+      React.createElement(RequestHistoryReplayView, {
+        targetDirectory: cartDir,
+        sliceId: 'cart-coupon',
+      }),
+    );
+    await waitForCondition(() => Boolean(container?.querySelector('[data-request-replay="req-slow"]')));
+    await act(async () => {
+      container?.querySelector<HTMLButtonElement>('[data-request-replay="req-slow"]')?.click();
+    });
+    await act(async () => {
+      container?.querySelector<HTMLButtonElement>('[data-replay-confirm-send="req-slow"]')?.click();
+    });
+    await waitForCondition(() => Boolean(resolveDeferred));
+
+    mount(
+      React.createElement(RequestHistoryReplayView, {
+        targetDirectory: '/workspace/.worktrees/shop-app/billing-ws',
+        sliceId: 'billing-ws',
+      }),
+    );
+    await waitForCondition(() => aborted);
+    await act(async () => {
+      resolveDeferred?.(
+        Response.json({
+          status: 200,
+          ok: true,
+          durationMs: 5,
+          contentType: 'application/json',
+          bodyText: '{"leaked":true}',
+          redirected: false,
+          redirectLocation: null,
+        }),
+      );
+      await Promise.resolve();
+    });
+    expect(container?.textContent).not.toContain('leaked');
+    expect(container?.querySelector('[data-replay-comparison="req-slow"]') === null).toBe(true);
+  });
+
+  test('runtime diagnostics OpenApiDocView records sanitized HTTP summary and marks Hosted previewOrigin target as sameOrigin', async () => {
+    const cartDir = '/workspace/.worktrees/shop-app/cart-coupon';
+    const scopeKey = `${cartDir}::cart-coupon`;
+    mockState.previewOriginOverride = 'https://app-1-preview.example.com';
+    useAppStudioStageStore.setState({
+      previewOrigin: 'https://app-1-preview.example.com',
+    });
+    mockState.openApiRoute = {
+      source: 'runtime',
+      path: '/api/v1/orders?token=top-secret-value',
+    };
+
+    mount(
+      React.createElement(OpenApiDocView, {
+        targetDirectory: cartDir,
+        sliceId: 'cart-coupon',
+      }),
+    );
+    await waitForCondition(() => Boolean(container?.querySelector('[data-openapi-endpoint]')));
+    act(() => container?.querySelector<HTMLButtonElement>('[data-openapi-try-toggle="true"]')?.click());
+
+    const baseInput = container?.querySelector<HTMLInputElement>('[data-openapi-try-base="true"]');
+    const tokenInput = container?.querySelector<HTMLInputElement>('[data-openapi-try-token="true"]');
+    const sendBtn = container?.querySelector<HTMLButtonElement>('[data-openapi-try-send="true"]');
+    if (!baseInput || !tokenInput || !sendBtn) throw new Error('Missing Try-It controls');
+
+    setInputValue(baseInput, 'https://app-1-preview.example.com');
+    setInputValue(tokenInput, 'tok-try-secret');
+    await act(async () => {
+      sendBtn.click();
+    });
+    await waitForCondition(() => Boolean(container?.querySelector('[data-openapi-try-response="true"]')));
+
+    const recorded = useAppStudioDiagnosticsStore.getState().recordedRequestsByScope[scopeKey] ?? [];
+    expect(recorded.length).toBe(1);
+    expect(recorded[0]?.sameOrigin).toBe(true);
+    expect(recorded[0]?.method).toBe('GET');
+    expect(recorded[0]?.route).toBe('/api/v1/orders');
+    expect(recorded[0]?.url).toContain('token=[redacted]');
+    expect(JSON.stringify(recorded[0])).not.toContain('top-secret-value');
+    expect(JSON.stringify(recorded[0])).not.toContain('tok-try-secret');
   });
 });
