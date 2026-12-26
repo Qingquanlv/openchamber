@@ -3,8 +3,8 @@ import { notifyAppStudioComposerSubmitted } from '@/components/app-studio/host/c
 import { useHostedNewViewStore } from '@/components/app-studio/portal/hostedNewViewState';
 import { studioHostApi } from '@/lib/app-studio/studioHostApi';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
-import { useConfigStore } from '@/stores/useConfigStore';
 import { useUIStore } from '@/stores/useUIStore';
+import { useInputStore } from '@/sync/input-store';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 
 export function useConsumeHostedInitialPrompt(
@@ -48,26 +48,11 @@ export function useConsumeHostedInitialPrompt(
           firstMessage: promptText,
         });
         if (!createdReq) {
-          const config = useConfigStore.getState();
           const sessionUi = useSessionUIStore.getState();
-          if (config.currentProviderId && config.currentModelId) {
-            sessionUi.openNewSessionDraft({ directoryOverride: activeProject.path });
-            void sessionUi.sendMessage(
-              promptText,
-              config.currentProviderId,
-              config.currentModelId,
-              config.currentAgentName || undefined,
-              undefined,
-              undefined,
-              undefined,
-              config.currentVariant || undefined,
-            );
-          } else {
-            sessionUi.openNewSessionDraft({
-              directoryOverride: activeProject.path,
-              initialPrompt: promptText,
-            });
-          }
+          sessionUi.openNewSessionDraft({ directoryOverride: activeProject.path });
+          const draftId = useSessionUIStore.getState().newSessionDraft.draftId;
+          useInputStore.getState().setPendingInputText(null);
+          useInputStore.getState().requestDraftSubmit(draftId, promptText);
         }
       })
       .catch(() => {

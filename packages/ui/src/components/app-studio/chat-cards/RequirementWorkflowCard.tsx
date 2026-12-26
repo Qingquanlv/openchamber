@@ -180,7 +180,7 @@ export function RequirementWorkflowCard({
     (!buildStatus || buildStatus === 'idle') &&
     requirementStatus === 'clarifying' &&
     data?.lifecycle === 'clarifying' &&
-    Boolean(clarify && ['waiting', 'pending'].includes(clarify.status)) &&
+    Boolean(clarify && clarify.status === 'waiting') &&
     !clarify?.error_summary &&
     Boolean(step === clarify || (step?.stage === 'ignite' && step.status === 'pending')) &&
     steps.every((entry) => !clarify || entry.step_number <= clarify.step_number || ['pending', 'skipped'].includes(entry.status));

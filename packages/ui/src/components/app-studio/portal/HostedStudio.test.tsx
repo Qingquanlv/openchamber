@@ -59,6 +59,7 @@ const { notifyAppStudioComposerSubmitted } = await import(
   '@/components/app-studio/host/composerSubmitHooks'
 );
 const { useUIStore } = await import('@/stores/useUIStore');
+const { useInputStore } = await import('@/sync/input-store');
 const { useSessionUIStore } = await import('@/sync/session-ui-store');
 const { ChildStoreManager } = await import('@/sync/child-store');
 const { SessionMessageLoader } = await import('@/sync/session-message-loader');
@@ -229,6 +230,12 @@ describe('HostCapabilities & Hosted Studio', () => {
       projectDirectory: '/workspace',
       firstMessage: 'Track invoices',
     });
+    expect(useInputStore.getState().pendingInputText).toBeNull();
+    expect(useInputStore.getState().pendingDraftSubmit).toEqual({
+      draftId: useSessionUIStore.getState().newSessionDraft.draftId,
+      text: 'Track invoices',
+    });
+    useInputStore.setState({ pendingDraftSubmit: null });
   });
 
   test('usePreviewIframeNavigation mints preview ticket under StrictMode without unticketed flash', async () => {
