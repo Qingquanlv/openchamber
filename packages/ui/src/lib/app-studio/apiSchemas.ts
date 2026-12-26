@@ -803,6 +803,8 @@ export const isQualityDigest = (value: string | null | undefined): value is stri
   typeof value === 'string' && digest.safeParse(value).success;
 
 export const runInsightsSchema = z.object({
+  pending_action: z.object({ kind: z.string().nullish() }).nullish(),
+  next_role_brief: z.object({}).nullish(),
   implementation_round: z.number().int().default(0),
   quality_baseline_progress: z.record(z.string(), z.string()).default({}),
   preview_checks: z.record(z.string(), z.string()).default({}),
@@ -811,18 +813,16 @@ export const runInsightsSchema = z.object({
   slice_id: z.string().nullable().default(null),
   lifecycle: z.string(),
   workflow_steps: z.array(z.record(z.string(), jsonValueSchema)),
-  attempts: z.array(
-    z.object({
-      order: z.number(),
-      role: z.string(),
-      stage: z.string(),
-      session_id: z.string(),
-      state: z.enum(['running', 'completed', 'failed']),
-      started_at: z.string(),
-      finished_at: z.string().nullable().optional(),
-      error_summary: z.string().nullable().optional(),
-    }),
-  ),
+  attempts: z.array(z.object({
+    order: z.number(),
+    role: z.string(),
+    stage: z.string(),
+    session_id: z.string(),
+    state: z.enum(['running', 'completed', 'failed']),
+    started_at: z.string(),
+    finished_at: z.string().nullish(),
+    error_summary: z.string().nullish(),
+  })),
   eval_summary: z.record(z.string(), jsonValueSchema).nullable(),
   quality_report: qualityReport.nullable().optional().catch(null),
   quality_report_summary: qualitySummary.nullable().optional().catch(null),

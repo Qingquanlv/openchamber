@@ -266,6 +266,11 @@ export type RunAttemptSummary = RawRunInsightsData['attempts'][number];
 export interface ParsedRunInsights {
   sliceId: string | null;
   lifecycle: string;
+  previewChecks: Record<string, string>;
+  baselineChecks: Record<string, string>;
+  implementationRound: number;
+  pendingKind: string | null;
+  hasExploreBrief: boolean;
   qualityProgress?: Record<string, string>;
   previewPort?: number | null;
   workflowSteps: WorkflowStepView[];
@@ -282,7 +287,7 @@ export interface ParsedRunInsights {
   retroHotspots: RetroHotspot[];
 }
 
-function parseRunInsightsPayload(raw: RawRunInsightsData): ParsedRunInsights {
+export function parseRunInsightsPayload(raw: RawRunInsightsData): ParsedRunInsights {
   const workflowSteps: WorkflowStepView[] = [];
   for (const item of raw.workflow_steps) {
     const parsed = workflowStepViewSchema.safeParse(item);
@@ -295,7 +300,7 @@ function parseRunInsightsPayload(raw: RawRunInsightsData): ParsedRunInsights {
   const attempts = [...raw.attempts].sort((left, right) => left.order - right.order);
 
   const evalParsed = raw.eval_summary ? evalSummarySchema.safeParse(raw.eval_summary) : null;
-  const evalSummary = evalParsed && evalParsed.success ? evalParsed.data : null;
+  const evalSummary = evalParsed?.success ? evalParsed.data : null;
 
   const qualityReport = raw.quality_report ?? null;
   const qualityReportSummary = raw.quality_report_summary ?? null;
@@ -310,15 +315,7 @@ function parseRunInsightsPayload(raw: RawRunInsightsData): ParsedRunInsights {
   }
 
   const ledgerParsed = retroLedgerSchema.safeParse(raw.retro_ledger);
-  const retroLedger: RetroLedger = ledgerParsed.success
-    ? ledgerParsed.data
-    : {
-        schema_version: '1',
-        candidates: [],
-        rejected_cooldowns: [],
-        verified_slice_ids: [],
-        latest_run_id: null,
-      };
+  const retroLedger = ledgerParsed.success ? ledgerParsed.data : retroLedgerSchema.parse({});
 
   const parsedItems: RetroCandidate[] = [];
   for (const item of raw.retro_items) {
@@ -372,6 +369,11 @@ function parseRunInsightsPayload(raw: RawRunInsightsData): ParsedRunInsights {
   return {
     sliceId: raw.slice_id,
     lifecycle: raw.lifecycle,
+    previewChecks: raw.preview_checks,
+    baselineChecks: raw.quality_baseline_progress,
+    implementationRound: raw.implementation_round,
+    pendingKind: raw.pending_action?.kind ?? null,
+    hasExploreBrief: raw.next_role_brief != null,
     qualityProgress: { ...raw.quality_baseline_progress, ...raw.preview_checks },
     previewPort: raw.preview_port ?? null,
     workflowSteps,
@@ -629,9 +631,7 @@ export function useAppStudioRunInsights(options: {
 
   const subscribe = React.useCallback(
     (onStoreChange: () => void) => {
-      if (!scopeKey || !normalizedTargetDir) {
-        return () => {};
-      }
+      if (!scopeKey || !normalizedTargetDir) return () => {};
       const entry = getOrCreateInsightsEntry(scopeKey, normalizedTargetDir, sliceId);
       const subId = subscriberIdRef.current!;
       const isFirstSubscriber = entry.listeners.size === 0;
@@ -656,9 +656,7 @@ export function useAppStudioRunInsights(options: {
 
   const getSnapshot = React.useCallback((): InsightsSnapshot => {
     if (!scopeKey) return IDLE_INSIGHTS_SNAPSHOT;
-    const entry = sharedInsightsRegistry.get(scopeKey);
-    if (entry) return entry.snapshot;
-    return IDLE_INSIGHTS_SNAPSHOT;
+    return sharedInsightsRegistry.get(scopeKey)?.snapshot ?? IDLE_INSIGHTS_SNAPSHOT;
   }, [scopeKey]);
 
   const snapshot = React.useSyncExternalStore(subscribe, getSnapshot, () => IDLE_INSIGHTS_SNAPSHOT);
@@ -715,7 +713,9 @@ export function useAppStudioRunInsights(options: {
 
   const decideRetro = React.useCallback(
     async (candidateId: string, action: 'apply' | 'reject', note?: string): Promise<boolean> => {
-      if (!normalizedTargetDir || !scopeKey) return false;
+      if (!normalizedTargetDir || !scopeKey || !mountedRef.current) return false;
+      if (activeScopeKeyRef.current !== scopeKey || runtimeKey !== getRuntimeKey()) return false;
+      if (snapshot.status !== 'loaded' || sharedInsightsRegistry.get(scopeKey)?.snapshot !== snapshot) return false;
       const lockKey = `${scopeKey}::${candidateId}`;
       if (inFlightDecisionsRef.current.has(lockKey)) return false;
 
@@ -775,7 +775,7 @@ export function useAppStudioRunInsights(options: {
         }
       }
     },
-    [normalizedTargetDir, scopeKey, sliceId],
+    [normalizedTargetDir, runtimeKey, scopeKey, sliceId, snapshot],
   );
 
   const scopedData = snapshot.scopeKey === scopeKey ? snapshot.data : null;

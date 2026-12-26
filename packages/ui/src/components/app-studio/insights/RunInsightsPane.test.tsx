@@ -1350,6 +1350,73 @@ describe('RunInsightsPane', () => {
     void dom.happyDOM.close();
   });
 
+  test('keeps preview and baseline independent', async () => {
+    const { runInsightsSchema } = await import('@/lib/app-studio/apiSchemas');
+    const { parseRunInsightsPayload } = await import('@/hooks/useAppStudioRunInsights');
+    const response = buildInsightsResponse('cart-coupon', '/sample');
+    const data = parseRunInsightsPayload(runInsightsSchema.parse({
+      ...response,
+      preview_checks: { api: 'passed' },
+      quality_baseline_progress: { api: 'failed' },
+      implementation_round: 2,
+      pending_action: { kind: 'run_explore' },
+      next_role_brief: { instruction: 'PRIVATE_INSTRUCTION' },
+    }));
+    expect([data.previewChecks.api, data.baselineChecks.api, data.implementationRound, data.pendingKind])
+      .toEqual(['passed', 'failed', 2, 'run_explore']);
+    expect(data.hasExploreBrief).toBe(true);
+    expect(JSON.stringify(data)).not.toContain('PRIVATE_INSTRUCTION');
+    expect(parseRunInsightsPayload(runInsightsSchema.parse(response))).toMatchObject({
+      previewChecks: {}, baselineChecks: {}, implementationRound: 0, pendingKind: null, hasExploreBrief: false,
+    });
+    expect(parseRunInsightsPayload(runInsightsSchema.parse({
+      ...response, pending_action: { kind: null }, next_role_brief: null,
+    }))).toMatchObject({ pendingKind: null, hasExploreBrief: false });
+    expect(runInsightsSchema.safeParse({ ...response, next_role_brief: 'invalid' }).success).toBe(false);
+  });
+
+  test('late response stays scoped when two worktrees share a slice', async () => {
+    const { appStudioApi } = await import('@/lib/app-studio/apiClient');
+    const { runInsightsSchema } = await import('@/lib/app-studio/apiSchemas');
+    let releaseA!: () => void;
+    const pendingA = new Promise<void>((resolve) => { releaseA = resolve; });
+    const get = spyOn(appStudioApi, 'getInsights').mockImplementation(async (directory, sliceId) => {
+      if (directory === '/a') await pendingA;
+      const issue = directory === '/a' ? 'A_ONLY_ISSUE' : 'B_ONLY_ISSUE';
+      return runInsightsSchema.parse({
+        ...buildInsightsResponse(sliceId ?? null, directory),
+        quality_report: { slice_id: sliceId, issues: [{ issue_id: issue, title: issue }] },
+      });
+    });
+    try {
+      setupStudioContext({ targetDirectory: '/a' });
+      useAppStudioStore.getState().setActiveInsightsSection('report');
+      mount(<RunInsightsPane />);
+      expect(get.mock.calls[0]?.slice(0, 2)).toEqual(['/a', 'cart-coupon']);
+      await act(async () => { useAppStudioStore.setState({ activeTargetDirectory: '/b' }); });
+      expect(get.mock.calls[1]?.slice(0, 2)).toEqual(['/b', 'cart-coupon']);
+      expect(container?.textContent).toContain('B_ONLY_ISSUE');
+      await act(async () => { releaseA(); });
+      expect(container?.textContent).not.toContain('A_ONLY_ISSUE');
+      expect(container?.textContent).toContain('B_ONLY_ISSUE');
+    } finally {
+      get.mockRestore();
+    }
+  });
+
+  test('a failed refresh cannot authorize a decision from retained insights', async () => {
+    useAppStudioStore.getState().setActiveInsightsSection('retro');
+    mount(<RunInsightsPane />);
+    await flushMicrotasks();
+    mockState.getErrorMessage = 'temporarily unavailable';
+    await act(async () => { container?.querySelector<HTMLButtonElement>('[data-run-insights-refresh]')?.click(); });
+    expect(container?.querySelector('[data-run-insights-error]')).not.toBeNull();
+    const apply = container?.querySelector<HTMLButtonElement>('[data-retro-apply]');
+    expect(apply).toBeInstanceOf(HTMLButtonElement);
+    await act(async () => { apply?.click(); });
+    expect(mockState.decideCalls).toHaveLength(0);
+  });
+
   test('submits all choices in one batch, sends only the authorized repair to the bound session and refreshes', async () => {
     const { opencodeClient } = await import('@/lib/opencode/client');
     const { useSelectionStore } = await import('@/sync/selection-store');
