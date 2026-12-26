@@ -1,13 +1,36 @@
 import { afterAll, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import React from 'react';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
 import { Window } from 'happy-dom';
 import { AppStudioApiError, appStudioApi, type AppStudioSseEvent } from './apiClient';
+import {
+  formatDbEngineLabel,
+  normalizePreviewSourcePath,
+  sanitizeRecordedUrl,
+} from './urlSanitizer';
+import { I18nProvider, useI18n } from '@/lib/i18n';
 
 const browser = new Window({ url: 'https://local.test/' });
-const globals = ['window', 'document', 'navigator', 'location', 'localStorage'] as const;
+const globals = ['window', 'document', 'navigator', 'location', 'localStorage', 'HTMLElement', 'CustomEvent', 'Event'] as const;
 const previous = new Map(globals.map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
 for (const key of globals) {
   Object.defineProperty(globalThis, key, { configurable: true, writable: true, value: browser[key] });
 }
+Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { configurable: true, writable: true, value: true });
+
+const { switchRuntimeEndpoint } = await import('@/lib/runtime-switch');
+const {
+  buildDiagnosticsScopeKey,
+  useAppStudioDiagnosticsStore,
+} = await import('@/stores/useAppStudioDiagnosticsStore');
+const {
+  useStudioAppUsers,
+  useStudioBackendLogs,
+  useStudioReadOnly,
+  useStudioTablesList,
+  useStudioTestIdentities,
+} = await import('@/hooks/useAppMgmtQueries');
 
 type FetchHandler = (url: URL, init?: RequestInit) => Promise<Response> | Response;
 let handler: FetchHandler = () => Response.json({ ok: true });
@@ -221,4 +244,553 @@ test('flushes trailing multibyte UTF-8 characters on SSE stream completion', asy
   const events: AppStudioSseEvent[] = [];
   await appStudioApi.buildSliceStream('cart-coupon', { targetDir: '/work' }, (ev) => events.push(ev));
   expect(events).toEqual([{ event: 'build_finished', data: { summary: '已完成构建' } }]);
+});
+
+describe('app management contracts, sanitizer, diagnostics store, and hooks', () => {
+  beforeEach(() => {
+    handler = () => Response.json({ ok: true });
+    useAppStudioDiagnosticsStore.getState().resetDiagnosticsForTests();
+  });
+
+  function mountWithI18n(renderElement: () => React.ReactElement) {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root: Root = createRoot(container);
+    act(() => {
+      root.render(React.createElement(I18nProvider, null, renderElement()));
+    });
+    return {
+      unmount: () => {
+        act(() => {
+          root.unmount();
+        });
+        container.remove();
+      },
+    };
+  }
+
+  test('calls new app management endpoints and preserves backward compatibility for omitted read_only and protected_env_keys', async () => {
+    handler = (url, init) => {
+      if (url.pathname === '/api/fda/health') {
+        return Response.json({ ok: true, status: 'ok' });
+      }
+      if (url.pathname === '/api/fda/studio/settings') {
+        return Response.json({
+          schema_version: '1',
+          env_path: '.env',
+          env_vars: {},
+          env_entries: [],
+          missing_env_keys: [],
+          design_md_path: 'DESIGN.md',
+          tokens_css_path: 'tokens.css',
+          theme_tokens: {},
+          design_md: '',
+          tokens_css: '',
+          available_presets: [],
+        });
+      }
+      if (url.pathname === '/api/fda/studio/data/status') {
+        expect(url.searchParams.get('targetDir')).toBe('/repo/app');
+        return Response.json({
+          schema_version: '1',
+          configured: true,
+          reachable: false,
+          engine: 'unsupported',
+          read_only_override: true,
+          code: 'unsupported_engine',
+          error: 'Oracle is not supported',
+        });
+      }
+      if (url.pathname === '/api/fda/studio/authorization') {
+        expect(url.searchParams.get('targetDir')).toBe('/repo/app');
+        expect(url.searchParams.get('sliceId')).toBe('s1');
+        return Response.json({
+          schema_version: '1',
+          slice_id: 's1',
+          source_digest: 'abc123',
+          roles: [{ code: 'admin', name: 'Admin', source_file: 'auth.py', line: 12 }],
+          routes: [
+            {
+              route_id: 'users:list',
+              method: 'GET',
+              path: '/api/users',
+              module: 'users',
+              source_file: 'users.py',
+              line: 20,
+              mode: 'permission',
+              permission: 'users:read',
+              all_records: true,
+              source_dependency: 'require_permission',
+              cells: { admin: 'all' },
+            },
+          ],
+        });
+      }
+      if (url.pathname === '/api/app-studio/backend-logs') {
+        expect(url.searchParams.get('level')).toBe('error');
+        expect(url.searchParams.get('limit')).toBe('50');
+        return Response.json({
+          exists: true,
+          truncated: false,
+          totalLines: 1,
+          entries: [{ id: 1, raw: 'ERROR boom', level: 'error', timestamp: '2026-12-26T00:00:00Z' }],
+        });
+      }
+      if (url.pathname === '/api/app-studio/preview/proxy-read') {
+        expect(init?.method).toBe('POST');
+        expect(JSON.parse(String(init?.body))).toEqual({
+          workspaceKey: 'ws1',
+          method: 'GET',
+          path: '/api/users?limit=20&offset=0',
+          appAuthorization: 'Bearer demo',
+          appHeaders: { 'x-actor-id': 'admin' },
+        });
+        return Response.json({
+          status: 200,
+          ok: true,
+          durationMs: 14,
+          contentType: 'application/json',
+          bodyText: '{"items":[{"id":1,"email":"a@example.com"}],"total":1}',
+          redirected: false,
+          redirectLocation: null,
+        });
+      }
+      throw new Error(`Unexpected path: ${url.pathname}`);
+    };
+
+    const health = await appStudioApi.health();
+    expect(health.read_only).toBeUndefined();
+
+    const settings = await appStudioApi.getSettings('/repo/app');
+    expect(settings.protected_env_keys).toEqual([]);
+
+    const dbStatus = await appStudioApi.getDatabaseStatus('/repo/app');
+    expect(dbStatus.engine).toBe('unsupported');
+    expect(dbStatus.read_only_override).toBe(true);
+
+    const authz = await appStudioApi.getAuthorization('/repo/app', 's1');
+    expect(authz.routes[0]?.cells.admin).toBe('all');
+
+    const logs = await appStudioApi.getBackendLogs({ level: 'error', limit: 50 });
+    expect(logs.entries[0]?.level).toBe('error');
+
+    const readRes = await appStudioApi.previewRead({
+      workspaceKey: 'ws1',
+      method: 'GET',
+      path: '/api/users?limit=20&offset=0',
+      appAuthorization: 'Bearer demo',
+      appHeaders: { 'x-actor-id': 'admin' },
+    });
+    expect(readRes.ok).toBe(true);
+    expect(readRes.redirected).toBe(false);
+  });
+
+  test('useAppStudioDiagnosticsStore is fail-closed, bypasses stale in-flight health on force, and clears on runtime/project switch', async () => {
+    let readOnlyValue: boolean | null = null;
+    const ReadOnlyProbe = () => {
+      readOnlyValue = useStudioReadOnly();
+      return null;
+    };
+    const mounted = mountWithI18n(() => React.createElement(ReadOnlyProbe));
+    try {
+      expect(useAppStudioDiagnosticsStore.getState().studioHealthStatus).toBe('idle');
+      expect(readOnlyValue).toBe(true);
+
+      let resolveFirst: ((res: Response) => void) | null = null;
+      let resolveSecond: ((res: Response) => void) | null = null;
+      let callCount = 0;
+      handler = () => {
+        callCount += 1;
+        if (callCount === 1) {
+          return new Promise<Response>((resolve) => {
+            resolveFirst = resolve;
+          });
+        }
+        return new Promise<Response>((resolve) => {
+          resolveSecond = resolve;
+        });
+      };
+
+      let firstLoad!: Promise<Awaited<ReturnType<typeof appStudioApi.health>> | null>;
+      await act(async () => {
+        firstLoad = useAppStudioDiagnosticsStore.getState().loadStudioHealth();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(useAppStudioDiagnosticsStore.getState().studioHealthStatus).toBe('loading');
+      expect(callCount).toBe(1);
+      expect(readOnlyValue).toBe(true);
+
+      let forcedLoad!: Promise<Awaited<ReturnType<typeof appStudioApi.health>> | null>;
+      await act(async () => {
+        forcedLoad = useAppStudioDiagnosticsStore.getState().loadStudioHealth({ force: true });
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(callCount).toBe(2);
+
+      await act(async () => {
+        resolveSecond?.(Response.json({ ok: true, status: 'ok', read_only: false }));
+        await forcedLoad;
+      });
+      expect(useAppStudioDiagnosticsStore.getState().studioHealthStatus).toBe('loaded');
+      expect(useAppStudioDiagnosticsStore.getState().studioReadOnly).toBe(false);
+      expect(readOnlyValue).toBe(false);
+
+      await act(async () => {
+        resolveFirst?.(Response.json({ ok: true, status: 'ok', read_only: true }));
+        await firstLoad;
+      });
+      expect(useAppStudioDiagnosticsStore.getState().studioReadOnly).toBe(false);
+      expect(readOnlyValue).toBe(false);
+
+      const scopeA = buildDiagnosticsScopeKey('/repo/app', 's1');
+      const scopeAWorktree = buildDiagnosticsScopeKey('/repo/app/wt-1', 's2');
+      const scopeB = buildDiagnosticsScopeKey('/repo/other', 's3');
+      const store = useAppStudioDiagnosticsStore.getState();
+      store.recordRuntimeError(scopeA, {
+        kind: 'error',
+        message: 'Boom A',
+        previewPath: '/',
+        occurredAt: 1,
+      });
+      store.recordRuntimeError(scopeAWorktree, {
+        kind: 'error',
+        message: 'Boom WT',
+        previewPath: '/',
+        occurredAt: 2,
+      });
+      store.recordRuntimeError(scopeB, {
+        kind: 'error',
+        message: 'Boom B',
+        previewPath: '/',
+        occurredAt: 3,
+      });
+      store.recordHttpRequest(scopeA, {
+        method: 'GET',
+        url: '/api/a',
+        pathname: '/api/a',
+        sameOrigin: true,
+        status: 500,
+        ok: false,
+        durationMs: 10,
+        timestamp: 4,
+        route: '/',
+      });
+      store.recordHttpRequest(scopeB, {
+        method: 'GET',
+        url: '/api/b',
+        pathname: '/api/b',
+        sameOrigin: true,
+        status: 200,
+        ok: true,
+        durationMs: 5,
+        timestamp: 5,
+        route: '/',
+      });
+
+      useAppStudioDiagnosticsStore.getState().clearProjectDiagnostics('/repo/app');
+      expect(useAppStudioDiagnosticsStore.getState().runtimeErrorsByScope[scopeA]).toBeUndefined();
+      expect(useAppStudioDiagnosticsStore.getState().runtimeErrorsByScope[scopeAWorktree]).toBeUndefined();
+      expect(useAppStudioDiagnosticsStore.getState().runtimeErrorsByScope[scopeB]).toHaveLength(1);
+      expect(useAppStudioDiagnosticsStore.getState().recordedRequestsByScope[scopeA]).toBeUndefined();
+      expect(useAppStudioDiagnosticsStore.getState().recordedRequestsByScope[scopeB]).toHaveLength(1);
+
+      act(() => {
+        switchRuntimeEndpoint({ apiBaseUrl: 'https://other-runtime.test', runtimeKey: 'other' });
+      });
+      expect(useAppStudioDiagnosticsStore.getState().studioHealthStatus).toBe('idle');
+      expect(useAppStudioDiagnosticsStore.getState().studioReadOnly).toBeNull();
+      expect(useAppStudioDiagnosticsStore.getState().runtimeErrorsByScope).toEqual({});
+      expect(useAppStudioDiagnosticsStore.getState().recordedRequestsByScope).toEqual({});
+      expect(readOnlyValue).toBe(true);
+
+      handler = () => Response.json({ ok: false, error: 'down' }, { status: 503 });
+      await act(async () => {
+        await useAppStudioDiagnosticsStore.getState().loadStudioHealth({ force: true });
+      });
+      expect(useAppStudioDiagnosticsStore.getState().studioHealthStatus).toBe('error');
+      expect(readOnlyValue).toBe(true);
+    } finally {
+      mounted.unmount();
+      switchRuntimeEndpoint({ apiBaseUrl: 'https://local.test', runtimeKey: 'local' });
+    }
+  });
+
+  interface Box<T> {
+    current: T | null;
+  }
+
+  test('useStudioTablesList keeps previously loaded tables on transient error', async () => {
+    let failTables = false;
+    handler = (url) => {
+      if (url.pathname === '/api/fda/studio/data/tables') {
+        if (failTables) {
+          return Response.json({ ok: false, error: 'temporary outage' }, { status: 503 });
+        }
+        return Response.json({
+          schema_version: '1',
+          tables: [
+            {
+              table_name: 'users',
+              source_kind: 'orm_ast',
+              source_file: 'models.py',
+              primary_keys: ['id'],
+              columns: [{ name: 'id', type: 'integer', nullable: false, primary_key: true }],
+            },
+          ],
+        });
+      }
+      throw new Error(`Unexpected path: ${url.pathname}`);
+    };
+
+    const latest: Box<ReturnType<typeof useStudioTablesList>> = { current: null };
+    const Probe = () => {
+      latest.current = useStudioTablesList({ enabled: true, targetDirectory: '/repo/app' });
+      return null;
+    };
+    const mounted = mountWithI18n(() => React.createElement(Probe));
+    try {
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(latest.current?.status).toBe('loaded');
+      expect(latest.current?.tables.map((t) => t.table_name)).toEqual(['users']);
+
+      failTables = true;
+      await act(async () => {
+        latest.current?.refresh();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(latest.current?.status).toBe('error');
+      expect(latest.current?.error).toContain('temporary outage');
+      expect(latest.current?.tables.map((t) => t.table_name)).toEqual(['users']);
+    } finally {
+      mounted.unmount();
+    }
+  });
+
+  test('useStudioTestIdentities exposes explicit status/error, useStudioBackendLogs polls with everyDelay(4000) per scope, and useStudioAppUsers blocks redirects and malformed JSON', async () => {
+    const intervalDelays: number[] = [];
+    const originalSetInterval = Object.getOwnPropertyDescriptor(window, 'setInterval');
+    const originalClearInterval = Object.getOwnPropertyDescriptor(window, 'clearInterval');
+    Object.defineProperty(window, 'setInterval', {
+      configurable: true,
+      writable: true,
+      value: (_cb: TimerHandler, delay?: number) => {
+        intervalDelays.push(Number(delay));
+        return 1;
+      },
+    });
+    Object.defineProperty(window, 'clearInterval', {
+      configurable: true,
+      writable: true,
+      value: () => {},
+    });
+
+    let identitiesFail = true;
+    let usersMode: 'ok' | 'redirect' | 'bad_json' = 'ok';
+    const seenLogCalls: string[] = [];
+    handler = (url) => {
+      if (url.pathname === '/api/fda/studio/preview-auth') {
+        if (identitiesFail) {
+          return Response.json({ ok: false, error: 'auth unavailable' }, { status: 500 });
+        }
+        return Response.json({
+          schema_version: '1',
+          preview_port: 5173,
+          actors: [{ actor_id: 'admin', label: 'Admin', role: 'admin', available: true, authenticated: true }],
+          selected_actor_id: 'admin',
+          authenticated: true,
+          headers: {},
+          storage_state: {},
+        });
+      }
+      if (url.pathname === '/api/app-studio/backend-logs') {
+        seenLogCalls.push(url.search);
+        return Response.json({
+          exists: true,
+          truncated: false,
+          totalLines: 1,
+          entries: [{ id: 1, raw: 'INFO started', level: 'info', timestamp: null }],
+        });
+      }
+      if (url.pathname === '/api/app-studio/preview/proxy-read') {
+        if (usersMode === 'redirect') {
+          return Response.json({
+            status: 302,
+            ok: false,
+            durationMs: 5,
+            contentType: '',
+            bodyText: '',
+            redirected: true,
+            redirectLocation: 'https://evil.example/steal',
+          });
+        }
+        if (usersMode === 'bad_json') {
+          return Response.json({
+            status: 200,
+            ok: true,
+            durationMs: 5,
+            contentType: 'application/json',
+            bodyText: '{not-json',
+            redirected: false,
+            redirectLocation: null,
+          });
+        }
+        return Response.json({
+          status: 200,
+          ok: true,
+          durationMs: 8,
+          contentType: 'application/json',
+          bodyText: '{"users":[{"id":7,"email":"u@example.com"}],"count":1}',
+          redirected: false,
+          redirectLocation: null,
+        });
+      }
+      throw new Error(`Unexpected path: ${url.pathname}`);
+    };
+
+    const identities: Box<ReturnType<typeof useStudioTestIdentities>> = { current: null };
+    const logs: Box<ReturnType<typeof useStudioBackendLogs>> = { current: null };
+    const users: Box<ReturnType<typeof useStudioAppUsers>> = { current: null };
+
+    const Probe = (props: { sliceId: string | null }) => {
+      identities.current = useStudioTestIdentities({ enabled: true, targetDirectory: '/repo/app' });
+      logs.current = useStudioBackendLogs({
+        enabled: true,
+        targetDirectory: '/repo/app',
+        sliceId: props.sliceId,
+        level: 'info',
+        limit: 100,
+      });
+      users.current = useStudioAppUsers({
+        enabled: true,
+        workspaceKey: 'ws1',
+        path: '/api/users',
+        limit: 20,
+        offset: 0,
+      });
+      return null;
+    };
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root: Root = createRoot(container);
+    try {
+      await act(async () => {
+        root.render(React.createElement(I18nProvider, null, React.createElement(Probe, { sliceId: 's1' })));
+      });
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(identities.current?.status).toBe('error');
+      expect(identities.current?.error).toContain('auth unavailable');
+      expect(logs.current?.scopeKey).toBe('/repo/app::s1');
+      expect(intervalDelays).toContain(4000);
+      expect(users.current?.status).toBe('loaded');
+      expect(users.current?.users[0]?.email).toBe('u@example.com');
+      expect(users.current?.page?.total).toBe(1);
+
+      identitiesFail = false;
+      usersMode = 'redirect';
+      await act(async () => {
+        identities.current?.refresh();
+        users.current?.refresh();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(identities.current?.status).toBe('loaded');
+      expect(identities.current?.actors).toHaveLength(1);
+      expect(users.current?.status).toBe('error');
+      expect(users.current?.error).toContain('https://evil.example/steal');
+
+      usersMode = 'bad_json';
+      await act(async () => {
+        users.current?.refresh();
+        root.render(React.createElement(I18nProvider, null, React.createElement(Probe, { sliceId: 's2' })));
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(users.current?.status).toBe('error');
+      expect(logs.current?.scopeKey).toBe('/repo/app::s2');
+      expect(seenLogCalls.length).toBeGreaterThanOrEqual(2);
+    } finally {
+      act(() => {
+        root.unmount();
+      });
+      container.remove();
+      if (originalSetInterval) Object.defineProperty(window, 'setInterval', originalSetInterval);
+      else Reflect.deleteProperty(window, 'setInterval');
+      if (originalClearInterval) Object.defineProperty(window, 'clearInterval', originalClearInterval);
+      else Reflect.deleteProperty(window, 'clearInterval');
+    }
+  });
+
+  test('sanitizeRecordedUrl redacts sensitive params and recognizes hosted previewOrigin as same-origin', () => {
+    const hosted = sanitizeRecordedUrl(
+      'https://preview.hosted.example/api/orders?token=a&secret=b&password=c&passwd=d&auth=e&key=f&cookie=g&session=h&sig=i&signature=j&apiKey=k&sessionId=l&page=2#frag',
+      ['https://preview.hosted.example'],
+    );
+    expect(hosted).toEqual({
+      url: '/api/orders?token=[redacted]&secret=[redacted]&password=[redacted]&passwd=[redacted]&auth=[redacted]&key=[redacted]&cookie=[redacted]&session=[redacted]&sig=[redacted]&signature=[redacted]&apiKey=[redacted]&sessionId=[redacted]&page=2',
+      pathname: '/api/orders',
+      sameOrigin: true,
+      internal: false,
+    });
+
+    const external = sanitizeRecordedUrl(
+      'https://other.example/hook?webhookSig=xyz&ok=1',
+      ['https://preview.hosted.example'],
+    );
+    expect(external).toEqual({
+      url: 'https://other.example/hook?webhookSig=[redacted]&ok=1',
+      pathname: '/hook',
+      sameOrigin: false,
+      internal: false,
+    });
+
+    const internal = sanitizeRecordedUrl('/__vite_ping', ['https://preview.hosted.example']);
+    expect(internal?.internal).toBe(true);
+
+    expect(sanitizeRecordedUrl('javascript:alert(1)', ['https://preview.hosted.example'])).toBeNull();
+  });
+
+  test('normalizePreviewSourcePath and formatDbEngineLabel normalize paths and resolve engine labels via i18n', () => {
+    expect(
+      normalizePreviewSourcePath('http://127.0.0.1:5173/__app_preview/ws1/src/App.tsx?t=123'),
+    ).toBe('src/App.tsx');
+    expect(normalizePreviewSourcePath('/@fs/workspace/frontend/src/App.tsx')).toBe(
+      'frontend/src/App.tsx',
+    );
+    expect(
+      normalizePreviewSourcePath('/@fs/Users/dev/my-app/src/main.tsx', '/Users/dev/my-app'),
+    ).toBe('src/main.tsx');
+
+    let labels: string[] = [];
+    const Probe = () => {
+      const { t } = useI18n();
+      labels = [
+        formatDbEngineLabel('postgresql', t),
+        formatDbEngineLabel('mysql', t),
+        formatDbEngineLabel('sqlite', t),
+        formatDbEngineLabel('unconfigured', t),
+        formatDbEngineLabel('unsupported', t),
+      ];
+      return null;
+    };
+    const mounted = mountWithI18n(() => React.createElement(Probe));
+    try {
+      expect(labels.slice(0, 3)).toEqual(['PostgreSQL', 'MySQL', 'SQLite']);
+      expect(labels[3]).toBeTruthy();
+      expect(labels[4]).toBeTruthy();
+      expect(labels[3]).not.toBe('unconfigured');
+      expect(labels[4]).not.toBe('unsupported');
+    } finally {
+      mounted.unmount();
+    }
+  });
 });

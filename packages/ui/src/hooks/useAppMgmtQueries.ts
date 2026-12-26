@@ -1,0 +1,387 @@
+import React from 'react';
+import { normalizeStudioDirectory } from '@/components/app-studio/sidebar/projectRequirementModel';
+import { useScopedStudioQuery, type ScopedQueryStatus } from '@/hooks/useScopedStudioQuery';
+import { appStudioApi } from '@/lib/app-studio/apiClient';
+import type { StudioBaselinesProjectionV1 } from '@/lib/app-studio/apiSchemas';
+import {
+  parseStudioAppUsersBody,
+  type StudioAppUserItem,
+  type StudioAppUsersPage,
+  type StudioAuthorizationV1,
+  type StudioBackendLogsResponse,
+  type StudioDatabaseStatusV1,
+} from '@/lib/app-studio/appMgmtSchemas';
+import { useI18n } from '@/lib/i18n';
+import { everyDelay } from '@/lib/timing/everyDelay';
+import type { PreviewAuthData } from '@/stores/appStudioStageHelpers';
+import {
+  buildDiagnosticsScopeKey,
+  EMPTY_RECORDED_REQUESTS,
+  EMPTY_RUNTIME_ERRORS,
+  useAppStudioDiagnosticsStore,
+} from '@/stores/useAppStudioDiagnosticsStore';
+
+type StudioTableSchema = Awaited<ReturnType<typeof appStudioApi.listTables>>['tables'][number];
+type PreviewActor = PreviewAuthData['actors'][number];
+
+const EMPTY_TABLES: StudioTableSchema[] = [];
+const EMPTY_ACTORS: PreviewActor[] = [];
+const EMPTY_APP_USERS: StudioAppUserItem[] = [];
+const BACKEND_LOGS_POLL_MS = 4000;
+
+function normalizeTargetDir(targetDirectory: string | null): string | null {
+  return targetDirectory ? normalizeStudioDirectory(targetDirectory) || targetDirectory : null;
+}
+
+function appendPaginationParams(rawPath: string, limit: number, offset: number): string {
+  const parsed = new URL(rawPath.startsWith('/') ? rawPath : `/${rawPath}`, 'http://127.0.0.1');
+  if (!parsed.searchParams.has('limit')) {
+    parsed.searchParams.set('limit', String(limit));
+  }
+  if (!parsed.searchParams.has('offset')) {
+    parsed.searchParams.set('offset', String(offset));
+  }
+  return `${parsed.pathname}${parsed.search}`;
+}
+
+function serializeHeaderKey(headers?: { [key: string]: string }): string {
+  if (!headers) return '';
+  return Object.entries(headers)
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([key, value]) => `${key}:${value}`)
+    .join('\0');
+}
+
+export function useStudioReadOnly(): boolean {
+  const studioHealthStatus = useAppStudioDiagnosticsStore((state) => state.studioHealthStatus);
+  const studioReadOnly = useAppStudioDiagnosticsStore((state) => state.studioReadOnly);
+  return studioHealthStatus !== 'loaded' || Boolean(studioReadOnly);
+}
+
+export function useStudioBaselines(options: {
+  enabled: boolean;
+  targetDirectory: string | null;
+  sliceId: string | null;
+}) {
+  const { t } = useI18n();
+  const { enabled, targetDirectory, sliceId } = options;
+  const normalizedTargetDir = normalizeTargetDir(targetDirectory);
+  const scopeKey =
+    enabled && normalizedTargetDir ? buildDiagnosticsScopeKey(normalizedTargetDir, sliceId) : '';
+
+  const query = useScopedStudioQuery<StudioBaselinesProjectionV1>({
+    enabled: Boolean(enabled && normalizedTargetDir),
+    scopeKey,
+    errorFallback: t('studio.appMgmt.error.baselines'),
+    resetDataOnError: false,
+    fetcher: (signal) =>
+      appStudioApi.getBaselines(normalizedTargetDir ?? '', sliceId ?? undefined, signal),
+  });
+
+  return {
+    status: query.status,
+    data: query.data,
+    error: query.error,
+    refresh: query.refresh,
+  };
+}
+
+export function useStudioTablesList(options: {
+  enabled: boolean;
+  targetDirectory: string | null;
+}) {
+  const { t } = useI18n();
+  const { enabled, targetDirectory } = options;
+  const normalizedTargetDir = normalizeTargetDir(targetDirectory);
+  const scopeKey = enabled && normalizedTargetDir ? normalizedTargetDir : '';
+
+  const query = useScopedStudioQuery<StudioTableSchema[]>({
+    enabled: Boolean(enabled && normalizedTargetDir),
+    scopeKey,
+    errorFallback: t('studio.appMgmt.error.tables'),
+    resetDataOnError: false,
+    fetcher: async (signal) => {
+      const response = await appStudioApi.listTables(normalizedTargetDir ?? '', signal);
+      return response.tables;
+    },
+  });
+
+  return {
+    status: query.status,
+    tables: query.data ?? EMPTY_TABLES,
+    error: query.error,
+    refresh: query.refresh,
+  };
+}
+
+export function useStudioDatabaseStatus(options: {
+  enabled: boolean;
+  targetDirectory: string | null;
+}) {
+  const { t } = useI18n();
+  const { enabled, targetDirectory } = options;
+  const normalizedTargetDir = normalizeTargetDir(targetDirectory);
+  const scopeKey = enabled && normalizedTargetDir ? normalizedTargetDir : '';
+
+  const query = useScopedStudioQuery<StudioDatabaseStatusV1>({
+    enabled: Boolean(enabled && normalizedTargetDir),
+    scopeKey,
+    errorFallback: t('studio.appMgmt.error.databaseStatus'),
+    resetDataOnError: false,
+    fetcher: (signal) => appStudioApi.getDatabaseStatus(normalizedTargetDir ?? '', signal),
+  });
+
+  return {
+    status: query.status,
+    data: query.data,
+    error: query.error,
+    refresh: query.refresh,
+  };
+}
+
+export function useStudioAuthorization(options: {
+  enabled: boolean;
+  targetDirectory: string | null;
+  sliceId: string | null;
+}) {
+  const { t } = useI18n();
+  const { enabled, targetDirectory, sliceId } = options;
+  const normalizedTargetDir = normalizeTargetDir(targetDirectory);
+  const scopeKey =
+    enabled && normalizedTargetDir ? buildDiagnosticsScopeKey(normalizedTargetDir, sliceId) : '';
+
+  const query = useScopedStudioQuery<StudioAuthorizationV1>({
+    enabled: Boolean(enabled && normalizedTargetDir),
+    scopeKey,
+    errorFallback: t('studio.appMgmt.error.authorization'),
+    resetDataOnError: false,
+    fetcher: (signal) =>
+      appStudioApi.getAuthorization(normalizedTargetDir ?? '', sliceId ?? undefined, signal),
+  });
+
+  return {
+    status: query.status,
+    data: query.data,
+    error: query.error,
+    refresh: query.refresh,
+  };
+}
+
+export function useStudioOverviewSummary(options: {
+  enabled: boolean;
+  targetDirectory: string | null;
+  sliceId: string | null;
+}) {
+  const { enabled, targetDirectory, sliceId } = options;
+  const normalizedTargetDir = normalizeTargetDir(targetDirectory);
+  const scopeKey =
+    enabled && normalizedTargetDir ? buildDiagnosticsScopeKey(normalizedTargetDir, sliceId) : '';
+  const readOnly = useStudioReadOnly();
+  const databaseStatus = useStudioDatabaseStatus({ enabled, targetDirectory });
+  const tablesList = useStudioTablesList({ enabled, targetDirectory });
+  const baselines = useStudioBaselines({ enabled, targetDirectory, sliceId });
+  const authorization = useStudioAuthorization({ enabled, targetDirectory, sliceId });
+  const runtimeErrors = useAppStudioDiagnosticsStore((state) =>
+    scopeKey ? (state.runtimeErrorsByScope[scopeKey] ?? EMPTY_RUNTIME_ERRORS) : EMPTY_RUNTIME_ERRORS,
+  );
+  const recordedRequests = useAppStudioDiagnosticsStore((state) =>
+    scopeKey
+      ? (state.recordedRequestsByScope[scopeKey] ?? EMPTY_RECORDED_REQUESTS)
+      : EMPTY_RECORDED_REQUESTS,
+  );
+
+  const refreshAll = React.useCallback(() => {
+    databaseStatus.refresh();
+    tablesList.refresh();
+    baselines.refresh();
+    authorization.refresh();
+  }, [authorization, baselines, databaseStatus, tablesList]);
+
+  return {
+    scopeKey,
+    readOnly,
+    databaseStatus,
+    tablesList,
+    baselines,
+    authorization,
+    runtimeErrorCount: runtimeErrors.length,
+    recordedRequestCount: recordedRequests.length,
+    refreshAll,
+  };
+}
+
+export interface StudioTestIdentitiesResult {
+  status: ScopedQueryStatus;
+  auth: PreviewAuthData | null;
+  actors: PreviewActor[];
+  selectedActorId: string | null;
+  error: string | null;
+  refresh: () => void;
+}
+
+export function useStudioTestIdentities(options: {
+  enabled: boolean;
+  targetDirectory: string | null;
+}): StudioTestIdentitiesResult {
+  const { t } = useI18n();
+  const { enabled, targetDirectory } = options;
+  const normalizedTargetDir = normalizeTargetDir(targetDirectory);
+  const scopeKey = enabled && normalizedTargetDir ? normalizedTargetDir : '';
+
+  const query = useScopedStudioQuery<PreviewAuthData>({
+    enabled: Boolean(enabled && normalizedTargetDir),
+    scopeKey,
+    errorFallback: t('studio.appMgmt.error.identities'),
+    resetDataOnError: false,
+    fetcher: () => appStudioApi.mintPreviewAuth({ targetDir: normalizedTargetDir ?? '' }),
+  });
+
+  return {
+    status: query.status,
+    auth: query.data,
+    actors: query.data?.actors ?? EMPTY_ACTORS,
+    selectedActorId: query.data?.selected_actor_id ?? null,
+    error: query.error,
+    refresh: query.refresh,
+  };
+}
+
+export function useStudioBackendLogs(options: {
+  enabled: boolean;
+  targetDirectory: string | null;
+  sliceId: string | null;
+  limit?: number;
+  level?: 'all' | 'error' | 'warn' | 'info' | 'debug';
+  search?: string;
+  polling?: boolean;
+}) {
+  const { t } = useI18n();
+  const {
+    enabled,
+    targetDirectory,
+    sliceId,
+    limit = 200,
+    level = 'all',
+    search = '',
+    polling = true,
+  } = options;
+  const normalizedTargetDir = normalizeTargetDir(targetDirectory);
+  const scopeKey =
+    enabled && normalizedTargetDir ? buildDiagnosticsScopeKey(normalizedTargetDir, sliceId) : '';
+  const requestKey = scopeKey ? `${scopeKey}::${level}::${limit}::${search}` : '';
+
+  const query = useScopedStudioQuery<StudioBackendLogsResponse>({
+    enabled: Boolean(enabled && normalizedTargetDir),
+    scopeKey,
+    requestKey,
+    errorFallback: t('studio.appMgmt.error.backendLogs'),
+    resetDataOnError: false,
+    fetcher: (signal) =>
+      appStudioApi.getBackendLogs({
+        limit,
+        level,
+        search: search.trim() || undefined,
+        signal,
+      }),
+  });
+
+  const refresh = query.refresh;
+  React.useEffect(() => {
+    if (!enabled || !scopeKey || !polling) return;
+    return everyDelay(BACKEND_LOGS_POLL_MS, () => {
+      if (!globalThis.document?.hidden) {
+        refresh();
+      }
+    });
+  }, [enabled, polling, refresh, scopeKey]);
+
+  return {
+    scopeKey,
+    status: query.status,
+    data: query.data,
+    error: query.error,
+    refresh,
+  };
+}
+
+export function useStudioAppUsers(options: {
+  enabled: boolean;
+  workspaceKey: string | null;
+  path: string | null;
+  limit?: number;
+  offset?: number;
+  appAuthorization?: string;
+  appHeaders?: { [key: string]: string };
+}) {
+  const { t } = useI18n();
+  const {
+    enabled,
+    workspaceKey,
+    path,
+    limit = 20,
+    offset = 0,
+    appAuthorization,
+    appHeaders,
+  } = options;
+  const trimmedKey = workspaceKey?.trim() ?? '';
+  const trimmedPath = path?.trim() ?? '';
+  const requestPath = trimmedPath ? appendPaginationParams(trimmedPath, limit, offset) : '';
+  const scopeKey = enabled && trimmedKey && requestPath ? `${trimmedKey}::${trimmedPath}` : '';
+  const headerKey = serializeHeaderKey(appHeaders);
+  const requestKey = scopeKey
+    ? `${scopeKey}::${requestPath}::${appAuthorization ?? ''}::${headerKey}`
+    : '';
+
+  const redirectBlockedText = t('studio.appMgmt.users.redirectBlocked');
+  const invalidPayloadText = t('studio.appMgmt.users.invalidPayload');
+  const errorFallback = t('studio.appMgmt.error.users');
+
+  const query = useScopedStudioQuery<StudioAppUsersPage>({
+    enabled: Boolean(scopeKey),
+    scopeKey,
+    requestKey,
+    errorFallback,
+    resetDataOnError: false,
+    fetcher: async (signal) => {
+      const result = await appStudioApi.previewRead(
+        {
+          workspaceKey: trimmedKey,
+          method: 'GET',
+          path: requestPath,
+          appAuthorization,
+          appHeaders,
+        },
+        signal,
+      );
+      if (result.redirected) {
+        throw new Error(
+          result.redirectLocation
+            ? t('studio.appMgmt.users.redirectBlockedWithLocation', {
+                location: result.redirectLocation,
+              })
+            : redirectBlockedText,
+        );
+      }
+      if (!result.ok) {
+        throw new Error(
+          t('studio.appMgmt.users.requestFailed', {
+            status: result.status,
+          }),
+        );
+      }
+      const parsed = parseStudioAppUsersBody(result.bodyText, limit, offset, requestPath);
+      if (!parsed) {
+        throw new Error(invalidPayloadText);
+      }
+      return parsed;
+    },
+  });
+
+  return {
+    status: query.status,
+    page: query.data,
+    users: query.data?.items ?? EMPTY_APP_USERS,
+    error: query.error,
+    refresh: query.refresh,
+  };
+}

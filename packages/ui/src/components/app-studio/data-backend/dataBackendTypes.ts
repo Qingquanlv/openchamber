@@ -1,0 +1,16 @@
+export type DataBackendSectionId =
+  | 'overview'
+  | 'users'
+  | 'permissions'
+  | 'database'
+  | 'openapi'
+  | 'identities'
+  | 'baselines'
+  | 'mock'
+  | 'errors'
+  | 'logs'
+  | 'requests'
+  | 'kb'
+  | 'env'
+  | 'settings'
+  | `component:${string}`;

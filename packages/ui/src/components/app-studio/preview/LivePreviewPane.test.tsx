@@ -1295,7 +1295,7 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
       'Page preview',
       'Architecture',
       'Build & evaluation',
-      'Configuration',
+      'App management',
       'Code',
     ]);
     for (const tab of tabs) {

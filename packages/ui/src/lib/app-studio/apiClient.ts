@@ -22,11 +22,9 @@ import {
   studioBaselinesSchema,
   studioComponentsSchema,
   studioErdSchema,
-  studioHealthSchema,
   studioKbSchema,
   studioKbSyncSchema,
   studioOpenApiSchema,
-  studioSettingsSchema,
   studioTableCellUpdateSchema,
   studioTablePageSchema,
   studioTablesResponseSchema,
@@ -41,6 +39,14 @@ import {
   type StudioComponentsPayloadV1,
   type TrackKind,
 } from './apiSchemas';
+import {
+  studioAuthorizationSchema,
+  studioBackendLogsSchema,
+  studioDatabaseStatusSchema,
+  studioHealthWithCapabilitiesSchema,
+  studioPreviewReadResultSchema,
+  studioSettingsWithProtectedSchema,
+} from './appMgmtSchemas';
 
 export type {
   ProjectRequirementTreeV1,
@@ -180,7 +186,8 @@ async function streamPostSse(
 }
 
 export const appStudioApi = {
-  health: (signal?: AbortSignal) => requestJson('/api/fda/health', studioHealthSchema, { signal }),
+  health: (signal?: AbortSignal) =>
+    requestJson('/api/fda/health', studioHealthWithCapabilitiesSchema, { signal }),
 
   warmupProject: (projectDir: string, options?: { background?: boolean; signal?: AbortSignal }) =>
     requestJson(
@@ -495,7 +502,7 @@ export const appStudioApi = {
     ),
 
   getSettings: (targetDir: string, signal?: AbortSignal) =>
-    requestJson('/api/fda/studio/settings', studioSettingsSchema, {
+    requestJson('/api/fda/studio/settings', studioSettingsWithProtectedSchema, {
       query: { targetDir },
       signal,
     }),
@@ -515,7 +522,7 @@ export const appStudioApi = {
   }) =>
     requestJson(
       '/api/fda/studio/settings',
-      studioSettingsSchema,
+      studioSettingsWithProtectedSchema,
       jsonPostInit({
         target_dir: input.targetDir,
         env_updates: input.envUpdates,
@@ -523,6 +530,61 @@ export const appStudioApi = {
         mock_sandbox: input.mockSandbox,
         webhook_trigger: input.webhookTrigger,
       }),
+    ),
+
+  getAuthorization: (targetDir: string, sliceId?: string, signal?: AbortSignal) =>
+    requestJson('/api/fda/studio/authorization', studioAuthorizationSchema, {
+      query: {
+        targetDir,
+        sliceId,
+      },
+      signal,
+    }),
+
+  getDatabaseStatus: (targetDir: string, signal?: AbortSignal) =>
+    requestJson('/api/fda/studio/data/status', studioDatabaseStatusSchema, {
+      query: { targetDir },
+      signal,
+    }),
+
+  getBackendLogs: (options?: {
+    limit?: number;
+    level?: 'all' | 'error' | 'warn' | 'info' | 'debug';
+    search?: string;
+    signal?: AbortSignal;
+  }) =>
+    requestJson('/api/app-studio/backend-logs', studioBackendLogsSchema, {
+      query: {
+        limit: options?.limit,
+        level: options?.level,
+        search: options?.search,
+      },
+      signal: options?.signal,
+    }),
+
+  previewRead: (
+    input: {
+      workspaceKey: string;
+      method: 'GET' | 'HEAD';
+      path: string;
+      appAuthorization?: string;
+      appHeaders?: { [key: string]: string };
+    },
+    signal?: AbortSignal,
+  ) =>
+    requestJson(
+      '/api/app-studio/preview/proxy-read',
+      studioPreviewReadResultSchema,
+      jsonPostInit(
+        {
+          workspaceKey: input.workspaceKey,
+          method: input.method,
+          path: input.path,
+          appAuthorization: input.appAuthorization,
+          appHeaders: input.appHeaders,
+        },
+        signal,
+      ),
     ),
 
   mintPreviewAuth: (input: { targetDir: string; actorId?: string; apiBaseUrl?: string }) =>
