@@ -70,24 +70,35 @@ export const parseLogTimestamp = (line: string): string | null => {
   return match?.[1] ?? null;
 };
 
+const isClosedQuotedValue = (quoted: string, quote: string): boolean => {
+  if (quoted.length < 2 || quoted[quoted.length - 1] !== quote) return false;
+  let backslashes = 0;
+  for (let idx = quoted.length - 2; idx >= 1 && quoted[idx] === '\\'; idx -= 1) {
+    backslashes += 1;
+  }
+  return backslashes % 2 === 0;
+};
+
+const replaceHeaderSecret = (match: string, prefix: string, quoted: string | undefined): string => {
+  if (quoted) {
+    const quote = quoted[0] ?? '"';
+    const closed = isClosedQuotedValue(quoted, quote);
+    return closed ? `${prefix}${quote}[redacted]${quote}` : `${prefix}${quote}[redacted]`;
+  }
+  if (match.slice(prefix.length) === '[redacted]') return match;
+  return `${prefix}[redacted]`;
+};
+
+const AUTHORIZATION_PATTERN =
+  /(\bauthorization["']?\s*[:=]\s*)(?:(?:bearer|basic|token|digest)\s+)?(?:("(?:\\.|[^"\\])*\\?(?:"|$)|'(?:\\.|[^'\\])*\\?(?:'|$))|[^\s"',;}\]]+)/gi;
+
+const COOKIE_PATTERN =
+  /(\b(?:set-)?cookie["']?\s*[:=]\s*)(?:("(?:\\.|[^"\\])*\\?(?:"|$)|'(?:\\.|[^'\\])*\\?(?:'|$))|[^\s"',;}\]]+(?:\s*;\s*[^\s"',;}\]]+=[^\s"',;}\]]+)*)/gi;
+
 export const redactBackendLogLine = (line: string): string =>
   line
-    .replace(
-      /(\bauthorization["']?\s*[:=]\s*)(["'])(?:\\.|(?!\2).)*\2/gi,
-      '$1$2[redacted]$2',
-    )
-    .replace(
-      /(\bauthorization\s*[:=]\s*)(?:(?:bearer|basic|token|digest)\s+[^\s"',;}\]]+|(?!["']?\[redacted\])[^\s"',;}\]]+)/gi,
-      '$1[redacted]',
-    )
-    .replace(
-      /(\b(?:set-)?cookie["']?\s*[:=]\s*)(["'])(?:\\.|(?!\2).)*\2/gi,
-      '$1$2[redacted]$2',
-    )
-    .replace(
-      /(\b(?:set-)?cookie\s*[:=]\s*)(?!["']?\[redacted\])[^\s"',;}\]]+(?:\s*;\s*[^\s"',;}\]]+=[^\s"',;}\]]+)*/gi,
-      '$1[redacted]',
-    );
+    .replace(AUTHORIZATION_PATTERN, replaceHeaderSecret)
+    .replace(COOKIE_PATTERN, replaceHeaderSecret);
 
 export const resolveBackendLogPath = (options: Pick<BackendLogsOptions, 'logPath' | 'env'> = {}): string => {
   const explicit = options.logPath?.trim();

@@ -52,10 +52,18 @@ export interface PreviewReadOptions {
   logger?: Pick<Console, 'warn' | 'error'> | undefined;
 }
 
-const hasControlChars = (value: string): boolean => {
+const hasInvalidHeaderChars = (value: string): boolean => {
   for (let idx = 0; idx < value.length; idx += 1) {
     const code = value.charCodeAt(idx);
-    if (code <= 0x1f || code === 0x7f) return true;
+    if (code <= 0x1f || code === 0x7f || code > 0xff) return true;
+  }
+  return false;
+};
+
+const hasInvalidPathChars = (value: string): boolean => {
+  for (let idx = 0; idx < value.length; idx += 1) {
+    const code = value.charCodeAt(idx);
+    if (code < 0x21 || code > 0x7e) return true;
   }
   return false;
 };
@@ -63,7 +71,7 @@ const hasControlChars = (value: string): boolean => {
 export const isSafeRelativeReadPath = (rawPath: string): boolean => {
   if (!rawPath.startsWith('/') || rawPath.startsWith('//')) return false;
   if (rawPath.includes('://') || rawPath.includes('\\') || rawPath.includes('#')) return false;
-  if (hasControlChars(rawPath)) return false;
+  if (hasInvalidPathChars(rawPath)) return false;
   try {
     const parsed = new URL(rawPath, 'http://127.0.0.1');
     if (parsed.origin !== 'http://127.0.0.1') return false;
@@ -80,13 +88,13 @@ const previewReadBodySchema = z.object({
   }),
   method: z.enum(['GET', 'HEAD']),
   path: z.string().min(1).max(2048).refine(isSafeRelativeReadPath, {
-    message: 'Preview proxy-read path must be a safe relative path starting with a single /',
+    message: 'Preview proxy-read path must be a safe printable ASCII relative path starting with a single /',
   }),
   appAuthorization: z
     .string()
     .max(8192)
-    .refine((value) => !hasControlChars(value), {
-      message: 'appAuthorization must not contain control characters',
+    .refine((value) => !hasInvalidHeaderChars(value), {
+      message: 'appAuthorization must contain only valid Latin-1 header characters without control characters',
     })
     .optional(),
   appHeaders: z
@@ -160,7 +168,7 @@ export function createPreviewReadHandler({
       for (const [rawKey, rawValue] of Object.entries(parsed.data.appHeaders)) {
         const key = rawKey.trim().toLowerCase();
         if (!ALLOWED_APP_HEADER_NAMES.has(key)) continue;
-        if (hasControlChars(rawValue) || rawValue.length > MAX_HEADER_VALUE_LENGTH) {
+        if (hasInvalidHeaderChars(rawValue) || rawValue.length > MAX_HEADER_VALUE_LENGTH) {
           res.status(400).json({
             ok: false,
             code: 'invalid_preview_read_request',
@@ -193,6 +201,40 @@ export function createPreviewReadHandler({
     const requestImpl = target.protocol === 'https' ? https.request : http.request;
 
     await new Promise<void>((resolve) => {
+      let upstreamReq: http.ClientRequest;
+      try {
+        upstreamReq = requestImpl({
+          host: target.host,
+          port: target.port,
+          path: parsed.data.path,
+          method,
+          headers: outgoingHeaders,
+        });
+      } catch (error) {
+        logger.warn?.(
+          '[app-studio] preview proxy-read rejected request:',
+          error instanceof Error ? error.message : String(error),
+        );
+        if (!res.headersSent && !res.writableEnded) {
+          const isInvalidRequestError = error instanceof TypeError;
+          res.status(isInvalidRequestError ? 400 : 502).json(
+            isInvalidRequestError
+              ? {
+                  ok: false,
+                  code: 'invalid_preview_read_request',
+                  error: 'Invalid preview proxy-read request target or headers',
+                }
+              : {
+                  ok: false,
+                  code: 'preview_upstream_error',
+                  error: 'Preview dev server request failed',
+                },
+          );
+        }
+        resolve();
+        return;
+      }
+
       let settled = false;
       let timedOut = false;
 
@@ -205,14 +247,6 @@ export function createPreviewReadHandler({
         req.off('close', onReqClose);
         resolve();
       };
-
-      const upstreamReq = requestImpl({
-        host: target.host,
-        port: target.port,
-        path: parsed.data.path,
-        method,
-        headers: outgoingHeaders,
-      });
 
       const deadlineTimer = setTimeout(() => {
         timedOut = true;

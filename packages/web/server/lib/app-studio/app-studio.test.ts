@@ -1582,18 +1582,33 @@ process.on('SIGTERM', () => process.exit(0));
       '2026-12-27T01:02:04Z WARN Cookie: sid=secret-sid-456; theme=dark status=401',
       '2026-12-27T01:02:05Z ERROR {"authorization": "Bearer json-secret-789", "cookie": "oc_ui_session=json-cookie-000", "status": 500}',
       '2026-12-27T01:02:06Z DEBUG path=/warnings trace complete',
+      '2026-12-27T01:02:07Z INFO Authorization: Bearer "quoted-scheme-secret" status=201',
+      '2026-12-27T01:02:08Z WARN Authorization: "Bearer truncated-auth-secret',
+      '2026-12-27T01:02:09Z WARN Cookie: "sid=truncated-cookie-secret',
+      `2026-12-27T01:02:10Z ERROR Authorization: "${'\\'.repeat(200)}`,
     ];
     fs.writeFileSync(logFilePath, `${logLines.join('\n')}\n`, 'utf8');
 
+    const redactionStartedAt = performance.now();
     const allRes = await requestRaw(
       `${missingServer.baseUrl}/api/app-studio/backend-logs?path=${encodeURIComponent(decoyFilePath)}`,
     );
+    expect(performance.now() - redactionStartedAt).toBeLessThan(200);
     expect(allRes.status).toBe(200);
     const allParsed = logsSchema.parse(JSON.parse(allRes.body.toString('utf8')));
     expect(allParsed.exists).toBe(true);
     expect(allParsed.truncated).toBe(false);
-    expect(allParsed.totalLines).toBe(4);
-    expect(allParsed.entries.map((entry) => entry.level)).toEqual(['info', 'warn', 'error', 'debug']);
+    expect(allParsed.totalLines).toBe(8);
+    expect(allParsed.entries.map((entry) => entry.level)).toEqual([
+      'info',
+      'warn',
+      'error',
+      'debug',
+      'info',
+      'warn',
+      'warn',
+      'error',
+    ]);
     expect(allParsed.entries[0]?.timestamp).toBe('2026-12-27T01:02:03Z');
     expect(allParsed.entries[0]?.raw).toContain('Authorization: [redacted] status=200');
     expect(allParsed.entries[0]?.raw).not.toContain('secret-jwt-token-123');
@@ -1604,13 +1619,26 @@ process.on('SIGTERM', () => process.exit(0));
     expect(allParsed.entries[2]?.raw).not.toContain('json-secret-789');
     expect(allParsed.entries[2]?.raw).not.toContain('json-cookie-000');
     expect(allParsed.entries[2]?.raw).toContain('"status": 500');
+    expect(allParsed.entries[4]?.raw).toContain('Authorization: "[redacted]" status=201');
+    expect(allParsed.entries[4]?.raw).not.toContain('quoted-scheme-secret');
+    expect(allParsed.entries[5]?.raw).toContain('Authorization: "[redacted]');
+    expect(allParsed.entries[5]?.raw).not.toContain('truncated-auth-secret');
+    expect(allParsed.entries[6]?.raw).toContain('Cookie: "[redacted]');
+    expect(allParsed.entries[6]?.raw).not.toContain('truncated-cookie-secret');
+    expect(allParsed.entries[7]?.raw).toContain('Authorization: "[redacted]');
     expect(allParsed.entries.some((entry) => entry.raw.includes('decoy-secret'))).toBe(false);
+
+    const { redactBackendLogLine } = await import('./backend-logs.js');
+    const redosStartedAt = performance.now();
+    const redosOutput = redactBackendLogLine(`Authorization: "${'\\'.repeat(200)}`);
+    expect(performance.now() - redosStartedAt).toBeLessThan(50);
+    expect(redosOutput).toBe('Authorization: "[redacted]');
 
     const errorOnlyRes = await requestRaw(`${missingServer.baseUrl}/api/app-studio/backend-logs?level=error`);
     expect(errorOnlyRes.status).toBe(200);
     const errorOnly = logsSchema.parse(JSON.parse(errorOnlyRes.body.toString('utf8')));
-    expect(errorOnly.entries).toHaveLength(1);
-    expect(errorOnly.entries[0]?.level).toBe('error');
+    expect(errorOnly.entries).toHaveLength(2);
+    expect(errorOnly.entries.every((entry) => entry.level === 'error')).toBe(true);
 
     const secretSearchRes = await requestRaw(
       `${missingServer.baseUrl}/api/app-studio/backend-logs?search=secret-jwt-token-123`,
@@ -1623,7 +1651,7 @@ process.on('SIGTERM', () => process.exit(0));
     const limited = logsSchema.parse(JSON.parse(limitedRes.body.toString('utf8')));
     expect(limited.truncated).toBe(true);
     expect(limited.entries).toHaveLength(2);
-    expect(limited.entries[1]?.level).toBe('debug');
+    expect(limited.entries[1]?.level).toBe('error');
 
     const badLimitRes = await requestRaw(`${missingServer.baseUrl}/api/app-studio/backend-logs?limit=501`);
     expect(badLimitRes.status).toBe(400);
@@ -1869,6 +1897,20 @@ process.on('SIGTERM', () => process.exit(0));
       { workspaceKey: 'ws-read', method: 'GET', path: '/\\evil.example/x' },
       { workspaceKey: 'ws-read', method: 'GET', path: '/api/v1/x\r\nX-Inject: 1' },
       { workspaceKey: 'ws-read', method: 'GET', path: '/api/v1/x?next=https://evil.example' },
+      { workspaceKey: 'ws-read', method: 'GET', path: '/api/v1/users?q=alice smith' },
+      { workspaceKey: 'ws-read', method: 'GET', path: '/api/v1/users?q=张' },
+      {
+        workspaceKey: 'ws-read',
+        method: 'GET',
+        path: '/api/v1/users/',
+        appAuthorization: 'Bearer token-张',
+      },
+      {
+        workspaceKey: 'ws-read',
+        method: 'GET',
+        path: '/api/v1/users/',
+        appHeaders: { 'X-Tenant-Id': 'tenant-张' },
+      },
     ];
     for (const payload of invalidPayloads) {
       const badRes = await requestRaw(`${running.baseUrl}/api/app-studio/preview/proxy-read`, {
@@ -1877,6 +1919,10 @@ process.on('SIGTERM', () => process.exit(0));
         body: JSON.stringify(payload),
       });
       expect(badRes.status).toBe(400);
+      expect(JSON.parse(badRes.body.toString('utf8'))).toMatchObject({
+        ok: false,
+        code: 'invalid_preview_read_request',
+      });
     }
 
     const noDefaultApp = express();
