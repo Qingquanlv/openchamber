@@ -511,9 +511,160 @@ describe('app management contracts, sanitizer, diagnostics store, and hooks', ()
       });
       expect(useAppStudioDiagnosticsStore.getState().studioHealthStatus).toBe('error');
       expect(readOnlyValue).toBe(true);
+
+      handler = () => Response.json({ ok: true, status: 'ok' });
+      await act(async () => {
+        await useAppStudioDiagnosticsStore.getState().loadStudioHealth({ force: true });
+      });
+      expect(useAppStudioDiagnosticsStore.getState().studioHealthStatus).toBe('loaded');
+      expect(useAppStudioDiagnosticsStore.getState().studioReadOnly).toBeNull();
+      expect(readOnlyValue).toBe(true);
     } finally {
       mounted.unmount();
       switchRuntimeEndpoint({ apiBaseUrl: 'https://local.test', runtimeKey: 'local' });
+    }
+  });
+
+  test('useAppStudioDiagnosticsStore caps recorded requests at the latest 50 per scope', () => {
+    const scope = buildDiagnosticsScopeKey('/repo/app', 'cap-test');
+    const store = useAppStudioDiagnosticsStore.getState();
+    for (let index = 1; index <= 65; index += 1) {
+      store.recordHttpRequest(scope, {
+        method: 'GET',
+        url: `/api/items/${index}`,
+        pathname: `/api/items/${index}`,
+        sameOrigin: true,
+        status: 200,
+        ok: true,
+        durationMs: index,
+        timestamp: index,
+        route: '/',
+      });
+    }
+    const recorded = useAppStudioDiagnosticsStore.getState().recordedRequestsByScope[scope] ?? [];
+    expect(recorded).toHaveLength(50);
+    expect(recorded[0]?.pathname).toBe('/api/items/16');
+    expect(recorded[49]?.pathname).toBe('/api/items/65');
+  });
+
+  test('useStudioAppUsers clears stale users when switching identity or page and on 403 error', async () => {
+    let resolvePageB: ((res: Response) => void) | null = null;
+    handler = (_url, init) => {
+      const payload = JSON.parse(String(init?.body ?? '{}'));
+      const path = String(payload.path ?? '');
+      const auth = String(payload.appAuthorization ?? '');
+      if (auth === 'Bearer admin-token' && path.includes('offset=0')) {
+        return Response.json({
+          status: 200,
+          ok: true,
+          durationMs: 4,
+          contentType: 'application/json',
+          bodyText: '{"items":[{"id":1,"email":"admin@example.com"}],"total":2}',
+          redirected: false,
+          redirectLocation: null,
+        });
+      }
+      if (auth === 'Bearer admin-token' && path.includes('offset=20')) {
+        return new Promise<Response>((resolve) => {
+          resolvePageB = resolve;
+        });
+      }
+      return Response.json({
+        status: 403,
+        ok: false,
+        durationMs: 4,
+        contentType: 'application/json',
+        bodyText: '{"detail":"forbidden"}',
+        redirected: false,
+        redirectLocation: null,
+      });
+    };
+
+    const users: Box<ReturnType<typeof useStudioAppUsers>> = { current: null };
+    const Probe = (props: { token: string; offset: number }) => {
+      users.current = useStudioAppUsers({
+        enabled: true,
+        workspaceKey: 'ws1',
+        path: '/api/users',
+        limit: 20,
+        offset: props.offset,
+        appAuthorization: props.token,
+      });
+      return null;
+    };
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root: Root = createRoot(container);
+    try {
+      await act(async () => {
+        root.render(
+          React.createElement(
+            I18nProvider,
+            null,
+            React.createElement(Probe, { token: 'Bearer admin-token', offset: 0 }),
+          ),
+        );
+      });
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(users.current?.status).toBe('loaded');
+      expect(users.current?.users.map((entry) => entry.email)).toEqual(['admin@example.com']);
+
+      await act(async () => {
+        root.render(
+          React.createElement(
+            I18nProvider,
+            null,
+            React.createElement(Probe, { token: 'Bearer admin-token', offset: 20 }),
+          ),
+        );
+      });
+      expect(users.current?.status).toBe('loading');
+      expect(users.current?.users).toEqual([]);
+
+      await act(async () => {
+        resolvePageB?.(
+          Response.json({
+            status: 200,
+            ok: true,
+            durationMs: 4,
+            contentType: 'application/json',
+            bodyText: '{"items":[{"id":2,"email":"page2@example.com"}],"total":2}',
+            redirected: false,
+            redirectLocation: null,
+          }),
+        );
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(users.current?.users.map((entry) => entry.email)).toEqual(['page2@example.com']);
+
+      await act(async () => {
+        root.render(
+          React.createElement(
+            I18nProvider,
+            null,
+            React.createElement(Probe, { token: 'Bearer viewer-token', offset: 20 }),
+          ),
+        );
+      });
+      expect(users.current?.users).toEqual([]);
+
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(users.current?.status).toBe('error');
+      expect(users.current?.users).toEqual([]);
+      expect(users.current?.error).toContain('403');
+    } finally {
+      act(() => {
+        root.unmount();
+      });
+      container.remove();
     }
   });
 

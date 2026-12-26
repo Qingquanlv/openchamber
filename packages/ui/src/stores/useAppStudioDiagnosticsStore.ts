@@ -39,7 +39,7 @@ export const EMPTY_RUNTIME_ERRORS: readonly RecordedRuntimeError[] = Object.free
 export const EMPTY_RECORDED_REQUESTS: readonly RecordedHttpRequest[] = Object.freeze([]);
 
 const MAX_RUNTIME_ERRORS_PER_SCOPE = 100;
-const MAX_RECORDED_REQUESTS_PER_SCOPE = 200;
+const MAX_RECORDED_REQUESTS_PER_SCOPE = 50;
 
 let inFlightHealthLoad: Promise<StudioHealthWithCapabilities | null> | null = null;
 let lastLoadedHealth: StudioHealthWithCapabilities | null = null;

@@ -52,10 +52,20 @@ function serializeHeaderKey(headers?: { [key: string]: string }): string {
     .join('\0');
 }
 
+function fingerprintCredentials(appAuthorization: string | undefined, headerKey: string): string {
+  if (!appAuthorization && !headerKey) return 'anon';
+  let hash = 0xcbf29ce484222325n;
+  const bytes = new TextEncoder().encode(`${appAuthorization ?? ''}\u0000${headerKey}`);
+  for (const byte of bytes) {
+    hash = BigInt.asUintN(64, (hash ^ BigInt(byte)) * 0x100000001b3n);
+  }
+  return `cred-${hash.toString(16)}`;
+}
+
 export function useStudioReadOnly(): boolean {
   const studioHealthStatus = useAppStudioDiagnosticsStore((state) => state.studioHealthStatus);
   const studioReadOnly = useAppStudioDiagnosticsStore((state) => state.studioReadOnly);
-  return studioHealthStatus !== 'loaded' || Boolean(studioReadOnly);
+  return studioHealthStatus !== 'loaded' || studioReadOnly !== false;
 }
 
 export function useStudioBaselines(options: {
@@ -326,11 +336,12 @@ export function useStudioAppUsers(options: {
   const trimmedKey = workspaceKey?.trim() ?? '';
   const trimmedPath = path?.trim() ?? '';
   const requestPath = trimmedPath ? appendPaginationParams(trimmedPath, limit, offset) : '';
-  const scopeKey = enabled && trimmedKey && requestPath ? `${trimmedKey}::${trimmedPath}` : '';
   const headerKey = serializeHeaderKey(appHeaders);
-  const requestKey = scopeKey
-    ? `${scopeKey}::${requestPath}::${appAuthorization ?? ''}::${headerKey}`
-    : '';
+  const credentialFingerprint = fingerprintCredentials(appAuthorization, headerKey);
+  const scopeKey =
+    enabled && trimmedKey && requestPath
+      ? `${trimmedKey}::${requestPath}::${credentialFingerprint}`
+      : '';
 
   const redirectBlockedText = t('studio.appMgmt.users.redirectBlocked');
   const invalidPayloadText = t('studio.appMgmt.users.invalidPayload');
@@ -339,9 +350,9 @@ export function useStudioAppUsers(options: {
   const query = useScopedStudioQuery<StudioAppUsersPage>({
     enabled: Boolean(scopeKey),
     scopeKey,
-    requestKey,
+    requestKey: scopeKey,
     errorFallback,
-    resetDataOnError: false,
+    resetDataOnError: true,
     fetcher: async (signal) => {
       const result = await appStudioApi.previewRead(
         {
