@@ -1077,7 +1077,7 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
         quality_report: qualityFixture.missing ? null : {
           slice_id: sliceId,
           round_number,
-          verdict_summary: saved ? 'Retested' : 'Early block',
+          verdict_summary: conditional ? 'Open issues require human release review.' : saved ? 'Retested' : 'Early block',
           release_recommendation: conditional ? 'conditional' : saved ? 'ready' : 'block',
           issues: ['known-1', 'dismiss-2', 'fix-3'].map((issue_id) => ({
             issue_id,
@@ -1683,6 +1683,8 @@ describe('RunInsightsPane', () => {
         expect(qualityFixture.submissions).toHaveLength(1);
         const reason = container?.querySelector('textarea');
         if (!reason) throw new Error('Missing approval reason');
+        const verdict = () => container?.querySelector('[data-quality-report-conclusion] p')?.textContent;
+        expect(verdict()).toBe('Review the open issues before confirming this report.');
         expect(button('Confirm report')?.disabled).toBe(true);
         await act(async () => {
           const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(reason), 'value')?.set;
@@ -1700,7 +1702,8 @@ describe('RunInsightsPane', () => {
         });
         expect(send).not.toHaveBeenCalled();
         expect(container?.querySelector('textarea')).toBeNull();
-        expect(container?.textContent).toContain('Approval covers this report only');
+        expect(verdict()).toContain('Approval covers this report only');
+        expect(container?.textContent).not.toContain('human release review');
         expect(container?.querySelector('[role="alert"]')).toBeNull();
         expect(container?.textContent).not.toContain('发布');
         expect(container?.textContent).not.toContain('Approve release');

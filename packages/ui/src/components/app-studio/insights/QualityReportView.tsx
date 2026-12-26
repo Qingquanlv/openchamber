@@ -141,6 +141,7 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
     if (action === conditionalFallback) return t('studio.quality.conditionalHelp');
     return action;
   };
+  const reviewVerdict = report.verdict_summary === 'Open issues require human release review.';
   const recMeta = RECOMMENDATION_META[report.release_recommendation];
   const collected = summary?.collected_tests ?? 0;
   const passed = summary?.passed_tests ?? 0;
@@ -252,7 +253,7 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
                 : t('studio.quality.report')}
             </span>
             {locked && <span role="status" className="typography-micro text-muted-foreground">{t('studio.flow.readOnly')}</span>}
-            {summary?.approved && <span className="typography-micro text-muted-foreground">{t('studio.quality.approvedScope')}</span>}
+            {summary?.approved && !reviewVerdict && <span className="typography-micro text-muted-foreground">{t('studio.quality.approvedScope')}</span>}
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
@@ -539,7 +540,9 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
               recMeta.borderClassName,
             )}
           >
-            {report.verdict_summary}
+            {reviewVerdict
+              ? t(summary?.approved ? 'studio.quality.approvedScope' : 'studio.quality.reviewOpen')
+              : report.verdict_summary}
           </p>
         ) : null}
 
