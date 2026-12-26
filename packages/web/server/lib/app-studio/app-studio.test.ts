@@ -1536,10 +1536,22 @@ process.on('SIGTERM', () => process.exit(0));
       list.push(fn);
       listeners.set(type, list);
     };
+    const nullProtoErr: object = Object.create(null);
+    const throwingMsgErr: object = Object.defineProperty({}, 'message', {
+      get() {
+        throw new Error('broken message getter');
+      },
+    });
     const fetchImpl = async (
       input: string,
       _init?: { method?: string; headers?: { Authorization?: string; Cookie?: string }; body?: string },
     ) => {
+      if (input.includes('/api/v1/fail-null-proto')) {
+        throw nullProtoErr;
+      }
+      if (input.includes('/api/v1/fail-throwing-msg')) {
+        throw throwingMsgErr;
+      }
       if (input.includes('/api/v1/fail')) {
         throw new Error('Network down');
       }
@@ -1598,9 +1610,27 @@ process.on('SIGTERM', () => process.exit(0));
     await expect(
       fakeWindow.fetch('/__app_preview/ws1/api/v1/fail?access_token=tok2'),
     ).rejects.toThrow('Network down');
+    await fakeWindow.fetch(
+      '/__app_preview/ws1/api/v1/camel?page=3&accessToken=camel-tok&refreshToken=rtok&idToken=itok&clientSecret=csec&sessionId=sid1&authToken=atok&privateKey=pkey&user_sid=usid&req_sig=rsig&userId=42',
+    );
+    let caughtNullProtoMatch = false;
+    try {
+      await fakeWindow.fetch('/__app_preview/ws1/api/v1/fail-null-proto');
+    } catch (caught) {
+      caughtNullProtoMatch = caught === nullProtoErr;
+    }
+    expect(caughtNullProtoMatch).toBe(true);
+
+    let caughtThrowingMsgMatch = false;
+    try {
+      await fakeWindow.fetch('/__app_preview/ws1/api/v1/fail-throwing-msg');
+    } catch (caught) {
+      caughtThrowingMsgMatch = caught === throwingMsgErr;
+    }
+    expect(caughtThrowingMsgMatch).toBe(true);
 
     const httpRequests = postedMessages.filter((m) => m.type === 'http-request');
-    expect(httpRequests).toHaveLength(3);
+    expect(httpRequests).toHaveLength(6);
 
     expect(httpRequests[0]?.payload).toMatchObject({
       method: 'POST',
@@ -1621,6 +1651,15 @@ process.on('SIGTERM', () => process.exit(0));
     expect(serializedHttp).not.toContain('body-val');
     expect(serializedHttp).not.toContain('ext-secret');
     expect(serializedHttp).not.toContain('tok2');
+    expect(serializedHttp).not.toContain('camel-tok');
+    expect(serializedHttp).not.toContain('rtok');
+    expect(serializedHttp).not.toContain('itok');
+    expect(serializedHttp).not.toContain('csec');
+    expect(serializedHttp).not.toContain('sid1');
+    expect(serializedHttp).not.toContain('atok');
+    expect(serializedHttp).not.toContain('pkey');
+    expect(serializedHttp).not.toContain('usid');
+    expect(serializedHttp).not.toContain('rsig');
     expect(Object.keys(httpRequests[0]?.payload ?? {})).not.toContain('headers');
     expect(Object.keys(httpRequests[0]?.payload ?? {})).not.toContain('body');
 
@@ -1643,6 +1682,29 @@ process.on('SIGTERM', () => process.exit(0));
       ok: false,
       route: '/orders?tab=active#summary',
       error: 'Network down',
+    });
+
+    expect(httpRequests[3]?.payload).toMatchObject({
+      method: 'GET',
+      url: '/api/v1/camel?page=3&accessToken=[redacted]&refreshToken=[redacted]&idToken=[redacted]&clientSecret=[redacted]&sessionId=[redacted]&authToken=[redacted]&privateKey=[redacted]&user_sid=[redacted]&req_sig=[redacted]&userId=42',
+      pathname: '/api/v1/camel',
+      sameOrigin: true,
+      status: 200,
+      ok: true,
+    });
+
+    expect(httpRequests[4]?.payload).toMatchObject({
+      pathname: '/api/v1/fail-null-proto',
+      status: 0,
+      ok: false,
+      error: 'Network request failed',
+    });
+
+    expect(httpRequests[5]?.payload).toMatchObject({
+      pathname: '/api/v1/fail-throwing-msg',
+      status: 0,
+      ok: false,
+      error: 'Network request failed',
     });
 
     const errorHandler = listeners.get('error')?.[0];

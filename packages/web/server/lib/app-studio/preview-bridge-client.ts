@@ -135,12 +135,12 @@ ${String.raw`
   document.addEventListener('DOMContentLoaded', emitRouteIfChanged);
   emitRouteIfChanged();
 
-  var SENSITIVE_PARAM_RE = /^(?:token|access_token|refresh_token|id_token|api_key|apikey|key|secret|client_secret|password|passwd|pwd|authorization|auth|code|session|session_id|sid|cookie|jwt|bearer|credential|signature|sig)$|(?:^|[_-])(?:token|secret|password|passwd|pwd|auth|authorization|apikey|key|session|session_id|cookie|jwt|bearer|credential|signature)$/i;
-
-  function nowMs() {
-    return (typeof performance !== 'undefined' && performance && typeof performance.now === 'function') ? performance.now() : Date.now();
+  var SENSITIVE_PARAM_RE = /^(?:token|access_token|refresh_token|id_token|api_key|apikey|key|secret|client_secret|password|passwd|pwd|authorization|auth|code|session|session_id|sessionid|sid|cookie|jwt|bearer|credential|signature|sig)$|(?:^|[_-])(?:token|secret|password|passwd|pwd|auth|authorization|apikey|key|session|session_id|sessionid|sid|cookie|jwt|bearer|credential|signature|sig)$/i;
+  var SENSITIVE_CAMEL_RE = /[a-z0-9](?:Token|Secret|Password|Passwd|Pwd|Auth|Authorization|Key|Session|SessionId|Cookie|Jwt|Bearer|Credential|Signature|Sid|Sig)$/;
+  function nowMs() { return (typeof performance !== 'undefined' && performance && typeof performance.now === 'function') ? performance.now() : Date.now(); }
+  function safeErrorMessage(err) {
+    try { return (err && typeof err === 'object' && typeof err.message === 'string') ? err.message : String(err || 'Network request failed'); } catch (e) { void e; return 'Network request failed'; }
   }
-
   function redactQueryString(rawSearch) {
     if (!rawSearch || rawSearch.charAt(0) !== '?' || rawSearch.length < 2) return '';
     var pairs = rawSearch.slice(1).split('&');
@@ -152,19 +152,17 @@ ${String.raw`
       var rawKey = eqIdx >= 0 ? pair.slice(0, eqIdx) : pair;
       var decodedKey = rawKey;
       try { decodedKey = decodeURIComponent(rawKey.replace(/\+/g, ' ')); } catch (e) { void e; }
-      out.push(SENSITIVE_PARAM_RE.test(decodedKey) ? rawKey + '=[redacted]' : pair);
+      out.push((SENSITIVE_PARAM_RE.test(decodedKey) || SENSITIVE_CAMEL_RE.test(decodedKey)) ? rawKey + '=[redacted]' : pair);
     }
     return out.length > 0 ? '?' + out.join('&') : '';
   }
-
   function parseFetchUrlParts(rawUrl) {
     if (!rawUrl || typeof rawUrl !== 'string') return null;
     if (typeof URL === 'function') {
       try {
         var baseHref = window.location.href || ((window.location.origin || '') + (window.location.pathname || '/') + (window.location.search || '') + (window.location.hash || ''));
         var parsed = new URL(rawUrl, baseHref);
-        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
-        return { origin: parsed.origin, pathname: parsed.pathname || '/', search: parsed.search || '' };
+        return (parsed.protocol === 'http:' || parsed.protocol === 'https:') ? { origin: parsed.origin, pathname: parsed.pathname || '/', search: parsed.search || '' } : null;
       } catch (e) { void e; return null; }
     }
     var absMatch = /^(https?:)\/\/([^/?#]+)([^?#]*)(\?[^#]*)?/i.exec(rawUrl);
@@ -178,45 +176,34 @@ ${String.raw`
     }
     return { origin: window.location.origin || '', pathname: rawPath || '/', search: qIdx >= 0 ? pathOnly.slice(qIdx) : '' };
   }
-
   function resolveFetchSummary(rawUrl) {
     var parts = parseFetchUrlParts(rawUrl);
     if (!parts) return null;
     var sameOrigin = parts.origin === (window.location.origin || '');
     var pathname = parts.pathname || '/';
     var prefix = previewPrefix();
-    if (sameOrigin && prefix && (pathname === prefix || pathname.indexOf(prefix + '/') === 0)) {
-      pathname = pathname.slice(prefix.length) || '/';
-    }
-    return {
-      url: (sameOrigin ? pathname : parts.origin + pathname) + redactQueryString(parts.search),
-      pathname: pathname,
-      sameOrigin: sameOrigin,
-      internal: sameOrigin && (pathname.indexOf('/__') === 0 || pathname.indexOf('/@') === 0)
-    };
+    if (sameOrigin && prefix && (pathname === prefix || pathname.indexOf(prefix + '/') === 0)) pathname = pathname.slice(prefix.length) || '/';
+    return { url: (sameOrigin ? pathname : parts.origin + pathname) + redactQueryString(parts.search), pathname: pathname, sameOrigin: sameOrigin, internal: sameOrigin && (pathname.indexOf('/__') === 0 || pathname.indexOf('/@') === 0) };
   }
-
   function emitRuntimeError(payload) {
-    payload.route = currentPreviewPath().path;
-    payload.timestamp = Date.now();
-    emit('runtime-error', payload);
+    try { payload.route = currentPreviewPath().path; payload.timestamp = Date.now(); emit('runtime-error', payload); } catch (e) { void e; }
   }
-
-  function emitHttpRequest(summary, method, startedAt, route, status, ok, err) {
-    if (!summary || summary.internal) return;
-    var payload = {
-      method: method,
-      url: summary.url,
-      pathname: summary.pathname,
-      sameOrigin: summary.sameOrigin,
-      status: status,
-      ok: ok,
-      durationMs: Math.max(0, Math.round(nowMs() - startedAt)),
-      timestamp: Date.now(),
-      route: route
-    };
-    if (err !== undefined) payload.error = err && err.message ? String(err.message) : String(err || 'Network request failed');
-    emit('http-request', payload);
+  function emitHttpRequest(meta, status, ok, err) {
+    try {
+      if (!meta || !meta.summary || meta.summary.internal) return;
+      var payload = { method: meta.method, url: meta.summary.url, pathname: meta.summary.pathname, sameOrigin: meta.summary.sameOrigin, status: status, ok: ok, durationMs: Math.max(0, Math.round(nowMs() - meta.startedAt)), timestamp: Date.now(), route: meta.route };
+      if (err !== undefined) payload.error = safeErrorMessage(err);
+      emit('http-request', payload);
+    } catch (e) { void e; }
+  }
+  function captureFetchMeta(args) {
+    try {
+      var rawInput = args[0];
+      var init = args[1];
+      var reqUrl = typeof rawInput === 'string' ? rawInput : (rawInput && typeof rawInput.url === 'string' ? rawInput.url : (rawInput && typeof rawInput.href === 'string' ? rawInput.href : ''));
+      var method = String((init && init.method) || (rawInput && typeof rawInput === 'object' && rawInput.method) || 'GET').toUpperCase();
+      return { reqUrl: reqUrl, method: method, startedAt: nowMs(), summary: resolveFetchSummary(reqUrl), route: currentPreviewPath().path };
+    } catch (e) { void e; return null; }
   }
 
   window.addEventListener('error', function (event) {
@@ -245,33 +232,28 @@ ${String.raw`
     var originalFetch = window.fetch;
     window.fetch = function () {
       var args = arguments;
-      var rawInput = args[0];
-      var init = args[1];
-      var reqUrl = typeof rawInput === 'string'
-        ? rawInput
-        : (rawInput && typeof rawInput.url === 'string' ? rawInput.url : (rawInput && typeof rawInput.href === 'string' ? rawInput.href : ''));
-      var method = String((init && init.method) || (rawInput && typeof rawInput === 'object' && rawInput.method) || 'GET').toUpperCase();
-      var startedAt = nowMs();
-      var summary = resolveFetchSummary(reqUrl);
-      var route = currentPreviewPath().path;
+      var meta = captureFetchMeta(args);
       var fetchPromise;
       try {
         fetchPromise = originalFetch.apply(this, args);
       } catch (syncErr) {
-        emitHttpRequest(summary, method, startedAt, route, 0, false, syncErr || 'Network request failed');
+        emitHttpRequest(meta, 0, false, syncErr === undefined ? 'Network request failed' : syncErr);
         throw syncErr;
       }
+      if (!fetchPromise || typeof fetchPromise.then !== 'function') return fetchPromise;
       return fetchPromise.then(function (response) {
-        var status = response && typeof response.status === 'number' ? response.status : 0;
-        var ok = Boolean(response && (typeof response.ok === 'boolean' ? response.ok : (status >= 200 && status < 300)));
-        emitHttpRequest(summary, method, startedAt, route, status, ok);
-        if (response && response.status >= 500) {
-          var errorUrl = summary ? summary.url : String(reqUrl || '').split('?')[0];
-          emitRuntimeError({ kind: 'http-error', status: response.status, url: errorUrl, message: 'HTTP ' + response.status + ' from ' + errorUrl });
-        }
+        try {
+          var status = response && typeof response.status === 'number' ? response.status : 0;
+          var ok = Boolean(response && (typeof response.ok === 'boolean' ? response.ok : (status >= 200 && status < 300)));
+          emitHttpRequest(meta, status, ok);
+          if (response && response.status >= 500) {
+            var errorUrl = meta && meta.summary ? meta.summary.url : String((meta && meta.reqUrl) || '').split('?')[0];
+            emitRuntimeError({ kind: 'http-error', status: response.status, url: errorUrl, message: 'HTTP ' + response.status + ' from ' + errorUrl });
+          }
+        } catch (e) { void e; }
         return response;
       }, function (err) {
-        emitHttpRequest(summary, method, startedAt, route, 0, false, err || 'Network request failed');
+        emitHttpRequest(meta, 0, false, err === undefined ? 'Network request failed' : err);
         throw err;
       });
     };
