@@ -117,7 +117,7 @@ function useRunGroups(props: OverviewProps) {
   }
   if (repairing && !groups[2].length) rows[2].push({ title: t('studio.flow.repair'), state: 'running' });
 
-  const summary = checking || building || props.stale ? null : data.qualityReportSummary;
+  const summary = checking || building || props.stale || props.incomplete ? null : data.qualityReportSummary;
   const exploration = groups[3].find((step) => step.stage === 'exploratory');
   const verify = groups[3].find((step) => step.stage === 'verify');
   const formal = [
@@ -130,7 +130,7 @@ function useRunGroups(props: OverviewProps) {
     const run = summary?.test_runs.find((item) => item.family === key);
     const family = summary?.families.find((item) => item.family === key);
     const countStatus = family?.failed ? 'failed' : family?.passed ? 'passed' : family?.skipped ? 'skipped' : undefined;
-    const result = run?.status ?? countStatus ?? deepChecks[key];
+    const result = deepChecks[key] ?? run?.status ?? countStatus;
     if (!result && (key === 'baseline' || backend && key === 'e2e')) continue;
     let state = checkState(result);
     if (key === 'exploratory') {

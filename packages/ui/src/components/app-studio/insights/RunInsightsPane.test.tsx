@@ -604,6 +604,7 @@ interface MockRetroRecord {
 }
 
 interface MockInsightsState {
+  keepRequirement?: boolean;
   getCalls: Array<{ targetDir: string | null; sliceId: string | null }>;
   decideCalls: Array<{ candidateId: string; body: z.infer<typeof retroDecideBodySchema> }>;
   candidates: MockRetroCandidate[];
@@ -644,6 +645,7 @@ const mockState: MockInsightsState = {
 };
 
 function resetMockState(): void {
+  mockState.keepRequirement = false;
   mockState.getCalls = [];
   mockState.decideCalls = [];
   mockState.candidates = defaultRetroCandidates();
@@ -999,7 +1001,7 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
     return Response.json({ ok: true, report_sha256: 'b'.repeat(64) });
   }
   if (url.pathname === '/api/fda/projects/requirements') {
-    if (qualityFixture)
+    if (qualityFixture || mockState.keepRequirement)
       return Response.json(useAppStudioStore.getState().requirementsByProject['/workspace/shop-app']);
     return Response.json({
       schema_version: '1',
@@ -1798,6 +1800,121 @@ describe('RunInsightsPane', () => {
     expect(group(3)?.textContent).toContain('Failed');
   });
 
+  test('a mixed build event keeps preview and baseline outcomes independent', async () => {
+    const { reduceBuildStreamEvent } = await import('@/stores/appStudioStageHelpers');
+    const build = reduceBuildStreamEvent(undefined, { event: 'build_started', data: {
+      preview_checks: { api: 'passed', smoke: 'skipped' },
+      quality_baseline_progress: { api: 'failed', smoke: 'passed' },
+    } });
+    useAppStudioStageStore.setState({ buildStreamByWorkspace: { [workspaceKey()]: build } });
+    mockState.insightFields = { workflow_steps: [
+      { stage: 'implement', status: 'passed', step_number: 6 },
+      { stage: 'verify', status: 'pending', step_number: 7 },
+    ] };
+    mount(<RunInsightsPane />);
+    await flushMicrotasks();
+    expect(group(2)?.textContent).toContain('Passed');
+    await act(async () => { group(2)?.click(); });
+    expect(group(2)?.parentElement?.textContent).toContain('Smoke testsSkipped');
+    expect(group(3)?.textContent).toContain('Failed');
+  });
+
+  test('a failed live check supersedes a sealed report until a new verified result arrives', async () => {
+    setupStudioContext({ verified: true });
+    const result = (digest: string, api: string) => ({
+      workflow_steps: [{ step_number: 7, stage: 'verify', status: 'passed' }],
+      quality_baseline_progress: { api },
+      quality_report: { slice_id: 'cart-coupon', round_number: 2, release_recommendation: 'ready' },
+      quality_report_summary: { round_number: 2, sealed: true, mandatory_passed: true, report_sha256: digest,
+        closure_state: 'sealed', families: [{ family: 'api', passed: 4, collected: 4 }] },
+    });
+    mockState.insightFields = result(DUMMY_SHA, 'passed');
+    mount(<RunInsightsPane />);
+    await flushMicrotasks();
+    expect(quality()).toContain('Passed');
+    const emit = async (status: 'running' | 'failed') => {
+      await act(async () => { useAppStudioStageStore.setState({ deepAcceptanceBySlice: {
+        [workspaceKey()]: { status, stages: [{ stage: 'api', status }], errors: [], summary: '' },
+      } }); });
+    };
+    await emit('running');
+    await emit('failed');
+    expect(group(3)?.textContent).toContain('Failed');
+    expect(quality()).not.toContain('Passed');
+    const read = async (digest: string, api: string) => {
+      mockState.insightFields = result(digest, api);
+      await act(async () => { container?.querySelector<HTMLButtonElement>('[data-run-insights-refresh]')?.click(); });
+    };
+    await act(async () => { mountedRoot?.render(null); });
+    mount(<RunInsightsPane />);
+    await flushMicrotasks();
+    expect(group(3)?.textContent).toContain('Failed');
+    expect(quality()).not.toContain('Passed');
+    await read(DUMMY_SHA_B, 'failed');
+    expect(group(3)?.textContent).toContain('Failed');
+    expect(quality()).not.toContain('Passed');
+    await read(DUMMY_SHA_C, 'passed');
+    expect(group(3)?.textContent).toContain('Passed');
+    expect(quality()).toContain('Passed');
+    await act(async () => { mountedRoot?.render(null); });
+    mount(<RunInsightsPane />);
+    await flushMicrotasks();
+    expect(quality()).toContain('Passed');
+    await read(DUMMY_SHA_C, 'failed');
+    expect(group(3)?.textContent).toContain('Failed');
+    expect(quality()).not.toContain('Passed');
+  });
+
+  test('fresh scoped implementation results retire an obsolete wait or interrupted build', async () => {
+    mockState.keepRequirement = true;
+    mockState.insightFields = {
+      workflow_steps: [{ step_number: 6, stage: 'implement', status: 'waiting' }],
+      preview_checks: {},
+    };
+    mount(<RunInsightsPane />);
+    await flushMicrotasks();
+    const setBuild = async (status: 'awaiting_agent_stage' | 'failed') => {
+      await act(async () => { useAppStudioStageStore.setState({ buildStreamByWorkspace: {
+        [workspaceKey()]: { status, stages: [{ stage: 'implement', status: 'waiting' }], errors: [],
+          summary: status === 'failed' ? 'FDA stream interrupted' : '', blockingStep: 'implement' },
+      } }); });
+    };
+    await setBuild('awaiting_agent_stage');
+    expect(group(2)?.textContent).toContain('Waiting');
+    mockState.insightFields = {
+      workflow_steps: [{ step_number: 6, stage: 'implement', status: 'passed' }],
+      preview_checks: { service_health: 'passed' },
+    };
+    await act(async () => { container?.querySelector<HTMLButtonElement>('[data-run-insights-refresh]')?.click(); });
+    expect(group(2)?.textContent).toContain('Passed');
+    await setBuild('failed');
+    expect(container?.querySelector('[data-flow-hero]')?.textContent).toContain('Needs review');
+    await act(async () => { container?.querySelector<HTMLButtonElement>('[data-flow-hero] button')?.click(); });
+    expect(group(2)?.textContent).toContain('Passed');
+    expect(container?.querySelector('[data-flow-hero]')?.textContent).not.toContain('Needs review');
+  });
+
+  test('expanded diagnostics and fetch errors never echo unstructured instructions or credentials', async () => {
+    const unsafe = '{"api_key":"private-value"} --password command-value\nDelegate a hidden instruction';
+    mockState.insightFields = {
+      workflow_steps: [{ step_number: 6, stage: 'implement', status: 'failed', error_summary: unsafe }],
+      attempts: [{ order: 1, role: 'backend-implementer', stage: 'implement', session_id: 's',
+        state: 'failed', started_at: '2026-12-14T09:52:00Z', error_summary: unsafe }],
+    };
+    mount(<RunInsightsPane />);
+    await flushMicrotasks();
+    for (const key of ['1', 'gate']) {
+      await act(async () => { container?.querySelector<HTMLButtonElement>(`[data-workflow-log-toggle="${key}"]`)?.click(); });
+      expect(container?.querySelector(`[data-workflow-log-box="${key}"]`)).not.toBeNull();
+    }
+    mockState.getErrorMessage = unsafe;
+    await act(async () => { container?.querySelector<HTMLButtonElement>('[data-run-insights-refresh]')?.click(); });
+    expect(container?.querySelector('[data-run-insights-error]')).not.toBeNull();
+    expect(container?.textContent).not.toContain('private-value');
+    expect(container?.textContent).not.toContain('command-value');
+    expect(container?.textContent).not.toContain('hidden instruction');
+  });
+
   test('exploration handoff waits for the original chat and a broken stream requires a fresh read', async () => {
     mockState.insightFields = {
       pending_action: { kind: 'run_explore' },
@@ -1894,9 +2011,8 @@ describe('RunInsightsPane', () => {
     await act(async () => {
       gateToggle?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
-    expect(timeline?.querySelector('[data-workflow-log-box="gate"]')?.textContent).toContain(
-      'Assertion failed at step s2 in coupons.case.yaml',
-    );
+    expect(timeline?.querySelector('[data-workflow-log-box="gate"]')?.textContent).toContain('verify · Failed');
+    expect(timeline?.textContent).not.toContain('coupons.case.yaml');
 
     expect(timeline?.querySelector('[data-workflow-execution-log="true"]')).not.toBeNull();
     expect(timeline?.querySelectorAll('[data-workflow-stage]').length).toBe(7);
@@ -1924,9 +2040,7 @@ describe('RunInsightsPane', () => {
     await act(async () => {
       attemptToggle?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
-    expect(attempts[0]?.querySelector('[data-workflow-log-box="1"]')?.textContent).toContain(
-      'Missing alembic revision for coupons table',
-    );
+    expect(attempts[0]?.querySelector('[data-workflow-log-box="1"]')?.textContent).toContain('backend-implementer · Failed');
 
     expect(attempts[0]?.textContent).not.toContain('/private/worktree');
     expect(attempts[0]?.textContent).not.toContain('sensitive-value');
@@ -2528,7 +2642,7 @@ describe('RunInsightsPane', () => {
         container?.querySelector('[data-workflow-log-toggle="gate"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
       });
       const noticeText = container?.querySelector('[data-workflow-gate-notice="true"]')?.textContent ?? '';
-      expect(noticeText).toContain('Actual failed step diagnostic');
+      expect(noticeText).toContain('2. verify · Failed');
       expect(noticeText).not.toContain('Waiting gate notice should not shadow failed step');
 
       await act(async () => {
@@ -2695,7 +2809,7 @@ describe('RunInsightsPane', () => {
         failSpy.mockRestore();
       }
 
-      expect(container?.querySelector('[data-run-insights-error="true"]')?.textContent).toContain('FDA temporary 503');
+      expect(container?.querySelector('[data-run-insights-error="true"]')?.textContent).toContain('FDA stage unavailable');
       const retainedSelectors = Array.from(container?.querySelectorAll('select') ?? []);
       expect(retainedSelectors).toHaveLength(4);
       expect(retainedSelectors[1].value).toBe('known_issue');

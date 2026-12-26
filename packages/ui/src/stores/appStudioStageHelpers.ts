@@ -94,6 +94,7 @@ interface BuildStageEntry {
 }
 
 export interface SliceBuildProgressState {
+  baselineChecks?: Record<string, string>;
   pendingRepair?: { round: number; targetDir: string; runtimeKey: string };
   status: 'idle' | 'building' | 'preview_ready' | 'awaiting_agent_stage' | 'failed';
   stages: BuildStageEntry[];
@@ -152,7 +153,8 @@ const storageStateLocalSchema = z.object({
   sessionStorage: z.array(storageLocalEntrySchema).optional(),
 });
 
-function resolveStageFinishedOutcome(data: AppStudioSseEvent['data']): 'passed' | 'failed' {
+function resolveStageFinishedOutcome(data: AppStudioSseEvent['data']): 'passed' | 'failed' | 'skipped' {
+  if (data.status === 'skipped') return 'skipped';
   const stageStatus = readSseString(data, 'status');
   if (stageStatus === 'failed' || stageStatus === 'error') {
     return 'failed';
@@ -346,7 +348,10 @@ export function reduceBuildStreamEvent(
   };
   let { stages, status, summary, blockingStep, errors } = base;
 
-  const checks = z.record(z.string(), z.string()).safeParse(event.data.quality_baseline_progress ?? event.data.preview_checks).data;
+  const checkMap = z.record(z.string(), z.string());
+  const baseline = checkMap.safeParse(event.data.quality_baseline_progress).data;
+  const baselineChecks = baseline ? { ...base.baselineChecks, ...baseline } : base.baselineChecks;
+  const checks = checkMap.safeParse(event.data.preview_checks).data;
   if (checks) {
     for (const [stage, result] of Object.entries(checks)) {
       const status = z.enum(['passed', 'failed', 'running', 'pending', 'skipped']).safeParse(result).data;
@@ -398,7 +403,7 @@ export function reduceBuildStreamEvent(
     }
   }
 
-  return { status, stages, summary, blockingStep, errors };
+  return { status, stages, summary, blockingStep, errors, baselineChecks };
 }
 
 export function reduceDeepAcceptanceEvent(
@@ -418,7 +423,7 @@ export function reduceDeepAcceptanceEvent(
     if (stage) stages = upsertStage(stages, stage, 'running');
   } else if (event.event === 'stage_finished') {
     const stage = readSseString(event.data, 'stage');
-    const outcome = event.data.status==='skipped' ? 'skipped' : resolveStageFinishedOutcome(event.data);
+    const outcome = resolveStageFinishedOutcome(event.data);
     const stageErrors = readSseErrors(event.data);
     if (stage) {
       stages = upsertStage(stages, stage, outcome, stageErrors[0] || undefined);

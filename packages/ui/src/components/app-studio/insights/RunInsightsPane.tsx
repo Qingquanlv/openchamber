@@ -5,7 +5,7 @@ import { Tabs } from '@base-ui/react/tabs';
 import { StudioSections } from '../StudioSections';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
-import { useAppStudioRunInsights } from '@/hooks/useAppStudioRunInsights';
+import { useAppStudioRunInsights, type ParsedRunInsights } from '@/hooks/useAppStudioRunInsights';
 import { useEffectiveStudioScope } from '@/hooks/useEffectiveStudioScope';
 import { cn } from '@/lib/utils';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
@@ -21,7 +21,7 @@ import { isQualityDigest } from '@/lib/app-studio/apiSchemas';
 import { normalizeStudioDirectory } from '../sidebar/projectRequirementModel';
 import { groupRun } from './runOverview';
 import { RunOverviewView } from './RunOverviewView';
-import { WorkflowTimelineView, safeLogText } from './WorkflowTimelineView';
+import { WorkflowTimelineView } from './WorkflowTimelineView';
 
 function useOptionalSessionBusy(sessionId: string | null, directory: string | null): boolean {
   const runtime = React.useContext(SyncRuntimeContext);
@@ -45,6 +45,20 @@ function useOptionalSessionBusy(sessionId: string | null, directory: string | nu
   );
   const status = React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
   return status?.type === 'busy' || status?.type === 'retry';
+}
+
+// The store retains terminal entries for other surfaces. Once newer evidence replaces one,
+// reopening Insights must not restore that obsolete result. Each event creates a new object.
+const superseded = new WeakSet<object>();
+
+function useTerminalRead(stream: object | undefined, data: ParsedRunInsights | null) {
+  const [receipt, setReceipt] = React.useState({ stream, before: stream ? data : null });
+  if (receipt.stream !== stream || (stream && !receipt.before && data)) {
+    setReceipt({ stream, before: stream ? data : null });
+  }
+  const fresh = Boolean(stream && stream === receipt.stream && receipt.before && data &&
+    receipt.before !== data && data.workflowStepsComplete);
+  return { fresh, previousDigest: receipt.before?.qualityReportSummary?.report_sha256 };
 }
 
 export const RunInsightsPane: React.FC = () => {
@@ -79,13 +93,6 @@ export const RunInsightsPane: React.FC = () => {
   const archiveError = useAppStudioStageStore((state) => Boolean(state.finalizeErrorBySlice[workspace]));
   const building = build?.status === 'building' || Boolean(build?.pendingRepair);
   const checking = acceptance?.status === 'running';
-  const interrupted = !building && !checking && [build, acceptance].some((stream) =>
-    stream?.status === 'failed' && (stream.summary === 'FDA stream interrupted' ||
-      stream.stages.some((entry) => entry.status === 'running') ||
-      (stream.errors.length > 0 && !stream.stages.some((entry) => entry.status === 'failed'))));
-  const liveChecks = checking
-    ? Object.fromEntries(acceptance.stages.map(({ stage, status }) => [stage, status]))
-    : undefined;
   const revision = useAppStudioStageStore((state) =>
     state.qualityOpen?.workspace === workspace ? state.qualityOpen.revision : 0,
   );
@@ -98,6 +105,55 @@ export const RunInsightsPane: React.FC = () => {
       followWorkflow: sessionBusy || checking || building ? 'busy' : 'idle',
     });
 
+  const summary = data?.qualityReportSummary;
+  const report = data?.qualityReport;
+  const stale = Boolean(requirement?.preview_dirty || data?.workflowSteps.some((step) => step.status === 'stale'));
+  const incomplete = Boolean(!requirement || !data?.workflowStepsComplete || data.sliceId !== effectiveSliceId ||
+    groupRun(data.workflowSteps).other.length ||
+    (report || summary?.round_number) && (!report || !summary || !isQualityDigest(summary.report_sha256) ||
+      report.slice_id !== effectiveSliceId || summary.round_number <= 0 || report.round_number !== summary.round_number));
+  const buildResult = build?.status === 'failed' || build?.status === 'awaiting_agent_stage' ? build : undefined;
+  const deepResult = acceptance?.status === 'failed' ? acceptance : undefined;
+  const buildRead = useTerminalRead(buildResult, data);
+  const deepRead = useTerminalRead(deepResult, data);
+  const blockedAt = buildResult?.blockingStep || buildResult?.stages.find((entry) => entry.status === 'failed')?.stage;
+  const buildSettled = buildRead.fresh && !incomplete && !stale && (
+    requirement?.fast_verify_passed || data?.previewChecks[blockedAt ?? 'fast_api'] === 'passed' ||
+    data?.workflowSteps.some((step) => step.stage === (blockedAt || 'implement') && step.status === 'passed')
+  );
+  const failedStage = deepResult?.stages.some((stage) => stage.status === 'failed');
+  const newReport = report && summary && summary.report_sha256 !== deepRead.previousDigest &&
+    (!summary.mandatory_passed || (summary.sealed && requirement?.deep_acceptance_passed));
+
+  const deepSettled = deepRead.fresh && !incomplete && !stale && (
+    failedStage
+      ? newReport
+      : !data?.hasExploreBrief && data?.workflowSteps.some((step) =>
+        (step.stage === 'verify' || step.stage === 'exploratory') && (step.status === 'passed' || step.status === 'failed'))
+  );
+  React.useEffect(() => {
+    if (buildResult && buildSettled) superseded.add(buildResult);
+    if (deepResult && deepSettled) superseded.add(deepResult);
+  }, [buildResult, buildSettled, deepResult, deepSettled]);
+  const terminalBuild = buildResult && !buildSettled && !superseded.has(buildResult) && !checking ? buildResult : undefined;
+  const terminalDeep = deepResult && !deepSettled && !superseded.has(deepResult) && !building ? deepResult : undefined;
+  const interrupted = !building && !checking && [terminalBuild, terminalDeep].some((stream) =>
+    stream?.status === 'failed' && !stream.stages.some((entry) => entry.status === 'failed') &&
+    (stream.summary === 'FDA stream interrupted' || stream.errors.length || stream.stages.some((entry) => entry.status === 'running')));
+  const liveChecks = checking || (terminalDeep && !interrupted)
+    ? Object.fromEntries(acceptance.stages.map(({ stage, status }) => [stage, status]))
+    : undefined;
+  const deepChecks = checking ? liveChecks ?? {} : {
+    ...data?.baselineChecks, ...(building ? build.baselineChecks : undefined), ...liveChecks,
+    ...(terminalDeep && !interrupted ? { verify: 'failed' } : undefined),
+  };
+  const conflict = Boolean(summary?.mandatory_passed && Object.values(deepChecks).some((value) =>
+    value === 'failed' || value === 'blocked'));
+  const archived = finalized || requirement?.archived || requirement?.status === 'finalized' ||
+    data?.lifecycle === 'finalized' || summary?.closure_state === 'finalized';
+  const readOnly = Boolean(archived || conflict || incomplete || interrupted || stale || checking || building || !effectiveSliceId ||
+    data?.workflowSteps.some((step) => step.status === 'running') || summary?.closure_state === 'repair_required');
+
   const previous = React.useRef({ workspace, building, checking, revision });
   React.useEffect(() => {
     const last = previous.current;
@@ -107,18 +163,6 @@ export const RunInsightsPane: React.FC = () => {
     if (last.revision === revision && activeSection !== 'tests') refresh();
     if (interrupted && activeProjectPath) void loadProjectRequirements(activeProjectPath, { force: true });
   }, [activeProjectPath, activeSection, building, checking, interrupted, loadProjectRequirements, refresh, revision, workspace]);
-
-  const summary = data?.qualityReportSummary;
-  const report = data?.qualityReport;
-  const stale = Boolean(requirement?.preview_dirty || data?.workflowSteps.some((step) => step.status === 'stale'));
-  const incomplete = Boolean(!requirement || !data?.workflowStepsComplete || data.sliceId !== effectiveSliceId ||
-    groupRun(data.workflowSteps).other.length ||
-    (report || summary?.round_number) && (!report || !summary || !isQualityDigest(summary.report_sha256) ||
-      report.slice_id !== effectiveSliceId || summary.round_number <= 0 || report.round_number !== summary.round_number));
-  const archived = finalized || requirement?.archived || requirement?.status === 'finalized' ||
-    data?.lifecycle === 'finalized' || summary?.closure_state === 'finalized';
-  const readOnly = Boolean(archived || incomplete || interrupted || stale || checking || building || !effectiveSliceId ||
-    data?.workflowSteps.some((step) => step.status === 'running') || summary?.closure_state === 'repair_required');
 
   const liveStageSignature = React.useMemo(() => {
     if (!data) return null;
@@ -223,10 +267,10 @@ export const RunInsightsPane: React.FC = () => {
               >
                 <div className="flex min-w-0 flex-1 items-start gap-2">
                   <Icon name="error-warning" className="mt-0.5 size-4 shrink-0" />
-                  <span className="min-w-0 [overflow-wrap:anywhere]">{safeLogText(error)}</span>
+                  <span className="min-w-0 [overflow-wrap:anywhere]">{t('studio.workflow.unavailable')}</span>
                 </div>
                 <Button type="button" size="sm" variant="outline" className="shrink-0" onClick={refresh}>
-                  重试
+                  {t('diffView.actions.retry')}
                 </Button>
               </div>
             ) : null}
@@ -246,10 +290,10 @@ export const RunInsightsPane: React.FC = () => {
                 data={data}
                 requirement={requirement}
                 buildChecks={build?.pendingRepair ? { implement: 'running' }
-                  : !interrupted && (building || build?.status === 'failed' || build?.status === 'awaiting_agent_stage')
+                  : !interrupted && (building || terminalBuild)
                     ? Object.fromEntries(build.stages.map(({ stage, status }) => [stage, status]))
                     : data.previewChecks}
-                deepChecks={liveChecks ?? data.baselineChecks}
+                deepChecks={deepChecks}
                 repairing={Boolean(build?.pendingRepair || liveChecks?.implement === 'running')}
                 building={building}
                 checking={checking}
@@ -257,7 +301,7 @@ export const RunInsightsPane: React.FC = () => {
                 archived={archived}
                 archiveStatus={closing ? 'running' : archiveError ? 'failed' : undefined}
                 stale={stale}
-                incomplete={incomplete || Boolean(error)}
+                incomplete={incomplete || conflict || Boolean(error)}
                 readOnly={readOnly}
                 onOpen={handleSelectSection}
                 onRefresh={refresh}
@@ -265,9 +309,9 @@ export const RunInsightsPane: React.FC = () => {
                   <WorkflowTimelineView
                     sliceId={data.sliceId}
                     lifecycle={data.lifecycle}
-                    qualityProgress={liveChecks}
-                    summary={liveChecks ? null : data.qualityReportSummary}
-                    performance={liveChecks ? undefined : report?.performance}
+                    qualityProgress={conflict ? deepChecks : liveChecks}
+                    summary={liveChecks || conflict ? null : data.qualityReportSummary}
+                    performance={liveChecks || conflict ? undefined : report?.performance}
                     steps={data.workflowSteps}
                     attempts={data.attempts}
                   />
