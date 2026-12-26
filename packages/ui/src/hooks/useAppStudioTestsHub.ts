@@ -31,6 +31,7 @@ export type EffectiveTestOutcome = TestOutcome | 'running';
 export type TestOutcomeFilter = 'all' | TestOutcome;
 
 export interface ResolvedTestItem extends UnifiedTestItem {
+  diagnosticRunId: string | null;
   running: boolean;
   effectiveOutcome: EffectiveTestOutcome;
   effectiveExecutionDigest: string;
@@ -40,6 +41,7 @@ export interface ResolvedTestItem extends UnifiedTestItem {
 }
 
 export interface LiveCaseOverride {
+  diagnosticRunId: string | null;
   running: boolean;
   outcome?: TestOutcome;
   executionDigest?: string;
@@ -61,7 +63,7 @@ export interface TestRunLogEntry {
 }
 
 export interface TestRunState {
-  status: 'idle' | 'running' | 'completed' | 'stopped' | 'failed';
+  status: 'idle' | 'running' | 'completed' | 'stopped' | 'stop_unconfirmed' | 'incomplete' | 'failed';
   runId: string | null;
   targetItemId: string | null;
   family: TestCategoryTab | null;
@@ -133,6 +135,7 @@ function resolveEffectiveTestItem(
   if (!override) {
     return {
       ...item,
+      diagnosticRunId: null,
       running: false,
       effectiveOutcome: item.outcome,
       effectiveExecutionDigest: item.execution_digest,
@@ -167,6 +170,7 @@ function resolveEffectiveTestItem(
 
   return {
     ...item,
+    diagnosticRunId: override.running || backendAdvanced ? null : override.diagnosticRunId,
     running: override.running,
     effectiveOutcome,
     effectiveExecutionDigest,
@@ -235,7 +239,21 @@ interface ActiveRunToken {
   controller: AbortController;
   runId: string | null;
   stopRequested: boolean;
-  refreshed: boolean;
+}
+
+async function requestStop(runId: string | null): Promise<'stopped' | 'stop_unconfirmed' | 'completed' | 'failed'> {
+  if (!runId) return 'stop_unconfirmed';
+  try {
+    const result = await appStudioApi.stopTestRun(runId);
+    if (!result.ok || !result.lock_released || result.run_id !== runId) return 'stop_unconfirmed';
+    if (result.status === 'stopped') return 'stopped';
+    if (result.already_finished && (result.status === 'completed' || result.status === 'failed')) {
+      return result.status;
+    }
+  } catch {
+    // A disconnected stream alone cannot confirm that the runner stopped.
+  }
+  return 'stop_unconfirmed';
 }
 
 const INITIAL_RUN_STATE: TestRunState = {
@@ -367,35 +385,16 @@ export function useUnifiedTestsHub(options: {
         controller,
         runId: null,
         stopRequested: false,
-        refreshed: false,
       };
       activeRunRef.current = token;
 
       const capturedScopeKey = scopeKey;
-      const refreshOnceForToken = (targetToken: ActiveRunToken) => {
-        if (
-          !targetToken.refreshed &&
-          !unmountedRef.current &&
-          activeScopeKeyRef.current === capturedScopeKey
-        ) {
-          targetToken.refreshed = true;
-          triggerPostRunRefresh();
-        }
-      };
       const singleItem = request.singleItem ?? null;
       const runFamily = singleItem ? null : (request.family ?? 'all');
       const expectedItems = singleItem
         ? [singleItem]
         : itemsSnapshotRef.current.filter((item) => runFamily === 'all' || item.family === runFamily);
       const baseItemById = new Map(itemsSnapshotRef.current.map((item) => [item.id, item]));
-
-      setLiveOverrides((prev) => {
-        const next = new Map(prev);
-        for (const item of expectedItems) {
-          next.delete(item.id);
-        }
-        return next;
-      });
 
       setRunState({
         status: 'running',
@@ -442,8 +441,9 @@ export function useUnifiedTestsHub(options: {
               return;
             }
 
+            const runId = readSseString(event.data, 'run_id').trim();
+            if (sawRunFinished || (token.runId && runId && token.runId !== runId)) return;
             if (event.event === 'run_started') {
-              const runId = readSseString(event.data, 'run_id');
               const total = readSseNumber(event.data, 'total');
               if (runId) {
                 token.runId = runId;
@@ -467,6 +467,7 @@ export function useUnifiedTestsHub(options: {
                   const existing = next.get(id);
                   next.set(id, {
                     ...(existing ?? {
+                      diagnosticRunId: null,
                       runCountDelta: 0,
                       baseExecutionDigest: base?.execution_digest ?? '',
                       baseRunCount: base?.run_count ?? 0,
@@ -506,8 +507,8 @@ export function useUnifiedTestsHub(options: {
 
             if (event.event === 'case_finished') {
               const matchedIds = findMatchingItemIds(itemsSnapshotRef.current, event.data);
-              const rawOutcome = readSseString(event.data, 'outcome');
-              const outcome: TestOutcome = rawOutcome === 'passed' ? 'passed' : 'failed';
+              const outcome = readSseString(event.data, 'outcome');
+              if (outcome !== 'passed' && outcome !== 'failed') return;
               const digest = readSseString(event.data, 'execution_digest');
               const firstDiv = readSseNullableString(event.data, 'first_divergence');
               const evidence = readSseNullableString(event.data, 'evidence_summary');
@@ -523,21 +524,18 @@ export function useUnifiedTestsHub(options: {
                 const next = new Map(prev);
                 for (const id of matchedIds) {
                   const base = baseItemById.get(id);
-                  const existing = next.get(id);
                   next.set(id, {
+                    diagnosticRunId: token.runId,
                     running: false,
                     outcome,
-                    executionDigest: digest || existing?.executionDigest,
-                    firstDivergence: firstDiv.present ? firstDiv.value : existing?.firstDivergence,
-                    hasFirstDivergence: firstDiv.present || Boolean(existing?.hasFirstDivergence),
-                    evidenceSummary: evidence.present
-                      ? (evidence.value ?? '')
-                      : existing?.evidenceSummary,
-                    hasEvidenceSummary: evidence.present || Boolean(existing?.hasEvidenceSummary),
-                    runCountDelta: (existing?.runCountDelta ?? 0) + 1,
-                    baseExecutionDigest:
-                      existing?.baseExecutionDigest ?? base?.execution_digest ?? '',
-                    baseRunCount: existing?.baseRunCount ?? base?.run_count ?? 0,
+                    executionDigest: digest,
+                    firstDivergence: firstDiv.value,
+                    hasFirstDivergence: firstDiv.present,
+                    evidenceSummary: evidence.value ?? '',
+                    hasEvidenceSummary: evidence.present,
+                    runCountDelta: 1,
+                    baseExecutionDigest: base?.execution_digest ?? '',
+                    baseRunCount: base?.run_count ?? 0,
                   });
                 }
                 return next;
@@ -546,6 +544,7 @@ export function useUnifiedTestsHub(options: {
             }
 
             if (event.event === 'run_finished') {
+              if (!runId || runId !== token.runId) return;
               sawRunFinished = true;
               const stopped = readSseBool(event.data, 'stopped');
               const finishStatus = readSseString(event.data, 'status');
@@ -575,8 +574,7 @@ export function useUnifiedTestsHub(options: {
                 }
                 return {
                   ...prev,
-                  status: isStopped ? 'stopped' : isFailed ? 'failed' : 'completed',
-                  runId: null,
+                  status: isStopped ? 'stopped' : isFailed ? 'failed' : finishStatus === 'completed' ? 'completed' : 'incomplete',
                   targetItemId: null,
                   isStopping: false,
                   passed: hasSseKey(event.data, 'passed') ? passed : prev.passed,
@@ -585,13 +583,13 @@ export function useUnifiedTestsHub(options: {
                   error: nextError,
                 };
               });
-              token.runId = null;
             }
           },
           controller.signal,
         );
       } catch (cause) {
         if (
+          sawRunFinished ||
           token.stopRequested ||
           controller.signal.aborted ||
           isAbortCause(cause) ||
@@ -605,37 +603,28 @@ export function useUnifiedTestsHub(options: {
         setRunState((prev) => ({
           ...prev,
           status: 'failed',
-          runId: null,
           targetItemId: null,
           isStopping: false,
           error: message,
         }));
-        token.runId = null;
       } finally {
-        if (activeRunRef.current === token) {
-          activeRunRef.current = null;
-        }
         if (
           !token.stopRequested &&
+          activeRunRef.current === token &&
           !controller.signal.aborted &&
           !unmountedRef.current &&
           activeScopeKeyRef.current === capturedScopeKey
         ) {
-          setLiveOverrides(clearRunningFlags);
-          setRunState((prev) => ({
-            ...prev,
-            status:
-              prev.status === 'running'
-                ? sawRunFinished
-                  ? 'completed'
-                  : 'idle'
-                : prev.status,
-            runId: null,
-            targetItemId: null,
-            isStopping: false,
-          }));
-          token.runId = null;
-          refreshOnceForToken(token);
+          activeRunRef.current = null;
+          if (!sawRunFinished) {
+            setLiveOverrides(clearRunningFlags);
+            setRunState((prev) => ({
+              ...prev,
+              status: prev.status === 'running' ? 'incomplete' : prev.status,
+              targetItemId: null,
+            }));
+          }
+          triggerPostRunRefresh();
         }
       }
     },
@@ -657,43 +646,21 @@ export function useUnifiedTestsHub(options: {
     if (!token || token.stopRequested) return;
 
     token.stopRequested = true;
-    const activeRunId = token.runId;
-    const capturedScopeKey = scopeKey;
-    activeRunRef.current = null;
     setRunState((prev) => ({ ...prev, isStopping: true }));
+    const response = requestStop(token.runId);
+    token.controller.abort();
+    const status = await response;
+    if (activeRunRef.current !== token || activeScopeKeyRef.current !== scopeKey) return;
 
-    try {
-      const stopPromise = activeRunId ? appStudioApi.stopTestRun(activeRunId) : Promise.resolve(null);
-      token.controller.abort();
-      await stopPromise;
-    } catch (cause) {
-      if (
-        !isAbortCause(cause) &&
-        !unmountedRef.current &&
-        activeScopeKeyRef.current === capturedScopeKey
-      ) {
-        setRunState((prev) => ({
-          ...prev,
-          error: formatCaughtError(cause, '停止测试运行失败'),
-        }));
-      }
-    } finally {
-      token.runId = null;
-      if (!unmountedRef.current && activeScopeKeyRef.current === capturedScopeKey) {
-        setLiveOverrides(clearRunningFlags);
-        setRunState((prev) => ({
-          ...prev,
-          status: 'stopped',
-          runId: null,
-          targetItemId: null,
-          isStopping: false,
-        }));
-        if (!token.refreshed) {
-          token.refreshed = true;
-          triggerPostRunRefresh();
-        }
-      }
-    }
+    activeRunRef.current = null;
+    setLiveOverrides(clearRunningFlags);
+    setRunState((prev) => ({
+      ...prev,
+      status,
+      targetItemId: null,
+      isStopping: false,
+    }));
+    triggerPostRunRefresh();
   }, [scopeKey, triggerPostRunRefresh]);
 
   const loadStatus =
