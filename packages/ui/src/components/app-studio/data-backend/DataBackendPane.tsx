@@ -1,5 +1,6 @@
 import React from 'react';
 import { StudioSections } from '../StudioSections';
+import { useI18n } from '@/lib/i18n';
 import { Icon } from '@/components/icon/Icon';
 import type { IconName } from '@/components/icon/icons';
 import { useStudioComponents } from '@/hooks/useAppStudioDataBackend';
@@ -40,18 +41,6 @@ interface DataBackendNavItem {
   count?: number;
 }
 
-const HEAD_NAV_ITEMS: ReadonlyArray<DataBackendNavItem> = [
-  { id: 'openapi', label: 'OpenAPI 接口文档', icon: 'file-code' },
-  { id: 'database', label: '数据库表 (Data)', icon: 'database-2' },
-];
-
-const TAIL_NAV_ITEMS: ReadonlyArray<DataBackendNavItem> = [
-  { id: 'baselines', label: '数据基线 (Baselines)', icon: 'archive-stack' },
-  { id: 'kb', label: '知识库 (KB)', icon: 'book-open' },
-  { id: 'mock', label: 'Mock 沙盒', icon: 'shield-check' },
-  { id: 'settings', label: '应用设置 (App Settings)', icon: 'settings-3' },
-];
-
 function parseComponentSectionKind(section: DataBackendSectionId): StudioComponentKind | null {
   switch (section) {
     case 'component:http':
@@ -72,6 +61,7 @@ function parseComponentSectionKind(section: DataBackendSectionId): StudioCompone
 export const DataBackendPane: React.FC<DataBackendPaneProps> = ({
   initialSection = 'openapi',
 }) => {
+  const { t } = useI18n();
   const [activeSection, setActiveSection] = React.useState<DataBackendSectionId>(initialSection);
   const { effectiveTargetDirectory, effectiveSliceId } = useEffectiveStudioScope();
 
@@ -97,8 +87,16 @@ export const DataBackendPane: React.FC<DataBackendPaneProps> = ({
         }
       }
     }
-    return [...HEAD_NAV_ITEMS, ...dynamicItems, ...TAIL_NAV_ITEMS];
-  }, [componentsQuery.data]);
+    return [
+      { id: 'openapi', label: t('studio.data.openapi'), icon: 'file-code' },
+      { id: 'database', label: t('studio.data.tables'), icon: 'database-2' },
+      ...dynamicItems,
+      { id: 'baselines', label: t('studio.data.baselines'), icon: 'archive-stack' },
+      { id: 'kb', label: t('studio.data.knowledge'), icon: 'book-open' },
+      { id: 'mock', label: t('studio.data.mock'), icon: 'shield-check' },
+      { id: 'settings', label: t('studio.data.settings'), icon: 'settings-3' },
+    ];
+  }, [componentsQuery.data, t]);
 
   const activeComponentKind = parseComponentSectionKind(activeSection);
 
@@ -114,7 +112,7 @@ export const DataBackendPane: React.FC<DataBackendPaneProps> = ({
   return (
     <StudioSections
       kind="data-backend"
-      label="其他配置子视图导航"
+      label={t('studio.stage.data')}
       items={navItems}
       activeId={activeSection}
       onSelect={setActiveSection}

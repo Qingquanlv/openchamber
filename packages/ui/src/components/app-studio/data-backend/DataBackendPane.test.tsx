@@ -1337,7 +1337,7 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
     expect(section()?.querySelector<HTMLButtonElement>('[data-settings-save-mock]')?.disabled).toBe(false);
   });
 
-  test('renders strictly 7 navigation rows in order and integrates into AppStudioStage Tab 2', async () => {
+  test('keeps configuration sections in order when opened from App Studio', async () => {
     useAppStudioStore.setState({ activeStageTab: 'preview' });
     mount(<AppStudioStage />);
     await flushMicrotasks();
@@ -1361,13 +1361,67 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
       'settings',
     ]);
     expect(navButtons.map((el) => el.textContent?.trim())).toEqual([
-      'OpenAPI 接口文档',
-      '数据库表 (Data)',
-      '数据基线 (Baselines)',
-      '知识库 (KB)',
-      'Mock 沙盒',
-      '应用设置 (App Settings)',
+      'OpenAPI docs',
+      'Tables',
+      'Baselines',
+      'Knowledge base',
+      'Mock sandbox',
+      'App settings',
     ]);
+  });
+
+  test('search accepts an HTTP signature and recovers the selected endpoint after no matches', async () => {
+    mount(<DataBackendPane />);
+    const selected = () => container?.querySelector('[data-openapi-endpoint][aria-current="true"]');
+    await waitForCondition(() => Boolean(container?.querySelector('[data-openapi-endpoint]')));
+    const search = container?.querySelector<HTMLInputElement>('[aria-label="筛选接口"]');
+    if (!search) throw new Error('Missing endpoint filter');
+    act(() => container?.querySelector<HTMLButtonElement>('[data-openapi-endpoint="GET /api/v1/orders"]')?.click());
+    setInputValue(search, 'post /api/v1/coupons/apply');
+    expect(selected()?.getAttribute('data-openapi-endpoint')).toBe('POST /api/v1/coupons/apply');
+    setInputValue(search, 'apply_coupon');
+    expect(selected()?.textContent).toContain('核销优惠券');
+    setInputValue(search, 'no-match');
+    expect(selected()).toBeNull();
+    expect(container?.querySelector('[data-openapi-try-toggle]')).toBeNull();
+    const reset = container?.querySelector<HTMLButtonElement>('[data-openapi-doc-view] [role="status"] button');
+    act(() => reset?.click());
+    expect(search.value).toBe('');
+    expect(selected()?.getAttribute('data-openapi-endpoint')).toBe('GET /api/v1/orders');
+    expect(document.activeElement).toBe(search);
+  });
+
+  test('filtering to another endpoint hides the previous response and keeps the request draft', async () => {
+    mount(<DataBackendPane />);
+    await waitForCondition(() => Boolean(container?.querySelector('[data-openapi-endpoint]')));
+    act(() => container?.querySelector<HTMLButtonElement>('[data-openapi-try-toggle]')?.click());
+    const body = () => container?.querySelector<HTMLTextAreaElement>('[data-openapi-try-body]');
+    const search = container?.querySelector<HTMLInputElement>('[aria-label="筛选接口"]');
+    const input = body();
+    if (!input || !search) throw new Error('Missing request body or endpoint filter');
+    setInputValue(input, '{"code":"SAVE20"}');
+    await act(async () => container?.querySelector<HTMLButtonElement>('[data-openapi-try-send]')?.click());
+    await waitForCondition(() => Boolean(container?.querySelector('[data-openapi-try-response]')));
+    setInputValue(search, 'orders');
+    expect(container?.querySelector('[data-openapi-try-response]')).toBeNull();
+    expect(body()).toBeNull();
+    setInputValue(search, '');
+    expect(body()?.value).toBe('{"code":"SAVE20"}');
+  });
+
+  test('an invalid Bearer token stays masked and leaves the request ready to retry', async () => {
+    mount(<DataBackendPane />);
+    await waitForCondition(() => Boolean(container?.querySelector('[data-openapi-endpoint]')));
+    act(() => container?.querySelector<HTMLButtonElement>('[data-openapi-try-toggle]')?.click());
+    const token = container?.querySelector<HTMLInputElement>('[data-openapi-try-token]');
+    const send = container?.querySelector<HTMLButtonElement>('[data-openapi-try-send]');
+    if (!token || !send) throw new Error('Missing request controls');
+    expect(token.type).toBe('password');
+    setInputValue(token, '无效');
+    await act(async () => send.click());
+    expect(container?.querySelector('[data-openapi-try-error]')?.textContent).toContain('Bearer');
+    expect(mockState.tryItCalls).toHaveLength(0);
+    expect(send.disabled).toBe(false);
   });
 
   test('Row 1 OpenApiDocView renders offline spec, toggles changed filter, and executes Try-It request', async () => {

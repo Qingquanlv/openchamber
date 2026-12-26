@@ -21,7 +21,7 @@ export function StudioSections<Id extends string>({
 }: StudioSectionsProps<Id>) {
   const { locale } = useI18n();
   const [ref, width] = useElementWidth<HTMLDivElement>();
-  const vertical = width >= 720;
+  const vertical = width >= (kind === 'data-backend' ? 880 : 720);
   const orientation = vertical ? 'vertical' : 'horizontal';
   const activeTabRef = useActiveStageTabRef(activeId, width, locale, items.length);
   const insights = kind === 'insights';
@@ -51,7 +51,7 @@ export function StudioSections<Id extends string>({
           className={cn(
             'scrollbar-none flex gap-0.5',
             vertical ? 'h-full flex-col overflow-y-auto p-2' : 'items-center overflow-x-auto px-2 py-1.5',
-            vertical && (insights ? 'w-40' : 'w-52'),
+            vertical && 'w-40',
           )}
         >
           {items.map((item) => {

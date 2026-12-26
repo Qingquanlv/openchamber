@@ -101,6 +101,8 @@ export const AppStudioStage: React.FC = () => {
       ? `/api/fda/studio/prototype?targetDir=${encodeURIComponent(previewTargetDirectory)}&sliceId=${encodeURIComponent(activeSliceId)}`
       : null;
   const isPreviewTab = activeStageTab === 'preview';
+  const waitingForPreview = previewStatus === 'inactive' && !draftPrototypeUrl;
+  const retryPreview = scopeStatus === 'failed' ? retryScope : previewStatus === 'failed' ? reloadTargets : undefined;
   React.useEffect(() => {
     if (!isPreviewTab || !projectDir || !activeSliceId || showLivePreview || scopeStatus !== 'ready' || !activeReq) {
       return;
@@ -314,7 +316,7 @@ export const AppStudioStage: React.FC = () => {
             </Button>
           ) : null}
         </div>
-        {isPreviewTab ? (
+        {isPreviewTab && !waitingForPreview ? (
           <div ref={setPreviewToolbarSlot} data-stage-preview-toolbar-slot="true" className="contents" />
         ) : (
           <StageMoreMenu targetDirectory={drawerTarget} />
@@ -365,10 +367,33 @@ export const AppStudioStage: React.FC = () => {
               <p className="text-xs">请先在左侧选择项目或需求工作区以加载架构设计视图。</p>
             </div>
           )
-        ) : activeStageTab === 'preview' ? (
+        ) : isPreviewTab && waitingForPreview ? (
+          <div data-preview-empty="true" className="flex h-full overflow-y-auto p-5">
+            <div className="m-auto flex max-w-sm flex-col items-center gap-3 text-center [overflow-wrap:anywhere]">
+              <div className="flex size-12 items-center justify-center rounded-2xl bg-muted text-muted-foreground">
+                {buildStatus === 'building' ? <Spinner aria-hidden="true" /> : <Icon name="code-box" className="size-6" />}
+              </div>
+              <div role="status" className="space-y-1">
+                <h2 className="typography-ui-header text-foreground">
+                  {t(buildStatus === 'building' ? 'studio.workflow.building' : 'studio.preview.notReady')}
+                </h2>
+                <p className="typography-ui-label text-muted-foreground">{t('studio.preview.waitHint')}</p>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                data-preview-progress="true"
+                onClick={() => setActiveInsightsSection('workflow')}
+              >
+                {t('studio.preview.progress')}
+              </Button>
+            </div>
+          </div>
+        ) : isPreviewTab ? (
           <LivePreviewPane
             enabled={showLivePreview}
-            onRetry={scopeStatus === 'failed' ? retryScope : previewStatus === 'failed' ? reloadTargets : undefined}
+            onRetry={retryPreview}
             draftPrototypeUrl={draftPrototypeUrl}
             toolbarContainer={previewToolbarSlot}
             drawerTarget={drawerTarget}
@@ -389,6 +414,9 @@ export const AppStudioStage: React.FC = () => {
         {isPreviewTab && previewStatus === 'failed' ? (
           <div role="alert" data-preview-unavailable="true" className="absolute inset-0 flex items-center justify-center bg-background text-xs text-muted-foreground">
             {t('common.unavailable')}
+            <Button type="button" size="sm" variant="outline" onClick={() => void retryPreview?.()}>
+              {t('contextPanel.preview.actions.retry')}
+            </Button>
           </div>
         ) : null}
       </div>

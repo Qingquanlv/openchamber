@@ -1085,6 +1085,39 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     expect(stateRecord.previewTargetsRegistered).toEqual([]);
   });
 
+  test('offers workflow progress until the current requirement has a preview', async () => {
+    stateRecord.previewReady = false;
+    stateRecord.previewTargetsOverride = { targets: [] };
+    setupStudioContext();
+    mount(<AppStudioMainSplit><div>Chat</div></AppStudioMainSplit>);
+    await flushMicrotasks();
+    expect(container?.querySelector('[data-preview-empty]')).not.toBeNull();
+    expect(container?.querySelector('[data-app-preview-iframe]')).toBeNull();
+    expect(container?.querySelectorAll('[data-preview-more-trigger]')).toHaveLength(1);
+    await act(async () => queryButton(container, '[data-preview-progress]')?.click());
+    expect(useAppStudioStore.getState().activeStageTab).toBe('insights');
+    expect(useAppStudioStore.getState().activeInsightsSection).toBe('workflow');
+    expect(stateRecord.buildRequests).toBe(0);
+  });
+
+  test('replaces the waiting state with the draft as soon as it becomes available', async () => {
+    stateRecord.previewReady = false;
+    stateRecord.previewTargetsOverride = { targets: [] };
+    setupStudioContext();
+    mount(<AppStudioMainSplit><div>Chat</div></AppStudioMainSplit>);
+    await flushMicrotasks();
+    expect(container?.querySelector('[data-preview-empty]')).not.toBeNull();
+    const dir = '/workspace/shop-app';
+    const tree = useAppStudioStore.getState().requirementsByProject[dir];
+    await act(async () => {
+      useAppStudioStore.setState({ requirementsByProject: {
+        [dir]: { ...tree, active: tree.active.map(item => ({ ...item, prototype_ready: true })) },
+      } });
+    });
+    expect(container?.querySelector('[data-preview-empty]')).toBeNull();
+    expect(queryIframe(container, '[data-app-preview-iframe]')?.getAttribute('src')).toContain('/api/fda/studio/prototype?');
+  });
+
   test('shows the explicitly bound workspace while FDA verification is blocked without changing the gate', async () => {
     stateRecord.previewReady = false;
     setupStudioContext();
@@ -1586,6 +1619,15 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     expect(useInputStore.getState().pendingInputText).toContain('HTTP 500 from /api/coupons/apply');
   });
 
+  test('treats environment variable names as data even when they match object properties', async () => {
+    stateRecord.missingEnvKeys = ['constructor', 'toString', '__proto__'];
+    mount(<AppStudioMainSplit><AppStudioChatCards /></AppStudioMainSplit>);
+    await flushMicrotasks();
+    expect(container?.querySelectorAll('[data-missing-env-input]')).toHaveLength(3);
+    expect(queryInput(container, '[data-missing-env-input="constructor"]')?.value).toBe('');
+    expect(queryButton(container, '[data-missing-env-save]')?.disabled).toBe(true);
+  });
+
   test('AppStudioChatCards handles Plan Confirmation SSE stream, Missing Env card, Global Guard pre-send + upgrade card, and Turn revert/diff actions', async () => {
     stateRecord.sliceStatus = 'clarifying';
     stateRecord.previewReady = false;
@@ -1643,11 +1685,14 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     expect(stateRecord.buildRequests).toBe(1);
     expect(container?.querySelector('[data-app-studio-build-progress="true"]')).not.toBeNull();
 
-    await waitForCondition(
-      () => queryInput(container, 'input[data-missing-env-input="STRIPE_SECRET_KEY"]') !== null,
-    );
+    await waitForCondition(() => Boolean(container?.querySelector('[data-missing-env-card]')));
+    const summary = container?.querySelector<HTMLElement>('[data-missing-env-card] summary');
+    expect(summary).not.toBeNull();
+    expect(summary?.closest('details')?.open).toBe(false);
+    await act(async () => summary?.click());
+    expect(queryButton(container, '[data-missing-env-save]')?.disabled).toBe(true);
     const envInput = queryInput(container, 'input[data-missing-env-input="STRIPE_SECRET_KEY"]');
-    expect(envInput).not.toBeNull();
+    expect(envInput?.type).toBe('password');
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(dom.HTMLInputElement.prototype, 'value')?.set;
       setter?.call(envInput, 'sk_test_123');

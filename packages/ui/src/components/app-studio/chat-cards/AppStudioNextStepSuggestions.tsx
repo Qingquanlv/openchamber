@@ -55,14 +55,12 @@ const NextStepSuggestionsBar: React.FC<NextStepSuggestionsBarProps> = ({
   const hostedDesktop = isHostedStudio && !isMobile;
   const activeSliceId = useAppStudioStore((state) => state.activeSliceId);
   const activeStageTab = useAppStudioStore((state) => state.activeStageTab);
-  const activeTargetDir = useAppStudioStore((state) => state.activeTargetDirectory);
   const activeRequirementTitle = useAppStudioStore((state) => state.activeRequirementTitle);
   const activeRequirementStatus = useAppStudioStore((state) => state.activeRequirementStatus);
   const requirementsByProject = useAppStudioStore((state) => state.requirementsByProject);
   const previewPath = useAppStudioStore((state) => state.previewPath);
 
   const previewRuntimeError = useAppStudioStageStore((state) => state.previewRuntimeError);
-  const settingsByDir = useAppStudioStageStore((state) => state.settingsByDir);
 
   const activeSlice = React.useMemo(() => {
     if (!activeSliceId) return null;
@@ -73,7 +71,6 @@ const NextStepSuggestionsBar: React.FC<NextStepSuggestionsBarProps> = ({
     return null;
   }, [activeSliceId, requirementsByProject]);
 
-  const activeSettings = activeTargetDir ? settingsByDir[activeTargetDir] : undefined;
   const suggestions = React.useMemo(
     () =>
       buildProjectNextStepSuggestions({
@@ -84,7 +81,6 @@ const NextStepSuggestionsBar: React.FC<NextStepSuggestionsBarProps> = ({
         previewPath,
         hasRuntimeError: Boolean(previewRuntimeError),
         runtimeError: previewRuntimeError,
-        missingEnvKeys: activeSettings?.missing_env_keys,
         previewDirty: activeSlice?.preview_dirty,
         deepAcceptancePassed: activeSlice?.deep_acceptance_passed,
         isArchived: Boolean(activeSlice?.archived || activeRequirementStatus === 'finalized'),
@@ -96,7 +92,6 @@ const NextStepSuggestionsBar: React.FC<NextStepSuggestionsBarProps> = ({
       activeRequirementStatus,
       activeRequirementTitle,
       activeStageTab,
-      activeSettings?.missing_env_keys,
       activeSlice?.archived,
       activeSlice?.deep_acceptance_passed,
       activeSlice?.preview_dirty,

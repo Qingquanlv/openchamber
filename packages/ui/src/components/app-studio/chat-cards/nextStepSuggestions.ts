@@ -15,7 +15,6 @@ export interface NextStepSuggestionContext {
   previewPath?: string | null;
   hasRuntimeError?: boolean;
   runtimeError?: PreviewRuntimeErrorState | null;
-  missingEnvKeys?: readonly string[];
   previewDirty?: boolean;
   deepAcceptancePassed?: boolean;
   isArchived?: boolean;
@@ -44,14 +43,6 @@ export function buildProjectNextStepSuggestions(
       id: 'fix-runtime-error',
       label: '修复预览报错',
       prompt: `请定位并修复当前预览页面（${context.previewPath || '/'}）的报错：${errMsg}`,
-    });
-  }
-
-  if (context.missingEnvKeys && context.missingEnvKeys.length > 0) {
-    pushUnique({
-      id: 'configure-env',
-      label: '补齐环境变量配置',
-      prompt: `请检查并说明当前项目缺失的环境变量（${context.missingEnvKeys.join(', ')}），并补齐本地开发默认值或 Mock 降级逻辑。`,
     });
   }
 

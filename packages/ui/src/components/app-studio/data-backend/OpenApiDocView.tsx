@@ -1,9 +1,11 @@
 import React from 'react';
-import { StudioQueryBody } from './StudioQueryBody';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { useOpenApiDocument } from '@/hooks/useAppStudioDataBackend';
+import { useI18n } from '@/lib/i18n';
 import { runtimeFetch } from '@/lib/runtime-fetch';
+import { afterDelay } from '@/lib/timing/afterDelay';
 import { cn } from '@/lib/utils';
 import {
   resolveEffectivePreviewTarget,
@@ -11,6 +13,8 @@ import {
   useAppStudioStageStore,
 } from '@/stores/useAppStudioStageStore';
 import { normalizeStudioDirectory } from '../sidebar/projectRequirementModel';
+import { studioBadge, statusText, type BadgeTone } from '../studioStatus';
+import { StudioQueryBody } from './StudioQueryBody';
 import { attachContextToChat, buildOpenApiDraftPayload } from './chatContextBridge';
 import {
   buildSampleValue,
@@ -26,15 +30,36 @@ interface OpenApiDocViewProps {
   sliceId: string | null;
 }
 
-const METHOD_BADGE_MAP = new Map<ParsedOpenApiEndpoint['method'], string>([
-  ['GET', 'bg-muted/70 text-[var(--status-success-text)]'],
-  ['POST', 'bg-muted/70 text-[var(--status-info-text)]'],
-  ['PUT', 'bg-muted/70 text-[var(--status-warning-text)]'],
-  ['PATCH', 'bg-muted/70 text-[var(--status-warning-text)]'],
-  ['DELETE', 'bg-muted/70 text-[var(--status-error-text)]'],
-  ['OPTIONS', 'bg-muted/60 text-muted-foreground'],
-  ['HEAD', 'bg-muted/60 text-muted-foreground'],
-]);
+const METHOD_TONES = {
+  GET: 'success',
+  POST: 'info',
+  PUT: 'warning',
+  PATCH: 'warning',
+  DELETE: 'error',
+  OPTIONS: 'neutral',
+  HEAD: 'neutral',
+} satisfies Record<ParsedOpenApiEndpoint['method'], BadgeTone>;
+
+function MethodBadge({ method, onTint }: Pick<ParsedOpenApiEndpoint, 'method'> & { onTint?: boolean }) {
+  return (
+    <span className={cn(
+      'inline-flex w-[4.5em] shrink-0 justify-center rounded-md py-0.5 font-mono typography-micro font-semibold',
+      onTint ? 'bg-background text-inherit' : studioBadge(METHOD_TONES[method]).className,
+    )}>
+      {method}
+    </span>
+  );
+}
+
+function EndpointPath({ path }: Pick<ParsedOpenApiEndpoint, 'path'>) {
+  return (
+    <code dir="ltr" className="min-w-0 font-mono text-foreground [overflow-wrap:anywhere]">
+      {path.split(/(?=\/)/).map((segment, index) => (
+        <React.Fragment key={index}>{index > 0 && <wbr />}{segment}</React.Fragment>
+      ))}
+    </code>
+  );
+}
 
 function renderSchemaFields(
   schema: OpenApiSchemaNode | null,
@@ -52,7 +77,7 @@ function renderSchemaFields(
   }
   const requiredSet = new Set(resolved?.required ?? []);
   return (
-    <div className="min-w-0 overflow-x-auto rounded-md border border-border/70">
+    <div className="min-w-0 overflow-x-auto rounded-lg bg-muted/40">
       <table className="w-full border-collapse text-start text-xs">
         <thead className="bg-muted/40 typography-micro text-muted-foreground">
           <tr>
@@ -98,7 +123,7 @@ function renderSchemaFields(
                 </td>
                 <td className="px-2.5 py-1.5 typography-micro">
                   {required ? (
-                    <span className="font-medium text-[var(--status-error-text)]">必填</span>
+                    <span className="font-medium text-foreground">必填</span>
                   ) : (
                     <span className="text-muted-foreground">可选</span>
                   )}
@@ -143,6 +168,9 @@ function buildTryItRequestUrl(
 }
 
 const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sliceId }) => {
+  const { t } = useI18n();
+  const detailRef = React.useRef<HTMLDivElement>(null);
+  const searchRef = React.useRef<HTMLInputElement>(null);
   const [onlyChanged, setOnlyChanged] = React.useState(false);
   const [searchQuery, setSearchQuery] = React.useState('');
   const [selectedEndpointId, setSelectedEndpointId] = React.useState<string | null>(null);
@@ -153,10 +181,11 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
     [opId: string]: { [name: string]: string };
   }>({});
   const [bodyDraftByOp, setBodyDraftByOp] = React.useState<{ [opId: string]: string }>({});
-  const [sending, setSending] = React.useState(false);
-  const [tryError, setTryError] = React.useState<string | null>(null);
+  const [pendingEndpoint, setPendingEndpoint] = React.useState<string | null>(null);
+  const [tryError, setTryError] = React.useState<{ endpoint: string; message: string } | null>(null);
   const [lastPinnedHint, setLastPinnedHint] = React.useState<string | null>(null);
   const [tryResponse, setTryResponse] = React.useState<{
+    endpoint: string;
     status: number;
     durationMs: number;
     url: string;
@@ -193,8 +222,8 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
     if (!needle) return endpoints;
     return endpoints.filter(
       (ep) =>
-        ep.path.toLowerCase().includes(needle) ||
-        ep.method.toLowerCase().includes(needle) ||
+        ep.signature.toLowerCase().includes(needle) ||
+        ep.operationId.toLowerCase().includes(needle) ||
         ep.summary.toLowerCase().includes(needle) ||
         ep.tag.toLowerCase().includes(needle),
     );
@@ -215,6 +244,7 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
     return Array.from(groups.entries());
   }, [filteredEndpoints]);
 
+  const sending = pendingEndpoint === activeEndpoint?.id;
   const activeParamDrafts = activeEndpoint ? paramDraftsByOp[activeEndpoint.id] ?? {} : {};
   const defaultBodyDraft = React.useMemo(() => {
     if (!activeEndpoint?.requestBodySchema || !parsedDoc) return '';
@@ -224,56 +254,39 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
     ? bodyDraftByOp[activeEndpoint.id] ?? defaultBodyDraft
     : '';
 
-  const handleSelectEndpoint = (endpoint: ParsedOpenApiEndpoint) => {
-    setSelectedEndpointId(endpoint.id);
-    setTryResponse(null);
-    setTryError(null);
+  const clearSearch = () => {
+    setSearchQuery('');
+    searchRef.current?.focus();
   };
 
-  const handleAttachEndpoint = (endpoint: ParsedOpenApiEndpoint) => {
-    const hint = attachContextToChat(
-      targetDirectory,
-      buildOpenApiDraftPayload({
-        method: endpoint.method,
-        path: endpoint.path,
-        summary: endpoint.summary,
-      }),
-    );
-    setLastPinnedHint(hint);
-  };
-
-  const handleAttachField = (
+  const cancelHint = React.useRef<(() => void) | null>(null);
+  const handleAttach = (
     endpoint: ParsedOpenApiEndpoint,
-    field: { name: string; type: string; required: boolean },
+    field?: { name: string; type: string; required: boolean },
   ) => {
-    const hint = attachContextToChat(
-      targetDirectory,
-      buildOpenApiDraftPayload(
-        {
-          method: endpoint.method,
-          path: endpoint.path,
-          summary: endpoint.summary,
-        },
-        field,
-      ),
-    );
-    setLastPinnedHint(hint);
+    const payload = buildOpenApiDraftPayload(endpoint, field);
+    setLastPinnedHint(attachContextToChat(targetDirectory, payload));
+    cancelHint.current?.();
+    cancelHint.current = afterDelay(3000, () => setLastPinnedHint(null));
   };
 
   const handleSendTryIt = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!activeEndpoint) return;
+    if (!activeEndpoint || pendingEndpoint) return;
+    const endpoint = activeEndpoint.id;
+    setTryResponse(null);
     if (!cleanBaseUrl) {
-      setTryResponse(null);
-      setTryError('请先在“应用设置”中绑定 Preview 端口，或在上方填写目标服务 Base URL 后再发送请求。');
+      setTryError({ endpoint, message: '请先在“应用设置”中绑定 Preview 端口，或在上方填写目标服务 Base URL 后再发送请求。' });
       return;
     }
-    setSending(true);
-    setTryError(null);
-    const requestUrl = buildTryItRequestUrl(cleanBaseUrl, activeEndpoint, activeParamDrafts);
     const headers = new Headers({ Accept: 'application/json' });
     if (bearerToken.trim()) {
-      headers.set('Authorization', `Bearer ${bearerToken.trim()}`);
+      try {
+        headers.set('Authorization', `Bearer ${bearerToken.trim()}`);
+      } catch {
+        setTryError({ endpoint, message: t('studio.api.invalidToken') });
+        return;
+      }
     }
     const hasBodyMethod = activeEndpoint.method !== 'GET' && activeEndpoint.method !== 'HEAD';
     const requestInit: RequestInit = {
@@ -285,8 +298,11 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
       requestInit.body = activeBodyDraft;
     }
 
+    setPendingEndpoint(endpoint);
+    setTryError(null);
     const startedAt = performance.now();
     try {
+      const requestUrl = buildTryItRequestUrl(cleanBaseUrl, activeEndpoint, activeParamDrafts);
       const response = await runtimeFetch(requestUrl, requestInit);
       const rawText = await response.text();
       let formattedBody = rawText;
@@ -298,24 +314,25 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
         }
       }
       setTryResponse({
+        endpoint,
         status: response.status,
         durationMs: Math.round(performance.now() - startedAt),
         url: requestUrl,
         bodyText: formattedBody,
       });
     } catch (err) {
-      setTryError(err instanceof Error ? err.message : '请求执行失败');
+      setTryError({ endpoint, message: err instanceof Error ? err.message : '请求执行失败' });
     } finally {
-      setSending(false);
+      setPendingEndpoint(null);
     }
   };
 
   return (
-    <div data-openapi-doc-view="true" className="flex h-full min-h-0 flex-col bg-background">
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-edge-muted bg-background px-3 py-1.5">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
+    <div data-openapi-doc-view="true" className="@container/doc relative flex h-full min-h-0 min-w-0 flex-col bg-background">
+      <div className="flex shrink-0 items-center gap-3 border-b border-edge-muted px-3 py-2">
+        <div className="hidden min-w-0 items-center gap-2 @[640px]/doc:flex">
           <span className="truncate typography-ui-label font-semibold text-foreground">
-            {parsedDoc?.title ?? 'OpenAPI 接口文档'}
+            {parsedDoc?.title ?? t('studio.data.openapi')}
           </span>
           {parsedDoc ? (
             <span className="rounded-md bg-muted/60 px-1.5 py-0.5 font-mono typography-micro text-muted-foreground">
@@ -328,19 +345,19 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
             </span>
           ) : null}
           {data && (
-            <span className="typography-micro text-muted-foreground tabular-nums">{filteredEndpoints.length} 个接口</span>
+            <span className="shrink-0 typography-meta text-muted-foreground tabular-nums">{filteredEndpoints.length} 个接口</span>
           )}
         </div>
 
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-          <div className="inline-flex items-center gap-0.5 oc-recessed rounded-lg p-0.5">
+        <div className="ms-auto flex min-w-0 flex-1 items-center gap-1.5 @[640px]/doc:max-w-md">
+          <div className="oc-recessed inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-lg p-0.5">
             <button
               type="button"
               data-openapi-filter="all"
               aria-pressed={!onlyChanged}
               onClick={() => setOnlyChanged(false)}
               className={cn(
-                'rounded px-2 py-1 typography-micro font-medium transition-colors',
+                'rounded-md px-1.5 py-1 typography-micro font-medium transition-colors @[400px]/doc:px-2.5',
                 !onlyChanged
                   ? 'oc-raised text-foreground'
                   : 'text-muted-foreground hover:text-foreground',
@@ -354,7 +371,7 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
               aria-pressed={onlyChanged}
               onClick={() => setOnlyChanged(true)}
               className={cn(
-                'rounded px-2 py-1 typography-micro font-medium transition-colors',
+                'rounded-md px-1.5 py-1 typography-micro font-medium transition-colors @[400px]/doc:px-2.5',
                 onlyChanged
                   ? 'oc-raised text-foreground'
                   : 'text-muted-foreground hover:text-foreground',
@@ -364,28 +381,31 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
             </button>
           </div>
 
-          <div className="relative flex min-w-0 flex-[1_1_8rem] items-center">
+          <div className="relative flex min-w-0 flex-1 items-center">
             <Icon name="search" className="pointer-events-none absolute inset-s-2 size-3.5 text-muted-foreground" />
-            <input
+            <Input
+              ref={searchRef}
+              inputSize="compact"
               type="text"
               value={searchQuery}
               onChange={(event) => setSearchQuery(event.target.value)}
               placeholder="筛选路径或方法..."
               aria-label="筛选接口"
-              className="h-7 w-full min-w-0 rounded-md border border-border/80 bg-background pe-2 ps-7 text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="pe-7 ps-7"
             />
+            {searchQuery && (
+              <Button
+                type="button"
+                size="icon"
+                variant="ghost"
+                aria-label={t('sessions.sidebar.header.search.clear')}
+                className="absolute inset-e-0 size-7 text-muted-foreground"
+                onClick={clearSearch}
+              >
+                <Icon name="close" className="size-3.5" />
+              </Button>
+            )}
           </div>
-
-          {lastPinnedHint ? (
-            <span
-              role="status"
-              data-openapi-pinned-hint="true"
-              className="max-w-64 truncate rounded-md bg-muted/50 px-2 py-0.5 typography-micro text-foreground"
-              title={lastPinnedHint}
-            >
-              {lastPinnedHint}
-            </span>
-          ) : null}
 
           <Button
             type="button"
@@ -400,131 +420,106 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
         </div>
       </div>
 
-      <StudioQueryBody error={error} hasData={Boolean(data)} className="@container/openapi">
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden @[560px]/openapi:flex-row">
-          <aside className="flex max-h-52 w-full shrink-0 flex-col overflow-y-auto border-b border-edge-muted p-2 @[560px]/openapi:max-h-none @[560px]/openapi:w-56 @[560px]/openapi:border-b-0 @[560px]/openapi:border-e">
-          {status === 'loading' && filteredEndpoints.length === 0 ? (
-            <div className="flex items-center justify-center gap-2 py-8 text-xs text-muted-foreground">
-              <Icon name="loader-4" className="size-4 animate-spin" />
-              <span>正在解析接口契约...</span>
-            </div>
-          ) : filteredEndpoints.length === 0 ? (
-            <div className="px-2 py-6 text-center text-xs text-muted-foreground">
-              {onlyChanged ? '当前需求暂无新增或变更的接口。' : '未发现可展示的 OpenAPI 路由。'}
-            </div>
-          ) : (
-            <div className="flex flex-col gap-3">
+      <StudioQueryBody error={error} hasData={Boolean(data)} className="flex-col @[660px]/doc:flex-row">
+        {!activeEndpoint ? (
+          <div role="status" className="flex min-w-0 flex-1 flex-col items-center justify-center gap-3 p-4 text-center typography-ui-label text-muted-foreground">
+            {status === 'loading' ? (
+              <><Icon name="loader-4" className="size-5 animate-spin" />{t('common.loading')}</>
+            ) : searchQuery.trim() ? (
+              <>
+                <Icon name="search" className="size-5" />
+                {t('chat.fileMentionAutocomplete.empty')}
+                <Button variant="outline" size="sm" onClick={clearSearch}>{t('sessions.sidebar.header.search.clear')}</Button>
+              </>
+            ) : onlyChanged ? '当前需求暂无新增或变更的接口。' : '未发现可展示的 OpenAPI 路由。'}
+          </div>
+        ) : (
+          <>
+            <aside className="max-h-[28%] w-full shrink-0 overflow-y-auto border-b border-edge bg-[color-mix(in_srgb,var(--status-info)_5%,var(--background))] p-2 @[660px]/doc:max-h-none @[660px]/doc:w-[clamp(16rem,33%,21rem)] @[660px]/doc:border-b-0 @[660px]/doc:border-e">
               {groupedEndpoints.map(([tag, endpoints]) => (
-                <div key={tag} className="flex flex-col gap-0.5">
-                  <div className="px-2.5 pb-0.5 typography-micro font-medium uppercase tracking-wide text-muted-foreground">
-                    {tag}
+                <div key={tag} className="mb-3 flex min-w-0 flex-col gap-1 last:mb-0">
+                  <div className="flex items-center gap-2 px-2 py-1 typography-micro font-medium uppercase tracking-wide text-muted-foreground">
+                    <span className="min-w-0 [overflow-wrap:anywhere]">{tag}</span>
+                    <span className="tabular-nums">{endpoints.length}</span>
                   </div>
                   {endpoints.map((ep) => {
-                    const selected = activeEndpoint?.id === ep.id;
+                    const selected = activeEndpoint.id === ep.id;
                     return (
                       <button
                         key={ep.id}
                         type="button"
                         data-openapi-endpoint={ep.signature}
-                        onClick={() => handleSelectEndpoint(ep)}
+                        aria-current={selected ? 'true' : undefined}
+                        title={ep.summary}
+                        onClick={() => setSelectedEndpointId(ep.id)}
                         className={cn(
-                          'flex flex-col gap-1 rounded-md px-2.5 py-1.5 text-start transition-colors',
+                          'relative flex min-w-0 items-start gap-2 rounded-lg p-2 text-start transition-colors pointer-coarse:min-h-11',
+                          statusText[METHOD_TONES[ep.method]],
                           selected
-                            ? 'bg-interactive-selection text-foreground'
-                            : 'hover:bg-interactive-hover',
+                            ? 'bg-[color-mix(in_srgb,currentColor_21%,var(--background))] focus-visible:bg-[color-mix(in_srgb,currentColor_29%,var(--background))] before:absolute before:inset-s-0 before:inset-y-1.5 before:w-[3px] before:rounded-full before:bg-current'
+                            : 'bg-[color-mix(in_srgb,currentColor_8%,var(--background))] hover:bg-[color-mix(in_srgb,currentColor_14%,var(--background))] focus-visible:bg-[color-mix(in_srgb,currentColor_14%,var(--background))]',
                         )}
                       >
-                        <div className="flex items-center justify-between gap-1.5">
-                          <span
-                            className={cn(
-                              'rounded-md px-1.5 py-0.5 font-mono typography-micro font-semibold',
-                              METHOD_BADGE_MAP.get(ep.method) ?? '',
-                            )}
-                          >
-                            {ep.method}
-                          </span>
-                          {ep.changed ? (
-                            <span className="inline-flex items-center gap-1 rounded-md bg-muted/60 px-1.5 py-0.5 typography-micro font-medium text-foreground">
-                              <span className="size-1.5 rounded-full bg-[var(--status-warning)]" />
-                              <span>变更</span>
+                        <MethodBadge method={ep.method} onTint />
+                        <span className="flex min-w-0 flex-1 flex-col gap-0.5 pt-0.5 typography-micro">
+                          <EndpointPath path={ep.path} />
+                          {ep.summary !== ep.operationId && ep.summary !== ep.path && (
+                            <span className="truncate typography-micro text-muted-foreground">{ep.summary}</span>
+                          )}
+                          {ep.changed && (
+                            <span className="inline-flex items-center gap-1 typography-micro text-muted-foreground">
+                              <span className="size-1.5 rounded-full bg-[var(--status-warning)]" />变更
                             </span>
-                          ) : null}
-                        </div>
-                        <span className="truncate font-mono typography-micro font-medium text-foreground">
-                          {ep.path}
-                        </span>
-                        <span className="truncate typography-micro text-muted-foreground">
-                          {ep.summary}
+                          )}
                         </span>
                       </button>
                     );
                   })}
                 </div>
               ))}
-            </div>
-          )}
-        </aside>
+            </aside>
 
-        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto p-4">
-          {!activeEndpoint ? (
-            <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
-              从左侧选择一个接口以查看契约与离线调试。
-            </div>
-          ) : (
-            <div className="flex flex-col gap-4">
-              <div className="flex flex-wrap items-start justify-between gap-2 border-b border-edge-muted pb-3">
-                <div className="flex min-w-0 flex-col gap-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span
-                      className={cn(
-                        'rounded-md px-2 py-0.5 font-mono text-xs font-semibold',
-                        METHOD_BADGE_MAP.get(activeEndpoint.method) ?? '',
-                      )}
-                    >
-                      {activeEndpoint.method}
-                    </span>
-                    <code className="break-all font-mono text-sm font-semibold text-foreground">
-                      {activeEndpoint.path}
-                    </code>
-                    {activeEndpoint.changed ? (
-                      <span className="inline-flex items-center gap-1.5 rounded-md bg-muted/60 px-2 py-0.5 typography-micro font-medium text-foreground">
-                        <span className="size-1.5 rounded-full bg-[var(--status-warning)]" />
-                        <span>本次变更接口</span>
-                      </span>
-                    ) : null}
+            <div key={activeEndpoint.id} ref={detailRef} className="@container/detail min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto px-3 pb-5 @[800px]/doc:px-5">
+              <div className="top-0 z-10 flex flex-wrap items-center justify-between gap-2 border-b border-edge-muted bg-background py-3 @[660px]/doc:sticky">
+                <div className="flex min-w-0 flex-[1_1_13rem] flex-col gap-1">
+                  <div className="flex items-start gap-2">
+                    <MethodBadge method={activeEndpoint.method} />
+                    <h3 className="min-w-0 typography-ui-header font-semibold">
+                      <EndpointPath path={activeEndpoint.path} />
+                    </h3>
                   </div>
-                  <p className="text-xs text-muted-foreground">{activeEndpoint.summary}</p>
-                  {activeEndpoint.description ? (
-                    <p className="text-xs text-muted-foreground/90">{activeEndpoint.description}</p>
-                  ) : null}
+                  {activeEndpoint.changed && (
+                    <span className={cn('typography-micro', statusText.warning)}>本次变更接口</span>
+                  )}
+                  {activeEndpoint.summary !== activeEndpoint.path && (
+                    <p className="typography-meta text-muted-foreground [overflow-wrap:anywhere]">{activeEndpoint.summary}</p>
+                  )}
                 </div>
-
-                <div className="flex shrink-0 items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <Button
                     type="button"
                     size="sm"
-                    variant="outline"
+                    variant="ghost"
                     data-openapi-attach-chat="true"
-                    onClick={() => handleAttachEndpoint(activeEndpoint)}
-                    className="h-7 shrink-0 gap-1.5 whitespace-nowrap px-2.5 text-xs"
+                    onClick={() => handleAttach(activeEndpoint)}
                   >
-                    <Icon name="chat-forward" className="size-3.5 shrink-0 text-muted-foreground" />
+                    <Icon name="chat-forward" className="size-3.5" />
                     <span>引用到对话</span>
                   </Button>
-
                   <Button
                     type="button"
                     size="sm"
-                    variant="outline"
+                    variant="chip"
+                    aria-pressed={tryOpen}
+                    aria-expanded={tryOpen}
                     data-openapi-try-toggle="true"
-                    onClick={() => setTryOpen((prev) => !prev)}
-                    className={cn(
-                      'h-7 shrink-0 gap-1.5 whitespace-nowrap px-2.5 text-xs',
-                      tryOpen && 'bg-interactive-selection text-foreground',
-                    )}
+                    onClick={() => {
+                      if (!tryOpen && detailRef.current) detailRef.current.scrollTop = 0;
+                      setTryOpen(!tryOpen);
+                    }}
                   >
-                    <Icon name="play" className="size-3.5 shrink-0 text-muted-foreground" />
-                    <span>{tryOpen ? '收起调试' : '试运行 Try-It'}</span>
+                    <Icon name={tryOpen ? 'arrow-up-s' : 'play'} className="size-3.5" />
+                    <span>{tryOpen ? '收起调试' : t('studio.api.try')}</span>
                   </Button>
                 </div>
               </div>
@@ -533,14 +528,15 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
                 <form
                   data-openapi-try-form="true"
                   onSubmit={(event) => void handleSendTryIt(event)}
-                  className="flex flex-col gap-3 rounded-lg border border-border/70 bg-muted/20 p-3 text-xs"
+                  className="oc-tile flex flex-col gap-3 rounded-xl p-3 typography-ui-label @[500px]/detail:p-4"
                 >
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                    <label className="flex flex-col gap-1">
+                  <div className="grid grid-cols-1 gap-3 @[520px]/detail:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+                    <label className="flex min-w-0 flex-col gap-1.5">
                       <span className="typography-micro font-medium text-muted-foreground">
                         目标服务地址 / 代理前缀
                       </span>
-                      <input
+                      <Input
+                        dir="ltr"
                         type="text"
                         value={effectiveBaseUrl}
                         onChange={(event) => {
@@ -549,16 +545,16 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
                         }}
                         data-openapi-try-base="true"
                         placeholder="http://127.0.0.1:8000 或 /__app_preview/..."
-                        className="h-7 rounded border border-border bg-background px-2 font-mono text-xs text-foreground"
+                        className="font-mono typography-meta"
                       />
                       {!cleanBaseUrl ? (
-                        <span className="typography-micro text-amber-700">
+                        <span className={cn('typography-micro', statusText.warning)}>
                           尚未绑定 Preview 端口，请先在应用设置绑定或手动输入 Base URL。
                         </span>
                       ) : null}
                     </label>
-                    <label className="flex flex-col gap-1">
-                      <div className="flex items-center justify-between gap-2">
+                    <label className="flex min-w-0 flex-col gap-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="typography-micro font-medium text-muted-foreground">
                           Bearer Token（可选）
                         </span>
@@ -572,13 +568,14 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
                           </button>
                         ) : null}
                       </div>
-                      <input
-                        type="text"
+                      <Input
+                        dir="ltr"
+                        type="password"
                         value={bearerToken}
                         onChange={(event) => setBearerToken(event.target.value)}
                         data-openapi-try-token="true"
                         placeholder="粘贴 access_token"
-                        className="h-7 rounded border border-border bg-background px-2 font-mono text-xs text-foreground"
+                        className="font-mono typography-meta"
                       />
                     </label>
                   </div>
@@ -586,14 +583,15 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
                   {activeEndpoint.parameters.length > 0 ? (
                     <div className="flex flex-col gap-1.5">
                       <span className="typography-micro font-medium text-muted-foreground">请求参数</span>
-                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <div className="grid grid-cols-1 gap-3 @[520px]/detail:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
                         {activeEndpoint.parameters.map((param) => (
-                          <label key={`${param.in}:${param.name}`} className="flex items-center gap-2">
-                            <span className="w-28 shrink-0 truncate font-mono typography-micro text-foreground">
+                          <label key={`${param.in}:${param.name}`} className="flex min-w-0 flex-col gap-1.5">
+                            <span className="font-mono typography-micro text-foreground [overflow-wrap:anywhere]">
                               {param.name}
                               <span className="ms-1 text-muted-foreground">({param.in})</span>
                             </span>
-                            <input
+                            <Input
+                              dir="ltr"
                               type="text"
                               value={activeParamDrafts[param.name] ?? ''}
                               onChange={(event) => {
@@ -608,7 +606,7 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
                               }}
                               data-openapi-param-input={param.name}
                               placeholder={param.required ? '必填' : '可选'}
-                              className="h-7 min-w-0 flex-1 rounded border border-border bg-background px-2 font-mono text-xs"
+                              className="flex-1 font-mono typography-meta"
                             />
                           </label>
                         ))}
@@ -617,12 +615,14 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
                   ) : null}
 
                   {activeEndpoint.method !== 'GET' && activeEndpoint.method !== 'HEAD' ? (
-                    <label className="flex flex-col gap-1">
+                    <label className="flex min-w-0 flex-col gap-1.5">
                       <span className="typography-micro font-medium text-muted-foreground">
-                        JSON Request Body
+                        {t('studio.api.body')} · JSON
                       </span>
                       <textarea
-                        rows={5}
+                        dir="ltr"
+                        rows={4}
+                        spellCheck={false}
                         value={activeBodyDraft}
                         onChange={(event) => {
                           const val = event.target.value;
@@ -632,7 +632,7 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
                           }));
                         }}
                         data-openapi-try-body="true"
-                        className="w-full rounded border border-border bg-background p-2 font-mono text-xs text-foreground"
+                        className="oc-raised oc-field min-h-20 w-full resize-y rounded-lg bg-background px-3 py-2 font-mono typography-meta text-foreground outline-none"
                       />
                     </label>
                   ) : null}
@@ -641,39 +641,39 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
                     <Button
                       type="submit"
                       size="sm"
-                      disabled={sending}
+                      disabled={pendingEndpoint !== null}
                       data-openapi-try-send="true"
-                      className="h-7 gap-1 whitespace-nowrap px-3 text-xs"
                     >
                       <Icon name={sending ? 'loader-4' : 'send-plane'} className={cn('size-3.5', sending && 'animate-spin')} />
                       <span>{sending ? '发送中...' : '发送请求'}</span>
                     </Button>
                   </div>
 
-                  {tryError ? (
+                  {tryError?.endpoint === activeEndpoint.id ? (
                     <div
                       role="alert"
                       data-openapi-try-error="true"
-                      className="rounded bg-[color-mix(in_srgb,var(--status-error)_9%,transparent)] p-2 text-[var(--status-error-text)]"
+                      className="rounded [overflow-wrap:anywhere] bg-[color-mix(in_srgb,var(--status-error)_9%,transparent)] p-2 text-[var(--status-error-text)]"
                     >
-                      {tryError}
+                      {tryError.message}
                     </div>
                   ) : null}
 
-                  {tryResponse ? (
+                  {tryResponse?.endpoint === activeEndpoint.id ? (
                     <div
                       data-openapi-try-response="true"
-                      className="flex flex-col gap-1.5 rounded border border-border bg-background p-2.5"
+                      role="status"
+                      className="flex min-w-0 flex-col gap-2 pt-1"
                     >
-                      <div className="flex items-center justify-between gap-2 typography-micro">
-                        <span className="font-mono font-semibold text-foreground">
-                          HTTP {tryResponse.status} · {tryResponse.url}
+                      <div className="flex items-start justify-between gap-2 typography-micro">
+                        <span dir="ltr" className="min-w-0 font-mono [overflow-wrap:anywhere]">
+                          <strong className={tryResponse.status < 400 ? statusText.success : statusText.error}>HTTP {tryResponse.status}</strong> · {tryResponse.url}
                         </span>
-                        <span className="text-muted-foreground tabular-nums">
+                        <span className="shrink-0 text-muted-foreground tabular-nums">
                           {tryResponse.durationMs} ms
                         </span>
                       </div>
-                      <pre className="max-h-56 overflow-auto rounded bg-muted/40 p-2 font-mono typography-micro text-foreground">
+                      <pre dir="ltr" className="max-h-56 overflow-auto rounded-lg bg-background p-3 font-mono typography-meta text-foreground">
                         {tryResponse.bodyText || '(空响应体)'}
                       </pre>
                     </div>
@@ -681,12 +681,14 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
                 </form>
               ) : null}
 
-              <div className="flex flex-col gap-2">
-                <h4 className="typography-ui-label font-semibold text-foreground">请求参数</h4>
-                {activeEndpoint.parameters.length === 0 ? (
-                  <p className="text-xs text-muted-foreground">无路径或查询参数。</p>
-                ) : (
-                  <div className="min-w-0 overflow-x-auto rounded-md border border-border/70">
+              {activeEndpoint.description && (
+                <p className="typography-ui-label text-muted-foreground [overflow-wrap:anywhere]">{activeEndpoint.description}</p>
+              )}
+
+              {activeEndpoint.parameters.length > 0 && (
+                <div className="flex flex-col gap-2">
+                  <h4 className="typography-ui-label font-semibold text-foreground">请求参数</h4>
+                  <div className="min-w-0 overflow-x-auto rounded-lg bg-muted/40">
                     <table className="w-full border-collapse text-start text-xs">
                       <thead className="bg-muted/40 typography-micro text-muted-foreground">
                         <tr>
@@ -712,16 +714,16 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
                       </tbody>
                     </table>
                   </div>
-                )}
-              </div>
+                </div>
+              )}
 
               {activeEndpoint.requestBodySchema && parsedDoc ? (
                 <div className="flex flex-col gap-2">
                   <h4 className="typography-ui-label font-semibold text-foreground">
-                    Request Body {activeEndpoint.requestBodyRequired ? '(必填)' : '(可选)'}
+                    {t('studio.api.body')} {activeEndpoint.requestBodyRequired ? '(必填)' : '(可选)'}
                   </h4>
                   {renderSchemaFields(activeEndpoint.requestBodySchema, parsedDoc.schemas, (field) =>
-                    handleAttachField(activeEndpoint, field),
+                    handleAttach(activeEndpoint, field),
                   )}
                 </div>
               ) : null}
@@ -730,17 +732,17 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
                 <h4 className="typography-ui-label font-semibold text-foreground">响应定义</h4>
                 <div className="flex flex-col gap-2">
                   {activeEndpoint.responses.map((resp) => (
-                    <div key={resp.status} className="oc-tile rounded-lg p-3">
+                    <div key={resp.status} className="oc-tile min-w-0 rounded-lg p-3">
                       <div className="flex items-center gap-2 text-xs">
-                        <span className="rounded bg-muted px-1.5 py-0.5 font-mono font-semibold text-foreground">
+                        <span className={cn('rounded px-1.5 py-0.5 font-mono font-semibold', studioBadge(resp.status.startsWith('2') ? 'success' : 'neutral').className)}>
                           {resp.status}
                         </span>
-                        <span className="text-muted-foreground">{resp.description || 'Response'}</span>
+                        <span className="min-w-0 text-muted-foreground [overflow-wrap:anywhere]">{resp.description || 'Response'}</span>
                       </div>
                       {resp.schema && parsedDoc ? (
                         <div className="mt-2">
                           {renderSchemaFields(resp.schema, parsedDoc.schemas, (field) =>
-                            handleAttachField(activeEndpoint, field),
+                            handleAttach(activeEndpoint, field),
                           )}
                         </div>
                       ) : null}
@@ -749,10 +751,18 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
                 </div>
               </div>
             </div>
-          )}
-        </div>
-        </div>
+          </>
+        )}
       </StudioQueryBody>
+      {lastPinnedHint && (
+        <span
+          role="status"
+          data-openapi-pinned-hint="true"
+          className="oc-surface-floating oc-glass-floating pointer-events-none absolute inset-e-3 bottom-3 z-20 max-w-[90%] [overflow-wrap:anywhere] rounded-lg px-3 py-2 typography-meta text-foreground"
+        >
+          {lastPinnedHint}
+        </span>
+      )}
     </div>
   );
 };
