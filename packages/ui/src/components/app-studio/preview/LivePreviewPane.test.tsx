@@ -91,6 +91,9 @@ const postedHostMessageSchema = z.object({
       selector: z.string().optional(),
       text: z.string().optional(),
       styles: z.record(z.string(), z.string()).optional(),
+      points: z.array(z.tuple([z.number(), z.number()])).optional(),
+      width: z.number().optional(),
+      height: z.number().optional(),
     })
     .optional(),
 });
@@ -3289,5 +3292,140 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     });
     await flushMicrotasks();
     expect(useAppStudioStageStore.getState().selectedActorIdByDir['/workspace/shop-app']).toBe('admin');
+  });
+
+  test('supports element picking and red-box annotation capture over opaque origin postMessage in draft HTML prototype mode', async () => {
+    mount(
+      <LivePreviewPane
+        enabled={false}
+        draftPrototypeUrl="/api/fda/studio/prototype?target_dir=%2Fworkspace%2Fshop-app&slice_id=cart-coupon"
+      />,
+    );
+    await flushMicrotasks();
+
+    const iframe = queryIframe(container, 'iframe[data-app-preview-iframe="true"]');
+    expect(iframe).not.toBeNull();
+    if (!iframe) return;
+
+    const frameDom = new Window({ url: 'https://local.test/' });
+    extraWindows.push(frameDom);
+    const posted: Array<{ message: PostedHostMessage; targetOrigin: string }> = [];
+    const origPost = frameDom.window.postMessage.bind(frameDom.window);
+    spyOn(frameDom.window, 'postMessage').mockImplementation(
+      (message: Parameters<typeof origPost>[0], targetOrigin?: string) => {
+        const parsed = postedHostMessageSchema.safeParse(message);
+        if (parsed.success) {
+          posted.push({ message: parsed.data, targetOrigin: targetOrigin ?? '' });
+          if (parsed.data.type === 'capture-annotation-snapshot' && parsed.data.payload?.requestId) {
+            const reqId = parsed.data.payload.requestId;
+            queueMicrotask(() => {
+              dispatchBridgeMessage('null', frameDom.window, {
+                source: 'oc-app-preview',
+                type: 'annotation-snapshot-result',
+                payload: {
+                  requestId: reqId,
+                  bodyBg: '#ffffff',
+                  boxes: [
+                    {
+                      left: 20,
+                      top: 20,
+                      width: 160,
+                      height: 40,
+                      bg: '#111827',
+                      color: '#ffffff',
+                      fontSize: 14,
+                      tag: 'BUTTON',
+                      label: '立即选购',
+                    },
+                  ],
+                  touchedElements: [{ selector: '#hero-cta', tag: 'button', text: '立即选购' }],
+                },
+              });
+            });
+          }
+        }
+      },
+    );
+    Object.defineProperty(iframe, 'contentWindow', { configurable: true, value: frameDom.window });
+    Object.defineProperty(iframe, 'contentDocument', { configurable: true, get: () => null });
+
+    const pickToggle = queryButton(container, '[data-preview-pick-toggle="true"]');
+    expect(pickToggle).not.toBeNull();
+    await act(async () => {
+      pickToggle?.click();
+    });
+    expect(
+      posted.some(
+        (entry) =>
+          entry.message.type === 'set-pick-mode' &&
+          entry.message.payload?.enabled === true &&
+          entry.targetOrigin === '*',
+      ),
+    ).toBe(true);
+
+    await act(async () => {
+      dispatchBridgeMessage('null', frameDom.window, {
+        source: 'oc-app-preview',
+        type: 'element-picked',
+        payload: {
+          selector: '#hero-cta',
+          tag: 'button',
+          classes: 'btn-primary',
+          text: '立即选购',
+          outerHTML: '<button id="hero-cta">立即选购</button>',
+          styles: { color: 'rgb(255, 255, 255)' },
+          editableText: true,
+          attachToChat: true,
+        },
+      });
+    });
+    await flushMicrotasks();
+
+    expect(container?.querySelector('[data-preview-picked-strip="true"]')?.textContent).toContain('#hero-cta');
+    expect(container?.querySelector('[data-preview-visual-inspector="true"]')).not.toBeNull();
+
+    const drawToggle = queryButton(container, '[data-preview-draw-toggle="true"]');
+    expect(drawToggle).not.toBeNull();
+    await act(async () => {
+      drawToggle?.click();
+    });
+
+    const canvas = container?.querySelector<HTMLCanvasElement>('[data-preview-draw-canvas="true"]');
+    expect(canvas).not.toBeNull();
+    if (!canvas) return;
+    canvas.getBoundingClientRect = () => ({
+      left: 0,
+      top: 0,
+      right: 600,
+      bottom: 400,
+      width: 600,
+      height: 400,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    await act(async () => {
+      canvas.dispatchEvent(new PointerEvent('pointerdown', { button: 0, pointerId: 1, clientX: 20, clientY: 20, bubbles: true }));
+      canvas.dispatchEvent(new PointerEvent('pointermove', { button: 0, pointerId: 1, clientX: 180, clientY: 60, bubbles: true }));
+      canvas.dispatchEvent(new PointerEvent('pointerup', { button: 0, pointerId: 1, clientX: 180, clientY: 60, bubbles: true }));
+    });
+
+    const attachBtn = queryButton(container, '[data-draw-attach-btn="true"]');
+    expect(attachBtn).not.toBeNull();
+    expect(attachBtn?.disabled).toBe(false);
+    await act(async () => {
+      attachBtn?.click();
+      await flushMicrotasks();
+      await flushMicrotasks();
+    });
+
+    expect(
+      posted.some((entry) => entry.message.type === 'capture-annotation-snapshot' && entry.targetOrigin === '*'),
+    ).toBe(true);
+    const pendingText = useInputStore.getState().pendingInputText ?? '';
+    expect(pendingText).toContain('标注命中的页面元素：');
+    expect(pendingText).toContain('#hero-cta');
+    expect(pendingText).toContain('立即选购');
   });
 });

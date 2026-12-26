@@ -16,6 +16,7 @@ import {
 interface PreviewDrawOverlayProps {
   iframeRef: React.RefObject<HTMLIFrameElement | null>;
   previewPath: string;
+  targetOrigin?: string | null;
   onAttachCapture: (payload: { file: File | null; promptText: string }) => Promise<void>;
   onClose: () => void;
 }
@@ -29,6 +30,7 @@ const DRAW_TOOLS: ReadonlyArray<{ id: DrawTool; label: string }> = [
 export const PreviewDrawOverlay: React.FC<PreviewDrawOverlayProps> = ({
   iframeRef,
   previewPath,
+  targetOrigin,
   onAttachCapture,
   onClose,
 }) => {
@@ -40,6 +42,7 @@ export const PreviewDrawOverlay: React.FC<PreviewDrawOverlayProps> = ({
   const [color, setColor] = React.useState<string>(ANNOTATION_COLORS[0]);
   const [strokes, setStrokes] = React.useState<AnnotationStroke[]>([]);
   const [draftStroke, setDraftStroke] = React.useState<AnnotationStroke | null>(null);
+  const draftStrokeRef = React.useRef<AnnotationStroke | null>(null);
   const [note, setNote] = React.useState('');
   const [capturing, setCapturing] = React.useState(false);
 
@@ -62,39 +65,44 @@ export const PreviewDrawOverlay: React.FC<PreviewDrawOverlayProps> = ({
       void 0;
     }
     const pt = toLocalPoint(event);
-    if (tool === 'pen') {
-      setDraftStroke({ kind: 'pen', color, points: [pt] });
-    } else if (tool === 'arrow') {
-      setDraftStroke({ kind: 'arrow', color, x1: pt.x, y1: pt.y, x2: pt.x, y2: pt.y });
-    } else {
-      setDraftStroke({ kind: 'rect', color, x1: pt.x, y1: pt.y, x2: pt.x, y2: pt.y });
-    }
+    const next: AnnotationStroke =
+      tool === 'pen'
+        ? { kind: 'pen', color, points: [pt] }
+        : tool === 'arrow'
+          ? { kind: 'arrow', color, x1: pt.x, y1: pt.y, x2: pt.x, y2: pt.y }
+          : { kind: 'rect', color, x1: pt.x, y1: pt.y, x2: pt.x, y2: pt.y };
+    draftStrokeRef.current = next;
+    setDraftStroke(next);
   };
 
   const handlePointerMove = (event: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!draftStroke) return;
+    const current = draftStrokeRef.current;
+    if (!current) return;
     const pt = toLocalPoint(event);
-    if (draftStroke.kind === 'pen') {
-      setDraftStroke({ ...draftStroke, points: [...draftStroke.points, pt] });
-    } else {
-      setDraftStroke({ ...draftStroke, x2: pt.x, y2: pt.y });
-    }
+    const next: AnnotationStroke =
+      current.kind === 'pen'
+        ? { ...current, points: [...current.points, pt] }
+        : { ...current, x2: pt.x, y2: pt.y };
+    draftStrokeRef.current = next;
+    setDraftStroke(next);
   };
 
   const handlePointerUp = (event: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!draftStroke) return;
+    const current = draftStrokeRef.current;
+    if (!current) return;
     try {
       event.currentTarget.releasePointerCapture(event.pointerId);
     } catch {
       void 0;
     }
     const meaningful =
-      draftStroke.kind === 'pen'
-        ? draftStroke.points.length > 1
-        : Math.hypot(draftStroke.x2 - draftStroke.x1, draftStroke.y2 - draftStroke.y1) > 4;
+      current.kind === 'pen'
+        ? current.points.length > 1
+        : Math.hypot(current.x2 - current.x1, current.y2 - current.y1) > 4;
     if (meaningful) {
-      setStrokes((prev) => [...prev, draftStroke]);
+      setStrokes((prev) => [...prev, current]);
     }
+    draftStrokeRef.current = null;
     setDraftStroke(null);
   };
 
@@ -109,6 +117,7 @@ export const PreviewDrawOverlay: React.FC<PreviewDrawOverlayProps> = ({
         height: size.height || 600,
         previewPath,
         note,
+        targetOrigin,
       });
       await onAttachCapture({ file: captured.file, promptText: captured.promptText });
       onClose();

@@ -167,6 +167,11 @@ export type HostToPreviewMessage =
       source: 'oc-app-preview-host';
       type: 'set-preview-route';
       payload: { path: string };
+    }
+  | {
+      source: 'oc-app-preview-host';
+      type: 'capture-annotation-snapshot';
+      payload: { requestId: string; points: Array<[number, number]>; width: number; height: number };
     };
 
 function normalizePreviewRoutePath(path: string): string {

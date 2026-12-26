@@ -234,6 +234,16 @@ const server = http.createServer((req, res) => {
     });
     return;
   }
+  if (req.url?.startsWith('/studio/prototype')) {
+    const html = '<!doctype html><html><head><title>Draft</title></head><body><button id="hero-buy">Buy</button></body></html>';
+    res.writeHead(200, {
+      'content-type': 'text/html; charset=utf-8',
+      'content-security-policy': 'sandbox allow-scripts allow-forms',
+      'content-length': String(Buffer.byteLength(html, 'utf8')),
+    });
+    res.end(html);
+    return;
+  }
   const bodyChunks = [];
   req.on('data', (c) => bodyChunks.push(c));
   req.on('end', () => {
@@ -1512,5 +1522,215 @@ process.on('SIGTERM', () => process.exit(0));
     expect(PREVIEW_BRIDGE_SCRIPT).toContain('apply-element-preview-edit');
     expect(PREVIEW_BRIDGE_SCRIPT).toContain('reset-all-preview-edits');
     expect(PREVIEW_BRIDGE_SCRIPT).toContain('element-text-edited');
+  });
+
+  it('injects inline draft sandbox bridge into GET /api/fda/studio/prototype HTML while keeping CSP sandbox intact and handles pick + annotation snapshot in opaque origin', async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-app-studio-draft-bridge-'));
+    cleanups.push(async () => fs.rmSync(tempDir, { recursive: true, force: true }));
+    const mockScript = writeMockFdaScript(tempDir);
+
+    const daemon = createFdaDaemonManager({
+      fdaBin: process.execPath,
+      fdaArgsPrefix: [mockScript],
+      startupTimeoutMs: 5_000,
+    });
+    const app = express();
+    const httpServer = http.createServer(app);
+    const studio = registerAppStudioRoutes(app, httpServer, {
+      express,
+      fdaDaemon: daemon,
+    });
+    cleanups.push(async () => studio.dispose());
+    const running = await listenLoopback(httpServer);
+    cleanups.push(running.close);
+
+    const protoResp = await requestRaw(`${running.baseUrl}/api/fda/studio/prototype?target_dir=%2Ftmp%2Fproj&slice_id=s1`);
+    expect(protoResp.status).toBe(200);
+    expect(protoResp.headers['content-security-policy']).toBe('sandbox allow-scripts allow-forms');
+    const html = protoResp.body.toString('utf8');
+    expect(html).toContain('<script data-draft-sandbox="true">');
+    expect(html.indexOf('<script data-draft-sandbox="true">')).toBeLessThan(html.indexOf('</body>'));
+    expect(Number(protoResp.headers['content-length'])).toBe(protoResp.body.length);
+
+    const { PREVIEW_BRIDGE_SCRIPT } = await import('./preview-bridge-client.js');
+    const posted: Array<{ message: BridgePostedMessage; targetOrigin: string }> = [];
+    interface FakeSandboxEvent {
+      source?: object;
+      origin?: string;
+      data?: object;
+      detail?: number;
+      target?: object;
+      composedPath?: () => object[];
+      preventDefault?: () => void;
+      stopPropagation?: () => void;
+    }
+    const listeners = new Map<string, Array<(event: FakeSandboxEvent) => void>>();
+    const addListener = (type: string, fn: (event: FakeSandboxEvent) => void) => {
+      const list = listeners.get(type) ?? [];
+      list.push(fn);
+      listeners.set(type, list);
+    };
+    let assignCalls = 0;
+    let storageWrites = 0;
+    const parentPeer = {
+      postMessage: (msg: BridgePostedMessage, targetOrigin: string) => {
+        posted.push({ message: msg, targetOrigin });
+      },
+    };
+    const fakeElStyle: Record<string, string> = {};
+    const fakeEl = {
+      nodeType: 1,
+      id: 'hero-buy',
+      tagName: 'BUTTON',
+      className: 'cta-btn',
+      textContent: '立即下单',
+      outerHTML: '<button id="hero-buy" class="cta-btn">立即下单</button>',
+      parentElement: null,
+      children: [],
+      isConnected: true,
+      style: fakeElStyle,
+      closest: () => null,
+      getBoundingClientRect: () => ({ x: 40, y: 80, left: 40, top: 80, right: 160, bottom: 120, width: 120, height: 40 }),
+      getAttribute: () => null,
+    };
+    const fakeWindow = {
+      innerWidth: 800,
+      innerHeight: 600,
+      location: {
+        origin: 'null',
+        pathname: '/api/fda/studio/prototype',
+        search: '?slice_id=s1',
+        hash: '',
+        assign: () => {
+          assignCalls += 1;
+        },
+        reload: () => {},
+      },
+      parent: parentPeer,
+      localStorage: {
+        getItem: () => null,
+        setItem: () => {
+          storageWrites += 1;
+        },
+        removeItem: () => {
+          storageWrites += 1;
+        },
+      },
+      addEventListener: addListener,
+      getComputedStyle: () => ({
+        fontFamily: 'Inter',
+        fontSize: '14px',
+        fontWeight: '600',
+        lineHeight: '20px',
+        letterSpacing: '0px',
+        textAlign: 'center',
+        color: 'rgb(15, 23, 42)',
+        backgroundColor: 'rgb(255, 255, 255)',
+        borderTopWidth: '1px',
+        borderStyle: 'solid',
+        borderColor: 'rgb(0, 0, 0)',
+        borderRadius: '8px',
+        padding: '8px 16px',
+        margin: '0px',
+        display: 'inline-flex',
+        visibility: 'visible',
+        gap: '8px',
+        width: '120px',
+        height: '40px',
+      }),
+      CSS: { escape: (v: string) => v },
+      requestAnimationFrame: (cb: () => void) => {
+        cb();
+        return 1;
+      },
+      setTimeout,
+      clearTimeout,
+    };
+    const fakeDocument = {
+      title: 'Draft',
+      currentScript: { getAttribute: (name: string) => (name === 'data-draft-sandbox' ? 'true' : null) },
+      documentElement: { style: { cursor: '' } },
+      body: {
+        appendChild: () => {},
+        querySelector: () => fakeEl,
+        querySelectorAll: () => [fakeEl],
+      },
+      elementFromPoint: (x: number, y: number) => (x >= 40 && x <= 160 && y >= 80 && y <= 120 ? fakeEl : null),
+      getElementById: () => null,
+      addEventListener: addListener,
+      createElement: () => {
+        const createdStyle: Record<string, string> = {};
+        return {
+          id: '',
+          isConnected: true,
+          style: createdStyle,
+          setAttribute: () => {},
+          appendChild: () => {},
+        };
+      },
+      querySelector: () => null,
+    };
+
+    vm.runInNewContext(PREVIEW_BRIDGE_SCRIPT, {
+      window: fakeWindow,
+      document: fakeDocument,
+      history: { pushState: () => {}, replaceState: () => {} },
+      CSS: fakeWindow.CSS,
+    });
+
+    expect(posted.some((entry) => entry.message.type === 'route-changed')).toBe(false);
+
+    const onMessage = listeners.get('message')?.[0];
+    expect(onMessage).toBeTypeOf('function');
+
+    onMessage?.({
+      source: parentPeer,
+      origin: 'https://studio.example.test',
+      data: { source: 'oc-app-preview-host', type: 'set-pick-mode', payload: { enabled: true } },
+    });
+    const onClick = listeners.get('click')?.[0];
+    onClick?.({
+      detail: 1,
+      target: fakeEl,
+      composedPath: () => [fakeEl],
+      preventDefault: () => {},
+      stopPropagation: () => {},
+    });
+    const picked = posted.find((entry) => entry.message.type === 'element-picked');
+    expect(picked?.targetOrigin).toBe('https://studio.example.test');
+    expect(picked?.message.payload).toMatchObject({ selector: '#hero-buy' });
+
+    onMessage?.({
+      source: parentPeer,
+      origin: 'https://studio.example.test',
+      data: {
+        source: 'oc-app-preview-host',
+        type: 'capture-annotation-snapshot',
+        payload: { requestId: 'req-1', points: [[100, 100]], width: 800, height: 600 },
+      },
+    });
+    const snapshot = posted.find((entry) => entry.message.type === 'annotation-snapshot-result');
+    expect(snapshot?.targetOrigin).toBe('https://studio.example.test');
+    expect(snapshot?.message.payload).toMatchObject({
+      requestId: 'req-1',
+      touchedElements: [{ selector: '#hero-buy', tag: 'button', text: '立即下单' }],
+    });
+
+    onMessage?.({
+      source: parentPeer,
+      origin: 'https://studio.example.test',
+      data: { source: 'oc-app-preview-host', type: 'navigate', payload: { path: '/phones' } },
+    });
+    onMessage?.({
+      source: parentPeer,
+      origin: 'https://studio.example.test',
+      data: {
+        source: 'oc-app-preview-host',
+        type: 'apply-auth-token',
+        payload: { requestId: 'auth-1', token: 'secret', storageKey: 'access_token', reload: false },
+      },
+    });
+    expect(assignCalls).toBe(0);
+    expect(storageWrites).toBe(0);
   });
 });

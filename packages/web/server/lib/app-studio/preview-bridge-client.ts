@@ -10,6 +10,10 @@ export const PREVIEW_BRIDGE_SCRIPT = `${String.raw`(function () {
   var SOURCE = 'oc-app-preview';
   var HOST_SOURCE = 'oc-app-preview-host';
   var currentScriptEl = document.currentScript;
+  var isDraftSandbox = Boolean(
+    currentScriptEl && currentScriptEl.getAttribute && currentScriptEl.getAttribute('data-draft-sandbox') === 'true'
+  );
+  var learnedParentOrigin = '';
   var configuredStudioOrigin = currentScriptEl && currentScriptEl.getAttribute
     ? (currentScriptEl.getAttribute('data-studio-origin') || '').trim()
     : '';
@@ -37,6 +41,7 @@ ${PREVIEW_BRIDGE_VISUAL_HELPERS}
 ${String.raw`
 
   function collectDiscoveredRoutes() {
+    if (isDraftSandbox) return;
     var prefix = previewPrefix();
     var seen = Object.create(null);
     var routes = [];
@@ -82,7 +87,8 @@ ${String.raw`
   function emit(type, payload) {
     try {
       if (window.parent && window.parent !== window) {
-        window.parent.postMessage({ source: SOURCE, type: type, payload: payload }, hostOrigin);
+        var target = isDraftSandbox ? (learnedParentOrigin || '*') : hostOrigin;
+        window.parent.postMessage({ source: SOURCE, type: type, payload: payload }, target);
       }
     } catch (e) {
       void e;
@@ -127,13 +133,23 @@ ${String.raw`
       return result;
     };
   }
-  wrapHistory('pushState');
-  wrapHistory('replaceState');
-  window.addEventListener('popstate', emitRouteIfChanged);
-  window.addEventListener('hashchange', emitRouteIfChanged);
-  window.addEventListener('load', emitRouteIfChanged);
-  document.addEventListener('DOMContentLoaded', emitRouteIfChanged);
-  emitRouteIfChanged();
+  if (isDraftSandbox) {
+    window.addEventListener('hashchange', function () {
+      var hashPath = window.location.hash ? window.location.hash.slice(1) : '';
+      if (hashPath && hashPath.charAt(0) === '/' && lastRoute !== hashPath) {
+        lastRoute = hashPath;
+        emit('route-changed', { path: hashPath });
+      }
+    });
+  } else {
+    wrapHistory('pushState');
+    wrapHistory('replaceState');
+    window.addEventListener('popstate', emitRouteIfChanged);
+    window.addEventListener('hashchange', emitRouteIfChanged);
+    window.addEventListener('load', emitRouteIfChanged);
+    document.addEventListener('DOMContentLoaded', emitRouteIfChanged);
+    emitRouteIfChanged();
+  }
 
   window.addEventListener('error', function (event) {
     var err = event && event.error;
@@ -469,7 +485,12 @@ ${String.raw`
   }, true);
 
   window.addEventListener('message', function (event) {
-    if (event.origin !== hostOrigin) return;
+    if (isDraftSandbox) {
+      if (event.source !== window.parent) return;
+      if (event.origin && event.origin !== 'null') learnedParentOrigin = event.origin;
+    } else if (event.origin !== hostOrigin) {
+      return;
+    }
     var msg = event.data;
     if (!msg || typeof msg !== 'object' || msg.source !== HOST_SOURCE) return;
     if (msg.type === 'set-pick-mode') {
@@ -497,12 +518,13 @@ ${String.raw`
       return;
     }
     if (msg.type === 'navigate' && msg.payload && typeof msg.payload.path === 'string') {
+      if (isDraftSandbox) return;
       var targetPath = msg.payload.path.charAt(0) === '/' ? msg.payload.path : '/' + msg.payload.path;
       window.location.assign(previewPrefix() + targetPath);
       return;
     }
     if (msg.type === 'apply-auth-token' || msg.type === 'verify-auth-token') {
-      if (event.source !== window.parent || !msg.payload) return;
+      if (isDraftSandbox || event.source !== window.parent || !msg.payload) return;
       var auth = msg.payload;
       var entries = auth.entries || [{
         name: auth.storageKey || 'auth_token',
@@ -612,6 +634,50 @@ ${String.raw`
       savedOriginals = [];
       return;
     }
+    if (msg.type === 'capture-annotation-snapshot' && msg.payload && typeof msg.payload.requestId === 'string') {
+      var reqId = msg.payload.requestId;
+      var pts = Array.isArray(msg.payload.points) ? msg.payload.points : [];
+      var maxW = typeof msg.payload.width === 'number' ? msg.payload.width : window.innerWidth;
+      var maxH = typeof msg.payload.height === 'number' ? msg.payload.height : window.innerHeight;
+      var seenSel = Object.create(null);
+      var touched = [];
+      for (var pi = 0; pi < pts.length && touched.length < 8; pi++) {
+        var pt = pts[pi];
+        if (!Array.isArray(pt) || pt.length < 2) continue;
+        var hit = document.elementFromPoint ? document.elementFromPoint(pt[0], pt[1]) : null;
+        if (!hit || hit === document.documentElement || hit === document.body || inOverlay(hit)) continue;
+        var hitSel = selectorFor(hit);
+        if (!hitSel || seenSel[hitSel]) continue;
+        seenSel[hitSel] = true;
+        touched.push({
+          selector: hitSel,
+          tag: hit.tagName.toLowerCase(),
+          text: (hit.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 80)
+        });
+      }
+      var boxes = [];
+      var bodyBg = document.body ? window.getComputedStyle(document.body).backgroundColor : '#ffffff';
+      if (document.body) {
+        var nodes = document.body.querySelectorAll('header, nav, main, section, article, aside, footer, h1, h2, h3, button, a, img, input, form');
+        for (var bi = 0; bi < nodes.length && boxes.length < 80; bi++) {
+          var bNode = nodes[bi];
+          if (inOverlay(bNode)) continue;
+          var r = bNode.getBoundingClientRect();
+          if (r.width < 4 || r.height < 4 || r.bottom < 0 || r.top > maxH || r.right < 0 || r.left > maxW) continue;
+          var bCs = window.getComputedStyle(bNode);
+          if (bCs.visibility === 'hidden' || bCs.display === 'none') continue;
+          boxes.push({
+            left: r.left, top: r.top, width: r.width, height: r.height,
+            bg: bCs.backgroundColor, color: bCs.color,
+            fontSize: parseInt(bCs.fontSize || '13', 10) || 13,
+            tag: bNode.tagName,
+            label: (bNode.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 40)
+          });
+        }
+      }
+      emit('annotation-snapshot-result', { requestId: reqId, bodyBg: bodyBg, boxes: boxes, touchedElements: touched });
+      return;
+    }
     if (msg.type === 'apply-theme-css' && msg.payload && typeof msg.payload.cssText === 'string') {
       var styleEl = document.getElementById('__oc-preview-theme-override');
       if (!msg.payload.cssText) {
@@ -685,6 +751,30 @@ ${String.raw`
     attachOverlayObserver();
   }
 })();`}`;
+
+function findLastTagIndex(html: string, pattern: RegExp): number {
+  let lastIndex = -1;
+  let match = pattern.exec(html);
+  while (match !== null) {
+    lastIndex = match.index;
+    match = pattern.exec(html);
+  }
+  return lastIndex;
+}
+
+export function injectDraftSandboxBridge(html: string): string {
+  if (html.includes('__ocAppPreviewBridgeInstalled')) return html;
+  const tag = `<script data-draft-sandbox="true">${PREVIEW_BRIDGE_SCRIPT.replace(/<\/script/gi, '<\\/script')}</script>`;
+  const bodyIdx = findLastTagIndex(html, /<\/body>/gi);
+  if (bodyIdx >= 0) {
+    return `${html.slice(0, bodyIdx)}${tag}${html.slice(bodyIdx)}`;
+  }
+  const headIdx = findLastTagIndex(html, /<\/head>/gi);
+  if (headIdx >= 0) {
+    return `${html.slice(0, headIdx)}${tag}${html.slice(headIdx)}`;
+  }
+  return `${html}${tag}`;
+}
 
 export function renderPreviewBridgeScript(): string {
   return PREVIEW_BRIDGE_SCRIPT;

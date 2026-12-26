@@ -8,6 +8,7 @@ import { z } from 'zod';
 
 import type { Request, Response } from '../shared/http-contracts.js';
 import { isNumber, isRecord, isString } from '../shared/object-guards.js';
+import { injectDraftSandboxBridge } from './preview-bridge-client.js';
 
 export interface FdaDaemonOptions {
   fdaBin?: string | undefined;
@@ -59,6 +60,7 @@ const STOP_TERM_GRACE_MS = 1_500;
 const MAX_CONSECUTIVE_CRASHES = 5;
 const HEALTHY_UPTIME_RESET_MS = 5_000;
 const MAX_STDERR_TAIL_BYTES = 4_096;
+const MAX_DRAFT_BRIDGE_HTML_BYTES = 16 * 1024 * 1024;
 
 const readyLineSchema = z.object({
   type: z.string().optional(),
@@ -637,15 +639,59 @@ export function createFdaDaemonManager(options: FdaDaemonOptions = {}): FdaDaemo
 
           const contentType = String(upstreamRes.headers['content-type'] ?? '');
           const isEventStream = headerIncludesEventStream(contentType);
+          const targetPathname = (targetPath.split('?', 1)[0] ?? '').replace(/\/+$/, '');
+          const contentEncoding = String(upstreamRes.headers['content-encoding'] ?? '').trim().toLowerCase();
+          const shouldInjectDraftBridge =
+            (req.method || 'GET').toUpperCase() === 'GET' &&
+            (upstreamRes.statusCode ?? 0) === 200 &&
+            targetPathname === '/studio/prototype' &&
+            /\btext\/html\b/i.test(contentType) &&
+            (!contentEncoding || contentEncoding === 'identity');
 
-          res.statusCode = upstreamRes.statusCode ?? 502;
-          for (const [rawKey, rawVal] of Object.entries(upstreamRes.headers)) {
-            if (rawVal === undefined) continue;
-            const key = rawKey.toLowerCase();
-            if (HOP_BY_HOP_RESPONSE_HEADERS.has(key)) continue;
-            if (isEventStream && key === 'content-length') continue;
-            res.setHeader(key, rawVal);
+          const copyUpstreamHeaders = (skipContentLength: boolean) => {
+            res.statusCode = upstreamRes.statusCode ?? 502;
+            for (const [rawKey, rawVal] of Object.entries(upstreamRes.headers)) {
+              if (rawVal === undefined) continue;
+              const key = rawKey.toLowerCase();
+              if (HOP_BY_HOP_RESPONSE_HEADERS.has(key) || (skipContentLength && key === 'content-length')) continue;
+              res.setHeader(key, rawVal);
+            }
+          };
+
+          if (shouldInjectDraftBridge) {
+            const chunks: Buffer[] = [];
+            let totalBytes = 0;
+            let overflowed = false;
+            upstreamRes.on('data', (chunk: Buffer) => {
+              if (overflowed || aborted || res.writableEnded || res.destroyed) return;
+              totalBytes += chunk.length;
+              if (totalBytes > MAX_DRAFT_BRIDGE_HTML_BYTES) {
+                overflowed = true;
+                copyUpstreamHeaders(false);
+                res.write(Buffer.concat([...chunks, chunk]));
+                chunks.length = 0;
+                upstreamRes.pipe(res);
+                return;
+              }
+              chunks.push(chunk);
+            });
+            upstreamRes.on('end', () => {
+              if (!overflowed && !aborted && !res.writableEnded && !res.destroyed) {
+                const injected = Buffer.from(injectDraftSandboxBridge(Buffer.concat(chunks).toString('utf8')), 'utf8');
+                copyUpstreamHeaders(true);
+                res.setHeader('content-length', String(injected.length));
+                res.end(injected);
+              }
+              finish('done');
+            });
+            upstreamRes.on('error', () => {
+              if (!res.writableEnded && !res.destroyed) res.end();
+              finish('done');
+            });
+            return;
           }
+
+          copyUpstreamHeaders(isEventStream);
 
           if (isEventStream) {
             res.setHeader('Content-Type', contentType);

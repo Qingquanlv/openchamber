@@ -165,6 +165,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
     iframeRef,
   });
   const isDraftPrototype = !enabled && Boolean(draftPrototypeUrl);
+  const frameTargetOrigin = isDraftPrototype ? '*' : undefined;
   const activeSettings = effectiveTargetDir ? settingsByDir[effectiveTargetDir] : undefined;
   const { draftActors, draftRoutes, reportedActorId, setReportedActorId } = useDraftPrototypeMeta({
     enabled: isDraftPrototype, targetDirectory: effectiveTargetDir, sliceId: activeSliceId, previewReloadNonce, draftPrototypeUrl,
@@ -243,22 +244,14 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
     const next = !previewPickMode;
     if (next) setDrawMode(false);
     setPreviewPickMode(next);
-    postMessageToPreviewFrame(iframeRef.current, {
-      source: 'oc-app-preview-host',
-      type: 'set-pick-mode',
-      payload: { enabled: next },
-    });
+    postMessageToPreviewFrame(iframeRef.current, { source: 'oc-app-preview-host', type: 'set-pick-mode', payload: { enabled: next } }, frameTargetOrigin);
   };
 
   const handleToggleDrawMode = () => {
     const next = !drawMode;
     if (next && previewPickMode) {
       setPreviewPickMode(false);
-      postMessageToPreviewFrame(iframeRef.current, {
-        source: 'oc-app-preview-host',
-        type: 'set-pick-mode',
-        payload: { enabled: false },
-      });
+      postMessageToPreviewFrame(iframeRef.current, { source: 'oc-app-preview-host', type: 'set-pick-mode', payload: { enabled: false } }, frameTargetOrigin);
     }
     setDrawMode(next);
   };
@@ -277,6 +270,8 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
       const currentActor = toolbarActors.find((item) => item.actor_id === toolbarSelectedActorId);
       if (currentActor) sendDraftActor(iframeRef.current, currentActor);
       postMessageToPreviewFrame(iframeRef.current, { source: 'oc-app-preview-host', type: 'set-preview-route', payload: { path: normalizeRoutePath(previewPath) } }, '*');
+      if (previewPickMode) postMessageToPreviewFrame(iframeRef.current, { source: 'oc-app-preview-host', type: 'set-pick-mode', payload: { enabled: true } }, '*');
+      if (themeDraftOverride) pushThemeDraftToIframe(themeDraftOverride);
       return;
     }
     if (!enabled) return;
@@ -365,11 +360,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
   const pushThemeDraftToIframe = (nextDraft: ThemeCustomizerDraft) => {
     const preset = findPreset(nextDraft.presetId);
     const cssText = renderUnifiedThemeCss(nextDraft, preset);
-    postMessageToPreviewFrame(iframeRef.current, {
-      source: 'oc-app-preview-host',
-      type: 'apply-theme-css',
-      payload: { cssText, colorMode: nextDraft.mode },
-    });
+    postMessageToPreviewFrame(iframeRef.current, { source: 'oc-app-preview-host', type: 'apply-theme-css', payload: { cssText, colorMode: nextDraft.mode } }, frameTargetOrigin);
   };
 
   const handleSelectTheme = async (presetId: string) => {
@@ -385,11 +376,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
       const updated = await applyThemePreset(effectiveTargetDir, presetId);
       if (themeRequestGenRef.current !== requestGen) return;
       if (updated?.tokens_css) {
-        postMessageToPreviewFrame(iframeRef.current, {
-          source: 'oc-app-preview-host',
-          type: 'apply-theme-css',
-          payload: { cssText: updated.tokens_css, colorMode: nextDraft.mode },
-        });
+        postMessageToPreviewFrame(iframeRef.current, { source: 'oc-app-preview-host', type: 'apply-theme-css', payload: { cssText: updated.tokens_css, colorMode: nextDraft.mode } }, frameTargetOrigin);
       }
       if (updated) {
         setThemeSaveStatus({
@@ -450,11 +437,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
     themeRequestGenRef.current += 1;
     setThemeDraftOverride(null);
     setThemeSaveStatus(null);
-    postMessageToPreviewFrame(iframeRef.current, {
-      source: 'oc-app-preview-host',
-      type: 'apply-theme-css',
-      payload: { cssText: '', colorMode: null },
-    });
+    postMessageToPreviewFrame(iframeRef.current, { source: 'oc-app-preview-host', type: 'apply-theme-css', payload: { cssText: '', colorMode: null } }, frameTargetOrigin);
   };
 
   const stagedEditsList = Object.values(stagedEditsBySelector).filter(hasStagedChanges);
@@ -509,7 +492,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
           ? { [patch.styleKey]: patch.styleValue }
           : undefined,
       },
-    });
+    }, frameTargetOrigin);
   };
 
   const handleApplyDirectToSource = async () => {
@@ -528,11 +511,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
       }
       setStagedEditsBySelector(nextRecord);
       for (const [selector, committedText] of Object.entries(result.appliedTextBySelector)) {
-        postMessageToPreviewFrame(iframeRef.current, {
-          source: 'oc-app-preview-host',
-          type: 'commit-element-text-baseline',
-          payload: { selector, text: committedText },
-        });
+        postMessageToPreviewFrame(iframeRef.current, { source: 'oc-app-preview-host', type: 'commit-element-text-baseline', payload: { selector, text: committedText } }, frameTargetOrigin);
       }
       setActiveInspection((prev) =>
         prev && result.appliedTextBySelector[prev.selector] !== undefined
@@ -572,11 +551,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
   const handleResetAllVisualEdits = () => {
     setStagedEditsBySelector({});
     setInspectorStatus(null);
-    postMessageToPreviewFrame(iframeRef.current, {
-      source: 'oc-app-preview-host',
-      type: 'reset-all-preview-edits',
-      payload: { clear: true },
-    });
+    postMessageToPreviewFrame(iframeRef.current, { source: 'oc-app-preview-host', type: 'reset-all-preview-edits', payload: { clear: true } }, frameTargetOrigin);
   };
 
   const handleAttachAnnotation = async (payload: { file: File | null; promptText: string }) => {
@@ -670,18 +645,10 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
             <span
               key={chip.id}
               onMouseEnter={() => {
-                postMessageToPreviewFrame(iframeRef.current, {
-                  source: 'oc-app-preview-host',
-                  type: 'highlight-selector',
-                  payload: { selector: chip.selector },
-                });
+                postMessageToPreviewFrame(iframeRef.current, { source: 'oc-app-preview-host', type: 'highlight-selector', payload: { selector: chip.selector } }, frameTargetOrigin);
               }}
               onMouseLeave={() => {
-                postMessageToPreviewFrame(iframeRef.current, {
-                  source: 'oc-app-preview-host',
-                  type: 'clear-highlight',
-                  payload: { clear: true },
-                });
+                postMessageToPreviewFrame(iframeRef.current, { source: 'oc-app-preview-host', type: 'clear-highlight', payload: { clear: true } }, frameTargetOrigin);
               }}
               className="oc-tile inline-flex min-w-0 max-w-[min(18rem,100%)] items-center gap-1 rounded-lg ps-2 pe-1 py-0.5 typography-micro text-foreground"
             >
@@ -756,6 +723,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
             <PreviewDrawOverlay
               iframeRef={iframeRef}
               previewPath={previewPath}
+              targetOrigin={frameTargetOrigin}
               onAttachCapture={handleAttachAnnotation}
               onClose={() => setDrawMode(false)}
             />
@@ -772,18 +740,10 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
             applyingDirect={applyingDirectEdits}
             statusMessage={inspectorStatus}
             onSelectAncestor={(selector) => {
-              postMessageToPreviewFrame(iframeRef.current, {
-                source: 'oc-app-preview-host',
-                type: 'select-element-by-selector',
-                payload: { selector },
-              });
+              postMessageToPreviewFrame(iframeRef.current, { source: 'oc-app-preview-host', type: 'select-element-by-selector', payload: { selector } }, frameTargetOrigin);
             }}
             onStartInlineTextEdit={(selector) => {
-              postMessageToPreviewFrame(iframeRef.current, {
-                source: 'oc-app-preview-host',
-                type: 'start-inline-text-edit',
-                payload: { selector },
-              });
+              postMessageToPreviewFrame(iframeRef.current, { source: 'oc-app-preview-host', type: 'start-inline-text-edit', payload: { selector } }, frameTargetOrigin);
             }}
             onChangeText={(nextText) => updateActiveElementEdit({ text: nextText })}
             onChangeStyle={(styleKey, styleValue) =>
