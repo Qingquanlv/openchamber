@@ -103,8 +103,8 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
   const settingsByDir = useAppStudioStageStore((state) => state.settingsByDir);
   const applyThemePreset = useAppStudioStageStore((state) => state.applyThemePreset);
   const previewAuthByDir = useAppStudioStageStore((state) => state.previewAuthByDir);
-  const normalizedActiveTargetDir = activeTargetDir
-    ? normalizeStudioDirectory(activeTargetDir) || activeTargetDir
+  const normalizedActiveTargetDir = effectiveTargetDir
+    ? normalizeStudioDirectory(effectiveTargetDir) || effectiveTargetDir
     : null;
   const selectedActorId = useAppStudioStageStore((state) => {
     if (!normalizedActiveTargetDir) return null;
@@ -235,13 +235,13 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
 
   useAppStudioRuntimeBootstrap({
     enabled: true,
-    targetDirectory: enabled || isDraftPrototype ? activeTargetDir : null,
+    targetDirectory: enabled || isDraftPrototype ? effectiveTargetDir : null,
     previewMode: isDraftPrototype ? 'draft' : 'live',
   });
   usePreviewPostMessageBridge({
     enabled,
     iframeRef,
-    targetDirectory: activeTargetDir,
+    targetDirectory: effectiveTargetDir,
     sessionId: currentSessionId,
     previewPath,
     onRouteSync: markRouteChangedFromIframe,
@@ -360,8 +360,8 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
         return;
       }
       setActorError(false);
-      if (activeTargetDir) {
-        setDraftPreviewActor(activeTargetDir, actor.actor_id);
+      if (effectiveTargetDir) {
+        setDraftPreviewActor(effectiveTargetDir, actor.actor_id);
       }
       if (frame) {
         postMessageToPreviewFrame(
@@ -381,13 +381,13 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
       }
       return;
     }
-    if (!activeTargetDir || !enabled || !frame || !actor?.available) {
+    if (!effectiveTargetDir || !enabled || !frame || !actor?.available) {
       setActorError(true);
       return;
     }
     setActorError(false);
     const current = () => request === actorRequest.current && frame === iframeRef.current;
-    const applied = await selectPreviewActor(activeTargetDir, actorId, async (auth) => {
+    const applied = await selectPreviewActor(effectiveTargetDir, actorId, async (auth) => {
       if (!current() || auth.authenticated !== actor.authenticated) return false;
       if (auth.preview_port && auth.preview_port !== matchedTarget?.port) return false;
       const entries = extractStorageAuthEntries(auth);
@@ -414,10 +414,10 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
     setThemeDraftOverride(nextDraft);
     setThemeSaveStatus(null);
     pushThemeDraftToIframe(nextDraft);
-    if (!activeTargetDir) return;
+    if (!effectiveTargetDir) return;
     setThemeSaving(true);
     try {
-      const updated = await applyThemePreset(activeTargetDir, presetId);
+      const updated = await applyThemePreset(effectiveTargetDir, presetId);
       if (themeRequestGenRef.current !== requestGen) return;
       if (updated?.tokens_css) {
         postMessageToPreviewFrame(iframeRef.current, {
@@ -452,8 +452,8 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
     setThemeSaving(true);
     setThemeSaveStatus(null);
     try {
-      if (effectiveThemeDraft.presetId && activeTargetDir) {
-        const updated = await applyThemePreset(activeTargetDir, effectiveThemeDraft.presetId);
+      if (effectiveThemeDraft.presetId && effectiveTargetDir) {
+        const updated = await applyThemePreset(effectiveTargetDir, effectiveThemeDraft.presetId);
         if (updated) {
           setThemeSaveStatus({
             ok: true,
@@ -656,7 +656,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
       themeSaving={themeSaving}
       themeSaveStatus={themeSaveStatus}
       canPersistThemeCss={Boolean(
-        (effectiveThemeDraft.presetId && activeTargetDir) ||
+        (effectiveThemeDraft.presetId && effectiveTargetDir) ||
           (activeSettings?.tokens_css_path && runtimeApis?.files?.writeFile),
       )}
       matchedPort={matchedTarget?.port ?? null}

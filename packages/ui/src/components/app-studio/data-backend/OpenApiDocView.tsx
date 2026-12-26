@@ -2,6 +2,7 @@ import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
 import { useOpenApiDocument } from '@/hooks/useAppStudioDataBackend';
+import { useHostCapabilities } from '@/lib/app-studio/hostCapabilities';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import { cn } from '@/lib/utils';
 import {
@@ -142,6 +143,7 @@ function buildTryItRequestUrl(
 }
 
 const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sliceId }) => {
+  const { isHostedStudio } = useHostCapabilities();
   const [onlyChanged, setOnlyChanged] = React.useState(false);
   const [searchQuery, setSearchQuery] = React.useState('');
   const [selectedEndpointId, setSelectedEndpointId] = React.useState<string | null>(null);
@@ -264,7 +266,11 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
     if (!activeEndpoint) return;
     if (!cleanBaseUrl) {
       setTryResponse(null);
-      setTryError('请先在“应用设置”中绑定 Preview 端口，或在上方填写目标服务 Base URL 后再发送请求。');
+      setTryError(
+        isHostedStudio
+          ? '尚未就绪 Preview 服务地址，请在上方填写目标服务 Base URL 后再发送请求。'
+          : '请先在“应用设置”中绑定 Preview 端口，或在上方填写目标服务 Base URL 后再发送请求。',
+      );
       return;
     }
     setSending(true);
@@ -559,7 +565,9 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
                       />
                       {!cleanBaseUrl ? (
                         <span className="text-[0.6875rem] text-amber-700">
-                          尚未绑定 Preview 端口，请先在应用设置绑定或手动输入 Base URL。
+                          {isHostedStudio
+                            ? '尚未就绪 Preview 服务地址，可手动输入 Base URL。'
+                            : '尚未绑定 Preview 端口，请先在应用设置绑定或手动输入 Base URL。'}
                         </span>
                       ) : null}
                     </label>

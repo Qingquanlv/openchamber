@@ -4,6 +4,7 @@ import type { IconName } from '@/components/icon/icons';
 import { useStudioComponents } from '@/hooks/useAppStudioDataBackend';
 import { useEffectiveStudioScope } from '@/hooks/useEffectiveStudioScope';
 import type { StudioComponentKind } from '@/lib/app-studio/apiSchemas';
+import { useHostCapabilities } from '@/lib/app-studio/hostCapabilities';
 import { cn } from '@/lib/utils';
 import { AppSettingsView } from './AppSettingsView';
 import {
@@ -72,7 +73,10 @@ function parseComponentSectionKind(section: DataBackendSectionId): StudioCompone
 export const DataBackendPane: React.FC<DataBackendPaneProps> = ({
   initialSection = 'openapi',
 }) => {
-  const [activeSection, setActiveSection] = React.useState<DataBackendSectionId>(initialSection);
+  const { isHostedStudio } = useHostCapabilities();
+  const [activeSection, setActiveSection] = React.useState<DataBackendSectionId>(() =>
+    isHostedStudio && initialSection === 'settings' ? 'openapi' : initialSection,
+  );
   const { effectiveTargetDirectory, effectiveSliceId } = useEffectiveStudioScope();
 
   const componentsQuery = useStudioComponents({
@@ -97,10 +101,15 @@ export const DataBackendPane: React.FC<DataBackendPaneProps> = ({
         }
       }
     }
-    return [...HEAD_NAV_ITEMS, ...dynamicItems, ...TAIL_NAV_ITEMS];
-  }, [componentsQuery.data]);
+    const tailItems = isHostedStudio
+      ? TAIL_NAV_ITEMS.filter((item) => item.id !== 'settings')
+      : TAIL_NAV_ITEMS;
+    return [...HEAD_NAV_ITEMS, ...dynamicItems, ...tailItems];
+  }, [componentsQuery.data, isHostedStudio]);
 
-  const activeComponentKind = parseComponentSectionKind(activeSection);
+  const effectiveSection: DataBackendSectionId =
+    isHostedStudio && activeSection === 'settings' ? 'openapi' : activeSection;
+  const activeComponentKind = parseComponentSectionKind(effectiveSection);
 
   React.useEffect(() => {
     if (!activeComponentKind) return;
@@ -125,7 +134,7 @@ export const DataBackendPane: React.FC<DataBackendPaneProps> = ({
           className="flex shrink-0 flex-wrap items-center gap-1 border-b border-border/60 bg-background px-2.5 py-1.5 @[720px]/data-backend:w-44 @[720px]/data-backend:flex-col @[720px]/data-backend:flex-nowrap @[720px]/data-backend:items-stretch @[720px]/data-backend:gap-0.5 @[720px]/data-backend:border-b-0 @[720px]/data-backend:border-e @[720px]/data-backend:p-2"
         >
           {navItems.map((item) => {
-            const active = activeSection === item.id;
+            const active = effectiveSection === item.id;
             return (
               <button
                 key={item.id}
@@ -167,9 +176,9 @@ export const DataBackendPane: React.FC<DataBackendPaneProps> = ({
               <Icon name="database-2" className="size-7 text-muted-foreground/50" />
               <p className="text-xs">请先在左侧选择项目或需求工作区以加载其他配置视图。</p>
             </div>
-          ) : activeSection === 'openapi' ? (
+          ) : effectiveSection === 'openapi' ? (
             <OpenApiDocView targetDirectory={effectiveTargetDirectory} sliceId={effectiveSliceId} />
-          ) : activeSection === 'database' ? (
+          ) : effectiveSection === 'database' ? (
             <DatabaseGridAndErdView targetDirectory={effectiveTargetDirectory} sliceId={effectiveSliceId} />
           ) : activeComponentKind ? (
             <ComponentKindExplorerView
@@ -181,11 +190,11 @@ export const DataBackendPane: React.FC<DataBackendPaneProps> = ({
               error={componentsQuery.error}
               onRefresh={componentsQuery.refresh}
             />
-          ) : activeSection === 'baselines' ? (
+          ) : effectiveSection === 'baselines' ? (
             <DataBaselinesView targetDirectory={effectiveTargetDirectory} sliceId={effectiveSliceId} />
-          ) : activeSection === 'kb' ? (
+          ) : effectiveSection === 'kb' ? (
             <KnowledgeBaseView targetDirectory={effectiveTargetDirectory} sliceId={effectiveSliceId} />
-          ) : activeSection === 'mock' ? (
+          ) : effectiveSection === 'mock' ? (
             <MockSandboxView targetDirectory={effectiveTargetDirectory} />
           ) : (
             <AppSettingsView targetDirectory={effectiveTargetDirectory} sliceId={effectiveSliceId} />

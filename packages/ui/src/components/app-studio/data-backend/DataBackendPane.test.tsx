@@ -3040,4 +3040,33 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
     );
     expect(container?.textContent).not.toContain('Mock 已启用');
   });
+
+  test('hides App Settings nav item and falls back from settings section in hosted studio mode', async () => {
+    dom.happyDOM.setURL(
+      'https://12345678-1234-1234-1234-1234567890ab-studio.demoso.example.com/',
+    );
+    mockState.emptyPreviewTargets = true;
+    try {
+      mount(<DataBackendPane initialSection="settings" />);
+      await waitForCondition(() => Boolean(container?.querySelector('[data-openapi-endpoint]')));
+
+      const navIds = Array.from(container?.querySelectorAll('[data-data-backend-nav-item]') ?? []).map(
+        (el) => el.getAttribute('data-data-backend-nav-item'),
+      );
+      expect(navIds).toEqual(['openapi', 'database', 'baselines', 'kb', 'mock']);
+      expect(container?.querySelector('[data-data-backend-nav-item="settings"]')).toBeNull();
+      expect(container?.querySelector('[data-app-settings-view="true"]')).toBeNull();
+
+      const tryToggle = container?.querySelector('[data-openapi-try-toggle="true"]');
+      if (tryToggle instanceof HTMLButtonElement) {
+        await act(async () => {
+          tryToggle.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        });
+      }
+      await waitForCondition(() => Boolean(container?.querySelector('[data-openapi-try-base="true"]')));
+      expect(container?.textContent).not.toContain('应用设置');
+    } finally {
+      dom.happyDOM.setURL('https://local.test/');
+    }
+  });
 });

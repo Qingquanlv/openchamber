@@ -143,7 +143,7 @@ export type HostToPreviewMessage =
   | {
       source: 'oc-app-preview-host';
       type: 'apply-auth-token';
-      payload: { token: string; storageKey?: string; reload?: boolean };
+      payload: { requestId?: string; token: string; storageKey?: string; reload?: boolean };
     }
   | {
       source: 'oc-app-preview-host';

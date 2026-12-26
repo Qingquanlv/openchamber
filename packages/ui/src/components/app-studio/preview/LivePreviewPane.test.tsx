@@ -2881,4 +2881,113 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
       switchRuntimeEndpoint(original);
     }
   });
+
+  test('verifies cross-origin hosted preview role switches via bridge ack and fails without ack', async () => {
+    mount(<LivePreviewPane />);
+    await flushMicrotasks();
+    useAppStudioStageStore.setState({ previewOrigin: 'https://app-1-preview.demoso.example.com' });
+
+    const iframe = queryIframe(container, 'iframe[data-app-preview-iframe="true"]');
+    expect(iframe).not.toBeNull();
+    if (!iframe) return;
+
+    const posted: Array<{ message: Record<string, unknown>; targetOrigin: string }> = [];
+    const crossOriginWindow = {
+      postMessage: (message: Record<string, unknown>, targetOrigin: string) => {
+        posted.push({ message, targetOrigin });
+      },
+      get localStorage(): never {
+        throw new Error('SecurityError: cross-origin frame');
+      },
+    };
+    Object.defineProperty(iframe, 'contentWindow', {
+      configurable: true,
+      get: () => crossOriginWindow,
+    });
+
+    await openPreviewSetting('role');
+    await act(async () => {
+      document.querySelector<HTMLElement>('[data-preview-role-option="admin"]')?.click();
+    });
+    await flushMicrotasks();
+    const firstMsg = posted.find((entry) => entry.message.type === 'apply-auth-token');
+    expect(firstMsg?.targetOrigin).toBe('https://app-1-preview.demoso.example.com');
+    const firstPayload = firstMsg?.message.payload as { requestId?: string; storageKey?: string } | undefined;
+    expect(typeof firstPayload?.requestId).toBe('string');
+
+    // Without bridge ack, cross-origin reload fails closed.
+    await act(async () => {
+      iframe.dispatchEvent(new Event('load'));
+    });
+    await flushMicrotasks();
+    expect(container?.querySelector('[data-preview-role-error]')).not.toBeNull();
+
+    // Retry with verified auth-token-applied ack from the preview origin.
+    posted.length = 0;
+    await openPreviewSetting('role');
+    await act(async () => {
+      document.querySelector<HTMLElement>('[data-preview-role-option="admin"]')?.click();
+    });
+    await flushMicrotasks();
+    const retryMsg = posted.find((entry) => entry.message.type === 'apply-auth-token');
+    const retryPayload = retryMsg?.message.payload as { requestId?: string; storageKey?: string } | undefined;
+
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: 'https://app-1-preview.demoso.example.com',
+          source: crossOriginWindow as unknown as MessageEventSource,
+          data: {
+            source: 'oc-app-preview',
+            type: 'auth-token-applied',
+            payload: {
+              requestId: retryPayload?.requestId,
+              storageKey: retryPayload?.storageKey,
+              ok: true,
+            },
+          },
+        }),
+      );
+      iframe.dispatchEvent(new Event('load'));
+    });
+    await flushMicrotasks();
+
+    expect(container?.querySelector('[data-preview-role-error]')).toBeNull();
+    expect(
+      useAppStudioStageStore.getState().selectedActorIdByDir['/workspace/.worktrees/shop-app/cart-coupon'],
+    ).toBe('admin');
+  });
+
+  test('loads and switches preview roles using project directory when activeTargetDirectory is null', async () => {
+    useAppStudioStore.setState({
+      activeSliceId: null,
+      activeTargetDirectory: null,
+      activeChatScopeKind: 'global-chat',
+    });
+    mount(<LivePreviewPane />);
+    await flushMicrotasks();
+
+    const iframe = queryIframe(container, 'iframe[data-app-preview-iframe="true"]');
+    expect(iframe).not.toBeNull();
+    if (!iframe) return;
+    const { frameWindow, posted } = attachIframeMockWindow(iframe);
+
+    await openPreviewSetting('role');
+    const adminOption = document.querySelector<HTMLElement>('[data-preview-role-option="admin"]');
+    expect(adminOption).not.toBeNull();
+    await act(async () => {
+      adminOption?.click();
+    });
+    await flushMicrotasks();
+    expect(posted.some((m) => m.type === 'apply-auth-token' && m.payload?.token === 'token-for-admin')).toBe(
+      true,
+    );
+
+    await act(async () => {
+      frameWindow.localStorage.setItem('access_token', 'token-for-admin');
+      iframe.dispatchEvent(new Event('load'));
+    });
+    await flushMicrotasks();
+    expect(useAppStudioStageStore.getState().selectedActorIdByDir['/workspace/shop-app']).toBe('admin');
+  });
 });

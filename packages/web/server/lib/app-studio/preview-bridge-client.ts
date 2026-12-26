@@ -505,11 +505,23 @@ ${String.raw`
       var storageKey = typeof msg.payload.storageKey === 'string' && msg.payload.storageKey
         ? msg.payload.storageKey
         : 'auth_token';
+      var requestId = typeof msg.payload.requestId === 'string' ? msg.payload.requestId : '';
+      var applied = false;
       try {
-        window.localStorage.setItem(storageKey, msg.payload.token);
+        if (msg.payload.token) {
+          window.localStorage.setItem(storageKey, msg.payload.token);
+        } else {
+          window.localStorage.removeItem(storageKey);
+        }
+        applied = (window.localStorage.getItem(storageKey) || '') === msg.payload.token;
       } catch (e) {
         void e;
       }
+      emit('auth-token-applied', {
+        requestId: requestId,
+        storageKey: storageKey,
+        ok: applied
+      });
       if (msg.payload.reload) window.location.reload();
       return;
     }
