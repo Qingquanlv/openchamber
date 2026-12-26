@@ -1553,7 +1553,10 @@ describe('RunInsightsPane', () => {
       expect(send).not.toHaveBeenCalled();
       expect(container?.querySelector('textarea')).toBeNull();
       await act(async () => {
-        container?.querySelector<HTMLButtonElement>('[data-run-insights-nav-item="eval"]')?.click();
+        container?.querySelector<HTMLButtonElement>('[data-run-insights-nav-item="report"]')?.click();
+      });
+      await act(async () => {
+        container?.querySelector<HTMLButtonElement>('[data-report-tab="eval"]')?.click();
       });
       expect(container?.textContent).toContain('implement model-a');
       expect(container?.textContent).toContain('80.0% (n=30)');
@@ -1589,7 +1592,7 @@ describe('RunInsightsPane', () => {
     }
   });
 
-  test('lists Test scripts between the execution log and quality report under Insights', async () => {
+  test('shows four destinations and keeps metrics accessible without a quality report', async () => {
     useAppStudioStore.setState({ activeStageTab: 'preview' });
     mount(<AppStudioStage />);
     await flushMicrotasks();
@@ -1607,19 +1610,40 @@ describe('RunInsightsPane', () => {
       'workflow',
       'tests',
       'report',
-      'eval',
       'retro',
     ]);
     expect(navButtons.map((el) => el.textContent?.trim())).toEqual([
-      'Execution log',
-      'Test scripts',
+      'Run overview',
+      'Test cases',
       'Quality report',
-      'Eval metrics',
-      'Retro metrics',
+      'Suggestions',
     ]);
+
+    await act(async () => {
+      useAppStudioStore.getState().setActiveInsightsSection('eval');
+    });
+    await waitForCondition(() => Boolean(container?.querySelector('[data-eval-metrics-view]')));
+    expect(container?.querySelector('[data-run-insights-nav-item="report"]')?.getAttribute('aria-selected')).toBe('true');
+    expect(container?.querySelector('[data-report-tab="eval"]')?.getAttribute('aria-selected')).toBe('true');
+    expect(container?.querySelector('[data-report-tab="eval"]')?.textContent).toBe('Metrics and usage');
+    await act(async () => {
+      container?.querySelector<HTMLButtonElement>('[data-report-tab="report"]')?.click();
+    });
+    expect(container?.querySelector('[data-report-tab="report"]')?.getAttribute('aria-selected')).toBe('true');
+    expect(container?.querySelector('[data-quality-report-view]')).not.toBeNull();
+    expect(container?.querySelector('[data-eval-metrics-view]')).toBeNull();
   });
 
-  test('keeps test scripts selected after leaving a quality report and revisiting Insights', async () => {
+  test('shows the requirement title without exposing the worktree in the header or tooltip', async () => {
+    mount(<RunInsightsPane />);
+    await flushMicrotasks();
+    const header = container?.querySelector('[data-run-insights-refresh]')?.parentElement;
+    expect(header?.textContent).toContain('购物车优惠券');
+    expect(header?.textContent).not.toContain('/workspace/');
+    expect(header?.querySelector('[title*="/workspace/"]')).toBeNull();
+  });
+
+  test('keeps test cases selected after leaving a quality report and revisiting Insights', async () => {
     const { resolvePreviewWorkspaceKey } = await import('@/stores/appStudioStageHelpers');
     const { activeSliceId, activeTargetDirectory } = useAppStudioStore.getState();
     const workspace = resolvePreviewWorkspaceKey(activeSliceId, activeTargetDirectory);

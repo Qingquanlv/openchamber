@@ -1,6 +1,7 @@
 import { useI18n } from '@/lib/i18n';
 import { useAppStudioStageStore, resolvePreviewWorkspaceKey } from '@/stores/useAppStudioStageStore';
 import React from 'react';
+import { Tabs } from '@base-ui/react/tabs';
 import { StudioSections } from '../StudioSections';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
@@ -13,7 +14,7 @@ import { SyncRuntimeContext } from '@/sync/sync-runtime-context';
 import { TestsHubPane } from '../tests-hub/TestsHubPane';
 import { currentWorkflowStep } from './workflowProgress';
 import { EvalMetricsView } from './EvalMetricsView';
-import { INSIGHTS_NAV_ITEMS } from './insightsModel';
+import { INSIGHTS_NAV_ITEMS, visibleSection } from './insightsModel';
 import { QualityReportView } from './QualityReportView';
 import { RetroLedgerView } from './RetroLedgerView';
 import { WorkflowTimelineView } from './WorkflowTimelineView';
@@ -55,10 +56,13 @@ export const RunInsightsPane: React.FC = () => {
     activeProjectPath,
     activeSliceId,
     projectActiveSlices,
+    fallbackSlice,
     effectiveSliceId,
     effectiveTargetDirectory,
   } = useEffectiveStudioScope(selectedFallbackSliceId);
 
+  const activeTitle = useAppStudioStore((state) => state.activeRequirementTitle);
+  const requirementTitle = activeSliceId ? activeTitle : fallbackSlice?.title;
   const finalized = useAppStudioStore((state) => state.activeRequirementStatus === 'finalized');
   const workspace = resolvePreviewWorkspaceKey(effectiveSliceId, effectiveTargetDirectory);
   const acceptance = useAppStudioStageStore((state) => state.deepAcceptanceBySlice[workspace]);
@@ -111,7 +115,7 @@ export const RunInsightsPane: React.FC = () => {
 
   const sliceSelector = !activeSliceId && projectActiveSlices.length > 1 ? (
     <select
-      aria-label="选择切片运行洞察"
+      aria-label={t('studio.insights.selectRequirement')}
       data-run-insights-slice-select="true"
       value={effectiveSliceId ?? ''}
       onChange={(event) => setSelectedFallbackSliceId(event.target.value || null)}
@@ -119,7 +123,7 @@ export const RunInsightsPane: React.FC = () => {
     >
       {projectActiveSlices.map((item) => (
         <option key={item.slice_id} value={item.slice_id}>
-          {item.slice_id}
+          {item.title.trim() ? `${item.title} · ${item.slice_id}` : item.slice_id}
         </option>
       ))}
     </select>
@@ -128,9 +132,9 @@ export const RunInsightsPane: React.FC = () => {
   return (
     <StudioSections
       kind="insights"
-      label="生成与评估子视图导航"
+      label={t('studio.stage.insights')}
       items={INSIGHTS_NAV_ITEMS.map(({ id, icon, labelKey }) => ({ id, icon, label: t(labelKey) }))}
-      activeId={activeSection}
+      activeId={visibleSection(activeSection)}
       onSelect={handleSelectSection}
     >
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
@@ -149,26 +153,17 @@ export const RunInsightsPane: React.FC = () => {
         ) : (
           <>
             <div className="flex shrink-0 items-center justify-between gap-2 border-b border-edge-muted bg-background px-3 py-1.5">
-              <div
-                className="flex min-w-0 flex-1 items-center gap-2 text-xs text-muted-foreground"
-                title={effectiveTargetDirectory}
-              >
-                {sliceSelector ?? (
-                  <span className="min-w-0 truncate font-mono typography-micro text-foreground">
-                    {data?.sliceId ?? effectiveSliceId ?? '当前项目'}
-                  </span>
-                )}
-                <span className="hidden min-w-0 truncate font-mono typography-micro @[520px]/insights:inline">
-                  {effectiveTargetDirectory}
+              {sliceSelector ?? (
+                <span className="min-w-0 truncate typography-ui-label text-foreground" dir="auto">
+                  {requirementTitle?.trim() || effectiveSliceId || t('studio.quality.project')}
                 </span>
-              </div>
+              )}
 
               <Button
                 type="button"
                 size="sm"
                 variant="ghost"
                 data-run-insights-refresh="true"
-                aria-label="刷新运行洞察"
                 disabled={status === 'loading'}
                 onClick={refresh}
                 className="h-7 shrink-0 gap-1 whitespace-nowrap px-2 text-xs"
@@ -177,7 +172,7 @@ export const RunInsightsPane: React.FC = () => {
                   name={status === 'loading' ? 'loader-4' : 'refresh'}
                   className={cn('size-3.5 shrink-0', status === 'loading' && 'animate-spin')}
                 />
-                <span>刷新</span>
+                <span>{t('studio.insights.refresh')}</span>
               </Button>
             </div>
 
@@ -218,34 +213,61 @@ export const RunInsightsPane: React.FC = () => {
                 steps={data.workflowSteps}
                 attempts={data.attempts}
               />
-            ) : activeSection === 'report' ? (
-              <QualityReportView
-                key={`${scopeKey}:${data.qualityReportSummary?.report_sha256 ?? ''}`}
-                targetDirectory={effectiveTargetDirectory}
-                report={data.qualityReport}
-                summary={data.qualityReportSummary}
-                readOnly={
-                  finalized ||
-                  data.lifecycle === 'finalized' ||
-                  data.qualityReportSummary?.closure_state === 'finalized' ||
-                  !effectiveSliceId
-                }
-                onOpenTests={() => handleSelectSection('tests')}
-                onRefresh={refresh}
-              />
-            ) : activeSection === 'eval' ? (
-              <EvalMetricsView
-                key={scopeKey}
-                targetDirectory={effectiveTargetDirectory}
-                sliceId={data.sliceId ?? effectiveSliceId}
-                quality={
-                  data.qualityReportSummary && data.qualityReportSummary.round_number > 0
-                    ? data.qualityReportSummary
-                    : undefined
-                }
-                evalSummary={data.evalSummary}
-                attemptSessionIds={attemptSessionIds}
-              />
+            ) : activeSection === 'report' || activeSection === 'eval' ? (
+              <Tabs.Root
+                className="flex min-h-0 flex-1 flex-col"
+                value={activeSection}
+                onValueChange={(id) => {
+                  if (id === 'report' || id === 'eval') handleSelectSection(id);
+                }}
+              >
+                <Tabs.List
+                  aria-label={t('studio.quality.report')}
+                  className="flex shrink-0 gap-1 overflow-x-auto px-3 py-1.5"
+                >
+                  {(['report', 'eval'] as const).map((id) => (
+                    <Tabs.Tab
+                      key={id}
+                      value={id}
+                      data-report-tab={id}
+                      render={<Button size="sm" variant="ghost" />}
+                      className="text-muted-foreground aria-selected:bg-interactive-selection aria-selected:text-interactive-selection-foreground"
+                    >
+                      {id === 'report' ? t('studio.insights.report.results') : t('studio.insights.report.metrics')}
+                    </Tabs.Tab>
+                  ))}
+                </Tabs.List>
+                <Tabs.Panel value="report" className="min-h-0 flex-1">
+                  <QualityReportView
+                    key={`${scopeKey}:${data.qualityReportSummary?.report_sha256 ?? ''}`}
+                    targetDirectory={effectiveTargetDirectory}
+                    report={data.qualityReport}
+                    summary={data.qualityReportSummary}
+                    readOnly={
+                      finalized ||
+                      data.lifecycle === 'finalized' ||
+                      data.qualityReportSummary?.closure_state === 'finalized' ||
+                      !effectiveSliceId
+                    }
+                    onOpenTests={() => handleSelectSection('tests')}
+                    onRefresh={refresh}
+                  />
+                </Tabs.Panel>
+                <Tabs.Panel value="eval" className="min-h-0 flex-1">
+                  <EvalMetricsView
+                    key={scopeKey}
+                    targetDirectory={effectiveTargetDirectory}
+                    sliceId={data.sliceId ?? effectiveSliceId}
+                    quality={
+                      data.qualityReportSummary && data.qualityReportSummary.round_number > 0
+                        ? data.qualityReportSummary
+                        : undefined
+                    }
+                    evalSummary={data.evalSummary}
+                    attemptSessionIds={attemptSessionIds}
+                  />
+                </Tabs.Panel>
+              </Tabs.Root>
             ) : (
               <RetroLedgerView
                 key={scopeKey}

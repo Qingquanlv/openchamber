@@ -12,15 +12,18 @@ import type {
 
 export type EvalMetricStatusFilter = 'all' | EvalMetricStatus;
 
-export const INSIGHTS_NAV_ITEMS = [
-  { id: 'workflow', labelKey: 'studio.workflow.executionLog', icon: 'git-branch' },
-  { id: 'tests', labelKey: 'studio.quality.testScripts', icon: 'flask' },
-  { id: 'report', labelKey: 'studio.quality.report', icon: 'file-code' },
-  { id: 'eval', labelKey: 'studio.quality.evalMetrics', icon: 'bar-chart-2' },
-  { id: 'retro', labelKey: 'studio.quality.retroMetrics', icon: 'sparkling' },
-] as const satisfies readonly { id: string; labelKey: I18nKey; icon: IconName }[];
+export type InsightsSectionId = 'workflow' | 'tests' | 'report' | 'eval' | 'retro';
 
-export type InsightsSectionId = (typeof INSIGHTS_NAV_ITEMS)[number]['id'];
+export function visibleSection(id: InsightsSectionId): Exclude<InsightsSectionId, 'eval'> {
+  return id === 'eval' ? 'report' : id;
+}
+
+export const INSIGHTS_NAV_ITEMS = [
+  { id: 'workflow', labelKey: 'studio.insights.overview', icon: 'git-branch' },
+  { id: 'tests', labelKey: 'studio.insights.testCases', icon: 'flask' },
+  { id: 'report', labelKey: 'studio.quality.report', icon: 'file-code' },
+  { id: 'retro', labelKey: 'studio.insights.suggestions', icon: 'sparkling' },
+] as const satisfies readonly { id: Exclude<InsightsSectionId, 'eval'>; labelKey: I18nKey; icon: IconName }[];
 
 interface BadgeMeta {
   label: string;
