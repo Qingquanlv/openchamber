@@ -1,3 +1,4 @@
+import { studioBadge } from '../studioStatus';
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
@@ -203,7 +204,7 @@ export function RequirementWorkflowCard({
     <div
       data-app-studio-workflow={building ? (activeBuildStage?.stage ?? 'build') : (step?.stage ?? buildStatus ?? 'idle')}
       data-app-studio-build-progress={hasBuildProgress ? 'true' : undefined}
-      className="min-w-0 space-y-1.5 rounded-lg bg-card px-3 py-2 text-xs border border-border/70 [overflow-wrap:anywhere]"
+      className="oc-tile min-w-0 space-y-2 rounded-xl px-3.5 py-3 typography-meta [overflow-wrap:anywhere]"
     >
       <div role="status" className="flex flex-wrap items-center gap-x-2 gap-y-1">
         {running ? (
@@ -211,19 +212,19 @@ export function RequirementWorkflowCard({
         ) : (
           <span className={cn('size-1.5 shrink-0 rounded-full', statusDotClass)} />
         )}
-        <bdi className="font-semibold text-foreground">{headline}</bdi>
+        <bdi className="typography-ui-label font-semibold text-foreground">{headline}</bdi>
         <span
           className={cn(
-            'inline-flex shrink-0 items-center rounded-full px-1.5 py-[1px] text-[0.6875rem] font-medium leading-4 whitespace-nowrap',
+            'inline-flex shrink-0 items-center rounded-full px-2 py-0.5 typography-micro font-medium whitespace-nowrap',
             failed
-              ? 'bg-[color-mix(in_srgb,var(--status-error)_15%,transparent)] text-[var(--status-error)]'
+              ? studioBadge('error').className
               : running
-                ? 'bg-[color-mix(in_srgb,var(--status-info)_15%,transparent)] text-[var(--status-info)]'
+                ? studioBadge('info').className
                 : (hasInsightsStep && step?.status === 'passed') || buildStatus === 'preview_ready'
-                  ? 'bg-[color-mix(in_srgb,var(--status-success)_15%,transparent)] text-[var(--status-success)]'
+                  ? studioBadge('success').className
                   : hasInsightsStep && step && (step.status === 'waiting' || step.status === 'stale')
-                    ? 'bg-[color-mix(in_srgb,var(--status-warning)_15%,transparent)] text-[var(--status-warning)]'
-                    : 'bg-[color-mix(in_srgb,var(--foreground)_6%,transparent)] text-muted-foreground',
+                    ? studioBadge('warning').className
+                    : studioBadge('neutral').className,
           )}
         >
           {statusText}
@@ -290,7 +291,7 @@ export function RequirementWorkflowCard({
           <summary className="cursor-pointer select-none text-muted-foreground hover:text-foreground">
             {t('studio.workflow.detailsCount', { count: detailCount })}
           </summary>
-          <div className="mt-1.5 space-y-2 ps-2">
+          <div className="mt-2 space-y-2 border-t border-edge-muted pt-2">
             {buildStagesToShow.length > 0 ? (
               <ul className="space-y-1">
                 {buildStagesToShow.map((entry) => (
@@ -301,7 +302,7 @@ export function RequirementWorkflowCard({
                         {BUILD_STAGE_LABEL_MAP.get(entry.stage) ?? entry.stage}
                       </span>
                     </span>
-                    <span className="shrink-0 font-mono text-[0.6875rem]">
+                    <span className="shrink-0 font-mono typography-micro">
                       {entry.detail ?? entry.status}
                     </span>
                   </li>
@@ -321,7 +322,7 @@ export function RequirementWorkflowCard({
                       </span>
                       <span className="flex shrink-0 items-center gap-2 tabular-nums">
                         {durationSeconds !== null && durationSeconds > 0 ? (
-                          <span className="font-mono text-[0.6875rem]">
+                          <span className="font-mono typography-micro">
                             {durationSeconds < 1 ? `${Math.round(durationSeconds * 1000)} ms` : formatDurationSeconds(durationSeconds)}
                           </span>
                         ) : null}
@@ -335,7 +336,7 @@ export function RequirementWorkflowCard({
 
             {qualityChecks.length > 0 ? (
               <div data-app-studio-workflow-checks="true" className="space-y-1">
-                <div className="text-[0.6875rem] font-medium text-muted-foreground">
+                <div className="typography-micro font-medium text-muted-foreground">
                   {t('studio.workflow.checks')}
                 </div>
                 <ul className="space-y-1">
@@ -343,9 +344,9 @@ export function RequirementWorkflowCard({
                     <li key={name} className="flex items-center justify-between gap-2 text-muted-foreground">
                       <span className="flex min-w-0 items-center gap-1.5">
                         <span className={cn('size-1.5 shrink-0 rounded-full', checkDotColor(checkStatus))} />
-                        <span className="truncate font-mono text-[0.6875rem] text-foreground">{name}</span>
+                        <span className="truncate font-mono typography-micro text-foreground">{name}</span>
                       </span>
-                      <span className="shrink-0 font-mono text-[0.6875rem]">{checkStatus}</span>
+                      <span className="shrink-0 font-mono typography-micro">{checkStatus}</span>
                     </li>
                   ))}
                 </ul>

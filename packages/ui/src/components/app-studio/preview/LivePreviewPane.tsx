@@ -31,8 +31,9 @@ import {
 import { useInputStore } from '@/sync/input-store';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { normalizeStudioDirectory } from '../sidebar/projectRequirementModel';
+import { diagramRoleId } from '../diagramRoles';
 import { PreviewDrawOverlay } from './PreviewDrawOverlay';
-import { applyPreviewIdentity } from './previewIdentity';
+import { applyPreviewIdentity, sendDraftActor } from './previewIdentity';
 import { normalizeRoutePath } from './previewRoutes';
 import { PreviewToolbar } from './PreviewToolbar';
 import { PreviewVisualInspector } from './PreviewVisualInspector';
@@ -55,10 +56,8 @@ interface LivePreviewPaneProps {
   enabled?: boolean;
   onRetry?: () => void;
   draftPrototypeUrl?: string | null;
-  defaultPort?: number;
   toolbarContainer?: HTMLElement | null;
   drawerTarget?: string | null;
-  compactToolbar?: boolean;
 }
 
 export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
@@ -67,7 +66,6 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
   draftPrototypeUrl = null,
   toolbarContainer = null,
   drawerTarget,
-  compactToolbar = false,
 }) => {
   const { t } = useI18n();
   const { activeProject } = useActiveProjectLayoutMode();
@@ -85,16 +83,10 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
   const previewPickMode = useAppStudioStageStore((state) => state.previewPickMode);
   const setPreviewPickMode = useAppStudioStageStore((state) => state.setPreviewPickMode);
   const openCodeDrawer = useAppStudioStageStore((state) => state.openCodeDrawer);
-  const effectiveTargetDir = activeTargetDir || activeProject?.path || null;
+  const effectiveTargetDir = normalizeStudioDirectory(activeTargetDir || activeProject?.path) || null;
   const workspaceKey = resolvePreviewWorkspaceKey(activeSliceId, effectiveTargetDir);
   const previewReloadNonce = useAppStudioStageStore((state) => state.previewReloadByWorkspace[workspaceKey] ?? 0);
   const bumpPreviewReload = useAppStudioStageStore((state) => state.bumpPreviewReload);
-  const previewTargets = useAppStudioStageStore((state) => state.previewTargets);
-  const defaultPreviewTarget = useAppStudioStageStore((state) => state.defaultPreviewTarget);
-  const previewPortInput = useAppStudioStageStore((state) => state.previewPortInput);
-  const setPreviewPortInput = useAppStudioStageStore((state) => state.setPreviewPortInput);
-  const registerPreviewTarget = useAppStudioStageStore((state) => state.registerPreviewTarget);
-  const previewTargetRegistering = useAppStudioStageStore((state) => state.previewTargetRegistration?.() ?? false);
   const previewPickedChips = useAppStudioStageStore((state) => state.previewPickedChips);
   const removePickedElement = useAppStudioStageStore((state) => state.removePickedElement);
   const previewRuntimeError = useAppStudioStageStore((state) => state.previewRuntimeError);
@@ -102,15 +94,12 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
   const dispatchAiFix = useAppStudioStageStore((state) => state.dispatchAiFix);
   const settingsByDir = useAppStudioStageStore((state) => state.settingsByDir);
   const applyThemePreset = useAppStudioStageStore((state) => state.applyThemePreset);
-  const previewAuthByDir = useAppStudioStageStore((state) => state.previewAuthByDir);
-  const normalizedActiveTargetDir = effectiveTargetDir
-    ? normalizeStudioDirectory(effectiveTargetDir) || effectiveTargetDir
-    : null;
+  const activeAuth = useAppStudioStageStore((state) =>
+    effectiveTargetDir ? state.previewAuthByDir[effectiveTargetDir] : undefined,
+  );
   const selectedActorId = useAppStudioStageStore((state) => {
-    if (!normalizedActiveTargetDir) return null;
-    return enabled
-      ? state.selectedActorIdByDir[normalizedActiveTargetDir]
-      : state.draftActorIdByDir[normalizedActiveTargetDir];
+    if (!effectiveTargetDir) return null;
+    return enabled ? state.selectedActorIdByDir[effectiveTargetDir] : state.draftActorIdByDir[effectiveTargetDir];
   });
   const setDraftPreviewActor = useAppStudioStageStore((state) => state.setDraftPreviewActor);
   const selectPreviewActor = useAppStudioStageStore((state) => state.selectPreviewActor);
@@ -118,7 +107,6 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
   const iframeRef = React.useRef<HTMLIFrameElement | null>(null);
   const canvasHostRef = React.useRef<HTMLDivElement | null>(null);
   const frameBoxRef = React.useRef<HTMLDivElement | null>(null);
-  const matchedTarget = resolveEffectivePreviewTarget(previewTargets, defaultPreviewTarget, workspaceKey);
 
   const themeRequestGenRef = React.useRef(0);
   const actorRequest = React.useRef(0);
@@ -170,8 +158,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
     iframeRef,
   });
   const isDraftPrototype = !enabled && Boolean(draftPrototypeUrl);
-  const activeSettings = normalizedActiveTargetDir ? settingsByDir[normalizedActiveTargetDir] : undefined;
-  const activeAuth = normalizedActiveTargetDir ? previewAuthByDir[normalizedActiveTargetDir] : undefined;
+  const activeSettings = effectiveTargetDir ? settingsByDir[effectiveTargetDir] : undefined;
   const draftIframeSrc = React.useMemo(() => {
     if (!draftPrototypeUrl) return 'about:blank';
     if (!selectedActorId) return draftPrototypeUrl;
@@ -286,22 +273,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
   const handleIframeLoad = () => {
     if (isDraftPrototype) {
       const currentActor = toolbarActors.find((item) => item.actor_id === selectedActorId);
-      if (currentActor) {
-        postMessageToPreviewFrame(
-          iframeRef.current,
-          {
-            source: 'oc-app-preview-host',
-            type: 'set-preview-actor',
-            payload: {
-              actorId: currentActor.actor_id,
-              role: currentActor.role,
-              label: currentActor.label,
-              authenticated: currentActor.authenticated,
-            },
-          },
-          '*',
-        );
-      }
+      if (currentActor) sendDraftActor(iframeRef.current, currentActor);
       postMessageToPreviewFrame(
         iframeRef.current,
         {
@@ -315,6 +287,10 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
     }
     if (!enabled) return;
     markIframeLoaded();
+    const choice = useAppStudioStageStore.getState().diagramRoleByWorkspace[workspaceKey];
+    if (frameSrc !== 'about:blank' && choice?.roleId && choice.pendingPreviewActorId) {
+      void handleSelectActor(choice.pendingPreviewActorId, choice.roleId);
+    }
     if (previewPickMode) {
       postMessageToPreviewFrame(iframeRef.current, {
         source: 'oc-app-preview-host',
@@ -350,7 +326,10 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
     navigateToRoute(routeDraft);
   };
 
-  const handleSelectActor = async (actorId: string) => {
+  const handleSelectActor = async (actorId: string, diagramRole?: string) => {
+    const stage = useAppStudioStageStore.getState();
+    const choice = stage.diagramRoleByWorkspace[workspaceKey];
+    if (choice?.pendingPreviewActorId) stage.setDiagramRole(workspaceKey, { roleId: choice.roleId });
     const request = ++actorRequest.current;
     const frame = iframeRef.current;
     const actor = toolbarActors.find((item) => item.actor_id === actorId);
@@ -362,39 +341,32 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
       setActorError(false);
       if (effectiveTargetDir) {
         setDraftPreviewActor(effectiveTargetDir, actor.actor_id);
+        stage.setDiagramRole(workspaceKey, undefined);
       }
-      if (frame) {
-        postMessageToPreviewFrame(
-          frame,
-          {
-            source: 'oc-app-preview-host',
-            type: 'set-preview-actor',
-            payload: {
-              actorId: actor.actor_id,
-              role: actor.role,
-              label: actor.label,
-              authenticated: actor.authenticated,
-            },
-          },
-          '*',
-        );
-      }
+      sendDraftActor(frame, actor);
       return;
     }
-    if (!effectiveTargetDir || !enabled || !frame || !actor?.available) {
+    if (!effectiveTargetDir || !enabled || !frame || (!diagramRole && !actor?.available)) {
       setActorError(true);
       return;
     }
     setActorError(false);
     const current = () => request === actorRequest.current && frame === iframeRef.current;
     const applied = await selectPreviewActor(effectiveTargetDir, actorId, async (auth) => {
-      if (!current() || auth.authenticated !== actor.authenticated) return false;
-      if (auth.preview_port && auth.preview_port !== matchedTarget?.port) return false;
+      if (!current()) return false;
+      const account = auth.actors.find((item) => item.actor_id === actorId);
+      if (!account?.available || account.authenticated !== auth.authenticated) return false;
+      if (diagramRole ? diagramRoleId(account.role) !== diagramRole : actor?.authenticated !== auth.authenticated) return false;
+      const { previewTargets, defaultPreviewTarget } = useAppStudioStageStore.getState();
+      const target = resolveEffectivePreviewTarget(previewTargets, defaultPreviewTarget, workspaceKey);
+      if (auth.preview_port && auth.preview_port !== target?.port) return false;
       const entries = extractStorageAuthEntries(auth);
       if (auth.authenticated && !entries.some((entry) => entry.value)) return false;
       return await applyPreviewIdentity(frame, entries) && current();
     });
-    if (current()) setActorError(!applied);
+    if (!current()) return;
+    setActorError(!applied);
+    if (applied) stage.setDiagramRole(workspaceKey, undefined);
   };
 
   const pushThemeDraftToIframe = (nextDraft: ThemeCustomizerDraft) => {
@@ -630,18 +602,10 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
     inputStore.setPendingInputText(`${citationPrefix}${payload.promptText}`, 'append');
   };
 
-  const handleConnectPort = async (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const parsedPort = Number(previewPortInput.trim());
-    if (!Number.isInteger(parsedPort) || parsedPort < 1 || parsedPort > 65535) return;
-    await registerPreviewTarget({ workspaceKey, port: parsedPort });
-  };
-
   const toolbarNode = (
     <PreviewToolbar
       standalone={!toolbarContainer}
       drawerTarget={drawerTarget}
-      compactToolbar={compactToolbar}
       previewPickMode={previewPickMode}
       previewDrawMode={drawMode}
       previewViewport={previewViewport}
@@ -659,9 +623,6 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
         (effectiveThemeDraft.presetId && effectiveTargetDir) ||
           (activeSettings?.tokens_css_path && runtimeApis?.files?.writeFile),
       )}
-      matchedPort={matchedTarget?.port ?? null}
-      previewPortInput={previewPortInput}
-      previewTargetRegistering={previewTargetRegistering}
       iframeSrc={iframeSrc}
       onTogglePickMode={handleTogglePickMode}
       onToggleDrawMode={handleToggleDrawMode}
@@ -671,6 +632,9 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
       onSelectRoute={navigateToRoute}
       onSubmitRoute={handleRouteSubmit}
       onSelectActor={(id) => void handleSelectActor(id)}
+      onOpenActors={() => {
+        if (enabled && effectiveTargetDir) void useAppStudioStageStore.getState().loadPreviewActors(effectiveTargetDir);
+      }}
       onSelectTheme={(id) => void handleSelectTheme(id)}
       onChangeThemeMode={(mode: ThemeColorMode) => handleUpdateThemeDraft({ mode })}
       onChangeThemeAccent={(accentColor: string) => handleUpdateThemeDraft({ accentColor })}
@@ -678,8 +642,6 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
       onChangeThemeFont={(fontPreset: ThemeFontPresetId) => handleUpdateThemeDraft({ fontPreset })}
       onPersistThemeCss={() => void handlePersistThemeCss()}
       onResetTheme={handleResetTheme}
-      onPortInputChange={setPreviewPortInput}
-      onConnectPort={(event) => void handleConnectPort(event)}
     />
   );
 
@@ -692,7 +654,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
     <div data-live-preview-pane="true" className="relative flex h-full min-h-0 flex-col bg-background">
       {toolbarContainer ? createPortal(toolbarNode, toolbarContainer) : toolbarNode}
       {actorError && (
-        <div role="alert" data-preview-role-error className="shrink-0 border-b border-edge-muted px-3 py-1 text-xs text-destructive">
+        <div role="alert" data-preview-role-error className="shrink-0 border-b border-edge-muted px-3 py-1 text-xs text-[var(--status-error-text)]">
           {t('studio.preview.roleFailed')}
         </div>
       )}
@@ -700,7 +662,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
       {isDraftPrototype ? (
         <div
           data-draft-prototype-banner="true"
-          className="flex shrink-0 items-center justify-between gap-2 border-b border-edge-muted bg-muted/20 px-3 py-1 text-[0.6875rem] text-muted-foreground"
+          className="flex shrink-0 items-center justify-between gap-2 border-b border-edge-muted bg-muted/20 px-3 py-1 typography-micro text-muted-foreground"
         >
           <span className="truncate">草稿 HTML 原型预览 · 确认页面设计后可点击右上角生成架构设计</span>
         </div>
@@ -709,7 +671,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
       {previewPickedChips.length > 0 ? (
         <div
           data-preview-picked-strip="true"
-          className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-edge-muted bg-muted/10 px-2.5 py-1"
+          className="flex max-h-24 shrink-0 flex-wrap items-center gap-1.5 overflow-y-auto border-b border-edge-muted px-2.5 py-1.5"
         >
           {previewPickedChips.map((chip) => (
             <span
@@ -728,7 +690,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
                   payload: { clear: true },
                 });
               }}
-              className="inline-flex max-w-[18rem] items-center gap-1 rounded-md border border-border/60 bg-muted/50 px-2 py-0.5 text-[0.6875rem] text-foreground"
+              className="oc-tile inline-flex min-w-0 max-w-[min(18rem,100%)] items-center gap-1 rounded-lg ps-2 pe-1 py-0.5 typography-micro text-foreground"
             >
               <Icon name="focus-3" className="size-3 shrink-0 text-muted-foreground" />
               <span className="truncate font-medium">{chip.fileLine || chip.selector}</span>
@@ -737,9 +699,9 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
                 type="button"
                 aria-label="移除点选元素"
                 onClick={() => removePickedElement(chip.id)}
-                className="ms-0.5 inline-flex size-3.5 shrink-0 items-center justify-center rounded-full hover:bg-muted"
+                className="ms-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-md hover:bg-interactive-hover"
               >
-                <Icon name="close" className="size-2.5" />
+                <Icon name="close" className="size-3" />
               </button>
             </span>
           ))}
@@ -857,12 +819,12 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
             className="oc-glass-popover oc-glass-floating absolute inset-x-3 bottom-3 z-30 flex items-start justify-between gap-3 rounded-lg p-3"
           >
             <div className="flex min-w-0 flex-1 items-start gap-2.5">
-              <Icon name="error-warning" className="mt-0.5 size-4 shrink-0 text-destructive" />
+              <Icon name="error-warning" className="mt-0.5 size-4 shrink-0 text-[var(--status-error-text)]" />
               <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2 text-xs font-semibold text-destructive">
+                <div className="flex items-center gap-2 text-xs font-semibold text-[var(--status-error-text)]">
                   <span className="shrink-0 uppercase">{previewRuntimeError.kind}</span>
                   {previewRuntimeError.url ? (
-                    <span dir="ltr" className="truncate font-mono text-[0.6875rem] text-muted-foreground">
+                    <span dir="ltr" className="truncate font-mono typography-micro text-muted-foreground">
                       {previewRuntimeError.url}
                     </span>
                   ) : null}
@@ -871,7 +833,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
                   {previewRuntimeError.message}
                 </p>
                 {previewRuntimeError.aiFixDispatched ? (
-                  <p className="mt-1 text-[0.6875rem] text-[var(--status-success)]">
+                  <p className="mt-1 typography-micro text-[var(--status-success-text)]">
                     已将报错上下文写入对话输入框，可直接发送或补充说明。
                   </p>
                 ) : null}

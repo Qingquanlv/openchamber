@@ -1,5 +1,6 @@
 import React from 'react';
 import { z } from 'zod';
+import { StudioQueryBody } from './StudioQueryBody';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
 import { useStudioErd, useStudioTablesAndRows, type StudioTablePage } from '@/hooks/useAppStudioDataBackend';
@@ -297,10 +298,10 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
 
   return (
     <div data-database-grid-erd-view="true" className="flex h-full min-h-0 flex-col bg-background">
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-background px-3 py-2">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-edge-muted bg-background px-3 py-2">
         <div className="flex flex-wrap items-center gap-2">
           {viewMode === 'grid' ? (
-            <label className="flex items-center gap-1.5 text-xs">
+            <label className="flex min-w-0 max-w-full items-center gap-1.5 text-xs">
               <span className="shrink-0 font-medium text-muted-foreground">数据表</span>
               <select
                 aria-label="选择数据表"
@@ -308,10 +309,10 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
                 value={effectiveTable ?? ''}
                 onChange={(event) => handleSelectTable(event.target.value)}
                 disabled={tables.length === 0}
-                className="h-7 rounded-md border border-border/80 bg-background px-2 font-mono text-xs text-foreground"
+                className="h-7 min-w-0 max-w-full rounded-md border border-edge-muted bg-background px-2 font-mono text-xs text-foreground"
               >
                 {tables.length === 0 ? (
-                  <option value="">暂无数据表</option>
+                  <option value="">{tablesStatus === 'loaded' ? '暂无数据表' : '—'}</option>
                 ) : (
                   tables.map((tbl) => (
                     <option key={tbl.table_name} value={tbl.table_name}>
@@ -323,7 +324,7 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
               </select>
             </label>
           ) : (
-            <span className="text-xs font-semibold text-foreground">
+            <span className="typography-ui-label font-semibold text-foreground">
               字段级 Foreign-Key ER 图
             </span>
           )}
@@ -338,7 +339,7 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
                   : ''
               }
               onChange={(event) => setSelectedBaselineKey(event.target.value)}
-              className="h-7 rounded-md border border-border/80 bg-background px-2 font-mono text-xs text-foreground"
+              className="h-7 min-w-0 max-w-full rounded-md border border-edge-muted bg-background px-2 font-mono text-xs text-foreground"
             >
               {availableBaselines.map((b) => {
                 const key = `${b.module}/${b.baseline_id}@${b.version}`;
@@ -389,22 +390,22 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
             <span
               role="status"
               data-table-pinned-hint="true"
-              className="max-w-64 truncate rounded-md bg-muted/50 px-2 py-0.5 text-[0.6875rem] text-foreground"
+              className="max-w-64 truncate rounded-md bg-muted/50 px-2 py-0.5 typography-micro text-foreground"
               title={lastPinnedHint}
             >
               {lastPinnedHint}
             </span>
           ) : null}
-          <div className="inline-flex items-center gap-0.5 rounded-md bg-muted/50 p-0.5">
+          <div className="inline-flex items-center gap-0.5 oc-recessed rounded-lg p-0.5">
             <button
               type="button"
               data-db-view-mode="grid"
               aria-pressed={viewMode === 'grid'}
               onClick={() => setViewMode('grid')}
               className={cn(
-                'rounded px-2.5 py-1 text-[0.6875rem] font-medium transition-colors',
+                'rounded px-2.5 py-1 typography-micro font-medium transition-colors',
                 viewMode === 'grid'
-                  ? 'bg-background text-foreground shadow-2xs'
+                  ? 'oc-raised text-foreground'
                   : 'text-muted-foreground hover:text-foreground',
               )}
             >
@@ -416,9 +417,9 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
               aria-pressed={viewMode === 'erd'}
               onClick={() => setViewMode('erd')}
               className={cn(
-                'rounded px-2.5 py-1 text-[0.6875rem] font-medium transition-colors',
+                'rounded px-2.5 py-1 typography-micro font-medium transition-colors',
                 viewMode === 'erd'
-                  ? 'bg-background text-foreground shadow-2xs'
+                  ? 'oc-raised text-foreground'
                   : 'text-muted-foreground hover:text-foreground',
               )}
             >
@@ -453,11 +454,11 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
             'mx-3 mt-2 flex items-center justify-between gap-2 rounded-md border px-3 py-1.5 text-xs',
             resetBanner.ok
               ? 'border-border/70 bg-muted/40 text-foreground'
-              : 'border-destructive/40 bg-destructive/10 text-destructive',
+              : 'border-destructive/40 bg-destructive/10 text-[var(--status-error-text)]',
           )}
         >
           <span className="inline-flex items-center gap-1.5">
-            {resetBanner.ok ? <span className="size-1.5 shrink-0 rounded-full bg-emerald-500" /> : null}
+            {resetBanner.ok ? <span className="size-1.5 shrink-0 rounded-full bg-[var(--status-success)]" /> : null}
             <span>{resetBanner.message}</span>
           </span>
           <button
@@ -475,7 +476,7 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
         <div
           role="alert"
           data-db-cell-error="true"
-          className="mx-3 mt-2 flex items-center justify-between gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-1.5 text-xs text-destructive"
+          className="mx-3 mt-2 flex items-center justify-between gap-2 rounded-md bg-[color-mix(in_srgb,var(--status-error)_9%,transparent)] px-3 py-1.5 text-xs text-[var(--status-error-text)]"
         >
           <div className="flex items-center gap-1.5">
             <Icon name="error-warning" className="size-3.5 shrink-0" />
@@ -493,17 +494,7 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
       ) : null}
 
       {viewMode === 'grid' ? (
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          {tablesError || rowsError ? (
-            <div
-              role="alert"
-              className="m-3 flex items-center gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive"
-            >
-              <Icon name="error-warning" className="size-4 shrink-0" />
-              <span>{tablesError || rowsError}</span>
-            </div>
-          ) : null}
-
+        <StudioQueryBody className="flex-col" error={tablesError || rowsError} hasData={tables.length > 0}>
           {tablesStatus === 'loading' && tables.length === 0 ? (
             <div className="flex flex-1 items-center justify-center gap-2 text-xs text-muted-foreground">
               <Icon name="loader-4" className="size-4 animate-spin" />
@@ -523,12 +514,12 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
               <div className="min-h-0 flex-1 overflow-auto p-3">
                 <div className="min-w-0 overflow-x-auto rounded-lg border border-border/80">
                   <table className="w-full border-collapse text-start text-xs">
-                    <thead className="bg-muted/40 text-[0.6875rem] text-muted-foreground">
+                    <thead className="bg-muted/40 typography-micro text-muted-foreground">
                       <tr>
                         {page.columns.map((col) => (
                           <th
                             key={col.name}
-                            className="border-b border-e border-border/60 px-2.5 py-2 text-start font-medium last:border-e-0"
+                            className="border-b border-e border-edge-muted px-2.5 py-2 text-start font-medium last:border-e-0"
                           >
                             <div className="flex items-center gap-1.5">
                               <button
@@ -541,20 +532,20 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
                                 <span>{col.name}</span>
                               </button>
                               {col.primary_key ? (
-                                <span className="rounded bg-muted/70 px-1 py-0.5 text-[0.5625rem] font-semibold text-foreground">
+                                <span className="rounded bg-muted/70 px-1 py-0.5 typography-micro font-semibold text-foreground">
                                   PK
                                 </span>
                               ) : null}
                               {col.foreign_key ? (
                                 <span
                                   title={`FK -> ${col.foreign_key}`}
-                                  className="rounded bg-muted/70 px-1 py-0.5 text-[0.5625rem] font-semibold text-muted-foreground"
+                                  className="rounded bg-muted/70 px-1 py-0.5 typography-micro font-semibold text-muted-foreground"
                                 >
                                   FK
                                 </span>
                               ) : null}
                             </div>
-                            <div className="mt-0.5 font-mono text-[0.625rem] text-muted-foreground">
+                            <div className="mt-0.5 font-mono typography-micro text-muted-foreground">
                               {col.type}
                               {col.nullable ? ' · NULL' : ''}
                             </div>
@@ -562,7 +553,7 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
                         ))}
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-border/50">
+                    <tbody className="divide-y divide-edge-muted">
                       {page.rows.length === 0 ? (
                         <tr>
                           <td
@@ -612,7 +603,7 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
                                           : '双击编辑单元格'
                                     }
                                     className={cn(
-                                      'max-w-[16rem] border-e border-border/50 px-2.5 py-1.5 font-mono text-[0.6875rem] last:border-e-0',
+                                      'max-w-[16rem] border-e border-edge-muted px-2.5 py-1.5 font-mono typography-micro last:border-e-0',
                                       canEdit && 'cursor-pointer',
                                       isNullVal ? 'italic text-muted-foreground' : 'text-foreground',
                                     )}
@@ -641,7 +632,7 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
                                               setEditingCell(null);
                                             }
                                           }}
-                                          className="h-6 min-w-0 flex-1 rounded border border-ring bg-background px-1.5 font-mono text-[0.6875rem] text-foreground focus-visible:outline-none"
+                                          className="h-6 min-w-0 flex-1 rounded border border-ring bg-background px-1.5 font-mono typography-micro text-foreground focus-visible:outline-none"
                                         />
                                         {editingCell.nullable ? (
                                           <button
@@ -652,7 +643,7 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
                                               )
                                             }
                                             className={cn(
-                                              'rounded border px-1 py-0.5 text-[0.5625rem]',
+                                              'rounded border px-1 py-0.5 typography-micro',
                                               editingCell.isNull
                                                 ? 'border-border bg-interactive-selection font-medium text-foreground'
                                                 : 'border-border text-muted-foreground',
@@ -666,7 +657,7 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
                                           aria-label="保存单元格"
                                           disabled={savingCell}
                                           onClick={() => void handleCommitCellEdit()}
-                                          className="rounded border border-border/70 bg-interactive-selection px-1.5 py-0.5 text-[0.625rem] font-medium text-foreground hover:bg-interactive-hover"
+                                          className="rounded border border-border/70 bg-interactive-selection px-1.5 py-0.5 typography-micro font-medium text-foreground hover:bg-interactive-hover"
                                         >
                                           存
                                         </button>
@@ -686,7 +677,7 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
                 </div>
               </div>
 
-              <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border/70 bg-muted/10 px-3 py-1.5 text-[0.6875rem] text-muted-foreground">
+              <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-edge-muted bg-muted/10 px-3 py-1.5 typography-micro text-muted-foreground">
                 <span className="min-w-0 truncate tabular-nums">
                   共 {page.total_count} 行 · 双击单元格可直接编辑（校验失败自动回滚）
                 </span>
@@ -697,7 +688,7 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
                     variant="outline"
                     disabled={!canPrev}
                     onClick={() => setOffset((prev) => Math.max(0, prev - limit))}
-                    className="h-6 shrink-0 whitespace-nowrap px-2 text-[0.6875rem]"
+                    className="h-6 shrink-0 whitespace-nowrap px-2 typography-micro"
                   >
                     <Icon name="arrow-left-s" className="size-3.5" />
                     <span>上一页</span>
@@ -712,7 +703,7 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
                     variant="outline"
                     disabled={!canNext}
                     onClick={() => setOffset((prev) => prev + limit)}
-                    className="h-6 shrink-0 whitespace-nowrap px-2 text-[0.6875rem]"
+                    className="h-6 shrink-0 whitespace-nowrap px-2 typography-micro"
                   >
                     <span>下一页</span>
                     <Icon name="arrow-right-s" className="size-3.5" />
@@ -721,7 +712,7 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
               </div>
             </>
           ) : null}
-        </div>
+        </StudioQueryBody>
       ) : (
         <DatabaseErdCanvas
           status={erdState.status}

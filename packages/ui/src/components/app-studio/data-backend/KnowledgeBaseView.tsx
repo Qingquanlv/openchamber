@@ -23,9 +23,9 @@ const FILE_CATEGORY_LABEL: { [key: string]: string } = {
 };
 
 const SEVERITY_DOT_CLASS: { [key: string]: string } = {
-  critical: 'bg-rose-500',
-  high: 'bg-amber-500',
-  medium: 'bg-sky-500',
+  critical: 'bg-[var(--status-error)]',
+  high: 'bg-[var(--status-warning)]',
+  medium: 'bg-[var(--status-info)]',
 };
 
 const formatBytes = (bytes: number): string => {
@@ -119,8 +119,8 @@ const KnowledgeBaseContent: React.FC<KnowledgeBaseViewProps> = ({
         data-kb-view="true"
         className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-xs text-muted-foreground"
       >
-        <Icon name="error-warning" className="size-6 text-destructive" />
-        <p className="text-destructive">{error}</p>
+        <Icon name="error-warning" className="size-6 text-[var(--status-error-text)]" />
+        <p className="text-[var(--status-error-text)]">{error}</p>
         <Button
           type="button"
           size="sm"
@@ -137,28 +137,28 @@ const KnowledgeBaseContent: React.FC<KnowledgeBaseViewProps> = ({
   return (
     <div
       data-kb-view="true"
-      className="flex h-full min-h-0 flex-col overflow-y-auto bg-background p-4"
+      className="flex h-full min-h-0 flex-col overflow-y-auto bg-background p-4 [overflow-wrap:anywhere]"
     >
       <div className="mx-auto flex w-full max-w-4xl flex-col gap-4">
         <section
           data-kb-summary-section="true"
-          className="rounded-lg border border-border/70 bg-card p-4"
+          className="oc-tile rounded-xl p-4"
         >
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-edge-muted pb-2.5">
             <div className="flex min-w-0 flex-wrap items-center gap-2">
               <Icon name="book-open" className="size-3.5 shrink-0 text-muted-foreground" />
-              <h3 className="truncate text-xs font-semibold text-foreground">
+              <h3 className="truncate typography-ui-label font-semibold text-foreground">
                 {kb?.project || '项目知识库 (KB v2)'}
               </h3>
               {kb?.initialized && kb.lint ? (
                 <span
                   data-kb-lint-badge={kb.lint.valid ? 'valid' : 'invalid'}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-muted/60 px-2 py-0.5 text-[0.6875rem] font-medium text-foreground"
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-muted/60 px-2 py-0.5 typography-micro font-medium text-foreground"
                 >
                   <span
                     className={cn(
                       'size-1.5 shrink-0 rounded-full',
-                      kb.lint.valid ? 'bg-emerald-500' : 'bg-rose-500',
+                      kb.lint.valid ? 'bg-[var(--status-success)]' : 'bg-[var(--status-error)]',
                     )}
                   />
                   <span>
@@ -215,7 +215,7 @@ const KnowledgeBaseContent: React.FC<KnowledgeBaseViewProps> = ({
                 </p>
               ) : null}
 
-              <div className="flex flex-wrap items-center gap-2 text-[0.6875rem] text-muted-foreground tabular-nums">
+              <div className="flex flex-wrap items-center gap-2 typography-micro text-muted-foreground tabular-nums">
                 <span>领域模块: {kb.domains.length}</span>
                 <span>全局不变量: {kb.global_invariants.length}</span>
                 <span>知识文件: {kb.files.length}</span>
@@ -230,9 +230,9 @@ const KnowledgeBaseContent: React.FC<KnowledgeBaseViewProps> = ({
               </div>
 
               {kb.lint && (kb.lint.errors.length > 0 || kb.lint.warnings.length > 0) ? (
-                <div className="space-y-1 rounded-md bg-muted/40 p-2.5 text-[0.6875rem]">
+                <div className="space-y-1 rounded-md bg-muted/40 p-2.5 typography-micro">
                   {kb.lint.errors.map((msg) => (
-                    <div key={`err-${msg}`} className="text-destructive">
+                    <div key={`err-${msg}`} className="text-[var(--status-error-text)]">
                       错误: {msg}
                     </div>
                   ))}
@@ -245,7 +245,7 @@ const KnowledgeBaseContent: React.FC<KnowledgeBaseViewProps> = ({
               ) : null}
 
               {kb.shared_capabilities.length > 0 ? (
-                <div className="flex flex-wrap items-center gap-1.5 text-[0.6875rem]">
+                <div className="flex flex-wrap items-center gap-1.5 typography-micro">
                   <span className="text-muted-foreground">共享能力:</span>
                   {kb.shared_capabilities.map((cap) => (
                     <span
@@ -260,7 +260,7 @@ const KnowledgeBaseContent: React.FC<KnowledgeBaseViewProps> = ({
 
               {kb.global_invariants.length > 0 ? (
                 <div className="space-y-1.5">
-                  <div className="text-[0.6875rem] font-semibold text-muted-foreground">
+                  <div className="typography-micro font-semibold text-muted-foreground">
                     全局不变量 ({kb.global_invariants.length})
                   </div>
                   <div className="flex flex-col gap-1.5">
@@ -276,7 +276,7 @@ const KnowledgeBaseContent: React.FC<KnowledgeBaseViewProps> = ({
                           )}
                         />
                         <div className="min-w-0 flex-1">
-                          <span className="font-mono text-[0.6875rem] font-medium text-muted-foreground">
+                          <span className="font-mono typography-micro font-medium text-muted-foreground">
                             {inv.id}
                           </span>
                           <p className="mt-0.5 text-xs text-foreground">{inv.statement}</p>
@@ -295,7 +295,7 @@ const KnowledgeBaseContent: React.FC<KnowledgeBaseViewProps> = ({
               data-kb-sync-notice="true"
               className={cn(
                 'mt-2.5 text-xs',
-                syncNotice.ok ? 'text-emerald-600' : 'text-destructive',
+                syncNotice.ok ? 'text-[var(--status-success-text)]' : 'text-[var(--status-error-text)]',
               )}
             >
               {syncNotice.text}
@@ -306,12 +306,12 @@ const KnowledgeBaseContent: React.FC<KnowledgeBaseViewProps> = ({
         {kb?.initialized ? (
           <section
             data-kb-domains-section="true"
-            className="rounded-lg border border-border/70 bg-card p-4"
+            className="oc-tile rounded-xl p-4"
           >
-            <div className="flex items-center justify-between border-b border-border/60 pb-2.5">
+            <div className="flex items-center justify-between border-b border-edge-muted pb-2.5">
               <div className="flex items-center gap-2">
                 <Icon name="folder" className="size-3.5 shrink-0 text-muted-foreground" />
-                <h3 className="text-xs font-semibold text-foreground">
+                <h3 className="typography-ui-label font-semibold text-foreground">
                   领域知识 ({kb.domains.length})
                 </h3>
               </div>
@@ -325,11 +325,11 @@ const KnowledgeBaseContent: React.FC<KnowledgeBaseViewProps> = ({
                   <article
                     key={domain.id}
                     data-kb-domain={domain.id}
-                    className="space-y-2 rounded-lg border border-border/60 bg-background p-3"
+                    className="space-y-2 oc-tile-inset rounded-lg p-3"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex min-w-0 items-center gap-2">
-                        <span className="font-mono text-xs font-semibold text-foreground">
+                        <span className="font-mono typography-ui-label font-semibold text-foreground">
                           {domain.id}
                         </span>
                         <span className="truncate text-xs text-muted-foreground">
@@ -339,7 +339,7 @@ const KnowledgeBaseContent: React.FC<KnowledgeBaseViewProps> = ({
                       <button
                         type="button"
                         onClick={() => handleOpenFile(domain.spec_path)}
-                        className="shrink-0 text-[0.6875rem] text-muted-foreground hover:text-foreground hover:underline"
+                        className="shrink-0 typography-micro text-muted-foreground hover:text-foreground hover:underline"
                       >
                         查看 Spec
                       </button>
@@ -355,7 +355,7 @@ const KnowledgeBaseContent: React.FC<KnowledgeBaseViewProps> = ({
 
                     {domain.invariants.length > 0 ? (
                       <div className="space-y-1">
-                        <div className="text-[0.6875rem] font-medium text-muted-foreground">
+                        <div className="typography-micro font-medium text-muted-foreground">
                           领域不变量 ({domain.invariants.length})
                         </div>
                         {domain.invariants.map((inv) => (
@@ -370,7 +370,7 @@ const KnowledgeBaseContent: React.FC<KnowledgeBaseViewProps> = ({
                               )}
                             />
                             <div className="min-w-0 flex-1">
-                              <span className="font-mono text-[0.6875rem] text-muted-foreground">
+                              <span className="font-mono typography-micro text-muted-foreground">
                                 {inv.id}:
                               </span>{' '}
                               <span className="text-foreground">{inv.statement}</span>
@@ -382,10 +382,10 @@ const KnowledgeBaseContent: React.FC<KnowledgeBaseViewProps> = ({
 
                     {domain.decisions.length > 0 ? (
                       <div className="space-y-1">
-                        <div className="text-[0.6875rem] font-medium text-muted-foreground">
+                        <div className="typography-micro font-medium text-muted-foreground">
                           架构决策 ({domain.decisions.length})
                         </div>
-                        <ul className="list-disc space-y-0.5 ps-4 text-[0.6875rem] text-muted-foreground">
+                        <ul className="list-disc space-y-0.5 ps-4 typography-micro text-muted-foreground">
                           {domain.decisions.map((dec) => (
                             <li key={dec}>{dec}</li>
                           ))}
@@ -400,7 +400,7 @@ const KnowledgeBaseContent: React.FC<KnowledgeBaseViewProps> = ({
                             key={codePath}
                             type="button"
                             onClick={() => handleOpenFile(codePath)}
-                            className="inline-flex max-w-full items-center gap-1 rounded-md border border-border/60 bg-muted/20 px-2 py-0.5 font-mono text-[0.6875rem] text-foreground transition-colors hover:bg-interactive-hover"
+                            className="inline-flex max-w-full items-center gap-1 rounded-md border border-border/60 bg-muted/20 px-2 py-0.5 font-mono typography-micro text-foreground transition-colors hover:bg-interactive-hover"
                           >
                             <Icon
                               name="file-code"
@@ -421,12 +421,12 @@ const KnowledgeBaseContent: React.FC<KnowledgeBaseViewProps> = ({
         {kb && kb.files.length > 0 ? (
           <section
             data-kb-files-section="true"
-            className="rounded-lg border border-border/70 bg-card p-4"
+            className="oc-tile rounded-xl p-4"
           >
-            <div className="flex items-center justify-between border-b border-border/60 pb-2.5">
+            <div className="flex items-center justify-between border-b border-edge-muted pb-2.5">
               <div className="flex items-center gap-2">
                 <Icon name="file-text" className="size-3.5 shrink-0 text-muted-foreground" />
-                <h3 className="text-xs font-semibold text-foreground">
+                <h3 className="typography-ui-label font-semibold text-foreground">
                   知识库文件 ({kb.files.length})
                 </h3>
               </div>
@@ -441,14 +441,14 @@ const KnowledgeBaseContent: React.FC<KnowledgeBaseViewProps> = ({
                   className="flex w-full items-center justify-between gap-2 rounded-md border border-border/60 bg-background px-2.5 py-1.5 text-start text-xs transition-colors hover:bg-interactive-hover"
                 >
                   <div className="flex min-w-0 items-center gap-2">
-                    <span className="shrink-0 rounded bg-muted/60 px-1.5 py-0.5 text-[0.625rem] text-muted-foreground">
+                    <span className="shrink-0 rounded bg-muted/60 px-1.5 py-0.5 typography-micro text-muted-foreground">
                       {FILE_CATEGORY_LABEL[file.category] ?? file.category}
                     </span>
-                    <span className="truncate font-mono text-[0.6875rem] text-foreground">
+                    <span className="truncate font-mono typography-micro text-foreground">
                       {file.path}
                     </span>
                   </div>
-                  <span className="shrink-0 font-mono text-[0.6875rem] text-muted-foreground tabular-nums">
+                  <span className="shrink-0 font-mono typography-micro text-muted-foreground tabular-nums">
                     {formatBytes(file.size_bytes)}
                   </span>
                 </button>

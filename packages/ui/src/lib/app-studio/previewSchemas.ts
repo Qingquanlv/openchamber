@@ -12,3 +12,12 @@ export const previewActorSchema = z.object({
   available: z.boolean().default(false),
   authenticated: z.boolean().default(true),
 });
+
+export const diagramActorSchema = previewActorSchema.pick({
+  actor_id: true,
+  label: true,
+  role: true,
+}).extend({
+  preview_actor_id: z.string().nullish(),
+  preview_available: z.boolean().nullish(),
+});

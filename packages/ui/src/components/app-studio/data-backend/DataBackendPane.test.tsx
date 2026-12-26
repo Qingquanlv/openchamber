@@ -103,6 +103,8 @@ const couponApplyBodySchema = z.object({
 });
 
 interface MockDataBackendState {
+  unavailable: boolean;
+  openApiRoute?: { source: string; path: string };
   openApiCalls: Array<{ targetDir: string | null; onlyChanged: boolean; sliceId: string | null }>;
   componentsCalls: Array<{ targetDir: string | null; sliceId: string | null }>;
   componentsPayloadByDir: { [dir: string]: { [key: string]: TestJsonValue } };
@@ -127,6 +129,7 @@ interface MockDataBackendState {
 }
 
 const mockState: MockDataBackendState = {
+  unavailable: false,
   openApiCalls: [],
   componentsCalls: [],
   componentsPayloadByDir: {},
@@ -157,6 +160,8 @@ const mockState: MockDataBackendState = {
 };
 
 function resetMockState(): void {
+  mockState.unavailable = false;
+  delete mockState.openApiRoute;
   mockState.openApiCalls = [];
   mockState.componentsCalls = [];
   mockState.componentsPayloadByDir = {};
@@ -264,6 +269,8 @@ views {
 const ORDERS_CASES = [
   {
     case_id: 'apply_coupon_happy',
+    auth_actor: 'user',
+    ui_route: '/orders',
     title: '满减券核销成功路径',
     feature_id: 'orders',
     capability_id: 'orders.apply_coupon',
@@ -312,6 +319,8 @@ const ORDERS_CASES = [
   },
   {
     case_id: 'reject_expired_coupon',
+    auth_actor: 'auditor',
+    ui_route: '/audit',
     title: '过期优惠券拒绝扣减',
     feature_id: 'orders',
     capability_id: 'orders.reject_expired',
@@ -353,6 +362,9 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
     mockState.externalRequests.push(rawUrl);
   }
 
+  if (mockState.unavailable && url.pathname.startsWith('/api/fda/studio/')) {
+    return Response.json({ error: 'Studio unavailable' }, { status: 503 });
+  }
   if (url.pathname === '/api/session-warming') {
     return Response.json({ revision: 0, enabled: false, minutes: 60, sessions: [] });
   }
@@ -464,11 +476,11 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
       slice_id: sliceId,
       only_changed: onlyChanged,
       changed_route_signatures: ['POST /api/v1/coupons/apply'],
-      source: 'asgi',
+      source: mockState.openApiRoute?.source ?? 'asgi',
       openapi: {
         openapi: '3.1.0',
         info: { title: 'Shop FastAPI', version: '1.2.0' },
-        paths,
+        paths: mockState.openApiRoute ? { [mockState.openApiRoute.path]: { get: { responses: {} } } } : paths,
         components: {
           schemas: {
             CouponApplyIn: {
@@ -896,12 +908,19 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
       database_label: 'PostgreSQL',
       actors: includeMultiRole
         ? [
-            { actor_id: 'user', label: '普通用户', role: 'user' },
+            { actor_id: 'user', label: '普通用户', role: 'user', preview_actor_id: 'demo_user', preview_available: true },
+            { actor_id: 'auditor', label: '审计员', role: 'auditor', preview_actor_id: null, preview_available: false },
+            { actor_id: 'seller', label: '卖家', role: 'seller', preview_actor_id: 'demo_shop', preview_available: true },
             { actor_id: 'guest', label: '游客', role: 'anonymous' },
           ]
         : [],
       role_module_edges: includeMultiRole
         ? [
+            {
+              actor_id: 'auditor', feature_id: 'orders', ui_route: '/audit', access: 'block', label: '403',
+              origin: 'case', declared_routes: [{ route_id: 'GET /api/v1/audit' }],
+            },
+            { actor_id: 'seller', feature_id: 'coupons', ui_route: null, origin: 'source', declared_routes: [{ route_id: 'GET /api/v1/coupons' }] },
             { actor_id: 'user', feature_id: 'orders', ui_route: '/orders', access: 'allow', label: '', changed: true },
             { actor_id: 'guest', feature_id: 'orders', ui_route: '/orders', access: 'block', label: '401', changed: false },
           ]
@@ -911,16 +930,16 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
           feature_id: 'orders',
           title: '订单与核销',
           change: 'modified',
-          route_ids: ['POST /api/v1/coupons/apply'],
+          route_ids: ['POST /api/v1/coupons/apply', 'GET /api/v1/audit'],
           table_ids: ['table:orders'],
-          ui_routes: ['ui-route:/orders'],
+          ui_routes: ['ui-route:/orders', 'ui-route:/audit'],
           case_count: 2,
         },
         {
           feature_id: 'coupons',
           title: '优惠券管理',
           change: 'added',
-          route_ids: ['GET /api/v1/coupons'],
+          route_ids: ['GET /api/v1/coupons', 'POST /api/v1/coupons'],
           table_ids: ['table:coupons'],
           ui_routes: ['ui-route:/coupons'],
           case_count: 0,
@@ -1247,7 +1266,80 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
     void dom.happyDOM.close();
   });
 
-  test('renders strictly 7 navigation rows in order and integrates into AppStudioStage Tab 2', async () => {
+  test('failed API queries keep refresh available without presenting an empty contract', async () => {
+    mockState.unavailable = true;
+    mount(<DataBackendPane />);
+    const api = () => container?.querySelector('[data-openapi-doc-view]');
+    await waitForCondition(() => Boolean(api()?.querySelector('[role="alert"]')));
+    expect(api()?.textContent).not.toContain('0 个接口');
+    expect(api()?.textContent).not.toContain('未发现可展示的 OpenAPI 路由');
+    expect(api()?.querySelector('aside')).toBeNull();
+
+    mockState.unavailable = false;
+    await act(async () => api()?.querySelector<HTMLButtonElement>('[aria-label="刷新 OpenAPI"]')?.click());
+    await waitForCondition(() => Boolean(api()?.querySelector('[data-openapi-endpoint]')));
+    expect(api()?.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  test('architecture load errors do not claim there are no components or cases', async () => {
+    mockState.unavailable = true;
+    useAppStudioStore.setState({ activeStageTab: 'spec' });
+    mount(<AppStudioStage />);
+    const hub = () => container?.querySelector('[data-feature-diagram-hub]');
+    await waitForCondition(() => Boolean(hub()?.querySelector('[role="alert"]')));
+    expect(hub()?.textContent).not.toContain('暂无结构化组件拓扑');
+    await act(async () => hub()?.querySelector<HTMLButtonElement>('[data-diagram-mode="flowchart"]')?.click());
+    expect(hub()?.querySelector('[data-case-tree]')).toBeNull();
+    expect(hub()?.querySelector('[data-case-origin-filter-bar]')).toBeNull();
+    expect(hub()?.querySelector('[role="alert"]')).not.toBeNull();
+  });
+
+  test('failed database and settings loads stay distinct from empty workspaces', async () => {
+    mockState.unavailable = true;
+    mount(<DataBackendPane initialSection="database" />);
+    await waitForCondition(() => Boolean(container?.querySelector('[data-database-grid-erd-view] [role="alert"]')));
+    expect(container?.textContent).not.toContain('暂无数据表');
+    expect(container?.textContent).not.toContain('暂未检测到');
+    await act(async () => container?.querySelector<HTMLButtonElement>('[data-data-backend-nav-item="settings"]')?.click());
+    await waitForCondition(() => Boolean(container?.querySelector('[data-settings-env-section] [role="alert"]')));
+    expect(container?.textContent).not.toContain('暂无配置项');
+    expect(container?.querySelector('[data-settings-devserver-section]')).not.toBeNull();
+  });
+
+  test('sandbox cannot save defaults after a failed read and can retry without leaving the tab', async () => {
+    mockState.unavailable = true;
+    mount(<DataBackendPane initialSection="mock" />);
+    const section = () => container?.querySelector('[data-settings-mock-section]');
+    await waitForCondition(() => Boolean(section()?.querySelector('[role="alert"]')));
+    expect(section()?.querySelector('[data-settings-save-mock]')).toBeNull();
+    expect(container?.querySelector('[data-settings-webhook-form]')).not.toBeNull();
+
+    mockState.unavailable = false;
+    await act(async () => section()?.querySelector<HTMLButtonElement>('[role="alert"] button')?.click());
+    await waitForCondition(() => Boolean(section()?.querySelector('[data-settings-save-mock]')));
+    expect(section()?.querySelector('[role="alert"]')?.textContent).toBeUndefined();
+    expect(mockState.settingsUpdates).toHaveLength(0);
+
+    mockState.unavailable = true;
+    await act(async () => container?.querySelector<HTMLButtonElement>('[data-data-backend-nav-item="settings"]')?.click());
+    await waitForCondition(() => Boolean(container?.querySelector('[data-settings-env-section] [role="alert"]')));
+    expect(container?.querySelector('[data-env-missing-key]')).not.toBeNull();
+    expect(container?.querySelector<HTMLButtonElement>('[data-settings-save-env]')?.disabled).toBe(true);
+  });
+
+  test('a fresh settings snapshot from webhook replay clears an earlier read failure', async () => {
+    mockState.unavailable = true;
+    mount(<DataBackendPane initialSection="mock" />);
+    const section = () => container?.querySelector('[data-settings-mock-section]');
+    await waitForCondition(() => Boolean(section()?.querySelector('[role="alert"]')));
+    mockState.unavailable = false;
+    await act(async () => container?.querySelector<HTMLButtonElement>('[data-settings-send-webhook]')?.click());
+    await waitForCondition(() => Boolean(container?.querySelector('[data-settings-webhook-deliveries]')));
+    expect(section()?.querySelector('[role="alert"]')?.textContent).toBeUndefined();
+    expect(section()?.querySelector<HTMLButtonElement>('[data-settings-save-mock]')?.disabled).toBe(false);
+  });
+
+  test('keeps configuration sections in order when opened from App Studio', async () => {
     useAppStudioStore.setState({ activeStageTab: 'preview' });
     mount(<AppStudioStage />);
     await flushMicrotasks();
@@ -1271,14 +1363,100 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
       'settings',
     ]);
     expect(navButtons.map((el) => el.textContent?.trim())).toEqual([
-      'OpenAPI 接口文档',
-      '数据库表 (Data)',
-      '数据基线 (Baselines)',
-      '知识库 (KB)',
-      'Mock 沙盒',
-      '应用设置 (App Settings)',
+      'OpenAPI docs',
+      'Tables',
+      'Baselines',
+      'Knowledge base',
+      'Mock sandbox',
+      'App settings',
     ]);
   });
+
+  test('search accepts an HTTP signature and recovers the selected endpoint after no matches', async () => {
+    mount(<DataBackendPane />);
+    const selected = () => container?.querySelector('[data-openapi-endpoint][aria-current="true"]');
+    await waitForCondition(() => Boolean(container?.querySelector('[data-openapi-endpoint]')));
+    const search = container?.querySelector<HTMLInputElement>('[aria-label="筛选接口"]');
+    if (!search) throw new Error('Missing endpoint filter');
+    act(() => container?.querySelector<HTMLButtonElement>('[data-openapi-endpoint="GET /api/v1/orders"]')?.click());
+    setInputValue(search, 'post /api/v1/coupons/apply');
+    expect(selected()?.getAttribute('data-openapi-endpoint')).toBe('POST /api/v1/coupons/apply');
+    setInputValue(search, 'apply_coupon');
+    expect(selected()?.textContent).toContain('核销优惠券');
+    setInputValue(search, 'no-match');
+    expect(selected()).toBeNull();
+    expect(container?.querySelector('[data-openapi-try-toggle]')).toBeNull();
+    const reset = container?.querySelector<HTMLButtonElement>('[data-openapi-doc-view] [role="status"] button');
+    act(() => reset?.click());
+    expect(search.value).toBe('');
+    expect(selected()?.getAttribute('data-openapi-endpoint')).toBe('GET /api/v1/orders');
+    expect(document.activeElement).toBe(search);
+  });
+
+  test('filtering to another endpoint hides the previous response and keeps the request draft', async () => {
+    mount(<DataBackendPane />);
+    await waitForCondition(() => Boolean(container?.querySelector('[data-openapi-endpoint]')));
+    act(() => container?.querySelector<HTMLButtonElement>('[data-openapi-try-toggle]')?.click());
+    const body = () => container?.querySelector<HTMLTextAreaElement>('[data-openapi-try-body]');
+    const search = container?.querySelector<HTMLInputElement>('[aria-label="筛选接口"]');
+    const input = body();
+    if (!input || !search) throw new Error('Missing request body or endpoint filter');
+    setInputValue(input, '{"code":"SAVE20"}');
+    await act(async () => container?.querySelector<HTMLButtonElement>('[data-openapi-try-send]')?.click());
+    await waitForCondition(() => Boolean(container?.querySelector('[data-openapi-try-response]')));
+    setInputValue(search, 'orders');
+    expect(container?.querySelector('[data-openapi-try-response]')).toBeNull();
+    expect(body()).toBeNull();
+    setInputValue(search, '');
+    expect(body()?.value).toBe('{"code":"SAVE20"}');
+  });
+
+  test('an invalid Bearer token stays masked and leaves the request ready to retry', async () => {
+    mount(<DataBackendPane />);
+    await waitForCondition(() => Boolean(container?.querySelector('[data-openapi-endpoint]')));
+    act(() => container?.querySelector<HTMLButtonElement>('[data-openapi-try-toggle]')?.click());
+    const token = container?.querySelector<HTMLInputElement>('[data-openapi-try-token]');
+    const send = container?.querySelector<HTMLButtonElement>('[data-openapi-try-send]');
+    if (!token || !send) throw new Error('Missing request controls');
+    expect(token.type).toBe('password');
+    setInputValue(token, '无效');
+    await act(async () => send.click());
+    expect(container?.querySelector('[data-openapi-try-error]')?.textContent).toContain('Bearer');
+    expect(mockState.tryItCalls).toHaveLength(0);
+    expect(send.disabled).toBe(false);
+  });
+
+  for (const [host, source, path, prefix] of [
+    ['aba1-studio.localhost', 'ast', '/health', '/api/v1'],
+    ['aba1-studio.localhost', 'ast', '/api/v1/health', ''],
+    ['aba1-studio.localhost', 'ast', '/api/v2/items', ''],
+    ['aba1-studio.localhost', 'ast', '/v2/orders', ''],
+    ['aba1-studio.localhost', 'runtime', '/health', ''],
+    ['local.test', 'ast', '/health', ''],
+  ] as const) {
+    test(`OpenAPI sends ${host} ${source} ${path} through the correct preview base`, async () => {
+      const originalUrl = dom.location.href;
+      try {
+        dom.happyDOM.setURL(`https://${host}/`);
+        mockState.openApiRoute = { source, path };
+        mount(<DataBackendPane />);
+        await waitForCondition(() => Boolean(container?.querySelector('[data-openapi-endpoint]')));
+        act(() => container?.querySelector<HTMLButtonElement>('[data-openapi-try-toggle]')?.click());
+        const base = container?.querySelector<HTMLInputElement>('[data-openapi-try-base]');
+        const send = container?.querySelector<HTMLButtonElement>('[data-openapi-try-send]');
+        if (!base || !send) throw new Error('Missing request controls');
+        const proxy = `/__app_preview/${cartPreviewKey()}`;
+        expect(base.value).toBe(proxy + prefix);
+        await act(async () => send.click());
+        expect(mockState.tryItCalls[0]?.path).toBe(proxy + prefix + path);
+        setInputValue(base, proxy + '/custom/');
+        await act(async () => send.click());
+        expect(mockState.tryItCalls[1]?.path).toBe(proxy + '/custom' + path);
+      } finally {
+        dom.happyDOM.setURL(originalUrl);
+      }
+    });
+  }
 
   test('Row 1 OpenApiDocView renders offline spec, toggles changed filter, and executes Try-It request', async () => {
     mount(<DataBackendPane />);
@@ -1462,6 +1640,71 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
     }
   });
 
+  test('browsing a fallback requirement from the project root never queues its preview account', async () => {
+    mockState.enableMultiRoleC4 = true;
+    useAppStudioStore.setState({
+      activeStageTab: 'spec', activeTargetDirectory: '/workspace/shop-app',
+      activeSliceId: null, activeChatScopeKind: 'global-chat',
+    });
+    mount(<AppStudioStage />);
+    await waitForCondition(() => Boolean(container?.querySelector('[data-diagram-role-trigger]')));
+    await act(async () => container?.querySelector<HTMLButtonElement>('[data-diagram-role-trigger]')?.click());
+    await act(async () => document.querySelector<HTMLElement>('[data-diagram-role-option="seller"]')?.click());
+    expect(container?.querySelector('[data-diagram-role-trigger]')?.textContent).toContain('卖家');
+    expect(Object.values(useAppStudioStageStore.getState().diagramRoleByWorkspace).some((c) => c?.pendingPreviewActorId)).toBe(false);
+    await act(async () => {
+      useAppStudioStore.setState({
+        activeTargetDirectory: '/workspace/.worktrees/shop-app/cart-coupon',
+        activeSliceId: 'cart-coupon', activeChatScopeKind: 'requirement',
+      });
+    });
+    await waitForCondition(() => Boolean(container?.querySelector('[data-diagram-role-trigger]')));
+    expect(container?.querySelector('[data-c4-feature-card="orders"]')).not.toBeNull();
+  });
+
+  test('links the preview account to its role and lets a role without an account inspect blocked cases', async () => {
+    mockState.enableMultiRoleC4 = true;
+    const dir = '/workspace/.worktrees/shop-app/cart-coupon';
+    useAppStudioStore.setState({ activeStageTab: 'spec' });
+    useAppStudioStageStore.setState({ selectedActorIdByDir: { [dir]: 'demo_shop' } });
+    mount(<AppStudioStage />);
+    await waitForCondition(() => Boolean(container?.querySelector('[data-c4-feature-card="coupons"]')));
+    const trigger = container?.querySelector<HTMLButtonElement>('[data-diagram-role-trigger]');
+    if (!trigger) throw new Error('Missing architecture role menu');
+    expect(trigger.textContent).toContain('卖家');
+    expect(container?.querySelector('[data-c4-feature-card="coupons"]')?.textContent).toContain('1 API');
+    expect(container?.querySelector('[data-c4-feature-card="orders"]')).toBeNull();
+    expect(container?.querySelector('[data-c4-component-node="ui:/coupons"]')).toBeNull();
+    expect(container?.querySelector('[data-c4-edge="actor:seller->mod:coupons"]')).not.toBeNull();
+
+    await act(async () => trigger.click());
+    const auditor = document.querySelector<HTMLElement>('[data-diagram-role-option="auditor"]');
+    if (!auditor) throw new Error('Missing role without a demo account');
+    await act(async () => auditor.click());
+    expect(trigger.textContent).toContain('审计员');
+    expect(container?.querySelector('[data-c4-feature-card="orders"]')?.textContent).toContain('1 API');
+    expect(container?.querySelector('[data-c4-feature-card="coupons"]')).toBeNull();
+    expect(container?.querySelector('[data-c4-component-node="ui:/orders"]')).toBeNull();
+    expect(container?.querySelector('[data-c4-edge="actor:auditor->ui:/audit"]')?.textContent).toContain('403');
+    await act(async () => container?.querySelector<HTMLButtonElement>('[data-diagram-mode="flowchart"]')?.click());
+    expect(container?.querySelector('[data-case-item="reject_expired_coupon"]')).not.toBeNull();
+    expect(container?.querySelector('[data-case-item="apply_coupon_happy"]')).toBeNull();
+    expect(useAppStudioStageStore.getState().selectedActorIdByDir[dir]).toBe('demo_shop');
+    expect(Object.values(useAppStudioStageStore.getState().diagramRoleByWorkspace)).toEqual([{ roleId: 'auditor' }]);
+
+    await act(async () => trigger.click());
+    await act(async () => document.querySelector<HTMLElement>('[data-diagram-role-option="user"]')?.click());
+    expect(container?.querySelector('[data-case-item="apply_coupon_happy"]')).not.toBeNull();
+    expect(container?.querySelector('[data-case-item="reject_expired_coupon"]')).toBeNull();
+    expect(Object.values(useAppStudioStageStore.getState().diagramRoleByWorkspace)).toEqual([
+      { roleId: 'user', pendingPreviewActorId: 'demo_user' },
+    ]);
+    await act(async () => trigger.click());
+    await act(async () => document.querySelector<HTMLElement>('[data-diagram-role-select-all]')?.click());
+    expect(container?.querySelectorAll('[data-case-item]')).toHaveLength(2);
+    expect(useAppStudioStageStore.getState().selectedActorIdByDir[dir]).toBe('demo_shop');
+  });
+
   test('Row 3 FeatureDiagramHubView renders shared Role/Module dropdowns, verdict-free Case tree, DB-level Sequence Diagram, AA Text toggle, and Multi-Role C4 view', async () => {
     mockState.enableMultiRoleC4 = true;
     useAppStudioStore.setState({ activeStageTab: 'spec' });
@@ -1473,7 +1716,7 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
     });
     await waitForCondition(() => Boolean(container?.querySelector('[data-case-item="apply_coupon_happy"]')));
 
-    // Shared top multi-select Role & Module dropdowns replace the old left Feature tree sidebar
+    // Shared top Role & Module dropdowns replace the old left Feature tree sidebar
     expect(container?.querySelector('[data-feature-tree="true"]')).toBeNull();
     expect(container?.querySelector('[data-diagram-role-trigger="true"]')).not.toBeNull();
     expect(container?.querySelector('[data-diagram-module-trigger="true"]')).not.toBeNull();

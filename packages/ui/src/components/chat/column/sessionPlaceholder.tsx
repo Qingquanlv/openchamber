@@ -11,6 +11,18 @@ import { CHAT_SCROLL_STYLE } from './chatScrollStyle';
 
 type TranslateFn = ReturnType<typeof useI18n>['t'];
 
+const studioWelcome = (t: TranslateFn) => (
+    <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-hidden px-6 text-center">
+        <div className="oc-tile mb-4 flex size-11 shrink-0 items-center justify-center rounded-2xl">
+            <Icon name="sparkling-2" className="size-6 text-[var(--primary-text)]" />
+        </div>
+        <h2 className="typography-ui-header font-semibold text-foreground">{t('studio.start.changeTitle')}</h2>
+        <p className="mt-2 max-w-60 text-balance typography-ui-label leading-relaxed text-muted-foreground">
+            {t('studio.start.changeHint')}
+        </p>
+    </div>
+);
+
 export const resolveSessionPlaceholder = ({
     t,
     draftOpen,
@@ -49,7 +61,7 @@ export const resolveSessionPlaceholder = ({
             return null;
         }
         if (isHostedStudio) {
-            return <div className="min-h-0 flex-1" />;
+            return draftPresentationExiting ? null : studioWelcome(t);
         }
         return <DraftWelcome exiting={draftPresentationExiting} />;
     }
@@ -103,6 +115,7 @@ export const resolveSessionPlaceholder = ({
     }
 
     if (messageCount === 0 && !sessionIsWorking) {
+        if (isHostedStudio && !isDesktopExpandedInput) return studioWelcome(t);
         return (
             <div
                 className={cn(

@@ -144,6 +144,7 @@ describe('TitlebarLeftControls', () => {
     expect(document.querySelector('button[aria-label="New session"]')).toBeNull();
     const homeLink = document.querySelector<HTMLAnchorElement>('[data-hosted-titlebar-home="true"]');
     expect(homeLink?.getAttribute('href')).toBe('https://home.qingquanlv.site/');
+    expect(homeLink?.textContent?.trim()).toBe('Back to home');
     expect(document.querySelector('[data-hosted-titlebar-switcher-trigger="true"]')).not.toBeNull();
   });
 });

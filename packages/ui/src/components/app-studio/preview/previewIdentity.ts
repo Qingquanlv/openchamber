@@ -1,76 +1,73 @@
+import { z } from 'zod';
 import { postMessageToPreviewFrame, resolvePreviewPeerOrigin } from '@/hooks/useAppStudioPreviewBridge';
 import { afterDelay } from '@/lib/timing/afterDelay';
-import type { extractStorageAuthEntries } from '@/stores/useAppStudioStageStore';
+import { generateUuid } from '@/lib/uuid';
+import type { PreviewAuthData, PreviewAuthEntry } from '@/stores/appStudioStageHelpers';
 
-let nextAuthRequestSeq = 0;
+export function sendDraftActor(frame: HTMLIFrameElement | null, actor: PreviewAuthData['actors'][number]) {
+  postMessageToPreviewFrame(frame, {
+    source: 'oc-app-preview-host',
+    type: 'set-preview-actor',
+    payload: {
+      actorId: actor.actor_id,
+      role: actor.role,
+      label: actor.label,
+      authenticated: actor.authenticated,
+    },
+  }, '*');
+}
 
-export function applyPreviewIdentity(
-  frame: HTMLIFrameElement,
-  entries: ReturnType<typeof extractStorageAuthEntries>,
-) {
+const authReceipt = z.object({
+  source: z.literal('oc-app-preview'),
+  type: z.literal('preview-auth-result'),
+  payload: z.object({ requestId: z.string(), ok: z.boolean() }),
+});
+
+export function applyPreviewIdentity(frame: HTMLIFrameElement, entries: PreviewAuthEntry[]) {
+  const peer = frame.contentWindow;
+  const origin = resolvePreviewPeerOrigin();
+  const first = entries[0];
+  if (!peer || !first || origin === '*' || origin === 'null') return Promise.resolve(false);
+  const requestId = generateUuid();
   return new Promise<boolean>((resolve) => {
-    if (entries.length === 0) {
-      resolve(false);
-      return;
-    }
-    const requestId = `auth-${++nextAuthRequestSeq}`;
-    const expectedOrigin = resolvePreviewPeerOrigin();
-    const ackedKeys = new Set<string>();
-    let failedAck = false;
-
+    let loaded = false;
     const finish = (ok: boolean) => {
       cancelTimeout();
       frame.removeEventListener('load', onLoad);
-      window.removeEventListener('message', onMessage);
+      window.removeEventListener('message', onResult);
       resolve(ok);
     };
-
-    const onMessage = (event: MessageEvent) => {
-      if (event.source !== frame.contentWindow || event.origin !== expectedOrigin) return;
-      const data = event.data;
-      if (!data || typeof data !== 'object') return;
-      const record = data as Record<string, unknown>;
-      if (record.source !== 'oc-app-preview' || record.type !== 'auth-token-applied') return;
-      const payload = record.payload;
-      if (!payload || typeof payload !== 'object') return;
-      const detail = payload as Record<string, unknown>;
-      if (detail.requestId !== requestId || typeof detail.storageKey !== 'string') return;
-      if (detail.ok === true) {
-        ackedKeys.add(detail.storageKey);
-      } else {
-        failedAck = true;
-      }
-    };
-
-    const onLoad = () => {
+    const send = (reload: boolean) => {
       try {
-        const storage = frame.contentWindow?.localStorage;
-        if (storage) {
-          finish(entries.every(({ name, value }) => (storage.getItem(name) ?? '') === value));
-          return;
-        }
+        if (frame.contentWindow !== peer || resolvePreviewPeerOrigin() !== origin) return finish(false);
+        const sent = postMessageToPreviewFrame(frame, {
+          source: 'oc-app-preview-host',
+          type: reload ? 'apply-auth-token' : 'verify-auth-token',
+          payload: { requestId, entries, storageKey: first.name, token: first.value, reload },
+        }, origin);
+        if (!sent) finish(false);
       } catch {
-        // Hosted cross-origin previews block direct localStorage inspection;
-        // accept only when the injected bridge acknowledged every key write.
+        finish(false);
       }
-      finish(!failedAck && entries.every(({ name }) => ackedKeys.has(name)));
     };
-
+    const onResult = (event: MessageEvent<unknown>) => {
+      if (event.origin !== origin || event.source !== peer) return;
+      const parsed = authReceipt.safeParse(event.data);
+      if (!parsed.success || parsed.data.payload.requestId !== requestId) return;
+      if (loaded || !parsed.data.payload.ok) finish(parsed.data.payload.ok);
+    };
+    const onLoad = () => {
+      loaded = true;
+      if (origin !== window.location.origin) return send(false);
+      try {
+        finish(entries.every(({ storage, name, value }) => (peer[storage].getItem(name) ?? '') === value));
+      } catch {
+        finish(false);
+      }
+    };
     const cancelTimeout = afterDelay(10000, () => finish(false));
-    window.addEventListener('message', onMessage);
+    window.addEventListener('message', onResult);
     frame.addEventListener('load', onLoad);
-    const sent = entries.every((entry, index) =>
-      postMessageToPreviewFrame(frame, {
-        source: 'oc-app-preview-host',
-        type: 'apply-auth-token',
-        payload: {
-          requestId,
-          token: entry.value,
-          storageKey: entry.name,
-          reload: index === entries.length - 1,
-        },
-      }),
-    );
-    if (!sent) finish(false);
+    send(true);
   });
 }

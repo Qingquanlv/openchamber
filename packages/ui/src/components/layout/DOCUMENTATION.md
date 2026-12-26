@@ -254,7 +254,9 @@ so it survives the sidebar closing and reopening. A folder change remounts the t
   the rail tooltip mounts its all-session cost reader only while open.
 - Raw previews show message-id suffixes because the prefixes are shared. Text
   remains React-escaped, and zero token counts remain visible before streaming.
-- The header leaves context usage to the inline Work Status card's Session
+- Hosted Studio omits context usage, project actions and the Work Status toggle
+  from the header. Other web and desktop layouts keep these controls.
+- Outside hosted Studio the header leaves context usage to the inline Work Status card's Session
   section (the overlay form leaves the chip in place), and leaves project/branch metadata to visible Work Status. Hiding the
   card or its Session section restores the header's context readout. That
   readout adds the total cost, subagents included, only when it is above zero:

@@ -83,6 +83,7 @@ const postedHostMessageSchema = z.object({
       actorId: z.string().optional(),
       path: z.string().optional(),
       token: z.string().optional(),
+      requestId: z.string().optional(),
       storageKey: z.string().optional(),
       reload: z.boolean().optional(),
       cssText: z.string().optional(),
@@ -538,24 +539,25 @@ function queryButton(root: ParentNode | null | undefined, selector: string): HTM
   return node instanceof dom.HTMLButtonElement ? node : null;
 }
 
-async function openMoreMenu() {
-  const trigger = queryButton(container, '[data-preview-more-trigger]');
-  if (!trigger) throw new Error('Missing stage actions');
+async function clickTrigger(selector: string) {
+  const trigger = queryButton(container, selector);
+  if (!trigger) throw new Error(`Missing trigger: ${selector}`);
   await act(async () => {
     trigger.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }));
     trigger.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
     trigger.click();
   });
+}
+
+async function openMoreMenu() {
+  await clickTrigger('[data-preview-more-trigger]');
   const menu = document.querySelector<HTMLElement>('[data-preview-more-menu]');
   if (!menu) throw new Error('Missing stage actions menu');
   return menu;
 }
 
 async function openPreviewSetting(setting: 'role' | 'theme') {
-  const menu = await openMoreMenu();
-  const item = menu.querySelector<HTMLElement>(`[data-preview-${setting}-trigger]`);
-  if (!item) throw new Error(`Missing preview setting: ${setting}`);
-  await act(async () => item.click());
+  await clickTrigger(`[data-preview-toolbar] [data-preview-${setting}-trigger]`);
 }
 
 function queryInput(root: ParentNode | null | undefined, selector: string): HTMLInputElement | null {
@@ -1083,6 +1085,39 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     expect(stateRecord.previewTargetsRegistered).toEqual([]);
   });
 
+  test('offers workflow progress until the current requirement has a preview', async () => {
+    stateRecord.previewReady = false;
+    stateRecord.previewTargetsOverride = { targets: [] };
+    setupStudioContext();
+    mount(<AppStudioMainSplit><div>Chat</div></AppStudioMainSplit>);
+    await flushMicrotasks();
+    expect(container?.querySelector('[data-preview-empty]')).not.toBeNull();
+    expect(container?.querySelector('[data-app-preview-iframe]')).toBeNull();
+    expect(container?.querySelectorAll('[data-preview-more-trigger]')).toHaveLength(1);
+    await act(async () => queryButton(container, '[data-preview-progress]')?.click());
+    expect(useAppStudioStore.getState().activeStageTab).toBe('insights');
+    expect(useAppStudioStore.getState().activeInsightsSection).toBe('workflow');
+    expect(stateRecord.buildRequests).toBe(0);
+  });
+
+  test('replaces the waiting state with the draft as soon as it becomes available', async () => {
+    stateRecord.previewReady = false;
+    stateRecord.previewTargetsOverride = { targets: [] };
+    setupStudioContext();
+    mount(<AppStudioMainSplit><div>Chat</div></AppStudioMainSplit>);
+    await flushMicrotasks();
+    expect(container?.querySelector('[data-preview-empty]')).not.toBeNull();
+    const dir = '/workspace/shop-app';
+    const tree = useAppStudioStore.getState().requirementsByProject[dir];
+    await act(async () => {
+      useAppStudioStore.setState({ requirementsByProject: {
+        [dir]: { ...tree, active: tree.active.map(item => ({ ...item, prototype_ready: true })) },
+      } });
+    });
+    expect(container?.querySelector('[data-preview-empty]')).toBeNull();
+    expect(queryIframe(container, '[data-app-preview-iframe]')?.getAttribute('src')).toContain('/api/fda/studio/prototype?');
+  });
+
   test('shows the explicitly bound workspace while FDA verification is blocked without changing the gate', async () => {
     stateRecord.previewReady = false;
     setupStudioContext();
@@ -1093,7 +1128,7 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     expect(useAppStudioStore.getState().requirementsByProject['/workspace/shop-app'].active[0].preview_ready).toBe(false);
   });
 
-  test('names every stage view and keeps only everyday actions on the preview toolbar', async () => {
+  test('shows theme and role in the preview toolbar and only code actions in More', async () => {
     mount(<AppStudioMainSplit><div>Chat</div></AppStudioMainSplit>);
     await flushMicrotasks();
     const header = container?.querySelector('[data-stage-topbar]');
@@ -1104,21 +1139,97 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
       expect(Boolean(tab.querySelector('.sr-only'))).toBe(false);
     }
     const toolbar = header?.querySelector('[data-preview-toolbar]');
-    for (const action of ['refresh', 'route-input', 'pick-toggle', 'draw-toggle', 'open-external']) {
+    for (const action of ['refresh', 'route-input', 'pick-toggle', 'draw-toggle', 'theme-trigger', 'role-trigger', 'open-external']) {
       expect(toolbar?.querySelector(`[data-preview-${action}]`)).toBeTruthy();
     }
     expect(toolbar?.querySelectorAll('[data-preview-viewport]')).toHaveLength(3);
-    const settings = ['[data-preview-role-trigger]', '[data-preview-theme-trigger]', '[data-preview-port-trigger]', '[data-stage-code-drawer-trigger]'];
-    expect(header?.querySelector(settings.join(','))).toBeNull();
+    expect(header?.querySelector('[data-preview-port-trigger], [data-stage-code-drawer-trigger]')).toBeNull();
     const menu = await openMoreMenu();
-    for (const selector of settings) expect(menu.querySelector(selector)).not.toBeNull();
+    expect(menu.querySelectorAll('[role="menuitem"]')).toHaveLength(1);
+    expect(menu.querySelector('[data-stage-code-drawer-trigger]')).not.toBeNull();
     expect(menu.querySelector('[data-stage-download-zip]')).toBeNull();
-    await act(async () => menu.querySelector<HTMLElement>('[data-preview-port-trigger]')?.click());
-    const port = document.querySelector<HTMLInputElement>('[data-preview-port-form] input');
-    expect(port).toBeTruthy();
-    await act(async () => port?.form?.requestSubmit());
+  });
+
+  test('hosted More offers only view changes and download code', async () => {
+    const originalUrl = dom.location.href;
+    try {
+      dom.happyDOM.setURL('https://aba1-studio.localhost/');
+      mount(<LivePreviewPane drawerTarget="/workspace/shop-app" />);
+      await flushMicrotasks();
+      const menu = await openMoreMenu();
+      expect(menu.querySelectorAll('[role="menuitem"]')).toHaveLength(2);
+      expect(menu.querySelector('[data-stage-code-drawer-trigger]')).not.toBeNull();
+      expect(menu.querySelector('[data-stage-download-zip]')).not.toBeNull();
+    } finally {
+      dom.happyDOM.setURL(originalUrl);
+    }
+  });
+
+  test('the compact device picker switches viewport without a More menu', async () => {
+    mount(<LivePreviewPane />);
     await flushMicrotasks();
-    expect(stateRecord.previewTargetsRegistered).toEqual([{ workspaceKey: cartPreviewKey(), port: 5173 }]);
+    await clickTrigger('[data-preview-viewport-trigger]');
+    const phone = document.querySelector<HTMLElement>('[role="menuitem"][data-preview-viewport="mobile"]');
+    expect(phone).toBeTruthy();
+    await act(async () => phone?.click());
+    expect(useAppStudioStageStore.getState().previewViewport).toBe('mobile');
+    expect(container?.querySelectorAll('[data-preview-more-trigger]')).toHaveLength(0);
+  });
+
+  test('a cross-origin role switch requires the reloaded frame to confirm the current request', async () => {
+    const { applyPreviewIdentity } = await import('./previewIdentity');
+    const origin = 'https://preview.example.test';
+    useAppStudioStageStore.setState({ previewOrigin: origin });
+    const iframe = document.createElement('iframe');
+    const { frameWindow, posted } = attachIframeMockWindow(iframe);
+    const applied = applyPreviewIdentity(iframe, [{ storage: 'sessionStorage', name: 'shop', value: '' }]);
+    const requestId = posted[0]?.payload?.requestId;
+    if (!requestId) throw new Error('Missing role switch request');
+    const receipt = (id: string, ok: boolean) => ({
+      source: 'oc-app-preview', type: 'preview-auth-result', payload: { requestId: id, ok },
+    });
+    dispatchBridgeMessage(origin, frameWindow, receipt(requestId, true));
+    iframe.dispatchEvent(new Event('load'));
+    expect(posted[1]?.type).toBe('verify-auth-token');
+    expect(posted[1]?.payload?.requestId).toBe(requestId);
+    dispatchBridgeMessage('https://other.example.test', frameWindow, receipt(requestId, false));
+    dispatchBridgeMessage(origin, dom.window, receipt(requestId, false));
+    dispatchBridgeMessage(origin, frameWindow, receipt('previous-request', false));
+    dispatchBridgeMessage(origin, frameWindow, receipt(requestId, true));
+    expect(await applied).toBe(true);
+  });
+
+  test('refreshes the actors after generation and verifies the session storage key on reload', async () => {
+    const { appStudioApi } = await import('@/lib/app-studio/apiClient');
+    mount(<LivePreviewPane />);
+    await flushMicrotasks();
+    const iframe = queryIframe(container, 'iframe[data-app-preview-iframe]');
+    if (!iframe) throw new Error('Missing live preview');
+    const { frameWindow } = attachIframeMockWindow(iframe);
+    const mint = appStudioApi.mintPreviewAuth;
+    const mock = spyOn(appStudioApi, 'mintPreviewAuth').mockImplementation(async (input) => {
+      const auth = await mint(input);
+      return {
+        ...auth,
+        actors: [...auth.actors, { actor_id: 'seller', label: 'Seller', role: 'seller', available: true, authenticated: true }],
+        storage_state: { sessionStorage: [{ name: 'shop', value: auth.access_token ?? '' }] },
+      };
+    });
+    try {
+      await openPreviewSetting('role');
+      await flushMicrotasks();
+      const seller = document.querySelector<HTMLElement>('[data-preview-role-option="seller"]');
+      expect(seller).not.toBeNull();
+      await act(async () => seller?.click());
+      await flushMicrotasks();
+      await act(async () => {
+        frameWindow.sessionStorage.setItem('shop', 'token-for-seller');
+        iframe.dispatchEvent(new Event('load'));
+      });
+      expect(container?.querySelector('[data-preview-role-trigger]')?.textContent).toContain('Seller');
+    } finally {
+      mock.mockRestore();
+    }
   });
 
   test('a failed actor change keeps the applied role, reports the failure and sends no credential', async () => {
@@ -1127,15 +1238,15 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     await flushMicrotasks();
     const iframe = queryIframe(container, 'iframe[data-app-preview-iframe]');
     if (!iframe) throw new Error('Missing live preview');
+    await openPreviewSetting('role');
     const { posted } = attachIframeMockWindow(iframe);
     const mint = spyOn(appStudioApi, 'mintPreviewAuth').mockRejectedValueOnce(new Error('do not expose response'));
     try {
-      await openPreviewSetting('role');
       await act(async () => document.querySelector<HTMLElement>('[data-preview-role-option="admin"]')?.click());
       await flushMicrotasks();
       expect(container?.querySelector('[data-preview-role-error]')?.textContent).toBeTruthy();
       expect(container?.textContent).not.toContain('do not expose response');
-      expect((await openMoreMenu()).querySelector('[data-preview-role-trigger]')?.textContent).toContain('普通会员');
+      expect(container?.querySelector('[data-preview-role-trigger]')?.textContent).toContain('普通会员');
       expect(posted.filter((m) => m.type === 'apply-auth-token')).toHaveLength(0);
     } finally {
       mint.mockRestore();
@@ -1364,19 +1475,72 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     expect(posted.some((m) => m.type === 'navigate' && m.payload?.path === '/pricing')).toBe(true);
   });
 
+  test('applies the requested diagram role once and waits for the reloaded frame before switching', async () => {
+    const workspace = cartPreviewKey();
+    const stage = useAppStudioStageStore;
+    stage.getState().setDiagramRole(workspace, { roleId: 'admin', pendingPreviewActorId: 'admin' });
+    mount(<LivePreviewPane />);
+    await flushMicrotasks();
+    const iframe = queryIframe(container, 'iframe[data-app-preview-iframe]');
+    if (!iframe) throw new Error('Missing live preview');
+    const { frameWindow, posted } = attachIframeMockWindow(iframe);
+    await act(async () => { iframe.dispatchEvent(new Event('load')); });
+    await flushMicrotasks();
+    expect(posted.filter((message) => message.type === 'apply-auth-token')).toHaveLength(1);
+    expect(container?.querySelector('[data-preview-role-trigger]')?.textContent).toContain('普通会员');
+    await act(async () => {
+      frameWindow.localStorage.setItem('access_token', 'token-for-admin');
+      iframe.dispatchEvent(new Event('load'));
+    });
+    expect(container?.querySelector('[data-preview-role-trigger]')?.textContent).toContain('管理员');
+    expect(stateRecord.authRequests.filter((input) => input.actor_id)).toHaveLength(1);
+    expect(stage.getState().diagramRoleByWorkspace[workspace]).toBeUndefined();
+  });
+
+  test('a manual preview choice before the first load replaces the earlier diagram request', async () => {
+    useAppStudioStageStore.getState().setDiagramRole(cartPreviewKey(), { roleId: 'admin', pendingPreviewActorId: 'admin' });
+    mount(<LivePreviewPane />);
+    await flushMicrotasks();
+    const iframe = queryIframe(container, 'iframe[data-app-preview-iframe]');
+    if (!iframe) throw new Error('Missing live preview');
+    attachIframeMockWindow(iframe);
+    await openPreviewSetting('role');
+    await act(async () => document.querySelector<HTMLElement>('[data-preview-role-option="guest"]')?.click());
+    await flushMicrotasks();
+    await act(async () => { iframe.dispatchEvent(new Event('load')); });
+    await flushMicrotasks();
+    expect(stateRecord.authRequests.map((input) => input.actor_id).filter(Boolean)).toEqual(['guest']);
+    expect(container?.querySelector('[data-preview-role-trigger]')?.textContent).toContain('游客');
+  });
+
+  test('rejects a stale account mapping and keeps the previous preview identity', async () => {
+    useAppStudioStageStore.getState().setDiagramRole(cartPreviewKey(), { roleId: 'seller', pendingPreviewActorId: 'admin' });
+    mount(<LivePreviewPane />);
+    await flushMicrotasks();
+    const iframe = queryIframe(container, 'iframe[data-app-preview-iframe]');
+    if (!iframe) throw new Error('Missing live preview');
+    const { posted } = attachIframeMockWindow(iframe);
+    await act(async () => { iframe.dispatchEvent(new Event('load')); });
+    await flushMicrotasks();
+    expect(posted.some((message) => message.type === 'apply-auth-token')).toBe(false);
+    expect(container?.querySelector('[data-preview-role-error]')).not.toBeNull();
+    expect(container?.querySelector('[data-preview-role-trigger]')?.textContent).toContain('普通会员');
+    expect(useAppStudioStageStore.getState().diagramRoleByWorkspace[cartPreviewKey()]).toEqual({ roleId: 'seller' });
+  });
+
   test('does not deliver a managed identity for a different preview port', async () => {
     const { appStudioApi } = await import('@/lib/app-studio/apiClient');
     mount(<LivePreviewPane />);
     await flushMicrotasks();
     const iframe = queryIframe(container, 'iframe[data-app-preview-iframe]');
     if (!iframe) throw new Error('Missing live preview');
+    await openPreviewSetting('role');
     const { posted } = attachIframeMockWindow(iframe);
     const mint = appStudioApi.mintPreviewAuth;
     const mock = spyOn(appStudioApi, 'mintPreviewAuth').mockImplementationOnce(async (input) => ({
       ...await mint(input), preview_port: 49123,
     }));
     try {
-      await openPreviewSetting('role');
       await act(async () => document.querySelector<HTMLElement>('[data-preview-role-option="admin"]')?.click());
       await flushMicrotasks();
       expect(container?.querySelector('[data-preview-role-error]')).not.toBeNull();
@@ -1413,14 +1577,13 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     ).toBe(true);
 
     // Posting to a loading frame does not mean the new actor was applied.
-    const actions = await openMoreMenu();
-    expect(actions.querySelector('[data-preview-role-trigger]')?.textContent).toContain('普通会员');
+    expect(container?.querySelector('[data-preview-role-trigger]')?.textContent).toContain('普通会员');
     await act(async () => {
       frameWindow.localStorage.setItem('access_token', 'token-for-admin');
       iframe.dispatchEvent(new Event('load'));
     });
-    expect(actions.querySelector('[data-preview-role-trigger]')?.textContent).toContain('管理员');
-    await act(async () => actions.querySelector<HTMLElement>('[data-preview-theme-trigger]')?.click());
+    expect(container?.querySelector('[data-preview-role-trigger]')?.textContent).toContain('管理员');
+    await openPreviewSetting('theme');
     const themeOptions = document.querySelectorAll('[data-preview-theme-option]');
     expect(themeOptions?.length).toBe(2);
 
@@ -1454,6 +1617,15 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
       fixBtn?.click();
     });
     expect(useInputStore.getState().pendingInputText).toContain('HTTP 500 from /api/coupons/apply');
+  });
+
+  test('treats environment variable names as data even when they match object properties', async () => {
+    stateRecord.missingEnvKeys = ['constructor', 'toString', '__proto__'];
+    mount(<AppStudioMainSplit><AppStudioChatCards /></AppStudioMainSplit>);
+    await flushMicrotasks();
+    expect(container?.querySelectorAll('[data-missing-env-input]')).toHaveLength(3);
+    expect(queryInput(container, '[data-missing-env-input="constructor"]')?.value).toBe('');
+    expect(queryButton(container, '[data-missing-env-save]')?.disabled).toBe(true);
   });
 
   test('AppStudioChatCards handles Plan Confirmation SSE stream, Missing Env card, Global Guard pre-send + upgrade card, and Turn revert/diff actions', async () => {
@@ -1513,11 +1685,14 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     expect(stateRecord.buildRequests).toBe(1);
     expect(container?.querySelector('[data-app-studio-build-progress="true"]')).not.toBeNull();
 
-    await waitForCondition(
-      () => queryInput(container, 'input[data-missing-env-input="STRIPE_SECRET_KEY"]') !== null,
-    );
+    await waitForCondition(() => Boolean(container?.querySelector('[data-missing-env-card]')));
+    const summary = container?.querySelector<HTMLElement>('[data-missing-env-card] summary');
+    expect(summary).not.toBeNull();
+    expect(summary?.closest('details')?.open).toBe(false);
+    await act(async () => summary?.click());
+    expect(queryButton(container, '[data-missing-env-save]')?.disabled).toBe(true);
     const envInput = queryInput(container, 'input[data-missing-env-input="STRIPE_SECRET_KEY"]');
-    expect(envInput).not.toBeNull();
+    expect(envInput?.type).toBe('password');
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(dom.HTMLInputElement.prototype, 'value')?.set;
       setter?.call(envInput, 'sk_test_123');
@@ -2315,12 +2490,10 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     mount(<LivePreviewPane />);
     await waitForCondition(() => useAppStudioStageStore.getState().defaultPreviewTarget?.port === 4173);
 
-    const actions = await openMoreMenu();
-    const portTrigger = actions.querySelector('[data-preview-port-trigger]');
-    expect(portTrigger?.textContent).toContain(':4173');
+    expect(container?.querySelectorAll('[data-preview-more-trigger], [data-preview-port-trigger]')).toHaveLength(0);
     expect(useAppStudioStageStore.getState().previewPortInput).toBe('4173');
 
-    // User editing the port input back to 5173 must not be overwritten by later refreshes.
+    // An explicit port override must survive later refreshes.
     await act(async () => {
       useAppStudioStageStore.getState().setPreviewPortInput('5173');
       await useAppStudioStageStore.getState().loadPreviewTargets();
@@ -2338,7 +2511,7 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     });
     await flushMicrotasks();
 
-    expect(actions.querySelector('[data-preview-port-trigger]')?.textContent).toContain(':8080');
+    expect(useAppStudioStageStore.getState().previewTargets.find((target) => target.workspaceKey === cartPreviewKey())?.port).toBe(8080);
   });
 
   test('Unified theme customizer emits standard shadcn/Tailwind tokens, toggles Light/Dark, and persists via FDA studio settings', async () => {
@@ -2882,7 +3055,7 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     }
   });
 
-  test('verifies cross-origin hosted preview role switches via bridge ack and fails without ack', async () => {
+  test('verifies cross-origin hosted preview role switches via bridge receipt and surfaces errors on failure', async () => {
     mount(<LivePreviewPane />);
     await flushMicrotasks();
     useAppStudioStageStore.setState({ previewOrigin: 'https://app-1-preview.demoso.example.com' });
@@ -2912,26 +3085,16 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     await flushMicrotasks();
     const firstMsg = posted.find((entry) => entry.message.type === 'apply-auth-token');
     expect(firstMsg?.targetOrigin).toBe('https://app-1-preview.demoso.example.com');
-    const firstPayload = firstMsg?.message.payload as { requestId?: string; storageKey?: string } | undefined;
+    const firstPayload = firstMsg?.message.payload as { requestId?: string } | undefined;
     expect(typeof firstPayload?.requestId).toBe('string');
 
-    // Without bridge ack, cross-origin reload fails closed.
+    // Reload triggers verify-auth-token; a negative receipt surfaces the role switch error.
     await act(async () => {
       iframe.dispatchEvent(new Event('load'));
     });
     await flushMicrotasks();
-    expect(container?.querySelector('[data-preview-role-error]')).not.toBeNull();
-
-    // Retry with verified auth-token-applied ack from the preview origin.
-    posted.length = 0;
-    await openPreviewSetting('role');
-    await act(async () => {
-      document.querySelector<HTMLElement>('[data-preview-role-option="admin"]')?.click();
-    });
-    await flushMicrotasks();
-    const retryMsg = posted.find((entry) => entry.message.type === 'apply-auth-token');
-    const retryPayload = retryMsg?.message.payload as { requestId?: string; storageKey?: string } | undefined;
-
+    const verifyFailMsg = posted.find((entry) => entry.message.type === 'verify-auth-token');
+    expect(verifyFailMsg?.targetOrigin).toBe('https://app-1-preview.demoso.example.com');
     await act(async () => {
       window.dispatchEvent(
         new MessageEvent('message', {
@@ -2939,16 +3102,43 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
           source: crossOriginWindow as unknown as MessageEventSource,
           data: {
             source: 'oc-app-preview',
-            type: 'auth-token-applied',
-            payload: {
-              requestId: retryPayload?.requestId,
-              storageKey: retryPayload?.storageKey,
-              ok: true,
-            },
+            type: 'preview-auth-result',
+            payload: { requestId: firstPayload?.requestId, ok: false },
           },
         }),
       );
+    });
+    await flushMicrotasks();
+    expect(container?.querySelector('[data-preview-role-error]')).not.toBeNull();
+
+    // Retry with verified preview-auth-result receipt after reload.
+    posted.length = 0;
+    await openPreviewSetting('role');
+    await act(async () => {
+      document.querySelector<HTMLElement>('[data-preview-role-option="admin"]')?.click();
+    });
+    await flushMicrotasks();
+    const retryMsg = posted.find((entry) => entry.message.type === 'apply-auth-token');
+    const retryPayload = retryMsg?.message.payload as { requestId?: string } | undefined;
+
+    await act(async () => {
       iframe.dispatchEvent(new Event('load'));
+    });
+    await flushMicrotasks();
+    const verifyRetryMsg = posted.find((entry) => entry.message.type === 'verify-auth-token');
+    expect(verifyRetryMsg?.targetOrigin).toBe('https://app-1-preview.demoso.example.com');
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: 'https://app-1-preview.demoso.example.com',
+          source: crossOriginWindow as unknown as MessageEventSource,
+          data: {
+            source: 'oc-app-preview',
+            type: 'preview-auth-result',
+            payload: { requestId: retryPayload?.requestId, ok: true },
+          },
+        }),
+      );
     });
     await flushMicrotasks();
 

@@ -78,7 +78,7 @@ export const TestsHubDetailPanel: React.FC<TestsHubDetailPanelProps> = ({
       aria-label={item.title}
       className="flex h-full min-h-0 flex-col overflow-y-auto bg-background p-4"
     >
-      <div className="flex items-start justify-between gap-2 border-b border-border/60 pb-3">
+      <div className="flex items-start justify-between gap-2 border-b border-edge-muted pb-3">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1.5">
             <h3
@@ -90,14 +90,14 @@ export const TestsHubDetailPanel: React.FC<TestsHubDetailPanelProps> = ({
             </h3>
             <span
               className={cn(
-                'shrink-0 whitespace-nowrap rounded-md px-2 py-0.5 text-[0.625rem] font-medium',
+                'shrink-0 whitespace-nowrap rounded-md px-2 py-0.5 typography-micro font-medium',
                 familyBadge.className,
               )}
             >
               {familyBadge.label}
             </span>
           </div>
-          <div className="mt-1 flex flex-wrap items-center gap-1.5 font-mono text-[0.6875rem] text-muted-foreground">
+          <div className="mt-1 flex flex-wrap items-center gap-1.5 font-mono typography-micro text-muted-foreground">
             <span>{item.case_id}</span>
             {item.module ? (
               <>
@@ -150,10 +150,10 @@ export const TestsHubDetailPanel: React.FC<TestsHubDetailPanelProps> = ({
         </div>
       </div>
 
-      <div className="mt-3 flex flex-col gap-2 border-b border-border/60 pb-3">
+      <div className="mt-3 flex flex-col gap-2 border-b border-edge-muted pb-3">
         <div
           data-tests-detail-source-path="true"
-          className="break-all font-mono text-[0.6875rem] text-muted-foreground"
+          className="break-all font-mono typography-micro text-muted-foreground"
         >
           {item.source_path || '未记录源文件路径'}
         </div>
@@ -186,7 +186,7 @@ export const TestsHubDetailPanel: React.FC<TestsHubDetailPanelProps> = ({
           <p
             role="status"
             data-tests-ai-fix-status="true"
-            className="text-[0.6875rem] text-emerald-600"
+            className="typography-micro text-[var(--status-success-text)]"
           >
             修复上下文已填入对话输入框，请检查后发送。
           </p>
@@ -197,19 +197,19 @@ export const TestsHubDetailPanel: React.FC<TestsHubDetailPanelProps> = ({
         <section className="flex flex-col gap-1">
           <div
             data-tests-detail-run-count="true"
-            className="text-xs font-semibold text-foreground tabular-nums"
+            className="typography-ui-label font-semibold text-foreground tabular-nums"
           >
             {item.effectiveRunCount} 次执行
           </div>
         </section>
 
-        <section className="flex flex-col gap-1.5 border-t border-border/60 pt-3">
-          <h4 className="text-xs font-semibold text-foreground">执行标识</h4>
+        <section className="flex flex-col gap-1.5 border-t border-edge-muted pt-3">
+          <h4 className="typography-ui-label font-semibold text-foreground">执行标识</h4>
           <div className="flex items-center gap-2">
             <span
               data-tests-detail-outcome={item.effectiveOutcome}
               className={cn(
-                'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-0.5 text-[0.6875rem] font-medium',
+                'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-0.5 typography-micro font-medium',
                 outcomeBadge.className,
               )}
             >
@@ -223,38 +223,38 @@ export const TestsHubDetailPanel: React.FC<TestsHubDetailPanelProps> = ({
           </div>
           <code
             data-tests-detail-digest="true"
-            className="block break-all rounded-md border border-border/70 bg-muted/20 p-2 font-mono text-[0.6875rem] text-muted-foreground"
+            className="block break-all oc-tile-inset rounded-md [overflow-wrap:anywhere] p-2 font-mono typography-micro text-muted-foreground"
           >
             {item.effectiveExecutionDigest || '无数据'}
           </code>
         </section>
 
-        <section className="flex flex-col gap-1.5 border-t border-border/60 pt-3">
-          <h4 className="text-xs font-semibold text-foreground">失败信息</h4>
+        <section className="flex flex-col gap-1.5 border-t border-edge-muted pt-3">
+          <h4 className="typography-ui-label font-semibold text-foreground">失败信息</h4>
           <pre
             data-tests-detail-failure="true"
-            className="whitespace-pre-wrap break-words rounded-md border border-border/70 bg-muted/20 p-2.5 font-mono text-xs text-foreground"
+            className="whitespace-pre-wrap break-words oc-tile-inset rounded-md [overflow-wrap:anywhere] p-2.5 font-mono text-xs text-foreground"
           >
             {item.effectiveFirstDivergence?.trim() || '无数据'}
           </pre>
         </section>
 
-        <section className="flex flex-col gap-1.5 border-t border-border/60 pt-3">
-          <h4 className="text-xs font-semibold text-foreground">证据</h4>
+        <section className="flex flex-col gap-1.5 border-t border-edge-muted pt-3">
+          <h4 className="typography-ui-label font-semibold text-foreground">证据</h4>
           <pre
             data-tests-detail-evidence="true"
-            className="whitespace-pre-wrap break-words rounded-md border border-border/70 bg-muted/20 p-2.5 font-mono text-xs text-foreground"
+            className="whitespace-pre-wrap break-words oc-tile-inset rounded-md [overflow-wrap:anywhere] p-2.5 font-mono text-xs text-foreground"
           >
             {item.effectiveEvidenceSummary?.trim() || '无数据'}
           </pre>
         </section>
 
         {relevantLogs.length > 0 ? (
-          <section className="flex flex-col gap-1.5 border-t border-border/60 pt-3">
-            <h4 className="text-xs font-semibold text-foreground">实时运行输出</h4>
+          <section className="flex flex-col gap-1.5 border-t border-edge-muted pt-3">
+            <h4 className="typography-ui-label font-semibold text-foreground">实时运行输出</h4>
             <pre
               data-tests-live-logs="true"
-              className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border/70 bg-muted/30 p-2.5 font-mono text-[0.6875rem] text-foreground"
+              className="max-h-40 overflow-auto whitespace-pre-wrap break-words oc-tile-inset rounded-md [overflow-wrap:anywhere] p-2.5 font-mono typography-micro text-foreground"
             >
               {relevantLogs.map((entry) => entry.message).join('\n')}
             </pre>

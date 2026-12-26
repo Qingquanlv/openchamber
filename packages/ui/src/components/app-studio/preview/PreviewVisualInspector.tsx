@@ -77,12 +77,12 @@ export const PreviewVisualInspector: React.FC<PreviewVisualInspectorProps> = ({
     <aside
       aria-label="可视化样式检查器"
       data-preview-visual-inspector="true"
-      className="oc-glass-popover oc-glass-floating absolute inset-e-2 top-2 bottom-2 z-30 flex w-72 flex-col overflow-hidden rounded-xl"
+      className="oc-glass-popover oc-glass-floating absolute inset-e-2 top-2 bottom-2 z-30 flex w-72 max-w-[calc(100%-1rem)] flex-col overflow-hidden rounded-xl"
     >
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-edge-muted px-3 py-2">
         <div className="flex min-w-0 items-center gap-1.5">
           <Icon name="equalizer-2" className="size-3.5 shrink-0 text-primary" />
-          <span className="truncate font-mono text-xs font-semibold text-foreground">
+          <span className="truncate font-mono typography-ui-label font-semibold text-foreground">
             &lt;{inspection.tag}&gt;
           </span>
           {inspection.fileLine && onOpenSourceFile ? (
@@ -91,7 +91,7 @@ export const PreviewVisualInspector: React.FC<PreviewVisualInspectorProps> = ({
               data-inspector-open-source="true"
               onClick={() => onOpenSourceFile(inspection.fileLine!)}
               title={`在代码中打开 ${inspection.fileLine}`}
-              className="truncate rounded bg-muted/70 px-1.5 py-0.5 font-mono text-[0.625rem] text-muted-foreground hover:text-foreground"
+              className="truncate rounded bg-muted/70 px-1.5 py-0.5 font-mono typography-micro text-muted-foreground hover:text-foreground"
             >
               {inspection.fileLine}
             </button>
@@ -119,7 +119,7 @@ export const PreviewVisualInspector: React.FC<PreviewVisualInspectorProps> = ({
             return (
               <React.Fragment key={`${crumb.selector}-${index}`}>
                 {index > 0 ? (
-                  <span className="text-[0.625rem] text-muted-foreground/70">›</span>
+                  <span className="typography-micro text-muted-foreground">›</span>
                 ) : null}
                 <button
                   type="button"
@@ -129,7 +129,7 @@ export const PreviewVisualInspector: React.FC<PreviewVisualInspectorProps> = ({
                     if (!isCurrent) onSelectAncestor(crumb.selector);
                   }}
                   className={cn(
-                    'shrink-0 rounded px-1.5 py-0.5 font-mono text-[0.625rem] transition-colors',
+                    'shrink-0 rounded px-1.5 py-0.5 font-mono typography-micro transition-colors',
                     isCurrent
                       ? 'bg-interactive-selection font-medium text-foreground'
                       : 'text-muted-foreground hover:bg-interactive-hover hover:text-foreground',
@@ -147,12 +147,12 @@ export const PreviewVisualInspector: React.FC<PreviewVisualInspectorProps> = ({
         {inspection.editableText ? (
           <div className="space-y-1.5">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[0.6875rem] font-medium text-muted-foreground">文案内容</span>
+              <span className="typography-micro font-medium text-muted-foreground">文案内容</span>
               <button
                 type="button"
                 data-inspector-inline-edit="true"
                 onClick={() => onStartInlineTextEdit(inspection.selector)}
-                className="inline-flex items-center gap-1 text-[0.625rem] text-primary hover:underline"
+                className="inline-flex items-center gap-1 typography-micro text-primary hover:underline"
               >
                 <Icon name="text" className="size-3" />
                 <span>画布直改（或双击）</span>
@@ -170,10 +170,10 @@ export const PreviewVisualInspector: React.FC<PreviewVisualInspectorProps> = ({
         ) : null}
 
         <div className="space-y-2">
-          <div className="text-[0.6875rem] font-medium text-muted-foreground">颜色与背景</div>
+          <div className="typography-micro font-medium text-muted-foreground">颜色与背景</div>
           <div className="grid grid-cols-2 gap-2">
-            <label className="flex flex-col gap-1">
-              <span className="text-[0.625rem] text-muted-foreground">文字颜色</span>
+            <label className="flex min-w-0 flex-col gap-1">
+              <span className="typography-micro text-muted-foreground">文字颜色</span>
               <span className="oc-raised flex h-7 items-center gap-1.5 rounded-md px-1.5">
                 <input
                   type="color"
@@ -183,13 +183,13 @@ export const PreviewVisualInspector: React.FC<PreviewVisualInspectorProps> = ({
                   onChange={(event) => onChangeStyle('color', event.target.value)}
                   className="h-4 w-4 shrink-0 cursor-pointer border-0 bg-transparent p-0"
                 />
-                <span dir="ltr" className="truncate font-mono text-[0.6875rem] text-foreground">
+                <span dir="ltr" className="truncate font-mono typography-micro text-foreground">
                   {textColorHex}
                 </span>
               </span>
             </label>
-            <label className="flex flex-col gap-1">
-              <span className="text-[0.625rem] text-muted-foreground">背景颜色</span>
+            <label className="flex min-w-0 flex-col gap-1">
+              <span className="typography-micro text-muted-foreground">背景颜色</span>
               <span className="oc-raised flex h-7 items-center gap-1.5 rounded-md px-1.5">
                 <input
                   type="color"
@@ -199,7 +199,7 @@ export const PreviewVisualInspector: React.FC<PreviewVisualInspectorProps> = ({
                   onChange={(event) => onChangeStyle('backgroundColor', event.target.value)}
                   className="h-4 w-4 shrink-0 cursor-pointer border-0 bg-transparent p-0"
                 />
-                <span dir="ltr" className="truncate font-mono text-[0.6875rem] text-foreground">
+                <span dir="ltr" className="truncate font-mono typography-micro text-foreground">
                   {bgColorHex}
                 </span>
               </span>
@@ -208,10 +208,10 @@ export const PreviewVisualInspector: React.FC<PreviewVisualInspectorProps> = ({
         </div>
 
         <div className="space-y-2 border-t border-edge-muted pt-2.5">
-          <div className="text-[0.6875rem] font-medium text-muted-foreground">字号与排版</div>
+          <div className="typography-micro font-medium text-muted-foreground">字号与排版</div>
           <div className="grid grid-cols-2 gap-2">
-            <label className="flex flex-col gap-1">
-              <span className="text-[0.625rem] text-muted-foreground">字号 (px)</span>
+            <label className="flex min-w-0 flex-col gap-1">
+              <span className="typography-micro text-muted-foreground">字号 (px)</span>
               <input
                 type="number"
                 min={8}
@@ -228,11 +228,11 @@ export const PreviewVisualInspector: React.FC<PreviewVisualInspectorProps> = ({
                   }
                 }}
                 onBlur={() => setFontSizeDraft(String(fontSizePx))}
-                className="oc-raised oc-field h-7 rounded-md px-2 font-mono text-xs"
+                className="oc-raised oc-field h-7 min-w-0 rounded-md px-2 font-mono text-xs"
               />
             </label>
-            <label className="flex flex-col gap-1">
-              <span className="text-[0.625rem] text-muted-foreground">圆角 (px)</span>
+            <label className="flex min-w-0 flex-col gap-1">
+              <span className="typography-micro text-muted-foreground">圆角 (px)</span>
               <input
                 type="number"
                 min={0}
@@ -249,13 +249,13 @@ export const PreviewVisualInspector: React.FC<PreviewVisualInspectorProps> = ({
                   }
                 }}
                 onBlur={() => setRadiusDraft(String(borderRadiusPx))}
-                className="oc-raised oc-field h-7 rounded-md px-2 font-mono text-xs"
+                className="oc-raised oc-field h-7 min-w-0 rounded-md px-2 font-mono text-xs"
               />
             </label>
           </div>
 
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[0.625rem] text-muted-foreground">字重</span>
+            <span className="typography-micro text-muted-foreground">字重</span>
             <div className="oc-recessed inline-flex items-center gap-0.5 rounded-md p-0.5">
               {FONT_WEIGHTS.map((weight) => (
                 <button
@@ -264,7 +264,7 @@ export const PreviewVisualInspector: React.FC<PreviewVisualInspectorProps> = ({
                   data-inspector-weight={weight}
                   onClick={() => onChangeStyle('fontWeight', weight)}
                   className={cn(
-                    'h-6 rounded px-2 font-mono text-[0.6875rem] transition-colors',
+                    'h-6 rounded px-2 font-mono typography-micro transition-colors',
                     fontWeight === weight
                       ? 'oc-raised font-semibold text-foreground'
                       : 'text-muted-foreground hover:text-foreground',
@@ -277,7 +277,7 @@ export const PreviewVisualInspector: React.FC<PreviewVisualInspectorProps> = ({
           </div>
 
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[0.625rem] text-muted-foreground">对齐</span>
+            <span className="typography-micro text-muted-foreground">对齐</span>
             <div className="oc-recessed inline-flex items-center gap-0.5 rounded-md p-0.5">
               {TEXT_ALIGNS.map((opt) => (
                 <button
@@ -286,7 +286,7 @@ export const PreviewVisualInspector: React.FC<PreviewVisualInspectorProps> = ({
                   data-inspector-align={opt.id}
                   onClick={() => onChangeStyle('textAlign', opt.id)}
                   className={cn(
-                    'h-6 rounded px-2 text-[0.6875rem] transition-colors',
+                    'h-6 rounded px-2 typography-micro transition-colors',
                     textAlign === opt.id
                       ? 'oc-raised font-medium text-foreground'
                       : 'text-muted-foreground hover:text-foreground',
@@ -300,10 +300,10 @@ export const PreviewVisualInspector: React.FC<PreviewVisualInspectorProps> = ({
         </div>
 
         <div className="space-y-2 border-t border-edge-muted pt-2.5">
-          <div className="text-[0.6875rem] font-medium text-muted-foreground">间距（CSS 值）</div>
+          <div className="typography-micro font-medium text-muted-foreground">间距（CSS 值）</div>
           <div className="grid grid-cols-2 gap-2">
-            <label className="flex flex-col gap-1">
-              <span className="text-[0.625rem] text-muted-foreground">内边距 padding</span>
+            <label className="flex min-w-0 flex-col gap-1">
+              <span className="typography-micro text-muted-foreground">内边距 padding</span>
               <input
                 type="text"
                 dir="ltr"
@@ -312,11 +312,11 @@ export const PreviewVisualInspector: React.FC<PreviewVisualInspectorProps> = ({
                 value={paddingVal}
                 placeholder="8px 16px"
                 onChange={(event) => onChangeStyle('padding', event.target.value)}
-                className="oc-raised oc-field h-7 rounded-md px-2 font-mono text-[0.6875rem]"
+                className="oc-raised oc-field h-7 min-w-0 rounded-md px-2 font-mono typography-micro"
               />
             </label>
-            <label className="flex flex-col gap-1">
-              <span className="text-[0.625rem] text-muted-foreground">外边距 margin</span>
+            <label className="flex min-w-0 flex-col gap-1">
+              <span className="typography-micro text-muted-foreground">外边距 margin</span>
               <input
                 type="text"
                 dir="ltr"
@@ -325,7 +325,7 @@ export const PreviewVisualInspector: React.FC<PreviewVisualInspectorProps> = ({
                 value={marginVal}
                 placeholder="0px"
                 onChange={(event) => onChangeStyle('margin', event.target.value)}
-                className="oc-raised oc-field h-7 rounded-md px-2 font-mono text-[0.6875rem]"
+                className="oc-raised oc-field h-7 min-w-0 rounded-md px-2 font-mono typography-micro"
               />
             </label>
           </div>
@@ -337,15 +337,15 @@ export const PreviewVisualInspector: React.FC<PreviewVisualInspectorProps> = ({
           <p
             data-inspector-status="true"
             className={cn(
-              'text-[0.6875rem] leading-snug',
-              statusMessage.ok ? 'text-[var(--status-success)]' : 'text-destructive',
+              'typography-micro leading-snug',
+              statusMessage.ok ? 'text-[var(--status-success)]' : 'text-[var(--status-error-text)]',
             )}
           >
             {statusMessage.text}
           </p>
         ) : null}
         <div className="flex items-center justify-between gap-1.5">
-          <span className="text-[0.6875rem] text-muted-foreground">
+          <span className="typography-micro text-muted-foreground">
             {stagedCount > 0 ? `已暂存 ${stagedCount} 个元素改动` : '调整后可即时预览'}
           </span>
           {stagedCount > 0 ? (
@@ -353,7 +353,7 @@ export const PreviewVisualInspector: React.FC<PreviewVisualInspectorProps> = ({
               type="button"
               data-inspector-reset="true"
               onClick={onResetAll}
-              className="text-[0.6875rem] text-muted-foreground hover:text-foreground"
+              className="typography-micro text-muted-foreground hover:text-foreground"
             >
               撤销全部
             </button>

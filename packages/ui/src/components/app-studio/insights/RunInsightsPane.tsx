@@ -1,6 +1,7 @@
 import { useI18n } from '@/lib/i18n';
 import { useAppStudioStageStore, resolvePreviewWorkspaceKey } from '@/stores/useAppStudioStageStore';
 import React from 'react';
+import { StudioSections } from '../StudioSections';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
 import { useAppStudioRunInsights } from '@/hooks/useAppStudioRunInsights';
@@ -114,7 +115,7 @@ export const RunInsightsPane: React.FC = () => {
       data-run-insights-slice-select="true"
       value={effectiveSliceId ?? ''}
       onChange={(event) => setSelectedFallbackSliceId(event.target.value || null)}
-      className="h-6 max-w-44 truncate rounded border border-border/70 bg-background px-1.5 font-mono text-[0.6875rem] text-foreground focus:outline-none"
+      className="h-7 min-w-0 max-w-44 truncate rounded-md border border-edge-muted bg-background px-2 font-mono typography-micro text-foreground focus-visible:ring-2 focus-visible:ring-ring"
     >
       {projectActiveSlices.map((item) => (
         <option key={item.slice_id} value={item.slice_id}>
@@ -125,45 +126,13 @@ export const RunInsightsPane: React.FC = () => {
   ) : null;
 
   return (
-    <div
-      data-run-insights-pane="true"
-      className="@container/insights flex h-full min-h-0 min-w-0 w-full overflow-hidden bg-background"
+    <StudioSections
+      kind="insights"
+      label="生成与评估子视图导航"
+      items={INSIGHTS_NAV_ITEMS.map(({ id, icon, labelKey }) => ({ id, icon, label: t(labelKey) }))}
+      activeId={activeSection}
+      onSelect={handleSelectSection}
     >
-      <div className="flex h-full min-h-0 min-w-0 w-full flex-col overflow-hidden @[720px]/insights:flex-row">
-      <nav
-        aria-label="生成与评估子视图导航"
-        data-run-insights-nav="true"
-        role="tablist"
-        aria-orientation="vertical"
-        className="flex shrink-0 flex-wrap items-center gap-0.5 border-b border-border/60 bg-background px-2 py-1.5 @[720px]/insights:w-44 @[720px]/insights:flex-col @[720px]/insights:flex-nowrap @[720px]/insights:items-stretch @[720px]/insights:gap-0.5 @[720px]/insights:border-b-0 @[720px]/insights:border-e @[720px]/insights:p-2"
-      >
-        {INSIGHTS_NAV_ITEMS.map((item) => {
-          const active = activeSection === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              data-run-insights-nav-item={item.id}
-              onClick={() => handleSelectSection(item.id)}
-              className={cn(
-                'flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 py-1 text-start text-[0.6875rem] transition-colors @[480px]/insights:gap-1.5 @[480px]/insights:px-2.5 @[480px]/insights:py-1.5 @[480px]/insights:text-xs @[720px]/insights:gap-2',
-                active
-                  ? 'bg-interactive-selection font-medium text-foreground'
-                  : 'text-muted-foreground hover:bg-interactive-hover hover:text-foreground',
-              )}
-            >
-              <Icon
-                name={item.icon}
-                className={cn('size-3.5 shrink-0', active ? 'text-foreground' : 'text-muted-foreground')}
-              />
-              <span className="truncate">{t(item.labelKey)}</span>
-            </button>
-          );
-        })}
-      </nav>
-
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {!effectiveTargetDirectory ? (
           <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-muted-foreground">
@@ -173,23 +142,23 @@ export const RunInsightsPane: React.FC = () => {
         ) : activeSection === 'tests' ? (
           <>
             {sliceSelector && (
-              <div className="shrink-0 border-b border-border/60 px-3 py-1.5">{sliceSelector}</div>
+              <div className="shrink-0 border-b border-edge-muted px-3 py-1.5">{sliceSelector}</div>
             )}
             <TestsHubPane key={scopeKey} targetDirectory={effectiveTargetDirectory} sliceId={effectiveSliceId} />
           </>
         ) : (
           <>
-            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-background px-3 py-1.5">
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-edge-muted bg-background px-3 py-1.5">
               <div
                 className="flex min-w-0 flex-1 items-center gap-2 text-xs text-muted-foreground"
                 title={effectiveTargetDirectory}
               >
                 {sliceSelector ?? (
-                  <span className="min-w-0 truncate font-mono text-[0.6875rem] text-foreground/80">
+                  <span className="min-w-0 truncate font-mono typography-micro text-foreground">
                     {data?.sliceId ?? effectiveSliceId ?? '当前项目'}
                   </span>
                 )}
-                <span className="hidden min-w-0 truncate font-mono text-[0.6875rem] @[520px]/insights:inline">
+                <span className="hidden min-w-0 truncate font-mono typography-micro @[520px]/insights:inline">
                   {effectiveTargetDirectory}
                 </span>
               </div>
@@ -216,7 +185,7 @@ export const RunInsightsPane: React.FC = () => {
               <div
                 role="alert"
                 data-run-insights-error="true"
-                className="m-3 flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive"
+                className="m-3 flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg bg-[color-mix(in_srgb,var(--status-error)_9%,transparent)] p-3 text-xs text-[var(--status-error-text)]"
               >
                 <div className="flex min-w-0 flex-1 items-start gap-2">
                   <Icon name="error-warning" className="mt-0.5 size-4 shrink-0" />
@@ -295,7 +264,6 @@ export const RunInsightsPane: React.FC = () => {
           </>
         )}
       </div>
-      </div>
-    </div>
+    </StudioSections>
   );
 };

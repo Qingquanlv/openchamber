@@ -79,12 +79,12 @@ export const TestsHubPane: React.FC<TestsHubPaneProps> = ({
       data-tests-hub-pane="true"
       className="@container/tests flex h-full min-h-0 min-w-0 w-full flex-col overflow-hidden bg-background"
     >
-      <div className="shrink-0 overflow-x-auto border-b border-border/60 bg-background px-3 py-1.5">
+      <div className="shrink-0 overflow-x-auto border-b border-edge-muted bg-background px-3 py-1.5">
         <div
           role="tablist"
           aria-label="测试分类切换"
           data-tests-category-tabs="true"
-          className="inline-flex flex-nowrap items-center gap-0.5 rounded-lg bg-muted/50 p-0.5"
+          className="inline-flex flex-nowrap items-center gap-0.5 oc-recessed rounded-lg p-0.5"
         >
           {TEST_CATEGORY_TABS.map((tab) => {
             const active = activeFamily === tab.id;
@@ -100,7 +100,7 @@ export const TestsHubPane: React.FC<TestsHubPaneProps> = ({
                 className={cn(
                   'inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 text-xs font-medium transition-colors',
                   active
-                    ? 'bg-background text-foreground shadow-2xs'
+                    ? 'oc-raised text-foreground'
                     : 'text-muted-foreground hover:text-foreground',
                 )}
               >
@@ -108,7 +108,7 @@ export const TestsHubPane: React.FC<TestsHubPaneProps> = ({
                 {' '}
                 <span
                   className={cn(
-                    'rounded px-1 py-0.5 font-mono text-[0.625rem] tabular-nums',
+                    'rounded px-1 py-0.5 font-mono typography-micro tabular-nums',
                     active
                       ? 'bg-muted/70 text-foreground'
                       : 'text-muted-foreground',
@@ -124,9 +124,9 @@ export const TestsHubPane: React.FC<TestsHubPaneProps> = ({
 
       <div
         data-tests-toolbar="true"
-        className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border/60 bg-background px-3 py-2"
+        className="flex shrink-0 flex-wrap items-center gap-2 border-b border-edge-muted bg-background px-3 py-2"
       >
-        <div className="relative flex min-w-0 flex-[1_1_12rem] items-center">
+        <div className="relative flex min-w-0 flex-[1_1_9rem] items-center">
           <Icon
             name="search"
             className="pointer-events-none absolute inset-s-2.5 size-3.5 text-muted-foreground"
@@ -210,7 +210,7 @@ export const TestsHubPane: React.FC<TestsHubPaneProps> = ({
       {isRunActive ? (
         <div
           data-tests-run-banner="true"
-          className="flex shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-muted/30 px-3 py-1.5 text-xs text-foreground"
+          className="flex shrink-0 items-center justify-between gap-2 border-b border-edge-muted bg-muted/30 px-3 py-1.5 text-xs text-foreground"
         >
           <div className="flex items-center gap-2">
             <Icon name="loader-4" className="size-3.5 shrink-0 animate-spin text-muted-foreground" />
@@ -218,7 +218,7 @@ export const TestsHubPane: React.FC<TestsHubPaneProps> = ({
               {runState.isStopping ? '正在停止测试运行...' : '正在执行测试...'}
             </span>
           </div>
-          <span className="font-mono text-[0.6875rem] text-muted-foreground tabular-nums">
+          <span className="font-mono typography-micro text-muted-foreground tabular-nums">
             {runState.passed + runState.failed} / {runState.total}
           </span>
         </div>
@@ -228,7 +228,7 @@ export const TestsHubPane: React.FC<TestsHubPaneProps> = ({
         <div
           role="alert"
           data-tests-error-banner="true"
-          className="m-3 mb-0 flex shrink-0 items-center gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-2.5 text-xs text-destructive"
+          className="m-3 mb-0 flex shrink-0 items-center gap-2 rounded-lg bg-[color-mix(in_srgb,var(--status-error)_9%,transparent)] p-2.5 text-xs text-[var(--status-error-text)]"
         >
           <Icon name="error-warning" className="size-4 shrink-0" />
           <span>{runState.error ?? loadError}</span>
@@ -245,8 +245,8 @@ export const TestsHubPane: React.FC<TestsHubPaneProps> = ({
         <div
           data-tests-list-pane="true"
           className={cn(
-            'min-h-0 min-w-0 overflow-y-auto p-3',
-            detailOpen && 'hidden @[580px]/tests:block @[580px]/tests:border-e @[580px]/tests:border-border/80',
+            '@container/test-list min-h-0 min-w-0 overflow-y-auto p-2',
+            detailOpen && 'hidden @[580px]/tests:block @[580px]/tests:border-e @[580px]/tests:border-edge-muted',
           )}
         >
           {loadStatus === 'loading' && items.length === 0 ? (
@@ -263,7 +263,7 @@ export const TestsHubPane: React.FC<TestsHubPaneProps> = ({
               <span>{items.length === 0 ? '当前工作区暂无可执行测试。' : '没有符合筛选条件的测试。'}</span>
             </div>
           ) : (
-            <div role="list" aria-label="测试列表" className="flex flex-col gap-1.5">
+            <div role="list" aria-label="测试列表" className="flex flex-col gap-0.5">
               {filteredItems.map((item) => {
                 const selected = selectedItem?.id === item.id;
                 const outcomeBadge = getOutcomeBadgeStyle(item.effectiveOutcome);
@@ -273,36 +273,37 @@ export const TestsHubPane: React.FC<TestsHubPaneProps> = ({
                     key={item.id}
                     type="button"
                     role="listitem"
+                    title={item.title}
                     data-test-row={item.id}
                     data-test-family={item.family}
                     data-test-outcome={item.effectiveOutcome}
                     aria-pressed={selected}
                     onClick={() => setSelectedItemId(item.id)}
                     className={cn(
-                      'flex w-full items-center justify-between gap-3 rounded-lg border px-3 py-2 text-start transition-colors',
+                      'flex w-full flex-col items-start gap-1.5 rounded-lg px-3 py-2.5 text-start transition-colors @[460px]/test-list:flex-row @[460px]/test-list:items-center @[460px]/test-list:gap-3',
                       selected
-                        ? 'border-border bg-interactive-selection text-foreground'
-                        : 'border-border/60 bg-background hover:bg-interactive-hover/60',
+                        ? 'bg-interactive-selection text-foreground'
+                        : 'hover:bg-interactive-hover',
                     )}
                   >
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate text-xs font-medium text-foreground">
+                    <div className="w-full min-w-0 @[460px]/test-list:flex-1">
+                      <div className="truncate typography-ui-label font-medium text-foreground">
                         {item.title}
                       </div>
-                      <div className="mt-0.5 truncate font-mono text-[0.6875rem] text-muted-foreground">
+                      <div className="mt-0.5 truncate font-mono typography-micro text-muted-foreground">
                         {`${item.id} · ${item.source_path}`}
                       </div>
                     </div>
 
-                    <div className="flex shrink-0 items-center gap-1.5">
+                    <div className="flex max-w-full shrink-0 flex-wrap items-center gap-1.5">
                       {item.promoted ? (
-                        <span className="shrink-0 whitespace-nowrap rounded-md bg-muted/60 px-2 py-0.5 text-[0.625rem] font-medium text-muted-foreground">
+                        <span className="shrink-0 whitespace-nowrap rounded-md bg-muted/60 px-2 py-0.5 typography-micro font-medium text-muted-foreground">
                           已晋升
                         </span>
                       ) : null}
                       <span
                         className={cn(
-                          'shrink-0 whitespace-nowrap rounded-md px-2 py-0.5 text-[0.625rem] font-medium',
+                          'shrink-0 whitespace-nowrap rounded-md px-2 py-0.5 typography-micro font-medium',
                           familyBadge.className,
                         )}
                       >
@@ -311,7 +312,7 @@ export const TestsHubPane: React.FC<TestsHubPaneProps> = ({
                       <span
                         data-test-outcome-badge={item.effectiveOutcome}
                         className={cn(
-                          'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-0.5 text-[0.625rem] font-medium',
+                          'inline-flex min-w-[4.25rem] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-2 py-0.5 typography-micro font-medium',
                           outcomeBadge.className,
                         )}
                       >

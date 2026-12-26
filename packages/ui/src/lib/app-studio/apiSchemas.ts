@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { previewActorSchema, previewPortSchema } from './previewSchemas';
+import { diagramActorSchema, previewActorSchema, previewPortSchema } from './previewSchemas';
 
 const requirementStatusSchema = z.enum([
   'clarifying',
@@ -154,21 +154,15 @@ export const featureDiagramHubSchema = z.object({
   selected_feature_id: z.string().nullable().default(null),
   component_c4_dsl: z.string().default(''),
   database_label: z.string().default('SQL DB'),
-  actors: z
-    .array(
-      z.object({
-        actor_id: z.string(),
-        label: z.string(),
-        role: z.string(),
-      }),
-    )
-    .default([]),
+  actors: z.array(diagramActorSchema).default([]),
   role_module_edges: z
     .array(
       z.object({
         actor_id: z.string(),
         feature_id: z.string(),
         ui_route: z.string().nullable().optional(),
+        origin: z.enum(['source', 'case']).optional(),
+        declared_routes: z.array(z.object({ route_id: z.string() })).optional(),
         access: z.enum(['allow', 'block']).default('allow'),
         label: z.string().default(''),
         changed: z.boolean().default(false),

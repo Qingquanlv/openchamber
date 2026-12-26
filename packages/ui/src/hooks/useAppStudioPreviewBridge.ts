@@ -1,4 +1,5 @@
 import React from 'react';
+import type { PreviewAuthEntry } from '@/stores/appStudioStageHelpers';
 import { z } from 'zod';
 import {
   isAbsolutePath,
@@ -142,8 +143,8 @@ export type HostToPreviewMessage =
   | { source: 'oc-app-preview-host'; type: 'navigate'; payload: { path: string } }
   | {
       source: 'oc-app-preview-host';
-      type: 'apply-auth-token';
-      payload: { requestId?: string; token: string; storageKey?: string; reload?: boolean };
+      type: 'apply-auth-token' | 'verify-auth-token';
+      payload: { requestId: string; entries: PreviewAuthEntry[]; token: string; storageKey: string; reload: boolean };
     }
   | {
       source: 'oc-app-preview-host';

@@ -68,51 +68,51 @@ export const EvalMetricsView: React.FC<EvalMetricsViewProps> = ({
   return (
     <div
       data-eval-metrics-view="true"
-      className="flex h-full min-h-0 flex-col gap-4 overflow-y-auto p-4"
+      className="@container/eval flex h-full min-h-0 flex-col gap-5 overflow-y-auto p-4 [overflow-wrap:anywhere]"
     >
       <section
         data-eval-live-telemetry="true"
-        className="rounded-lg border border-border/70 bg-muted/15 p-3"
+        className="oc-tile rounded-xl p-4"
       >
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+          <div className="flex items-center gap-1.5 typography-ui-label font-semibold text-foreground">
             <Icon name="pulse" className="size-3.5 shrink-0 text-muted-foreground" />
             <span>OpenChamber 实时会话开销统计</span>
           </div>
-          <span className="text-[0.6875rem] text-muted-foreground">
+          <span className="typography-micro text-muted-foreground">
             {telemetry.sessionCount > 0
               ? `已关联 ${telemetry.sessionCount} 个活跃/历史会话`
               : '未检测到活跃会话开销'}
           </span>
         </div>
 
-        <div className="grid grid-cols-[repeat(auto-fit,minmax(130px,1fr))] gap-2">
-          <div className="rounded-md border border-border/70 bg-background px-2.5 py-2">
-            <div className="text-[0.6875rem] text-muted-foreground">总 Token 消耗</div>
-            <div className="mt-0.5 font-mono text-sm font-semibold text-foreground tabular-nums">
+        <div className="grid grid-cols-2 gap-3 @[620px]/eval:grid-cols-4">
+          <div className="min-w-0">
+            <div className="typography-micro text-muted-foreground">总 Token 消耗</div>
+            <div className="mt-1 typography-ui-header font-semibold text-foreground tabular-nums">
               {formatTokenCount(telemetry.totalTokens)}
             </div>
           </div>
 
-          <div className="rounded-md border border-border/70 bg-background px-2.5 py-2">
-            <div className="text-[0.6875rem] text-muted-foreground">输入 / 输出 Token</div>
-            <div className="mt-0.5 font-mono text-xs font-semibold text-foreground tabular-nums">
+          <div className="min-w-0">
+            <div className="typography-micro text-muted-foreground">输入 / 输出 Token</div>
+            <div className="mt-1 typography-ui-header font-semibold text-foreground tabular-nums">
               {telemetry.inputTokens === null && telemetry.outputTokens === null
                 ? '—'
                 : `${formatTokenCount(telemetry.inputTokens)} / ${formatTokenCount(telemetry.outputTokens)}`}
             </div>
           </div>
 
-          <div className="rounded-md border border-border/70 bg-background px-2.5 py-2">
-            <div className="text-[0.6875rem] text-muted-foreground">Prompt 缓存命中率</div>
-            <div className="mt-0.5 font-mono text-sm font-semibold text-foreground tabular-nums">
+          <div className="min-w-0">
+            <div className="typography-micro text-muted-foreground">Prompt 缓存命中率</div>
+            <div className="mt-1 typography-ui-header font-semibold text-foreground tabular-nums">
               {formatCacheHitPercent(telemetry.cacheHitPercent)}
             </div>
           </div>
 
-          <div className="rounded-md border border-border/70 bg-background px-2.5 py-2">
-            <div className="text-[0.6875rem] text-muted-foreground">累计模型费用 (USD)</div>
-            <div className="mt-0.5 font-mono text-sm font-semibold text-foreground tabular-nums">
+          <div className="min-w-0">
+            <div className="typography-micro text-muted-foreground">累计模型费用 (USD)</div>
+            <div className="mt-1 typography-ui-header font-semibold text-foreground tabular-nums">
               {formatUsdCost(telemetry.costUsd)}
             </div>
           </div>
@@ -144,7 +144,7 @@ export const EvalMetricsView: React.FC<EvalMetricsViewProps> = ({
                 </thead>
                 <tbody>
                   {Object.keys(group.lifetime).map((metric) => (
-                    <tr key={metric} className="border-t border-border">
+                    <tr key={metric} className="border-t border-edge-muted">
                       <td className="py-1 [overflow-wrap:anywhere]">{metric}</td>
                       {[group.lifetime[metric], group.recent[metric]].map((rate, index) => (
                         <td key={index} className="text-center">
@@ -163,7 +163,7 @@ export const EvalMetricsView: React.FC<EvalMetricsViewProps> = ({
       {!evalSummary ? (
         <div
           data-eval-empty="true"
-          className="flex flex-1 flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-border/80 p-8 text-center text-xs text-muted-foreground"
+          className="flex flex-1 flex-col items-center justify-center gap-2 oc-tile rounded-lg p-8 text-center text-xs text-muted-foreground"
         >
           <Icon name="bar-chart-box" className="size-7 text-muted-foreground/60" />
           <p className="font-medium text-foreground">暂无 Eval 评测摘要</p>
@@ -171,55 +171,55 @@ export const EvalMetricsView: React.FC<EvalMetricsViewProps> = ({
         </div>
       ) : (
         <>
-          <section className="space-y-3 rounded-lg border border-border/70 bg-background p-3">
+          <section className="oc-tile space-y-3 rounded-xl p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-xs font-semibold text-foreground">
+                <span className="typography-ui-label font-semibold text-foreground">
                   Tier-1 确定性评测总览
                 </span>
-                <span className="rounded-md bg-muted/60 px-1.5 py-0.5 font-mono text-[0.6875rem] text-muted-foreground">
+                <span className="rounded-md bg-muted/60 px-1.5 py-0.5 font-mono typography-micro text-muted-foreground">
                   {evalSummary.eval_version}
                 </span>
-                <span className="rounded-md bg-muted/60 px-1.5 py-0.5 text-[0.6875rem] text-muted-foreground">
+                <span className="rounded-md bg-muted/60 px-1.5 py-0.5 typography-micro text-muted-foreground">
                   {evalSummary.track} · {evalSummary.verify_mode}
                 </span>
               </div>
-              <span className="text-[0.6875rem] text-muted-foreground">
+              <span className="typography-micro text-muted-foreground">
                 更新于 {formatTimestampCompact(evalSummary.computed_at)}
               </span>
             </div>
 
-            <div className="grid grid-cols-[repeat(auto-fit,minmax(130px,1fr))] gap-2">
-              <div className="rounded-md border border-border/60 bg-muted/15 px-2.5 py-2">
-                <div className="flex items-center gap-1.5 text-[0.6875rem] text-muted-foreground">
-                  <span className="size-1.5 rounded-full bg-emerald-500" />
+            <div className="grid grid-cols-2 gap-3 @[620px]/eval:grid-cols-4">
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 typography-micro text-muted-foreground">
+                  <span className="size-1.5 rounded-full bg-[var(--status-success)]" />
                   <span>已采集指标</span>
                 </div>
-                <div className="mt-0.5 font-mono text-sm font-semibold text-foreground tabular-nums">
+                <div className="mt-1 typography-ui-header font-semibold text-foreground tabular-nums">
                   {evalSummary.overall.measured} / {metrics.length || 25}
                 </div>
               </div>
-              <div className="rounded-md border border-border/60 bg-muted/15 px-2.5 py-2">
-                <div className="text-[0.6875rem] text-muted-foreground">不适用 (N/A)</div>
-                <div className="mt-0.5 font-mono text-sm font-semibold text-foreground tabular-nums">
+              <div className="min-w-0">
+                <div className="typography-micro text-muted-foreground">不适用 (N/A)</div>
+                <div className="mt-1 typography-ui-header font-semibold text-foreground tabular-nums">
                   {evalSummary.overall.not_applicable}
                 </div>
               </div>
-              <div className="rounded-md border border-border/60 bg-muted/15 px-2.5 py-2">
-                <div className="flex items-center gap-1.5 text-[0.6875rem] text-muted-foreground">
-                  <span className="size-1.5 rounded-full bg-amber-500" />
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 typography-micro text-muted-foreground">
+                  <span className="size-1.5 rounded-full bg-[var(--status-warning)]" />
                   <span>数据缺失</span>
                 </div>
-                <div className="mt-0.5 font-mono text-sm font-semibold text-foreground tabular-nums">
+                <div className="mt-1 typography-ui-header font-semibold text-foreground tabular-nums">
                   {evalSummary.overall.unavailable}
                 </div>
               </div>
-              <div className="rounded-md border border-border/60 bg-muted/15 px-2.5 py-2">
-                <div className="text-[0.6875rem] text-muted-foreground">场景通过情况</div>
-                <div className="mt-0.5 font-mono text-sm font-semibold text-foreground tabular-nums">
+              <div className="min-w-0">
+                <div className="typography-micro text-muted-foreground">场景通过情况</div>
+                <div className="mt-1 typography-ui-header font-semibold text-foreground tabular-nums">
                   {evalSummary.overall.passed_scenarios} / {evalSummary.overall.total_scenarios}
                   {evalSummary.overall.failed_scenarios > 0 ? (
-                    <span className="ms-1.5 text-xs text-destructive">
+                    <span className="ms-1.5 text-xs text-[var(--status-error-text)]">
                       ({evalSummary.overall.failed_scenarios} 失败)
                     </span>
                   ) : null}
@@ -228,7 +228,7 @@ export const EvalMetricsView: React.FC<EvalMetricsViewProps> = ({
             </div>
 
             {breakdown ? (
-              <div className="flex flex-wrap items-center gap-1.5 border-t border-border/50 pt-2 text-[0.6875rem]">
+              <div className="flex flex-wrap items-center gap-1.5 border-t border-edge-muted pt-2 typography-micro">
                 <span className="font-medium text-muted-foreground">归因路由分布:</span>
                 <span className="rounded bg-muted px-1.5 py-0.5 font-mono">L0 环境: {breakdown.l0_env}</span>
                 <span className="rounded bg-muted px-1.5 py-0.5 font-mono">
@@ -242,7 +242,7 @@ export const EvalMetricsView: React.FC<EvalMetricsViewProps> = ({
           </section>
 
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="inline-flex flex-wrap items-center gap-0.5 rounded-lg bg-muted/50 p-0.5">
+            <div className="inline-flex flex-wrap items-center gap-0.5 oc-recessed rounded-lg p-0.5">
               {EVAL_STATUS_FILTER_OPTIONS.map((option) => {
                 const active = statusFilter === option.id;
                 const count = filterCounts.get(option.id) ?? 0;
@@ -256,14 +256,14 @@ export const EvalMetricsView: React.FC<EvalMetricsViewProps> = ({
                     className={cn(
                       'inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors',
                       active
-                        ? 'bg-background text-foreground shadow-2xs'
+                        ? 'oc-raised text-foreground'
                         : 'text-muted-foreground hover:text-foreground',
                     )}
                   >
                     <span>{option.label}</span>
                     <span
                       className={cn(
-                        'rounded px-1.5 py-0.5 font-mono text-[0.625rem] tabular-nums',
+                        'rounded px-1.5 py-0.5 font-mono typography-micro tabular-nums',
                         active ? 'bg-muted/70 text-foreground' : 'text-muted-foreground',
                       )}
                     >
@@ -284,16 +284,16 @@ export const EvalMetricsView: React.FC<EvalMetricsViewProps> = ({
                     targetDirectory,
                   })
                 }
-                className="inline-flex items-center gap-1 font-mono text-[0.6875rem] text-muted-foreground hover:text-foreground hover:underline"
+                className="inline-flex min-w-0 items-center gap-1 font-mono typography-micro text-muted-foreground hover:text-foreground hover:underline"
               >
-                <Icon name="file-code" className="size-3.5" />
+                <Icon name="file-code" className="size-3.5 shrink-0" />
                 <span>{evalSummary.source_path}</span>
               </button>
             ) : null}
           </div>
 
           {filteredMetrics.length === 0 ? (
-            <div className="rounded-lg border border-dashed border-border/80 p-6 text-center text-xs text-muted-foreground">
+            <div className="oc-tile rounded-lg p-6 text-center text-xs text-muted-foreground">
               当前筛选条件下暂无 Eval 指标。
             </div>
           ) : (
@@ -306,19 +306,19 @@ export const EvalMetricsView: React.FC<EvalMetricsViewProps> = ({
                   <section
                     key={group.id}
                     data-eval-group={group.id}
-                    className="space-y-2 rounded-lg border border-border/70 bg-background p-3"
+                    className="space-y-1"
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-edge-muted pb-2">
                       <div>
-                        <h4 className="text-xs font-semibold text-foreground">{group.label}</h4>
-                        <p className="text-[0.6875rem] text-muted-foreground">{group.description}</p>
+                        <h4 className="typography-ui-label font-semibold text-foreground">{group.label}</h4>
+                        <p className="typography-micro text-muted-foreground">{group.description}</p>
                       </div>
-                      <span className="font-mono text-[0.6875rem] text-muted-foreground">
+                      <span className="font-mono typography-micro text-muted-foreground">
                         {groupMetrics.length} 项
                       </span>
                     </div>
 
-                    <div className="divide-y divide-border/50">
+                    <div className="divide-y divide-edge-muted">
                       {groupMetrics.map((metric) => {
                         const statusMeta = EVAL_STATUS_META.get(metric.status) ?? {
                           label: metric.status,
@@ -334,28 +334,28 @@ export const EvalMetricsView: React.FC<EvalMetricsViewProps> = ({
                             key={metric.key}
                             data-eval-metric-key={metric.key}
                             data-eval-metric-status={metric.status}
-                            className="flex flex-wrap items-center justify-between gap-2 py-2 first:pt-1 last:pb-0"
+                            className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2.5"
                           >
-                            <div className="min-w-0 flex-1 space-y-0.5">
+                            <div className="min-w-0 flex-[1_1_12rem] space-y-0.5">
                               <div className="flex flex-wrap items-center gap-2">
-                                <span className="text-xs font-medium text-foreground">{displayName}</span>
-                                <span className="font-mono text-[0.625rem] text-muted-foreground">
+                                <span className="typography-ui-label font-medium text-foreground">{displayName}</span>
+                                <span className="font-mono typography-micro text-muted-foreground">
                                   {metric.key}
                                 </span>
                                 {metric.lower_is_better ? (
-                                  <span className="rounded bg-muted px-1 text-[0.625rem] text-muted-foreground">
+                                  <span className="rounded bg-muted px-1 typography-micro text-muted-foreground">
                                     越低越好
                                   </span>
                                 ) : null}
                               </div>
                               {metric.reason ? (
-                                <p className="text-[0.6875rem] text-muted-foreground">{metric.reason}</p>
+                                <p className="typography-micro text-muted-foreground">{metric.reason}</p>
                               ) : null}
                             </div>
 
-                            <div className="flex shrink-0 items-center gap-2">
+                            <div className="ms-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
                               {ratioDetail ? (
-                                <span className="font-mono text-[0.6875rem] text-muted-foreground tabular-nums">
+                                <span className="font-mono typography-micro text-muted-foreground tabular-nums">
                                   ({ratioDetail})
                                 </span>
                               ) : null}
@@ -369,7 +369,7 @@ export const EvalMetricsView: React.FC<EvalMetricsViewProps> = ({
                               </span>
                               <span
                                 className={cn(
-                                  'inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-[0.625rem] font-medium',
+                                  'inline-flex min-w-[4.75rem] items-center justify-center gap-1.5 rounded-full px-2 py-0.5 typography-micro font-medium',
                                   statusMeta.className,
                                 )}
                               >
