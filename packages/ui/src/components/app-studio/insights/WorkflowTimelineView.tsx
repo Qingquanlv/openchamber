@@ -40,8 +40,7 @@ const summaryClass = 'inline-flex max-w-full items-center gap-1.5 rounded-full p
 const logClass = 'oc-tile-inset mt-1.5 max-h-48 overflow-y-auto rounded-md px-3 py-2 font-mono typography-micro leading-relaxed whitespace-pre-wrap text-foreground select-text [overflow-wrap:anywhere]';
 const rowClass = 'grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-0.5 @[540px]/log:grid-cols-[minmax(0,1fr)_auto_minmax(4rem,auto)] @[540px]/log:gap-x-4';
 
-// Only identifiers belong here. Diagnostic prose can contain prompts, command lines and credentials.
-function logId(value: string): string {
+function safeLogIdentifier(value: string): string {
   return /^[a-z][a-z0-9_-]{0,63}$/.test(value) ? value : '…';
 }
 
@@ -304,7 +303,7 @@ export const WorkflowTimelineView: React.FC<WorkflowTimelineViewProps> = (props)
       >
         <div className={rowClass}>
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
-            <bdi className="min-w-0 text-foreground [overflow-wrap:anywhere]">{attempt.order}. {!stepByStage.has(attempt.stage) && logId(attempt.stage) + ' · '}{logId(attempt.role)}</bdi>
+            <bdi className="min-w-0 text-foreground [overflow-wrap:anywhere]">{attempt.order}. {!stepByStage.has(attempt.stage) && safeLogIdentifier(attempt.stage) + ' · '}{safeLogIdentifier(attempt.role)}</bdi>
             {attempt.error_summary && (
               <Button
                 variant="ghost"
@@ -326,7 +325,7 @@ export const WorkflowTimelineView: React.FC<WorkflowTimelineViewProps> = (props)
         </div>
         {attempt.error_summary && isOpen && (
           <div data-workflow-log-box={String(attempt.order)} dir="auto" className={logClass}>
-            <bdi>{logId(attempt.stage)} · {logId(attempt.role)}</bdi> · {labels[status]}
+            <bdi>{safeLogIdentifier(attempt.stage)} · {safeLogIdentifier(attempt.role)}</bdi> · {labels[status]}
             <p>{t('studio.flow.chat')}</p>
           </div>
         )}
@@ -359,12 +358,12 @@ export const WorkflowTimelineView: React.FC<WorkflowTimelineViewProps> = (props)
           </div>
           <span
             data-workflow-current-step={showStage ? current?.stage : undefined}
-            data-workflow-lifecycle={showStage && current ? undefined : logId(lifecycle)}
+            data-workflow-lifecycle={showStage && current ? undefined : safeLogIdentifier(lifecycle)}
             className={cn(summaryClass, statusFill[summaryTone], statusText[summaryTone])}
           >
             <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-current" />
             {showStage && current ? (
-              <span><bdi>{logId(current.stage)}</bdi> · {labels[current.status]}</span>
+              <span><bdi>{safeLogIdentifier(current.stage)}</bdi> · {labels[current.status]}</span>
             ) : lifecycleMeta.label}
           </span>
         </div>
@@ -378,10 +377,10 @@ export const WorkflowTimelineView: React.FC<WorkflowTimelineViewProps> = (props)
               <div className="flex min-w-0 flex-auto flex-wrap items-center gap-x-2 gap-y-1 [overflow-wrap:anywhere]">
                 <span className={cn('inline-flex min-w-0 items-start gap-1.5 font-medium', statusText[issueTone])}>
                   <Icon name="error-warning" className="size-4 shrink-0" />
-                  <span>{t('studio.workflow.interruptionStep')} · <bdi>{logId(activeIssueStep.stage)}</bdi></span>
+                  <span>{t('studio.workflow.interruptionStep')} · <bdi>{safeLogIdentifier(activeIssueStep.stage)}</bdi></span>
                 </span>
                 {activeIssueStep.route_decision && (
-                  <bdi className="font-mono typography-micro text-muted-foreground">{logId(activeIssueStep.route_decision)}</bdi>
+                  <bdi className="font-mono typography-micro text-muted-foreground">{safeLogIdentifier(activeIssueStep.route_decision)}</bdi>
                 )}
               </div>
               {reason && (
@@ -400,7 +399,7 @@ export const WorkflowTimelineView: React.FC<WorkflowTimelineViewProps> = (props)
             </div>
             {reason && expandedLogs.has('gate') && (
               <div data-workflow-log-box="gate" className={logClass}>
-                <bdi>{activeIssueStep.step_number}. {logId(activeIssueStep.stage)}</bdi> · {labels[activeIssueStep.status]}
+                <bdi>{activeIssueStep.step_number}. {safeLogIdentifier(activeIssueStep.stage)}</bdi> · {labels[activeIssueStep.status]}
                 <p>{t('studio.flow.chat')}</p>
               </div>
             )}
@@ -417,7 +416,7 @@ export const WorkflowTimelineView: React.FC<WorkflowTimelineViewProps> = (props)
               const stepTime = timeRange(step.started_at, step.ended_at, step.attempt_count <= 1);
               const tone = stepTone(step.status);
               return (
-                <div key={step.step_number} data-workflow-stage={logId(step.stage)} className="relative py-2.5 ps-7">
+                <div key={step.step_number} data-workflow-stage={safeLogIdentifier(step.stage)} className="relative py-2.5 ps-7">
                   {index < steps.length - 1 && (
                     <span aria-hidden="true" className="absolute start-2 top-8 -bottom-1.5 w-px bg-edge" />
                   )}
@@ -428,7 +427,7 @@ export const WorkflowTimelineView: React.FC<WorkflowTimelineViewProps> = (props)
                   <div className={rowClass}>
                     <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
                       <h3 className="min-w-0 typography-ui-label font-medium text-foreground [overflow-wrap:anywhere]">
-                        <bdi className="text-muted-foreground tabular-nums">{step.step_number}.</bdi> <bdi>{logId(step.stage)}</bdi>
+                        <bdi className="text-muted-foreground tabular-nums">{step.step_number}.</bdi> <bdi>{safeLogIdentifier(step.stage)}</bdi>
                       </h3>
                       {step.attempt_count > 1 && !step.command_runs?.length && (
                         <span className="typography-micro text-muted-foreground">{t('studio.workflow.runs')} {step.attempt_count}</span>

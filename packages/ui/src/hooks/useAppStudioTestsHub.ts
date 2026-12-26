@@ -26,7 +26,7 @@ export type UnifiedTestsData = Awaited<ReturnType<typeof appStudioApi.getTests>>
 export type UnifiedTestItem = UnifiedTestsData['items'][number];
 export type TestFamily = UnifiedTestItem['family'];
 export type TestCategoryTab = 'all' | TestFamily;
-export type TestOutcome = UnifiedTestItem['outcome'];
+type TestOutcome = UnifiedTestItem['outcome'];
 export type EffectiveTestOutcome = TestOutcome | 'running';
 export type TestOutcomeFilter = 'all' | TestOutcome;
 
@@ -248,11 +248,10 @@ async function requestStop(runId: string | null): Promise<'stopped' | 'stop_unco
     const result = await appStudioApi.stopTestRun(runId);
     if (!result.ok || !result.lock_released || result.run_id !== runId) return 'stop_unconfirmed';
     if (result.already_finished) return 'already_finished';
-    if (result.status === 'stopped') return 'stopped';
+    return result.status === 'stopped' ? 'stopped' : 'stop_unconfirmed';
   } catch {
-    // A disconnected stream alone cannot confirm that the runner stopped.
+    return 'stop_unconfirmed';
   }
-  return 'stop_unconfirmed';
 }
 
 const INITIAL_RUN_STATE: TestRunState = {
@@ -652,7 +651,6 @@ export function useUnifiedTestsHub(options: {
     const status = await requestStop(token.runId);
     if (activeRunRef.current !== token || activeScopeKeyRef.current !== scopeKey) return;
 
-    // Only the stream carries diagnostic results. The list refresh reads formal evidence.
     if (status === 'already_finished' && !token.streamEnded) {
       token.stopState = 'already_finished';
       return;

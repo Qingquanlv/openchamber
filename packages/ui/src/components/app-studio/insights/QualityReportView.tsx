@@ -14,7 +14,7 @@ import { useI18n, type I18nKey } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { findProjectDirForTarget } from '@/stores/appStudioStageHelpers';
 import { useAppStudioStageStore } from '@/stores/useAppStudioStageStore';
-import { formatTimestampCompact } from './insightsModel';
+import { formatTimestampCompact, validReason } from './insightsModel';
 
 interface QualityReportViewProps {
   targetDirectory?: string;
@@ -88,11 +88,6 @@ const FAMILY_LABELS: Record<string, string> = {
   exploratory: '探索性测试',
 };
 
-export function validReason(value: string): boolean {
-  const length = Array.from(value.trim()).length;
-  return length >= 1 && length <= 4096;
-}
-
 export const QualityReportView: React.FC<QualityReportViewProps> = ({
   targetDirectory = '',
   report,
@@ -133,12 +128,11 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
     );
   }
 
-  // FDA supplies these two stock recommendations when there are no issue-specific actions.
-  const conditionalFallback = '请人工确认覆盖边界与停机原因后再批准发布。';
-  const recommendations = summary?.recommendations.filter((rec) => !summary.approved || rec.action !== conditionalFallback) ?? [];
+  const defaultConditionalRecommendation = '请人工确认覆盖边界与停机原因后再批准发布。';
+  const recommendations = summary?.recommendations.filter((rec) => !summary.approved || rec.action !== defaultConditionalRecommendation) ?? [];
   const recommendationText = (action: string) => {
     if (action === '所有封存验证用例均已通过且无未关闭问题，可按当前版本交付发布。') return t('studio.quality.readyHelp');
-    if (action === conditionalFallback) return t('studio.quality.conditionalHelp');
+    if (action === defaultConditionalRecommendation) return t('studio.quality.conditionalHelp');
     return action;
   };
   const reviewVerdict = report.verdict_summary === 'Open issues require human release review.';

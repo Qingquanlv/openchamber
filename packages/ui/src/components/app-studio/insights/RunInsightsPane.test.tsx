@@ -3,6 +3,7 @@ import React, { act } from 'react';
 import type { Root } from 'react-dom/client';
 import { Window } from 'happy-dom';
 import { z } from 'zod';
+import type { qualitySummary, runInsightsSchema, QualityReport } from '@/lib/app-studio/apiSchemas';
 import type { Message, Session } from '@/lib/opencode/model';
 
 const dom = new Window({ url: 'https://local.test/' });
@@ -603,6 +604,11 @@ interface MockRetroRecord {
   improvements: MockRetroCandidate[];
 }
 
+type MockInsightFields = Partial<Omit<z.input<typeof runInsightsSchema>, 'quality_report_summary' | 'next_role_brief'>> & {
+  quality_report_summary?: Partial<z.input<typeof qualitySummary>>;
+  next_role_brief?: { instruction: string };
+};
+
 interface MockInsightsState {
   keepRequirement?: boolean;
   getCalls: Array<{ targetDir: string | null; sliceId: string | null }>;
@@ -610,7 +616,7 @@ interface MockInsightsState {
   candidates: MockRetroCandidate[];
   qualityReport: MockQualityReport | null;
   testRuns?: unknown[];
-  insightFields?: Record<string, unknown>;
+  insightFields?: MockInsightFields;
   qualityBaselineProgress: Record<string, string>;
   retroRecord: MockRetroRecord | null;
   retroPatterns: MockRetroPattern[];
@@ -1481,7 +1487,7 @@ describe('RunInsightsPane', () => {
   }
 
   test('conditional reason counts trimmed Unicode code points', async () => {
-    const { validReason } = await import('./QualityReportView');
+    const { validReason } = await import('./insightsModel');
     expect([' ', '甲', '甲'.repeat(4096), '甲'.repeat(4097), '  ' + '🌱'.repeat(4096)].map(validReason))
       .toEqual([false, true, true, false, true]);
   });
@@ -2018,7 +2024,7 @@ describe('RunInsightsPane', () => {
 
   test('a failed live check supersedes a sealed report until a new verified result arrives', async () => {
     setupStudioContext({ verified: true });
-    const result = (digest: string, api: string) => ({
+    const result = (digest: string, api: string): MockInsightFields => ({
       workflow_steps: [{ step_number: 7, stage: 'verify', status: 'passed' }],
       quality_baseline_progress: { api },
       quality_report: { slice_id: 'cart-coupon', round_number: 2, release_recommendation: 'ready' },
@@ -2065,7 +2071,7 @@ describe('RunInsightsPane', () => {
   test('an interrupted rerun stays unresolved across automatic and manual rereads of the same passing report', async () => {
     setupStudioContext({ verified: true });
     mockState.keepRequirement = true;
-    const report = (digest: string) => ({
+    const report = (digest: string): MockInsightFields => ({
       workflow_steps: [{ step_number: 7, stage: 'verify', status: 'passed', attempt_orders: [1] }],
       quality_report: { slice_id: 'cart-coupon', round_number: 2, release_recommendation: 'ready' },
       quality_report_summary: { round_number: 2, report_sha256: digest, mandatory_passed: true, sealed: true },
@@ -2208,7 +2214,7 @@ describe('RunInsightsPane', () => {
   });
 
   test('a report needs matching evidence before it can pass', async () => {
-    const read = async (release: string, fields: Record<string, unknown>) => {
+    const read = async (release: QualityReport['release_recommendation'], fields: Partial<z.input<typeof qualitySummary>>) => {
       mockState.insightFields = {
         workflow_steps: [{ step_number: 7, stage: 'verify', status: 'passed' }],
         quality_report: { slice_id: 'cart-coupon', round_number: 2, release_recommendation: release },

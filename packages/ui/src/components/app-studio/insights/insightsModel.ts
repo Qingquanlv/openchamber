@@ -18,6 +18,11 @@ export function visibleSection(id: InsightsSectionId): Exclude<InsightsSectionId
   return id === 'eval' ? 'report' : id;
 }
 
+export function validReason(value: string): boolean {
+  const length = Array.from(value.trim()).length;
+  return length >= 1 && length <= 4096;
+}
+
 export const INSIGHTS_NAV_ITEMS = [
   { id: 'workflow', labelKey: 'studio.insights.overview', icon: 'git-branch' },
   { id: 'tests', labelKey: 'studio.insights.testCases', icon: 'flask' },

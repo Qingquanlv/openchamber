@@ -2,9 +2,9 @@ import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import type { RetroDecisionError } from '@/hooks/appStudioRetroDecision';
 import type {
   RetroCandidate,
-  RetroDecisionError,
   RetroFrictionPattern,
   RetroHotspot,
   RetroRecord,

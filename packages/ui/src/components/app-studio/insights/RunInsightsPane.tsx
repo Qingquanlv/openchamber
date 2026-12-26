@@ -1,6 +1,3 @@
-import { captureRuntimeInstance } from '@/lib/runtime-switch';
-import { AppStudioApiError } from '@/lib/app-studio/apiClient';
-import { RepairDispatchUnconfirmedError, type Review } from '@/stores/appStudioQualityAction';
 import { useI18n } from '@/lib/i18n';
 import { useAppStudioStageStore, resolvePreviewWorkspaceKey } from '@/stores/useAppStudioStageStore';
 import React from 'react';
@@ -8,14 +5,15 @@ import { Tabs } from '@base-ui/react/tabs';
 import { StudioSections } from '../StudioSections';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
-import { useAppStudioRunInsights, type ParsedRunInsights } from '@/hooks/useAppStudioRunInsights';
+import { useAppStudioRunInsights } from '@/hooks/useAppStudioRunInsights';
+import { useAppStudioReportEvidence } from '@/hooks/useAppStudioReportEvidence';
+import { useAppStudioStreamResults } from '@/hooks/useAppStudioStreamResults';
 import { useEffectiveStudioScope } from '@/hooks/useEffectiveStudioScope';
 import { cn } from '@/lib/utils';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { SyncRuntimeContext } from '@/sync/sync-runtime-context';
 import { TestsHubPane } from '../tests-hub/TestsHubPane';
-import { currentWorkflowStep } from './workflowProgress';
 import { EvalMetricsView } from './EvalMetricsView';
 import { INSIGHTS_NAV_ITEMS, visibleSection } from './insightsModel';
 import { QualityReportView } from './QualityReportView';
@@ -50,121 +48,10 @@ function useOptionalSessionBusy(sessionId: string | null, directory: string | nu
   return status?.type === 'busy' || status?.type === 'retry';
 }
 
-// The store retains terminal entries for other surfaces. Once newer evidence replaces one,
-// reopening Insights must not restore that obsolete result. Each event creates a new object.
-const superseded = new WeakSet<object>();
-
-function usePriorResult(stream: object | undefined, data: ParsedRunInsights | null) {
-  const [receipt, setReceipt] = React.useState({ stream, before: stream ? data : null });
-  if (receipt.stream !== stream || (stream && !receipt.before && data)) {
-    setReceipt({ stream, before: stream ? data : null });
-  }
-  return stream && stream === receipt.stream ? receipt.before : null;
-}
-
-function stepAdvanced(before: ParsedRunInsights, data: ParsedRunInsights, stage: string) {
-  const current = data.workflowSteps.find((step) => step.stage === stage);
-  if (!current || (current.status !== 'passed' && current.status !== 'failed')) return false;
-  const prior = before.workflowSteps.find((step) => step.stage === stage);
-  return !prior || prior.status !== current.status || current.attempt_count > prior.attempt_count ||
-    (current.attempt_orders?.at(-1) ?? 0) > (prior.attempt_orders?.at(-1) ?? 0) ||
-    Boolean(current.ended_at && current.ended_at !== prior.ended_at);
-}
-
-type ReviewFailure = 'dispatchUnknown' | 'decisionUnknown' | 'staleReport' | 'rejected';
-
-function reviewFailure(cause: unknown): ReviewFailure {
-  if (cause instanceof RepairDispatchUnconfirmedError) return 'dispatchUnknown';
-  if (!(cause instanceof AppStudioApiError) || ![409, 422].includes(cause.status)) return 'decisionUnknown';
-  // FDA also uses validation_error for an obsolete report or evidence.
-  if (['run_closed', 'spec_tampered', 'stale_report'].includes(cause.code) ||
-    /^(Stale |Release acknowledgement requires the exact |A human release acknowledgement is already )/.test(cause.message)) {
-    return 'staleReport';
-  }
-  return 'rejected';
-}
-
-// Keep the last readable report and the write receipt across tab switches in this pane only.
-function useReportEvidence(workspace: string, data: ParsedRunInsights | null, refresh: () => void) {
-  const submitQualityReview = useAppStudioStageStore((state) => state.submitQualityReview);
-  const report = data?.qualityReport;
-  const summary = data?.qualityReportSummary;
-  const [owner, setOwner] = React.useState(() => ({ workspace, current: captureRuntimeInstance() }));
-  if (owner.workspace !== workspace || !owner.current()) {
-    setOwner({ workspace, current: captureRuntimeInstance() });
-  }
-
-  const [copy, setCopy] = React.useState<{
-    owner: typeof owner;
-    report: NonNullable<typeof report>;
-    summary: NonNullable<typeof summary>;
-  } | null>(null);
-  if (copy && (copy.owner !== owner || (summary && summary.round_number > copy.summary.round_number))) {
-    setCopy(null);
-  } else if (report && summary && report.slice_id === data?.sliceId && report.round_number === summary.round_number &&
-    summary.round_number > 0 && isQualityDigest(summary.report_sha256) && copy?.report !== report) {
-    setCopy({ owner, report, summary });
-  }
-
-  type Outcome = 'pending' | 'recorded' | ReviewFailure;
-  const [receipt, setReceipt] = React.useState<{
-    owner: typeof owner;
-    digest: string;
-    round: number;
-    approval: boolean;
-    outcome: Outcome;
-    before?: typeof summary;
-  } | null>(null);
-  if (receipt && (receipt.owner !== owner || (summary && summary.round_number > receipt.round) ||
-    (receipt.approval && summary?.approved && receipt.digest === summary.report_sha256))) {
-    setReceipt(null);
-  }
-  const lock = React.useRef<typeof owner | null>(null);
-  const active = React.useRef<typeof owner | null>(null);
-  React.useLayoutEffect(() => {
-    active.current = owner;
-    return () => { active.current = null; };
-  }, [owner]);
-
-  const submit = async (input: Review) => {
-    if (lock.current === owner || active.current !== owner || !owner.current()) return;
-    lock.current = owner;
-    const request = { owner, digest: input.digest, round: input.round, approval: 'reason' in input };
-    setReceipt({ ...request, outcome: 'pending' });
-    let outcome: Outcome = 'recorded';
-    try {
-      await submitQualityReview(input);
-    } catch (cause) {
-      outcome = reviewFailure(cause);
-    } finally {
-      if (lock.current === owner) lock.current = null;
-    }
-    if (active.current !== owner || !owner.current()) return;
-    setReceipt((last) => last?.owner === owner
-      ? { ...request, outcome, before: outcome === 'rejected' ? summary : undefined }
-      : last);
-    refresh();
-  };
-
-  const held = !report ? copy : null;
-  const matches = receipt && (receipt.digest === summary?.report_sha256 || held ||
-    receipt.outcome === 'pending' || receipt.outcome === 'dispatchUnknown');
-  const outcome = matches ? receipt.outcome : null;
-  return {
-    report: report ?? copy?.report ?? null,
-    summary: held ? held.summary : summary,
-    held: Boolean(held),
-    frozen: outcome !== null && (outcome !== 'rejected' || receipt?.before === summary),
-    warning: outcome === 'recorded' || outcome === 'pending' ? null : outcome,
-    submit,
-  };
-}
-
 export const RunInsightsPane: React.FC = () => {
   const { t } = useI18n();
   const activeSection = useAppStudioStore((state) => state.activeInsightsSection);
   const handleSelectSection = useAppStudioStore((state) => state.setActiveInsightsSection);
-  const loadProjectRequirements = useAppStudioStore((state) => state.loadProjectRequirements);
   const currentSessionId = useSessionUIStore((state) => state.currentSessionId);
   const currentSessionDirectory = useSessionUIStore((state) => state.currentSessionDirectory);
   const sessionBusy = useOptionalSessionBusy(currentSessionId, currentSessionDirectory);
@@ -211,35 +98,11 @@ export const RunInsightsPane: React.FC = () => {
     groupRun(data.workflowSteps).other.length ||
     (report || summary?.round_number) && (!report || !summary || !isQualityDigest(summary.report_sha256) ||
       report.slice_id !== effectiveSliceId || summary.round_number <= 0 || report.round_number !== summary.round_number));
-  const buildResult = build?.status === 'failed' || build?.status === 'awaiting_agent_stage' ? build : undefined;
-  const deepResult = acceptance?.status === 'failed' ? acceptance : undefined;
-  const priorBuild = usePriorResult(buildResult, data);
-  const priorDeep = usePriorResult(deepResult, data);
-  const blockedAt = buildResult?.blockingStep || buildResult?.stages.find((entry) =>
-    entry.status === 'failed' || entry.status === 'running')?.stage || 'implement';
-  const canReconcile = status === 'loaded' && !incomplete && !stale;
-  const buildSettled = canReconcile && priorBuild && data && (
-    stepAdvanced(priorBuild, data, blockedAt) ||
-    (data.previewChecks[blockedAt] === 'passed' && (priorBuild.previewChecks[blockedAt] !== 'passed' ||
-      data.implementationRound > priorBuild.implementationRound)) ||
-    (data.implementationRound > priorBuild.implementationRound && requirement?.fast_verify_passed)
-  );
-  const failedStage = deepResult?.stages.some((stage) => stage.status === 'failed');
-  const newReport = report && summary && summary.report_sha256 !== priorDeep?.qualityReportSummary?.report_sha256 &&
-    (!summary.mandatory_passed || (summary.sealed && requirement?.deep_acceptance_passed));
-  const deepSettled = canReconcile && priorDeep && data && (newReport ||
-    (!failedStage && !report && !data.hasExploreBrief &&
-      (stepAdvanced(priorDeep, data, 'verify') || stepAdvanced(priorDeep, data, 'exploratory'))));
-  React.useEffect(() => {
-    if (buildResult && buildSettled) superseded.add(buildResult);
-    if (deepResult && deepSettled) superseded.add(deepResult);
-  }, [buildResult, buildSettled, deepResult, deepSettled]);
-  const terminalBuild = buildResult && !buildSettled && !superseded.has(buildResult) && !checking ? buildResult : undefined;
-  const terminalDeep = deepResult && !deepSettled && !superseded.has(deepResult) && !building ? deepResult : undefined;
-  const interruption = !building && !checking && [terminalDeep, terminalBuild].find((stream) =>
-    stream?.status === 'failed' && !stream.stages.some((entry) => entry.status === 'failed') &&
-    (stream.summary === 'FDA stream interrupted' || stream.errors.length || stream.stages.some((entry) => entry.status === 'running')));
-  const interrupted = !interruption ? undefined : interruption === terminalDeep ? 'deep' : 'build';
+  const { terminalBuild, terminalDeep, interrupted } = useAppStudioStreamResults({
+    workspace, activeProjectPath, revision, insightsEnabled: activeSection !== 'tests',
+    requirement, build, acceptance, building, checking, data, refresh,
+    canReconcile: status === 'loaded' && !incomplete && !stale,
+  });
   const liveChecks = checking || (terminalDeep && interrupted !== 'deep')
     ? Object.fromEntries(acceptance.stages.map(({ stage, status }) => [stage, status]))
     : undefined;
@@ -247,7 +110,6 @@ export const RunInsightsPane: React.FC = () => {
     ...data?.baselineChecks, ...(building ? build.baselineChecks : undefined), ...liveChecks,
     ...(terminalDeep && interrupted !== 'deep' ? { verify: 'failed' } : undefined),
   };
-  // An older successful baseline is insufficient evidence to clear a report failure.
   if (summary && !checking && !building && !stale) {
     for (const row of summary.families) {
       if (row.failed && deepChecks[row.family] === 'passed') deepChecks[row.family] = 'failed';
@@ -263,35 +125,7 @@ export const RunInsightsPane: React.FC = () => {
   const readOnly = Boolean(archived || conflict || incomplete || interrupted || stale || checking || building || !effectiveSliceId ||
     data?.workflowSteps.some((step) => step.status === 'running') || summary?.closure_state === 'repair_required');
 
-  const evidence = useReportEvidence(workspace, data, refresh);
-
-  const previous = React.useRef({ workspace, building, checking, revision });
-  React.useEffect(() => {
-    const last = previous.current;
-    previous.current = { workspace, building, checking, revision };
-    if (workspace !== last.workspace || !(last.building && !building || last.checking && !checking)) return;
-    // Opening the report already invalidates the shared subscription.
-    if (last.revision === revision && activeSection !== 'tests') refresh();
-    if (interrupted && activeProjectPath) void loadProjectRequirements(activeProjectPath, { force: true });
-  }, [activeProjectPath, activeSection, building, checking, interrupted, loadProjectRequirements, refresh, revision, workspace]);
-
-  const liveStageSignature = React.useMemo(() => {
-    if (!data) return null;
-    const current = currentWorkflowStep(data.workflowSteps);
-    return `${data.sliceId ?? ''}:${data.lifecycle}:${current?.stage ?? ''}:${current?.status ?? ''}:${data.attempts.length}`;
-  }, [data]);
-  const lastSyncedSignatureRef = React.useRef<string | null>(null);
-  React.useEffect(() => {
-    if (!liveStageSignature || !activeProjectPath) return;
-    if (lastSyncedSignatureRef.current === null) {
-      lastSyncedSignatureRef.current = liveStageSignature;
-      return;
-    }
-    if (lastSyncedSignatureRef.current !== liveStageSignature) {
-      lastSyncedSignatureRef.current = liveStageSignature;
-      void loadProjectRequirements(activeProjectPath, { force: true });
-    }
-  }, [activeProjectPath, liveStageSignature, loadProjectRequirements]);
+  const evidence = useAppStudioReportEvidence(workspace, data, refresh);
 
   const scopeKey = effectiveTargetDirectory ? `${effectiveTargetDirectory}::${effectiveSliceId ?? ''}` : '';
 

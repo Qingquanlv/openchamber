@@ -6,7 +6,8 @@ import { formatCaughtError, isAbortCause } from '@/lib/app-studio/appStudioUtils
 import React from 'react';
 import { z } from 'zod';
 import { normalizeStudioDirectory } from '@/components/app-studio/sidebar/projectRequirementModel';
-import { appStudioApi, AppStudioApiError } from '@/lib/app-studio/apiClient';
+import { appStudioApi } from '@/lib/app-studio/apiClient';
+import { retroFailure, type RetroDecisionError } from './appStudioRetroDecision';
 
 const stepOutputRefSchema = z.object({
   output_id: z.string(),
@@ -188,19 +189,6 @@ const retroCandidateSchema = z.object({
 });
 
 export type RetroCandidate = z.infer<typeof retroCandidateSchema>;
-
-export type RetroDecisionError = 'denied' | 'archiveMismatch' | 'conflict' | 'evidence' | 'failed';
-
-function retroFailure(cause: unknown): RetroDecisionError {
-  if (!(cause instanceof AppStudioApiError)) return 'failed';
-  if (cause.status === 401 || cause.status === 403) return 'denied';
-  if (cause.status === 422 && cause.message === 'Improvement decisions require the selected archive to be the current delivered slice') {
-    return 'archiveMismatch';
-  }
-  if (cause.message === 'Improvement conflicts with an authored L1 invariant') return 'conflict';
-  if (/verified|verification|evidence|candidate|archive|Retro record/i.test(cause.message)) return 'evidence';
-  return 'failed';
-}
 
 const retroCooldownSchema = z.object({
   fingerprint: z.string(),
