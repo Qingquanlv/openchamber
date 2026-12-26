@@ -609,6 +609,7 @@ interface MockInsightsState {
   candidates: MockRetroCandidate[];
   qualityReport: MockQualityReport | null;
   testRuns?: unknown[];
+  insightFields?: Record<string, unknown>;
   qualityBaselineProgress: Record<string, string>;
   retroRecord: MockRetroRecord | null;
   retroPatterns: MockRetroPattern[];
@@ -648,6 +649,7 @@ function resetMockState(): void {
   mockState.candidates = defaultRetroCandidates();
   mockState.qualityReport = null;
   mockState.testRuns = undefined;
+  mockState.insightFields = undefined;
   mockState.qualityBaselineProgress = {};
   mockState.retroRecord = null;
   mockState.retroPatterns = [];
@@ -861,7 +863,7 @@ function buildInsightsResponse(sliceId: string | null, targetDir: string | null)
         state: 'failed',
         started_at: '2026-12-14T09:52:00Z',
         finished_at: '2026-12-14T09:52:45Z',
-        error_summary: 'Missing alembic revision for coupons table',
+        error_summary: 'Missing alembic revision for coupons table /private/worktree/key Bearer sensitive-value',
       },
       {
         order: 2,
@@ -926,6 +928,7 @@ function buildInsightsResponse(sliceId: string | null, targetDir: string | null)
     retro_record: mockState.retroRecord,
     retro_patterns: mockState.retroPatterns,
     retro_hotspots: mockState.retroHotspots,
+    ...mockState.insightFields,
   };
 }
 
@@ -1158,7 +1161,7 @@ const { createRoot } = await import('react-dom/client');
 const { I18nProvider } = await import('@/lib/i18n');
 const { TooltipProvider } = await import('@/components/ui/tooltip');
 const { useAppStudioStore } = await import('@/stores/useAppStudioStore');
-const { useAppStudioStageStore } = await import('@/stores/useAppStudioStageStore');
+const { useAppStudioStageStore, resolvePreviewWorkspaceKey } = await import('@/stores/useAppStudioStageStore');
 const { useGlobalSessionsStore } = await import('@/stores/useGlobalSessionsStore');
 const { useSessionUIStore } = await import('@/sync/session-ui-store');
 const { OpenCode } = await import('@opencode/client');
@@ -1239,6 +1242,9 @@ function setupStudioContext(overrides?: {
   targetDirectory?: string;
   sliceId?: string;
   mainSessionId?: string | null;
+  backend?: boolean;
+  verified?: boolean;
+  dirty?: boolean;
 }): void {
   const targetDir = overrides?.targetDirectory ?? '/workspace/.worktrees/shop-app/cart-coupon';
   const sliceId = overrides?.sliceId ?? 'cart-coupon';
@@ -1268,7 +1274,7 @@ function setupStudioContext(overrides?: {
             title: '购物车优惠券',
             requirement: '增加优惠券满减与状态同步',
             track: 'feature',
-            scope: 'fullstack',
+            scope: overrides?.backend ? 'backend' : 'fullstack',
             status: 'needs_attention',
             lifecycle: 'paused',
             worktree_dir: '/workspace/.worktrees/shop-app/cart-coupon',
@@ -1276,9 +1282,9 @@ function setupStudioContext(overrides?: {
             main_session_id: mainSessionId,
             prototype_ready: false,
             preview_ready: false,
-            preview_dirty: false,
+            preview_dirty: Boolean(overrides?.dirty),
             fast_verify_passed: false,
-            deep_acceptance_passed: false,
+            deep_acceptance_passed: Boolean(overrides?.verified),
             archived: false,
           },
         ],
@@ -1473,6 +1479,9 @@ describe('RunInsightsPane', () => {
       });
       await waitForCondition(() => Boolean(container?.textContent?.includes('repair_required')));
       expect(calls).toEqual([]);
+      await act(async () => { useAppStudioStore.getState().setActiveInsightsSection('workflow'); });
+      expect(container?.querySelector('[data-flow-group="2"]')?.getAttribute('aria-expanded')).toBe('true');
+      await act(async () => { useAppStudioStore.getState().setActiveInsightsSection('report'); });
       qualityFixture.implemented = true;
       await waitForCondition(() => Boolean(container?.textContent?.includes('Retested')));
       expect(calls).toEqual([
@@ -1501,6 +1510,9 @@ describe('RunInsightsPane', () => {
       expect(container?.textContent).toContain('fix-3');
       expect(prompt.text).not.toContain('known-1');
       expect(prompt.text).not.toContain('dismiss-2');
+      await act(async () => { useAppStudioStore.getState().setActiveInsightsSection('workflow'); });
+      await act(async () => { useAppStudioStore.getState().setActiveInsightsSection('report'); });
+      expect(deep.mock.calls).toHaveLength(1);
       expect(container?.querySelector('select')).toBeNull();
     } finally {
       send.mockRestore();
@@ -1730,6 +1742,136 @@ describe('RunInsightsPane', () => {
     expect(view?.textContent).toContain('SCN_LIST_ITEMS');
   });
 
+  const group = (index: number) => container?.querySelector<HTMLButtonElement>(`[data-flow-group="${index}"]`);
+  const quality = () => container?.querySelector('[data-flow-quality]')?.textContent;
+  const workspaceKey = () => {
+    const { activeSliceId, activeTargetDirectory } = useAppStudioStore.getState();
+    return resolvePreviewWorkspaceKey(activeSliceId, activeTargetDirectory);
+  };
+
+  test('waiting for a lock survives review and offers no simulated actions', async () => {
+    mockState.insightFields = { workflow_steps: [
+      { step_number: 4, stage: 'repro', status: 'waiting' },
+      { step_number: 5, stage: 'spec-review', status: 'passed' },
+      { step_number: 6, stage: 'implement', status: 'pending' },
+    ] };
+    mount(<RunInsightsPane />);
+    await flushMicrotasks();
+    expect(container?.querySelectorAll('[data-flow-group]')).toHaveLength(4);
+    expect(group(1)?.textContent).toContain('Reproduction and review');
+    expect(group(1)?.textContent).toContain('Waiting for lock');
+    expect(group(1)?.getAttribute('aria-expanded')).toBe('true');
+    expect(container?.textContent).toContain('Continue in the original chat');
+    expect(container?.querySelector('[data-workflow-timeline]')?.closest('details')?.open).toBe(false);
+    expect(container?.textContent).not.toContain('模拟下一步');
+    expect(quality()).toContain('Awaiting report');
+    await act(async () => { group(1)?.click(); });
+    expect(group(1)?.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  test('backend preview and failed verification stay separate without a report or a smoke test', async () => {
+    setupStudioContext({ backend: true });
+    mockState.insightFields = {
+      preview_checks: { api: 'passed', service_health: 'passed' },
+      quality_baseline_progress: { api: 'failed', fuzz: 'skipped', performance: 'not_executed' },
+    };
+    mount(<RunInsightsPane />);
+    await flushMicrotasks();
+    expect(group(2)?.textContent).toContain('Passed');
+    expect(group(3)?.textContent).toContain('Failed');
+    const verification = group(3)?.parentElement?.textContent;
+    expect(verification).toContain('API');
+    expect(verification).not.toContain('Page flows');
+    expect(verification).toContain('Skipped');
+    expect(verification).toContain('Not run');
+    expect(verification).toContain('No result received');
+    expect(quality()).toContain('Awaiting report');
+    await act(async () => { group(2)?.click(); });
+    expect(group(2)?.parentElement?.textContent).not.toContain('Smoke');
+    await act(async () => {
+      useAppStudioStageStore.setState({ buildStreamByWorkspace: {
+        [workspaceKey()]: { status: 'building', stages: [{ stage: 'api', status: 'running' }],
+          summary: '', errors: [], blockingStep: null },
+      } });
+    });
+    expect(group(2)?.textContent).toContain('In progress');
+    expect(group(3)?.textContent).toContain('Failed');
+  });
+
+  test('exploration handoff waits for the original chat and a broken stream requires a fresh read', async () => {
+    mockState.insightFields = {
+      pending_action: { kind: 'run_explore' },
+      next_role_brief: { instruction: 'PRIVATE_INSTRUCTION' },
+      workflow_steps: [{ step_number: 9, stage: 'exploratory', status: 'pending' }],
+    };
+    const stage = { stage: 'exploratory', status: 'running' } as const;
+    useAppStudioStageStore.setState({ deepAcceptanceBySlice: {
+      [workspaceKey()]: { status: 'running', stages: [stage], summary: '', errors: [] },
+    } });
+    mount(<RunInsightsPane />);
+    await flushMicrotasks();
+    expect(group(3)?.textContent).toContain('Waiting for handoff');
+    expect(quality()).toContain('Awaiting report');
+    expect(container?.textContent).not.toContain('PRIVATE_INSTRUCTION');
+    const previous = mockState.getCalls.length;
+    await act(async () => {
+      useAppStudioStageStore.setState({ deepAcceptanceBySlice: {
+        [workspaceKey()]: { status: 'failed', stages: [stage], summary: 'FDA stream interrupted', errors: ['offline'] },
+      } });
+    });
+    expect(mockState.getCalls.length).toBeGreaterThan(previous);
+    expect(container?.querySelector('[data-flow-hero]')?.textContent).toContain('Needs review');
+  });
+
+  test('a report needs matching evidence before it can pass', async () => {
+    const read = async (release: string, fields: Record<string, unknown>) => {
+      mockState.insightFields = {
+        workflow_steps: [{ step_number: 7, stage: 'verify', status: 'passed' }],
+        quality_report: { slice_id: 'cart-coupon', round_number: 2, release_recommendation: release },
+        quality_report_summary: { round_number: 2, report_sha256: DUMMY_SHA, ...fields },
+      };
+      await act(async () => { container?.querySelector<HTMLButtonElement>('[data-run-insights-refresh]')?.click(); });
+    };
+    mockState.insightFields = { workflow_steps: [{ step_number: 7, stage: 'verify', status: 'passed' }] };
+    mount(<RunInsightsPane />);
+    await flushMicrotasks();
+    await read('block', { awaiting_decision: true });
+    expect(quality()).toContain('Pending');
+    await read('block', { closure_state: 'blocked' });
+    expect(quality()).toContain('Blocked');
+    await read('conditional', { mandatory_passed: true, sealed: true });
+    expect(quality()).toContain('Confirmation needed');
+    await read('ready', { mandatory_passed: true, sealed: true });
+    expect(quality()).toContain('Needs review');
+    await read('ready', { mandatory_passed: true, sealed: true, report_sha256: null });
+    expect(quality()).toContain('Read-only');
+  });
+
+  test('a failed archive leaves the verified result intact and has no effect on the retrospective', async () => {
+    setupStudioContext({ verified: true });
+    mockState.insightFields = {
+      workflow_steps: [
+        { step_number: 7, stage: 'verify', status: 'passed' },
+        { step_number: 10, stage: 'quality-report', status: 'passed' },
+        { step_number: 11, stage: 'evolve', status: 'failed' },
+      ],
+      quality_report: { slice_id: 'cart-coupon', round_number: 2, release_recommendation: 'ready' },
+      quality_report_summary: { round_number: 2, sealed: true, mandatory_passed: true, report_sha256: DUMMY_SHA,
+        closure_state: 'sealed', collected_tests: 4, passed_tests: 4 },
+    };
+    useAppStudioStageStore.setState({ finalizeErrorBySlice: { [workspaceKey()]: '/private/root' } });
+    mount(<RunInsightsPane />);
+    await flushMicrotasks();
+    expect(group(3)?.textContent).toContain('Passed');
+    expect(quality()).toContain('Passed');
+    expect(container?.querySelector('[data-flow-ending]')?.textContent).toContain('Failed');
+    expect(container?.querySelector('[data-flow-ending]')?.textContent).toContain('No retrospective found');
+    expect(container?.textContent).not.toContain('/private/root');
+    await act(async () => { setupStudioContext({ verified: true, dirty: true }); });
+    expect(quality()).toContain('Outdated');
+    expect(quality()).not.toContain('4/4');
+  });
+
   test('WorkflowTimelineView renders execution log with collapsed failure logs in textbox on expand', async () => {
     mockState.testRuns = [
       { family: 'baseline', included_in: 'e2e', status: 'passed', passed: 4, duration_ms: 2450 },
@@ -1786,6 +1928,8 @@ describe('RunInsightsPane', () => {
       'Missing alembic revision for coupons table',
     );
 
+    expect(attempts[0]?.textContent).not.toContain('/private/worktree');
+    expect(attempts[0]?.textContent).not.toContain('sensitive-value');
     expect(attempts[1]?.textContent).toContain('2.');
     expect(attempts[1]?.querySelectorAll('time').length).toBe(2);
   });

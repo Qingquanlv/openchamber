@@ -40,6 +40,12 @@ const summaryClass = 'inline-flex max-w-full items-center gap-1.5 rounded-full p
 const logClass = 'oc-tile-inset mt-1.5 max-h-48 overflow-y-auto rounded-md px-3 py-2 font-mono typography-micro leading-relaxed whitespace-pre-wrap text-foreground select-text [overflow-wrap:anywhere]';
 const rowClass = 'grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-0.5 @[540px]/log:grid-cols-[minmax(0,1fr)_auto_minmax(4rem,auto)] @[540px]/log:gap-x-4';
 
+export function safeLogText(value: string): string {
+  return value
+    .replace(/(?:[A-Za-z]:[\\/]|\/(?!\s))[^\s]+/g, '…')
+    .replace(/(?:bearer\s+|(?:token|password|secret|api[_-]?key)\s*[:=]\s*)\S+/gi, '…');
+}
+
 function attemptTimestamp(attempt: RunAttemptSummary): number | null {
   const value = attempt.started_at || attempt.finished_at;
   if (!value) return null;
@@ -207,7 +213,7 @@ export const WorkflowTimelineView: React.FC<WorkflowTimelineViewProps> = (props)
   };
 
   const lifecycleMeta = WORKFLOW_LIFECYCLE_META.get(lifecycle) ?? {
-    label: lifecycle || '未知状态',
+    label: safeLogText(lifecycle) || t('studio.flow.review'),
     className: 'bg-muted/60 text-muted-foreground',
     dotClassName: 'bg-muted-foreground/50',
   };
@@ -299,7 +305,7 @@ export const WorkflowTimelineView: React.FC<WorkflowTimelineViewProps> = (props)
       >
         <div className={rowClass}>
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
-            <bdi className="min-w-0 text-foreground [overflow-wrap:anywhere]">{attempt.order}. {!stepByStage.has(attempt.stage) && attempt.stage + ' · '}{attempt.role}</bdi>
+            <bdi className="min-w-0 text-foreground [overflow-wrap:anywhere]">{attempt.order}. {!stepByStage.has(attempt.stage) && safeLogText(attempt.stage) + ' · '}{safeLogText(attempt.role)}</bdi>
             {attempt.error_summary && (
               <Button
                 variant="ghost"
@@ -321,7 +327,7 @@ export const WorkflowTimelineView: React.FC<WorkflowTimelineViewProps> = (props)
         </div>
         {attempt.error_summary && isOpen && (
           <div data-workflow-log-box={String(attempt.order)} dir="auto" className={logClass}>
-            {attempt.error_summary}
+            {safeLogText(attempt.error_summary)}
           </div>
         )}
       </div>
@@ -336,7 +342,7 @@ export const WorkflowTimelineView: React.FC<WorkflowTimelineViewProps> = (props)
   return (
     <div
       data-workflow-timeline="true"
-      className="@container/log flex h-full min-h-0 min-w-0 flex-col overflow-y-auto"
+      className="@container/log min-w-0"
     >
       <section data-workflow-execution-log="true" className="px-3 py-3 @[540px]/log:px-5 @[540px]/log:py-4">
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
@@ -358,7 +364,7 @@ export const WorkflowTimelineView: React.FC<WorkflowTimelineViewProps> = (props)
           >
             <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-current" />
             {showStage && current ? (
-              <span><bdi>{stageLabel(current)}</bdi> · {labels[current.status]}</span>
+              <span><bdi>{safeLogText(stageLabel(current))}</bdi> · {labels[current.status]}</span>
             ) : lifecycleMeta.label}
           </span>
         </div>
@@ -372,10 +378,10 @@ export const WorkflowTimelineView: React.FC<WorkflowTimelineViewProps> = (props)
               <div className="flex min-w-0 flex-auto flex-wrap items-center gap-x-2 gap-y-1 [overflow-wrap:anywhere]">
                 <span className={cn('inline-flex min-w-0 items-start gap-1.5 font-medium', statusText[issueTone])}>
                   <Icon name="error-warning" className="size-4 shrink-0" />
-                  <span>{t('studio.workflow.interruptionStep')} · <bdi>{stageLabel(activeIssueStep)}</bdi></span>
+                  <span>{t('studio.workflow.interruptionStep')} · <bdi>{safeLogText(stageLabel(activeIssueStep))}</bdi></span>
                 </span>
                 {activeIssueStep.route_decision && (
-                  <bdi className="font-mono typography-micro text-muted-foreground">{activeIssueStep.route_decision}</bdi>
+                  <bdi className="font-mono typography-micro text-muted-foreground">{safeLogText(activeIssueStep.route_decision)}</bdi>
                 )}
               </div>
               {reason && (
@@ -393,7 +399,7 @@ export const WorkflowTimelineView: React.FC<WorkflowTimelineViewProps> = (props)
               )}
             </div>
             {reason && expandedLogs.has('gate') && (
-              <div data-workflow-log-box="gate" dir="auto" className={logClass}>{reason}</div>
+              <div data-workflow-log-box="gate" dir="auto" className={logClass}>{safeLogText(reason)}</div>
             )}
           </div>
         ) : null}
@@ -419,7 +425,7 @@ export const WorkflowTimelineView: React.FC<WorkflowTimelineViewProps> = (props)
                   <div className={rowClass}>
                     <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
                       <h3 className="min-w-0 typography-ui-label font-medium text-foreground [overflow-wrap:anywhere]">
-                        <bdi className="text-muted-foreground tabular-nums">{step.step_number}.</bdi> <bdi>{stageLabel(step)}</bdi>
+                        <bdi className="text-muted-foreground tabular-nums">{step.step_number}.</bdi> <bdi>{safeLogText(stageLabel(step))}</bdi>
                       </h3>
                       {step.attempt_count > 1 && !step.command_runs?.length && (
                         <span className="typography-micro text-muted-foreground">{t('studio.workflow.runs')} {step.attempt_count}</span>

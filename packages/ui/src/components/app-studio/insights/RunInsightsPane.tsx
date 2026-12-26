@@ -17,7 +17,11 @@ import { EvalMetricsView } from './EvalMetricsView';
 import { INSIGHTS_NAV_ITEMS, visibleSection } from './insightsModel';
 import { QualityReportView } from './QualityReportView';
 import { RetroLedgerView } from './RetroLedgerView';
-import { WorkflowTimelineView } from './WorkflowTimelineView';
+import { isQualityDigest } from '@/lib/app-studio/apiSchemas';
+import { normalizeStudioDirectory } from '../sidebar/projectRequirementModel';
+import { groupRun } from './runOverview';
+import { RunOverviewView } from './RunOverviewView';
+import { WorkflowTimelineView, safeLogText } from './WorkflowTimelineView';
 
 function useOptionalSessionBusy(sessionId: string | null, directory: string | null): boolean {
   const runtime = React.useContext(SyncRuntimeContext);
@@ -62,11 +66,24 @@ export const RunInsightsPane: React.FC = () => {
   } = useEffectiveStudioScope(selectedFallbackSliceId);
 
   const activeTitle = useAppStudioStore((state) => state.activeRequirementTitle);
-  const requirementTitle = activeSliceId ? activeTitle : fallbackSlice?.title;
+  const tree = useAppStudioStore((state) => activeProjectPath ? state.requirementsByProject[activeProjectPath] : undefined);
+  const matches = (item: NonNullable<typeof fallbackSlice>) =>
+    item.slice_id === effectiveSliceId && normalizeStudioDirectory(item.worktree_dir) === effectiveTargetDirectory;
+  const requirement = fallbackSlice ?? tree?.active.find(matches) ?? tree?.archived.find(matches);
+  const requirementTitle = activeSliceId ? activeTitle || requirement?.title : requirement?.title;
   const finalized = useAppStudioStore((state) => state.activeRequirementStatus === 'finalized');
   const workspace = resolvePreviewWorkspaceKey(effectiveSliceId, effectiveTargetDirectory);
   const acceptance = useAppStudioStageStore((state) => state.deepAcceptanceBySlice[workspace]);
-  const liveChecks = acceptance?.status === 'running'
+  const build = useAppStudioStageStore((state) => state.buildStreamByWorkspace[workspace]);
+  const closing = useAppStudioStageStore((state) => state.finalizePendingBySlice[workspace]);
+  const archiveError = useAppStudioStageStore((state) => Boolean(state.finalizeErrorBySlice[workspace]));
+  const building = build?.status === 'building' || Boolean(build?.pendingRepair);
+  const checking = acceptance?.status === 'running';
+  const interrupted = !building && !checking && [build, acceptance].some((stream) =>
+    stream?.status === 'failed' && (stream.summary === 'FDA stream interrupted' ||
+      stream.stages.some((entry) => entry.status === 'running') ||
+      (stream.errors.length > 0 && !stream.stages.some((entry) => entry.status === 'failed'))));
+  const liveChecks = checking
     ? Object.fromEntries(acceptance.stages.map(({ stage, status }) => [stage, status]))
     : undefined;
   const revision = useAppStudioStageStore((state) =>
@@ -78,8 +95,30 @@ export const RunInsightsPane: React.FC = () => {
       enabled: Boolean(effectiveTargetDirectory) && activeSection !== 'tests',
       targetDirectory: effectiveTargetDirectory,
       sliceId: effectiveSliceId,
-      followWorkflow: sessionBusy || acceptance?.status === 'running' ? 'busy' : 'idle',
+      followWorkflow: sessionBusy || checking || building ? 'busy' : 'idle',
     });
+
+  const previous = React.useRef({ workspace, building, checking, revision });
+  React.useEffect(() => {
+    const last = previous.current;
+    previous.current = { workspace, building, checking, revision };
+    if (workspace !== last.workspace || !(last.building && !building || last.checking && !checking)) return;
+    // Opening the report already invalidates the shared subscription.
+    if (last.revision === revision && activeSection !== 'tests') refresh();
+    if (interrupted && activeProjectPath) void loadProjectRequirements(activeProjectPath, { force: true });
+  }, [activeProjectPath, activeSection, building, checking, interrupted, loadProjectRequirements, refresh, revision, workspace]);
+
+  const summary = data?.qualityReportSummary;
+  const report = data?.qualityReport;
+  const stale = Boolean(requirement?.preview_dirty || data?.workflowSteps.some((step) => step.status === 'stale'));
+  const incomplete = Boolean(!requirement || !data?.workflowStepsComplete || data.sliceId !== effectiveSliceId ||
+    groupRun(data.workflowSteps).other.length ||
+    (report || summary?.round_number) && (!report || !summary || !isQualityDigest(summary.report_sha256) ||
+      report.slice_id !== effectiveSliceId || summary.round_number <= 0 || report.round_number !== summary.round_number));
+  const archived = finalized || requirement?.archived || requirement?.status === 'finalized' ||
+    data?.lifecycle === 'finalized' || summary?.closure_state === 'finalized';
+  const readOnly = Boolean(archived || incomplete || interrupted || stale || checking || building || !effectiveSliceId ||
+    data?.workflowSteps.some((step) => step.status === 'running') || summary?.closure_state === 'repair_required');
 
   const liveStageSignature = React.useMemo(() => {
     if (!data) return null;
@@ -184,7 +223,7 @@ export const RunInsightsPane: React.FC = () => {
               >
                 <div className="flex min-w-0 flex-1 items-start gap-2">
                   <Icon name="error-warning" className="mt-0.5 size-4 shrink-0" />
-                  <span className="min-w-0 [overflow-wrap:anywhere]">{error}</span>
+                  <span className="min-w-0 [overflow-wrap:anywhere]">{safeLogText(error)}</span>
                 </div>
                 <Button type="button" size="sm" variant="outline" className="shrink-0" onClick={refresh}>
                   重试
@@ -202,16 +241,37 @@ export const RunInsightsPane: React.FC = () => {
                 暂无运行洞察数据。
               </div>
             ) : !data ? null : activeSection === 'workflow' ? (
-              <WorkflowTimelineView
+              <RunOverviewView
                 key={scopeKey}
-                targetDirectory={effectiveTargetDirectory}
-                sliceId={data.sliceId ?? effectiveSliceId}
-                lifecycle={data.lifecycle}
-                qualityProgress={liveChecks}
-                summary={liveChecks ? null : data.qualityReportSummary}
-                performance={liveChecks ? undefined : data.qualityReport?.performance}
-                steps={data.workflowSteps}
-                attempts={data.attempts}
+                data={data}
+                requirement={requirement}
+                buildChecks={build?.pendingRepair ? { implement: 'running' }
+                  : !interrupted && (building || build?.status === 'failed' || build?.status === 'awaiting_agent_stage')
+                    ? Object.fromEntries(build.stages.map(({ stage, status }) => [stage, status]))
+                    : data.previewChecks}
+                deepChecks={liveChecks ?? data.baselineChecks}
+                repairing={Boolean(build?.pendingRepair || liveChecks?.implement === 'running')}
+                building={building}
+                checking={checking}
+                interrupted={interrupted}
+                archived={archived}
+                archiveStatus={closing ? 'running' : archiveError ? 'failed' : undefined}
+                stale={stale}
+                incomplete={incomplete || Boolean(error)}
+                readOnly={readOnly}
+                onOpen={handleSelectSection}
+                onRefresh={refresh}
+                details={
+                  <WorkflowTimelineView
+                    sliceId={data.sliceId}
+                    lifecycle={data.lifecycle}
+                    qualityProgress={liveChecks}
+                    summary={liveChecks ? null : data.qualityReportSummary}
+                    performance={liveChecks ? undefined : report?.performance}
+                    steps={data.workflowSteps}
+                    attempts={data.attempts}
+                  />
+                }
               />
             ) : activeSection === 'report' || activeSection === 'eval' ? (
               <Tabs.Root
@@ -243,12 +303,7 @@ export const RunInsightsPane: React.FC = () => {
                     targetDirectory={effectiveTargetDirectory}
                     report={data.qualityReport}
                     summary={data.qualityReportSummary}
-                    readOnly={
-                      finalized ||
-                      data.lifecycle === 'finalized' ||
-                      data.qualityReportSummary?.closure_state === 'finalized' ||
-                      !effectiveSliceId
-                    }
+                    readOnly={readOnly}
                     onOpenTests={() => handleSelectSection('tests')}
                     onRefresh={refresh}
                   />
