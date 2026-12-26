@@ -404,7 +404,9 @@ export function reduceDeepAcceptanceEvent(
     } else if (!passed && finishErrors.length > 0) {
       summary = finishErrors.join('；');
     }
-    if (event.data.awaiting_exploration === true) return {status:'running', stages,summary:'',errors:[]};
+    if (event.data.awaiting_exploration === true || event.data.next_role_brief != null) {
+      return { status: 'running', stages, summary: '', errors: [] };
+    }
     status = passed ? 'passed' : 'failed';
     stages = stages.map((entry) =>
       entry.status === 'running' ? { ...entry, status: passed ? 'passed' : 'failed' } : entry,

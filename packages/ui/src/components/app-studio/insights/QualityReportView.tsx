@@ -207,7 +207,14 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
       value={issueId ? (selected.get(issueId) ?? '') : ''}
       aria-label={issueId ?? t('studio.quality.all')}
       onChange={(event) => {
-        const choice = CHOICES.find((c) => c === event.currentTarget.value);
+        const rawValue = event.currentTarget.value;
+        if (!rawValue) {
+          if (issueId) {
+            setSelected((prev) => new Map(prev).set(issueId, undefined));
+          }
+          return;
+        }
+        const choice = CHOICES.find((c) => c === rawValue);
         if (choice) {
           setSelected((prev) =>
             issueId

@@ -2,6 +2,7 @@ import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
 import { appStudioApi } from '@/lib/app-studio/apiClient';
+import { getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import type { StudioKbProjectionV1 } from '@/lib/app-studio/apiSchemas';
 import { cn } from '@/lib/utils';
 import { useAppStudioStageStore } from '@/stores/useAppStudioStageStore';
@@ -464,10 +465,15 @@ export const KnowledgeBaseView: React.FC<KnowledgeBaseViewProps> = ({
   targetDirectory,
   sliceId,
 }) => {
+  const runtimeKey = React.useSyncExternalStore(
+    subscribeRuntimeEndpointChanged,
+    getRuntimeKey,
+    getRuntimeKey,
+  );
   const normalizedTargetDirectory = normalizeStudioDirectory(targetDirectory) || targetDirectory;
   return (
     <KnowledgeBaseContent
-      key={`${normalizedTargetDirectory}::${sliceId ?? ''}`}
+      key={`${runtimeKey}::${normalizedTargetDirectory}::${sliceId ?? ''}`}
       targetDirectory={normalizedTargetDirectory}
       sliceId={sliceId}
     />

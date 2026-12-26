@@ -80,6 +80,7 @@ export interface AppStudioStageState {
   lastAiFixPrompt: string | null;
   settingsByDir: { [dir: string]: StudioSettingsData };
   settingsLoadingByDir: { [dir: string]: boolean };
+  settingsErrorByDir: { [dir: string]: string | null };
   settingsSaving: boolean;
   previewAuthByDir: { [dir: string]: PreviewAuthData };
   selectedActorIdByDir: { [dir: string]: string | null };
@@ -179,6 +180,7 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
   lastAiFixPrompt: null,
   settingsByDir: {},
   settingsLoadingByDir: {},
+  settingsErrorByDir: {},
   settingsSaving: false,
   previewAuthByDir: {},
   selectedActorIdByDir: {},
@@ -431,20 +433,27 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
     if (existingLoad) {
       return existingLoad;
     }
+    const current = captureRuntimeInstance();
     set((state) => ({
       settingsLoadingByDir: { ...state.settingsLoadingByDir, [norm]: true },
+      settingsErrorByDir: { ...state.settingsErrorByDir, [norm]: null },
     }));
     const taskPromise = (async (): Promise<StudioSettingsData | null> => {
       try {
         const settings = await appStudioApi.getSettings(norm);
+        if (!current()) return null;
         set((state) => ({
           settingsByDir: { ...state.settingsByDir, [norm]: settings },
           settingsLoadingByDir: { ...state.settingsLoadingByDir, [norm]: false },
+          settingsErrorByDir: { ...state.settingsErrorByDir, [norm]: null },
         }));
         return settings;
-      } catch {
+      } catch (error) {
+        if (!current()) return null;
+        const msg = error instanceof Error ? error.message : String(error);
         set((state) => ({
           settingsLoadingByDir: { ...state.settingsLoadingByDir, [norm]: false },
+          settingsErrorByDir: { ...state.settingsErrorByDir, [norm]: msg },
         }));
         return null;
       }
@@ -461,16 +470,27 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
   applyThemePreset: async (targetDir, presetId) => {
     const norm = normalizeStudioDirectory(targetDir) || targetDir;
     if (!norm) return null;
-    set({ settingsSaving: true });
+    const current = captureRuntimeInstance();
+    set((state) => ({
+      settingsSaving: true,
+      settingsErrorByDir: { ...state.settingsErrorByDir, [norm]: null },
+    }));
     try {
       const updated = await appStudioApi.updateSettings({ targetDir: norm, themePreset: presetId });
+      if (!current()) return null;
       set((state) => ({
         settingsSaving: false,
         settingsByDir: { ...state.settingsByDir, [norm]: updated },
+        settingsErrorByDir: { ...state.settingsErrorByDir, [norm]: null },
       }));
       return updated;
-    } catch {
-      set({ settingsSaving: false });
+    } catch (error) {
+      if (!current()) return null;
+      const msg = error instanceof Error ? error.message : String(error);
+      set((state) => ({
+        settingsSaving: false,
+        settingsErrorByDir: { ...state.settingsErrorByDir, [norm]: msg },
+      }));
       return null;
     }
   },
@@ -478,16 +498,27 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
   saveEnvUpdates: async (targetDir, envUpdates) => {
     const norm = normalizeStudioDirectory(targetDir) || targetDir;
     if (!norm) return null;
-    set({ settingsSaving: true });
+    const current = captureRuntimeInstance();
+    set((state) => ({
+      settingsSaving: true,
+      settingsErrorByDir: { ...state.settingsErrorByDir, [norm]: null },
+    }));
     try {
       const updated = await appStudioApi.updateSettings({ targetDir: norm, envUpdates });
+      if (!current()) return null;
       set((state) => ({
         settingsSaving: false,
         settingsByDir: { ...state.settingsByDir, [norm]: updated },
+        settingsErrorByDir: { ...state.settingsErrorByDir, [norm]: null },
       }));
       return updated;
-    } catch {
-      set({ settingsSaving: false });
+    } catch (error) {
+      if (!current()) return null;
+      const msg = error instanceof Error ? error.message : String(error);
+      set((state) => ({
+        settingsSaving: false,
+        settingsErrorByDir: { ...state.settingsErrorByDir, [norm]: msg },
+      }));
       return null;
     }
   },
@@ -706,6 +737,7 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
       lastAiFixPrompt: null,
       settingsByDir: {},
       settingsLoadingByDir: {},
+      settingsErrorByDir: {},
       settingsSaving: false,
       previewAuthByDir: {},
       selectedActorIdByDir: {},
@@ -775,6 +807,7 @@ useInlineCommentDraftStore.subscribe((state, prevState) => {
 });
 
 subscribeRuntimeEndpointChanged(() => {
+  inFlightSettingsLoads.clear();
   useAppStudioStageStore.setState({
     previewTargets: [],
     lastRegisteredTarget: null,
@@ -782,9 +815,20 @@ subscribeRuntimeEndpointChanged(() => {
     previewOrigin: null,
     previewTargetsStatus: 'pending',
     previewPortInput: '5173',
+    previewRuntimeError: null,
+    settingsByDir: {},
+    settingsLoadingByDir: {},
+    settingsErrorByDir: {},
+    settingsSaving: false,
+    previewAuthByDir: {},
+    selectedActorIdByDir: {},
+    draftActorIdByDir: {},
+    buildStreamByWorkspace: {},
     deepAcceptanceBySlice: {},
     qualityOpen: null,
     finalizePendingBySlice: {},
     finalizeErrorBySlice: {},
+    blockedGlobalEdit: null,
+    contractDriftBySlice: {},
   });
 });

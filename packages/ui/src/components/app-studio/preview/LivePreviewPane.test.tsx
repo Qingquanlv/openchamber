@@ -2721,4 +2721,164 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     });
     expect(posted.some((m) => m.type === 'set-preview-route' && m.payload?.path === '/orders')).toBe(true);
   });
+
+  test('dispatchBoundStudioRepair clears sending lock after sendMessage failure so retry succeeds with normalized worktree path', async () => {
+    const { dispatchBoundStudioRepair } = await import('@/lib/app-studio/dispatchBoundStudioRepair');
+    const { opencodeClient } = await import('@/lib/opencode/client');
+    const { useSelectionStore } = await import('@/sync/selection-store');
+    const { getRuntimeKey } = await import('@/lib/runtime-switch');
+
+    useSelectionStore.getState().saveSessionModelSelection('ses-cart-main', 'openai', 'gpt-test');
+    let attempts = 0;
+    const messageIds: string[] = [];
+    const sendSpy = spyOn(opencodeClient, 'sendMessage').mockImplementation(async (params) => {
+      attempts += 1;
+      if (params.messageId) messageIds.push(params.messageId);
+      if (attempts === 1) throw new Error('transient network error');
+      return 'ok';
+    });
+
+    const input = {
+      projectDir: '/workspace/shop-app',
+      targetDir: '/workspace/.worktrees/shop-app/cart-coupon/',
+      sliceId: 'cart-coupon',
+      runtimeKey: getRuntimeKey(),
+      dispatchId: 'retry-after-error',
+      text: 'retry repair payload',
+    };
+
+    try {
+      await expect(dispatchBoundStudioRepair(input)).rejects.toThrow('transient network error');
+      await dispatchBoundStudioRepair(input);
+      expect(attempts).toBe(2);
+      expect(messageIds[0]).toBe(messageIds[1]);
+      await dispatchBoundStudioRepair(input);
+      expect(attempts).toBe(2);
+    } finally {
+      sendSpy.mockRestore();
+    }
+  });
+
+  test('confirmAndStartBuild marks build failed instead of staying stuck in building when SSE closes without build_finished', async () => {
+    const { appStudioApi } = await import('@/lib/app-studio/apiClient');
+    const streamSpy = spyOn(appStudioApi, 'buildSliceStream').mockImplementation(async (_slice, _input, emit) => {
+      emit({ event: 'stage_started', data: { stage: 'ignite' } });
+    });
+    let previewResult: boolean | null = null;
+    try {
+      await useAppStudioStageStore.getState().confirmAndStartBuild(
+        'cart-coupon',
+        '/workspace/.worktrees/shop-app/cart-coupon',
+        '/workspace/shop-app',
+        (ok) => {
+          previewResult = ok;
+        },
+      );
+      const progress = useAppStudioStageStore.getState().buildStreamByWorkspace[cartPreviewKey()];
+      expect(progress?.status).toBe('failed');
+      expect(progress?.errors).toContain('FDA stream interrupted');
+      expect(previewResult).toBe(false);
+    } finally {
+      streamSpy.mockRestore();
+    }
+  });
+
+  test('reduceDeepAcceptanceEvent keeps running status when next_role_brief is present without awaiting_exploration', async () => {
+    const { reduceDeepAcceptanceEvent } = await import('@/stores/appStudioStageHelpers');
+    const next = reduceDeepAcceptanceEvent(
+      { status: 'running', stages: [{ stage: 'verify', status: 'passed' }], summary: '', errors: [] },
+      {
+        event: 'deep_acceptance_finished',
+        data: { passed: false, next_role_brief: { attempt_id: 'att-0123456789abcdef' } },
+      },
+    );
+    expect(next.status).toBe('running');
+  });
+
+  test('AppStudioStage handles previewReloadNonce once without entering an infinite requirements fetch loop', async () => {
+    const { appStudioApi } = await import('@/lib/app-studio/apiClient');
+    const { AppStudioStage } = await import('../AppStudioStage');
+    stateRecord.previewReady = false;
+    stateRecord.previewTargetsOverride = { targets: [] };
+    let requirementFetches = 0;
+    const reqSpy = spyOn(appStudioApi, 'getProjectRequirements').mockImplementation(async () => {
+      requirementFetches += 1;
+      return {
+        schema_version: '1',
+        project_dir: '/workspace/shop-app',
+        project_name: 'shop-app',
+        worktrees_bucket: '/workspace/.worktrees/shop-app',
+        active: [
+          {
+            slice_id: 'cart-coupon',
+            title: '购物车优惠券',
+            requirement: '优惠券',
+            track: 'feature',
+            scope: 'fullstack',
+            status: 'clarifying',
+            lifecycle: 'clarifying',
+            worktree_dir: '/workspace/.worktrees/shop-app/cart-coupon',
+            branch: 'slice/cart-coupon',
+            main_session_id: 'ses-cart-main',
+            prototype_ready: true,
+            preview_ready: false,
+            preview_dirty: false,
+            fast_verify_passed: false,
+            deep_acceptance_passed: false,
+            archived: false,
+          },
+        ],
+        archived: [],
+      };
+    });
+
+    try {
+      await useAppStudioStore.getState().loadProjectRequirements('/workspace/shop-app', { force: true });
+      requirementFetches = 0;
+      mount(<AppStudioStage />);
+      await flushMicrotasks();
+
+      await act(async () => {
+        useAppStudioStageStore.getState().bumpPreviewReload(cartPreviewKey());
+      });
+      await flushMicrotasks();
+      await flushMicrotasks();
+
+      expect(requirementFetches).toBe(1);
+    } finally {
+      reqSpy.mockRestore();
+    }
+  });
+
+  test('clears studio requirement, warmup, settings, and preview auth caches on runtime switch', async () => {
+    const { appStudioApi } = await import('@/lib/app-studio/apiClient');
+    const { getRuntimeApiBaseUrl, getRuntimeKey, switchRuntimeEndpoint } = await import('@/lib/runtime-switch');
+    const original = { apiBaseUrl: getRuntimeApiBaseUrl(), runtimeKey: getRuntimeKey() };
+    const warmupSpy = spyOn(appStudioApi, 'warmupProject').mockResolvedValue({
+      ok: true,
+      status: 'warmed',
+      project_dir: '/workspace/shop-app',
+    });
+    try {
+      await useAppStudioStore.getState().loadProjectRequirements('/workspace/shop-app', { force: true });
+      await useAppStudioStore.getState().warmupProjectSilent('/workspace/shop-app');
+      await useAppStudioStageStore.getState().loadSettings('/workspace/.worktrees/shop-app/cart-coupon', { force: true });
+      await useAppStudioStageStore.getState().loadPreviewActors('/workspace/.worktrees/shop-app/cart-coupon');
+
+      expect(Object.keys(useAppStudioStore.getState().requirementsByProject).length).toBeGreaterThan(0);
+      expect(useAppStudioStore.getState().warmedProjectDirs['/workspace/shop-app']).toBe(true);
+      expect(Object.keys(useAppStudioStageStore.getState().settingsByDir).length).toBeGreaterThan(0);
+      expect(Object.keys(useAppStudioStageStore.getState().previewAuthByDir).length).toBeGreaterThan(0);
+
+      switchRuntimeEndpoint({ apiBaseUrl: 'https://studio-runtime-reset.test', runtimeKey: 'studio-reset' });
+
+      expect(useAppStudioStore.getState().requirementsByProject).toEqual({});
+      expect(useAppStudioStore.getState().warmedProjectDirs).toEqual({});
+      expect(useAppStudioStageStore.getState().settingsByDir).toEqual({});
+      expect(useAppStudioStageStore.getState().previewAuthByDir).toEqual({});
+    } finally {
+      warmupSpy.mockRestore();
+      switchRuntimeEndpoint(original);
+    }
+  });
 });

@@ -159,3 +159,40 @@ export function useAppStudioSync(options?: { enabled?: boolean; hostManaged?: bo
     syncScopeFromDirectory,
   ]);
 }
+
+export function usePreviewRequirementsSync(options: {
+  enabled: boolean;
+  workspaceKey: string;
+  projectDir: string | null;
+  previewReloadNonce: number;
+  prototypeReady: boolean;
+}): void {
+  const { enabled, workspaceKey, projectDir, previewReloadNonce, prototypeReady } = options;
+  const loadProjectRequirements = useAppStudioStore((state) => state.loadProjectRequirements);
+  const lastHandledReloadNonceRef = React.useRef<{ workspaceKey: string; nonce: number }>({
+    workspaceKey,
+    nonce: previewReloadNonce,
+  });
+
+  React.useEffect(() => {
+    if (lastHandledReloadNonceRef.current.workspaceKey !== workspaceKey) {
+      lastHandledReloadNonceRef.current = { workspaceKey, nonce: previewReloadNonce };
+      return;
+    }
+    if (!enabled || !projectDir || previewReloadNonce <= lastHandledReloadNonceRef.current.nonce) {
+      return;
+    }
+    lastHandledReloadNonceRef.current = { workspaceKey, nonce: previewReloadNonce };
+    void loadProjectRequirements(projectDir, { force: true });
+  }, [enabled, loadProjectRequirements, previewReloadNonce, projectDir, workspaceKey]);
+
+  React.useEffect(() => {
+    if (!enabled || !projectDir || prototypeReady) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      void loadProjectRequirements(projectDir, { force: true });
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [enabled, loadProjectRequirements, projectDir, prototypeReady]);
+}

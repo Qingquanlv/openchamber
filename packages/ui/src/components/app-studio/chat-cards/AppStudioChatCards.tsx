@@ -7,6 +7,7 @@ import { useAppStudioRuntimeBootstrap } from '@/hooks/useAppStudioPreviewBridge'
 import { useActiveProjectLayoutMode } from '@/hooks/useAppStudioSync';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
 import { useAppStudioStageStore } from '@/stores/useAppStudioStageStore';
+import { normalizeStudioDirectory } from '../sidebar/projectRequirementModel';
 
 export const AppStudioChatCards: React.FC<{ sessionBusy?: boolean }> = ({ sessionBusy = false }) => {
   const { activeProject, isAppStudioMode } = useActiveProjectLayoutMode();
@@ -20,6 +21,7 @@ export const AppStudioChatCards: React.FC<{ sessionBusy?: boolean }> = ({ sessio
   const contractDriftBySlice = useAppStudioStageStore((state) => state.contractDriftBySlice);
   const confirmAndStartBuild = useAppStudioStageStore((state) => state.confirmAndStartBuild);
   const settingsByDir = useAppStudioStageStore((state) => state.settingsByDir);
+  const settingsErrorByDir = useAppStudioStageStore((state) => state.settingsErrorByDir);
   const settingsSaving = useAppStudioStageStore((state) => state.settingsSaving);
   const saveEnvUpdates = useAppStudioStageStore((state) => state.saveEnvUpdates);
   const blockedGlobalEdit = useAppStudioStageStore((state) => state.blockedGlobalEdit);
@@ -41,7 +43,11 @@ export const AppStudioChatCards: React.FC<{ sessionBusy?: boolean }> = ({ sessio
   const activeBuild = activeSliceId ? buildStreamByWorkspace[resolvePreviewWorkspaceKey(activeSliceId, activeTargetDir)] : undefined;
   if (!isAppStudioMode) return null;
   const driftReasons = activeSliceId ? contractDriftBySlice[activeSliceId] ?? [] : [];
-  const activeSettings = activeTargetDir ? settingsByDir[activeTargetDir] : undefined;
+  const normalizedTargetDir = activeTargetDir
+    ? normalizeStudioDirectory(activeTargetDir) || activeTargetDir
+    : null;
+  const activeSettings = normalizedTargetDir ? settingsByDir[normalizedTargetDir] : undefined;
+  const settingsError = normalizedTargetDir ? settingsErrorByDir[normalizedTargetDir] ?? null : null;
   const missingEnvKeys = activeSettings?.missing_env_keys ?? [];
 
   const showWorkflow = activeChatScopeKind === 'requirement' && activeSliceId && activeTargetDir &&
@@ -140,6 +146,11 @@ export const AppStudioChatCards: React.FC<{ sessionBusy?: boolean }> = ({ sessio
               </label>
             ))}
           </div>
+          {settingsError ? (
+            <p role="alert" data-missing-env-error="true" className="mt-2 text-[0.6875rem] text-destructive">
+              {settingsError}
+            </p>
+          ) : null}
           <div className="mt-2.5 flex justify-end">
             <Button
               type="submit"

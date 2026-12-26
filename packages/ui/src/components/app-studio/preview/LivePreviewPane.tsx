@@ -30,6 +30,7 @@ import {
 } from '@/stores/useAppStudioStageStore';
 import { useInputStore } from '@/sync/input-store';
 import { useSessionUIStore } from '@/sync/session-ui-store';
+import { normalizeStudioDirectory } from '../sidebar/projectRequirementModel';
 import { PreviewDrawOverlay } from './PreviewDrawOverlay';
 import { applyPreviewIdentity } from './previewIdentity';
 import { normalizeRoutePath } from './previewRoutes';
@@ -102,9 +103,14 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
   const settingsByDir = useAppStudioStageStore((state) => state.settingsByDir);
   const applyThemePreset = useAppStudioStageStore((state) => state.applyThemePreset);
   const previewAuthByDir = useAppStudioStageStore((state) => state.previewAuthByDir);
+  const normalizedActiveTargetDir = activeTargetDir
+    ? normalizeStudioDirectory(activeTargetDir) || activeTargetDir
+    : null;
   const selectedActorId = useAppStudioStageStore((state) => {
-    if (!activeTargetDir) return null;
-    return enabled ? state.selectedActorIdByDir[activeTargetDir] : state.draftActorIdByDir[activeTargetDir];
+    if (!normalizedActiveTargetDir) return null;
+    return enabled
+      ? state.selectedActorIdByDir[normalizedActiveTargetDir]
+      : state.draftActorIdByDir[normalizedActiveTargetDir];
   });
   const setDraftPreviewActor = useAppStudioStageStore((state) => state.setDraftPreviewActor);
   const selectPreviewActor = useAppStudioStageStore((state) => state.selectPreviewActor);
@@ -164,8 +170,8 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
     iframeRef,
   });
   const isDraftPrototype = !enabled && Boolean(draftPrototypeUrl);
-  const activeSettings = activeTargetDir ? settingsByDir[activeTargetDir] : undefined;
-  const activeAuth = activeTargetDir ? previewAuthByDir[activeTargetDir] : undefined;
+  const activeSettings = normalizedActiveTargetDir ? settingsByDir[normalizedActiveTargetDir] : undefined;
+  const activeAuth = normalizedActiveTargetDir ? previewAuthByDir[normalizedActiveTargetDir] : undefined;
   const draftIframeSrc = React.useMemo(() => {
     if (!draftPrototypeUrl) return 'about:blank';
     if (!selectedActorId) return draftPrototypeUrl;
@@ -275,11 +281,6 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
     setStagedEditsBySelector({});
     setInspectorStatus(null);
     bumpPreviewReload(workspaceKey);
-    try {
-      iframeRef.current?.contentWindow?.location.reload();
-    } catch {
-      void 0;
-    }
   };
 
   const handleIframeLoad = () => {

@@ -2,6 +2,7 @@ import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
 import { appStudioApi } from '@/lib/app-studio/apiClient';
+import { getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import type {
   StudioBaselineEntryV1,
   StudioBaselinesProjectionV1,
@@ -514,10 +515,15 @@ export const DataBaselinesView: React.FC<DataBaselinesViewProps> = ({
   targetDirectory,
   sliceId,
 }) => {
+  const runtimeKey = React.useSyncExternalStore(
+    subscribeRuntimeEndpointChanged,
+    getRuntimeKey,
+    getRuntimeKey,
+  );
   const normalizedTargetDirectory = normalizeStudioDirectory(targetDirectory) || targetDirectory;
   return (
     <DataBaselinesContent
-      key={`${normalizedTargetDirectory}::${sliceId ?? ''}`}
+      key={`${runtimeKey}::${normalizedTargetDirectory}::${sliceId ?? ''}`}
       targetDirectory={normalizedTargetDirectory}
       sliceId={sliceId}
     />

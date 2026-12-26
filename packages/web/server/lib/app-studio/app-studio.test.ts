@@ -449,6 +449,69 @@ describe('App Studio server routes and proxies', () => {
     expect(JSON.parse(res.body.toString('utf8'))).toMatchObject({ ok: false, code: 'fda_unavailable' });
   });
 
+  it('invalidates a stale fda endpoint when a raw-body POST hits ECONNREFUSED so the next request recovers', async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-app-studio-post-recover-'));
+    cleanups.push(async () => fs.rmSync(tempDir, { recursive: true, force: true }));
+    const scriptPath = path.join(tempDir, 'mock-fda-close-listener.mjs');
+    fs.writeFileSync(
+      scriptPath,
+      `
+import http from 'node:http';
+const server = http.createServer((req, res) => {
+  if (req.url === '/__test/close-listener') {
+    server.close();
+    res.writeHead(200, { 'content-type': 'application/json', connection: 'close' });
+    res.end(JSON.stringify({ ok: true, pid: process.pid }));
+    setInterval(() => {}, 60_000);
+    return;
+  }
+  res.writeHead(200, { 'content-type': 'application/json' });
+  res.end(JSON.stringify({ ok: true, pid: process.pid }));
+});
+server.listen(0, '127.0.0.1', () => {
+  const addr = server.address();
+  process.stdout.write(JSON.stringify({ type: 'fda-serve-ready', host: '127.0.0.1', port: addr.port, pid: process.pid }) + '\\n');
+});
+process.on('SIGTERM', () => process.exit(0));
+`,
+      'utf8',
+    );
+
+    const daemon = createFdaDaemonManager({
+      fdaBin: process.execPath,
+      fdaArgsPrefix: [scriptPath],
+      startupTimeoutMs: 5_000,
+    });
+    const app = express();
+    const httpServer = http.createServer(app);
+    const studio = registerAppStudioRoutes(app, httpServer, { express, fdaDaemon: daemon });
+    cleanups.push(async () => {
+      await studio.dispose();
+    });
+    const running = await listenLoopback(httpServer);
+    cleanups.push(running.close);
+
+    const first = await requestRaw(`${running.baseUrl}/api/fda/health`);
+    expect(first.status).toBe(200);
+    const firstPid = healthSchema.parse(JSON.parse(first.body.toString('utf8'))).pid;
+
+    const closeRes = await requestRaw(`${running.baseUrl}/api/fda/__test/close-listener`, { method: 'POST' });
+    expect(closeRes.status).toBe(200);
+
+    const failedPost = await requestRaw(`${running.baseUrl}/api/fda/studio/echo`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ step: 1 }),
+    });
+    expect(failedPost.status).toBe(502);
+    expect(daemon.getEndpoint()).toBeNull();
+
+    const recovered = await requestRaw(`${running.baseUrl}/api/fda/health`);
+    expect(recovered.status).toBe(200);
+    const secondPid = healthSchema.parse(JSON.parse(recovered.body.toString('utf8'))).pid;
+    expect(secondPid).not.toBe(firstPid);
+  });
+
   it('test_preview_proxy_injects_bridge_only_into_plain_html_and_preserves_assets_and_ws', async () => {
     const jsBytes = Buffer.from('console.log("hello preview asset"); // </head></body>\n', 'utf8');
     const gzipJsBytes = zlib.gzipSync(jsBytes);
