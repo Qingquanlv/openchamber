@@ -2479,6 +2479,59 @@ describe('RunInsightsPane', () => {
     expect(mockState.decideCalls).toHaveLength(0);
   });
 
+  test('an archived requirement can decide only while it is the latest delivered requirement', async () => {
+    useAppStudioStore.setState({ activeRequirementStatus: 'finalized', activeInsightsSection: 'retro' });
+    mockState.insightFields = { retro_ledger: { latest_run_id: 'new-checkout@run2' } };
+    mount(<RunInsightsPane />);
+    await flushMicrotasks();
+    const apply = () => container?.querySelector<HTMLButtonElement>('[data-retro-apply]');
+    const dismiss = () => container?.querySelector<HTMLButtonElement>('[data-retro-reject]');
+    expect(apply()?.disabled).toBe(true);
+    expect(dismiss()?.disabled).toBe(true);
+    expect(container?.textContent).toContain('latest delivered requirement');
+    await act(async () => { apply()?.click(); });
+    expect(container?.querySelector('[data-retro-confirm]')).toBeNull();
+    expect(mockState.decideCalls).toHaveLength(0);
+
+    mockState.insightFields = { retro_ledger: { latest_run_id: 'cart-coupon@run2' } };
+    await act(async () => { container?.querySelector<HTMLButtonElement>('[data-run-insights-refresh]')?.click(); });
+    expect(apply()?.disabled).toBe(false);
+    expect(dismiss()?.disabled).toBe(false);
+    mockState.decideErrorMessage = 'Improvement decisions require the selected archive to be the current delivered slice';
+    await act(async () => { dismiss()?.click(); });
+    await act(async () => { container?.querySelector<HTMLButtonElement>('[data-retro-confirm]')?.click(); });
+    expect(container?.querySelector('[data-retro-error]')?.textContent).toContain('latest delivered requirement');
+    expect(apply()?.disabled).toBe(true);
+    expect(dismiss()?.disabled).toBe(true);
+    expect(container?.querySelector<HTMLButtonElement>('[data-retro-confirm]')?.disabled).toBe(true);
+    expect(container?.querySelectorAll<HTMLButtonElement>('[data-retro-apply]')[1].disabled).toBe(true);
+    expect(container?.querySelectorAll<HTMLButtonElement>('[data-retro-reject]')[1].disabled).toBe(true);
+    expect(mockState.decideCalls).toHaveLength(1);
+  });
+
+  test('suggestions identify observed problems and modules separately from decision notes', async () => {
+    const [rule, adapter, another] = mockState.candidates;
+    rule.event.key = 'l2.spec-reconfirm';
+    rule.event.module = '/workspace/.worktrees/private';
+    rule.note = '';
+    adapter.event.key = 'l1.adapter';
+    adapter.note = '';
+    mockState.candidates = [rule, adapter, {
+      ...adapter, id: another.id, event: { ...adapter.event, module: 'payments' }, note: 'Check with the payments team',
+    }];
+    useAppStudioStore.getState().setActiveInsightsSection('retro');
+    mount(<RunInsightsPane />);
+    await flushMicrotasks();
+    const cards = container?.querySelectorAll('[data-retro-card]');
+    expect(cards?.[0].querySelector('h4')?.textContent).toContain('Specification needs confirmation');
+    expect(cards?.[1].querySelector('h4')?.textContent).toContain('Test adapter needs repair');
+    expect(cards?.[2].querySelector('h4')?.textContent).toContain('Test adapter needs repair');
+    expect(cards?.[1].textContent).toContain('coupons');
+    expect(cards?.[2].textContent).toContain('payments');
+    expect(cards?.[2].querySelector('p')?.textContent).toContain('Check with the payments team');
+    expect(/l1\.adapter|l2\.spec-reconfirm|\.worktrees/.test(container?.textContent ?? '')).toBe(false);
+  });
+
   test('unavailable insights offer retry and an empty project has one next action', async () => {
     mockState.candidates = [];
     mockState.getErrorMessage = 'unavailable';
@@ -3091,7 +3144,7 @@ describe('RunInsightsPane', () => {
 
     const patternEl = container?.querySelector(`[data-retro-pattern="${DUMMY_SHA_C}"]`);
     expect(patternEl).not.toBeNull();
-    expect(patternEl?.textContent).toContain('ignition-blocked');
+    expect(patternEl?.textContent).toContain('Environment setup was blocked');
     expect(patternEl?.textContent).toContain('1/2');
   });
 

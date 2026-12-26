@@ -9,7 +9,7 @@ import type {
   RetroHotspot,
   RetroRecord,
 } from '@/hooks/useAppStudioRunInsights';
-import { useI18n } from '@/lib/i18n';
+import { useI18n, type I18nKey } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { useAppStudioStageStore } from '@/stores/useAppStudioStageStore';
 import { formatDurationSeconds, formatTimestampCompact, RETRO_LAYERS, RETRO_STATE_META } from './insightsModel';
@@ -22,6 +22,7 @@ interface RetroLedgerViewProps {
   patterns: RetroFrictionPattern[];
   hotspots: RetroHotspot[];
   readOnly: boolean;
+  olderArchive: boolean;
   pendingById: Map<string, boolean>;
   decisionErrorById: Map<string, RetroDecisionError>;
   onOverview: () => void;
@@ -31,6 +32,27 @@ interface RetroLedgerViewProps {
 function displayText(value?: string) {
   const text = value?.trim();
   return text && !/[\\/\r\n]|ImprovementLedgerV1|\b(?:SUT|L[12]|Retro)\b/i.test(text) ? text : '';
+}
+
+const observationLabels = new Map<string, I18nKey>([
+  ['l0.environment', 'studio.suggestions.environment'],
+  ['l1.adapter', 'studio.suggestions.adapter'],
+  ['l2.spec-reconfirm', 'studio.suggestions.spec'],
+  ['l3.product', 'studio.suggestions.product'],
+  ['analysis-retry', 'studio.suggestions.retryAnalysis'],
+  ['analysis-escalation', 'studio.suggestions.escalation'],
+  ['review-blocked', 'studio.suggestions.reviewBlocked'],
+  ['repeated-implementation', 'studio.suggestions.repeatedBuild'],
+  ['ignition-blocked', 'studio.suggestions.ignitionBlocked'],
+]);
+
+function observationName(key: string, t: ReturnType<typeof useI18n>['t']) {
+  const label = observationLabels.get(key);
+  if (label) return t(label);
+  if (key.startsWith('attempt-failed:')) {
+    return t('studio.suggestions.attemptFailed', { role: displayText(key.slice('attempt-failed:'.length)) });
+  }
+  return displayText(key).replaceAll('_', ' ').replaceAll('.', ' · ') || t('studio.insights.suggestions');
 }
 
 function Artifact({ path, directory }: { path: string; directory: string }) {
@@ -62,9 +84,11 @@ function Suggestion({
   const source = item.proposed_at_run_id.match(/^([\w.-]+)@[^@\s]+$/)?.[1];
   const current = source && record?.slice_id === source && record.episodic?.run_id === item.proposed_at_run_id;
   const origin = source && displayText(requirements.get(source));
-  const summary = displayText(item.summary) || displayText(item.note);
-  const event = displayText(item.event.key).replaceAll('_', ' ').replaceAll('.', ' · ');
-  const title = displayText(item.title) || summary || event || t('studio.insights.suggestions');
+  const summary = displayText(item.summary);
+  const title = displayText(item.title) || summary || observationName(item.event.key, t);
+  const moduleId = item.event.module !== 'project' && /^[a-zA-Z0-9_.:-]{1,150}$/.test(item.event.module)
+    ? displayText(item.event.module) : '';
+  const decisionNote = displayText(item.note);
   const status = {
     proposed: t('chat.todo.pending'),
     applied_observing: t('studio.suggestions.observing'),
@@ -96,10 +120,12 @@ function Suggestion({
       <div className="typography-meta text-muted-foreground">
         {current ? t('studio.flow.retro') : t('studio.quality.project')}
         {!current && origin && <> · <bdi>{origin}</bdi></>}
+        {moduleId && <> · <bdi>{moduleId}</bdi></>}
         {item.applied_at && Number.isFinite(Date.parse(item.applied_at)) && <> · {formatTimestampCompact(item.applied_at)}</>}
         {item.state === 'applied_observing' && <> · {item.observed_slice_ids.length}/{item.observe_runs}</>}
       </div>
       {summary && summary !== title && <p dir="auto" className="oc-ui-start-align">{summary}</p>}
+      {decisionNote && <p dir="auto" className="oc-ui-start-align">{decisionNote}</p>}
       {item.artifact && <Artifact path={item.artifact.path} directory={targetDirectory} />}
       {item.expected_delta && (
         <div className="flex flex-wrap items-center gap-2 typography-meta">
@@ -174,7 +200,7 @@ function Suggestion({
 }
 
 export function RetroLedgerView({
-  items, record, patterns, hotspots, onOverview, ...actions
+  items, record, patterns, hotspots, onOverview, olderArchive, ...actions
 }: RetroLedgerViewProps) {
   const { t } = useI18n();
   const layers = {
@@ -215,6 +241,9 @@ export function RetroLedgerView({
           ) : <p className="text-muted-foreground">{t('studio.flow.noRetro')}</p>}
           <section className="space-y-4">
             <h2 className="font-semibold">{t('studio.suggestions.title')}</h2>
+            {olderArchive && items.some((item) => item.state === 'proposed') && (
+              <p className="text-muted-foreground">{t('studio.suggestions.archiveMismatch')}</p>
+            )}
             {!items.length && <p className="text-muted-foreground">{t('studio.suggestions.none')}</p>}
             {RETRO_LAYERS.map(({ id }) => {
               const candidates = items.filter((item) => item.layer === id);
@@ -232,7 +261,7 @@ export function RetroLedgerView({
               <summary className="cursor-pointer text-muted-foreground">{t('studio.suggestions.observations')}</summary>
               {patterns.map((pattern) => (
                 <p key={pattern.fingerprint} data-retro-pattern={pattern.fingerprint}>
-                  {displayText(pattern.event.key)} · {pattern.distinct_slices.length}/2 · {t('studio.workflow.runs')} {pattern.occurrences}
+                  {observationName(pattern.event.key, t)} · {pattern.distinct_slices.length}/2 · {t('studio.workflow.runs')} {pattern.occurrences}
                 </p>
               ))}
               {hotspots.map((hotspot) => (

@@ -189,11 +189,14 @@ const retroCandidateSchema = z.object({
 
 export type RetroCandidate = z.infer<typeof retroCandidateSchema>;
 
-export type RetroDecisionError = 'denied' | 'conflict' | 'evidence' | 'failed';
+export type RetroDecisionError = 'denied' | 'archiveMismatch' | 'conflict' | 'evidence' | 'failed';
 
 function retroFailure(cause: unknown): RetroDecisionError {
   if (!(cause instanceof AppStudioApiError)) return 'failed';
   if (cause.status === 401 || cause.status === 403) return 'denied';
+  if (cause.status === 422 && cause.message === 'Improvement decisions require the selected archive to be the current delivered slice') {
+    return 'archiveMismatch';
+  }
   if (cause.message === 'Improvement conflicts with an authored L1 invariant') return 'conflict';
   if (/verified|verification|evidence|candidate|archive|Retro record/i.test(cause.message)) return 'evidence';
   return 'failed';
@@ -715,10 +718,12 @@ export function useAppStudioRunInsights(options: {
     setDecisionErrorById(new Map());
   }, [scopeKey]);
 
+  const archiveMismatch = [...decisionErrorById.values()].includes('archiveMismatch');
   const refresh = React.useCallback(() => {
     if (!scopeKey || !normalizedTargetDir) return;
     const entry = getOrCreateInsightsEntry(scopeKey, normalizedTargetDir, sliceId);
-    setDecisionErrorById((prev) => prev.size ? new Map([...prev].filter(([, error]) => error !== 'denied')) : prev);
+    setDecisionErrorById((prev) => prev.size
+      ? new Map([...prev].filter(([, error]) => error !== 'denied' && error !== 'archiveMismatch')) : prev);
     triggerEntryFetch(entry, true);
   }, [normalizedTargetDir, scopeKey, sliceId]);
 
@@ -727,7 +732,7 @@ export function useAppStudioRunInsights(options: {
       if (!normalizedTargetDir || !scopeKey || !mountedRef.current) return false;
       if (activeScopeKeyRef.current !== scopeKey || runtimeKey !== getRuntimeKey()) return false;
       if (snapshot.status !== 'loaded' || sharedInsightsRegistry.get(scopeKey)?.snapshot !== snapshot) return false;
-      if (decisionErrorById.get(candidateId) === 'denied') return false;
+      if (archiveMismatch || decisionErrorById.get(candidateId) === 'denied') return false;
       const lockKey = `${scopeKey}::${candidateId}`;
       if (inFlightDecisionsRef.current.has(lockKey)) return false;
 
@@ -779,7 +784,7 @@ export function useAppStudioRunInsights(options: {
         }
       }
     },
-    [decisionErrorById, normalizedTargetDir, runtimeKey, scopeKey, sliceId, snapshot],
+    [archiveMismatch, decisionErrorById, normalizedTargetDir, runtimeKey, scopeKey, sliceId, snapshot],
   );
 
   const scopedData = snapshot.scopeKey === scopeKey ? snapshot.data : null;
@@ -796,6 +801,7 @@ export function useAppStudioRunInsights(options: {
     data: scopedData,
     error: scopedError,
     pendingById,
+    archiveMismatch,
     decisionErrorById,
     refresh,
     decideRetro,

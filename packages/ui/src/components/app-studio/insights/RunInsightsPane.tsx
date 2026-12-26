@@ -195,7 +195,7 @@ export const RunInsightsPane: React.FC = () => {
   const revision = useAppStudioStageStore((state) =>
     state.qualityOpen?.workspace === workspace ? state.qualityOpen.revision : 0,
   );
-  const { status, data, error, pendingById, decisionErrorById, refresh, decideRetro } =
+  const { status, data, error, pendingById, archiveMismatch, decisionErrorById, refresh, decideRetro } =
     useAppStudioRunInsights({
       revision,
       enabled: Boolean(effectiveTargetDirectory) && activeSection !== 'tests',
@@ -308,6 +308,8 @@ export const RunInsightsPane: React.FC = () => {
   }, [data]);
 
   const pendingSuggestions = data?.retroItems.filter((item) => item.state === 'proposed').length;
+  const deliveredSlice = data?.retroLedger.latest_run_id?.split('@', 1)[0];
+  const olderArchive = Boolean(archived && deliveredSlice && deliveredSlice !== effectiveSliceId);
   const recap = data?.retroRecord;
   const currentRecap = recap && recap.slice_id === effectiveSliceId && recap.summary.slice_id === effectiveSliceId
     ? recap : null;
@@ -497,7 +499,8 @@ export const RunInsightsPane: React.FC = () => {
                 requirements={new Map(tree && [...tree.active, ...tree.archived].map((entry) => [entry.slice_id, entry.title]))}
                 items={data.retroItems}
                 record={currentRecap}
-                readOnly={status !== 'loaded' || !requirement || data.sliceId !== effectiveSliceId || stale}
+                readOnly={status !== 'loaded' || !requirement || data.sliceId !== effectiveSliceId || stale || olderArchive || archiveMismatch}
+                olderArchive={olderArchive}
                 onOverview={() => handleSelectSection('workflow')}
                 patterns={data.retroPatterns}
                 hotspots={data.retroHotspots}
