@@ -9,6 +9,7 @@ import { getHostCapabilities } from '@/lib/app-studio/hostCapabilities';
 import { studioHostApi } from '@/lib/app-studio/studioHostApi';
 import { captureRuntimeInstance, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { fetchDevServers, type DevServerDiscovery } from '@/lib/browser/devServers';
+import { afterDelay } from '@/lib/timing/afterDelay';
 import { isLoopbackHttpUrl } from '@/lib/url';
 import { resolvePreviewWorkspaceKey, type PreviewTargetEntry } from '@/stores/appStudioStageHelpers';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
@@ -181,6 +182,28 @@ export function resolvePreviewPeerOrigin(explicitOrigin?: string | null): string
     }
   }
   return window.location.origin;
+}
+
+export function usePreviewReadiness(iframeRef: React.RefObject<HTMLIFrameElement | null>, origin: string | null) {
+  const [status, setStatus] = React.useState<'waiting' | 'slow' | 'ready'>('waiting');
+  const ready = status === 'ready';
+  React.useLayoutEffect(() => {
+    if (ready) return;
+    const accept = (event: MessageEvent) => {
+      const frame = iframeRef.current;
+      if (!frame?.contentWindow || frame.src === 'about:blank' || event.source !== frame.contentWindow) return;
+      if (event.origin !== resolvePreviewPeerOrigin(origin) || event.data?.source !== 'oc-app-preview') return;
+      if (event.data.type === 'preview-ready' || event.data.type === 'runtime-error') setStatus('ready');
+    };
+    window.addEventListener('message', accept);
+    const cancel = afterDelay(30_000, () => setStatus('slow'));
+    return () => {
+      cancel();
+      window.removeEventListener('message', accept);
+    };
+  }, [iframeRef, origin, ready]);
+
+  return status;
 }
 
 export function postMessageToPreviewFrame(

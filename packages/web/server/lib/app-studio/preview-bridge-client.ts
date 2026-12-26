@@ -639,9 +639,25 @@ ${String.raw`
     }
   });
 
+  // The SPA shell can finish loading before its first view is mounted.
+  var reportedContent = false;
+  function reportPreviewContent() {
+    if (reportedContent || window.parent === window || !document.body) return;
+    var root = document.getElementById('root');
+    if (!root && document.readyState === 'loading') return;
+    var surface = root || document.body;
+    if (!surface.querySelector(':scope > :not(script,style,link,template,[hidden])') &&
+        !(root && root.textContent.trim())) return;
+    reportedContent = true;
+    emit('preview-ready', {});
+  }
+  window.addEventListener('DOMContentLoaded', reportPreviewContent, { once: true });
+  reportPreviewContent();
+
   if (typeof MutationObserver === 'function') {
     var seenOverlay = false;
     var overlayObserver = new MutationObserver(function () {
+      reportPreviewContent();
       scheduleRouteDiscovery();
       var overlay = document.querySelector('vite-error-overlay');
       if (!overlay) {
