@@ -1176,6 +1176,26 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     expect(container?.querySelectorAll('[data-preview-more-trigger]')).toHaveLength(0);
   });
 
+  test('keeps loading through shell load until the active preview renders content', async () => {
+    const origin = 'https://preview.example.test';
+    mount(<LivePreviewPane />);
+    await flushMicrotasks();
+    await act(async () => { useAppStudioStageStore.setState({ previewOrigin: origin }); });
+    const iframe = queryIframe(container, 'iframe[data-app-preview-iframe]');
+    if (!iframe) throw new Error('Missing live frame');
+    const { frameWindow } = attachIframeMockWindow(iframe);
+    const ready = { source: 'oc-app-preview', type: 'preview-ready', payload: {} };
+    const loading = () => container?.querySelector('[data-preview-loading]');
+    await act(async () => {
+      iframe.dispatchEvent(new Event('load'));
+      dispatchBridgeMessage('https://other.example.test', frameWindow, ready);
+      dispatchBridgeMessage(origin, dom.window, ready);
+    });
+    expect(loading()).toBeTruthy();
+    await act(async () => dispatchBridgeMessage(origin, frameWindow, ready));
+    expect(loading()).toBeNull();
+  });
+
   test('a cross-origin role switch requires the reloaded frame to confirm the current request', async () => {
     const { applyPreviewIdentity } = await import('./previewIdentity');
     const origin = 'https://preview.example.test';

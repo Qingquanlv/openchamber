@@ -745,8 +745,11 @@ process.on('SIGTERM', () => process.exit(0));
       pushState: () => {},
       replaceState: () => {},
     };
+    const appRoot = { textContent: '', querySelector: () => null };
+    let notifyMutation = () => {};
     const fakeDocument = {
       title: 'Orders',
+      getElementById: (id: string) => id === 'root' ? appRoot : null,
       documentElement: { style: { cursor: '' } },
       body: { appendChild: () => {} },
       addEventListener: addListener,
@@ -758,7 +761,19 @@ process.on('SIGTERM', () => process.exit(0));
       document: fakeDocument,
       history: fakeHistory,
       CSS: fakeWindow.CSS,
+      MutationObserver: class {
+        constructor(callback: () => void) { notifyMutation = callback; }
+        observe() {}
+      },
     });
+
+    const readyEvents = () => postedMessages.filter((m) => m.type === 'preview-ready');
+    notifyMutation();
+    expect(readyEvents()).toHaveLength(0);
+    appRoot.textContent = 'Order history';
+    notifyMutation();
+    notifyMutation();
+    expect(readyEvents()).toHaveLength(1);
 
     expect(postedMessages.some((m) => m.source === 'oc-app-preview' && m.type === 'route-changed')).toBe(true);
     fakeWindow.location.pathname = '/__app_preview/ws-demo/settings';
