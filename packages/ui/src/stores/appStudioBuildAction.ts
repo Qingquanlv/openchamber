@@ -21,19 +21,36 @@ const pendingStageActionSchema = z.object({
   reason: z.string().optional(),
 });
 
+const stageProgressStepsSchema = z.array(z.object({
+  stage: z.string(),
+  status: z.string(),
+}));
+
 interface AwaitingAgentStageInfo {
   blockingStep: string;
   targetRole: string | null;
   reason: string;
+  steps: ReadonlyArray<{ stage: string; status: string }>;
 }
 
 function buildAwaitingAgentStagePrompt(sliceId: string, stage: AwaitingAgentStageInfo): string {
-  if (stage.blockingStep === 'ignite' || stage.blockingStep === 'skeleton' || stage.blockingStep === 'spec' || stage.targetRole === 'spec-author') {
+  const specStep = stage.steps.find((entry) => entry.stage === 'spec' || entry.stage === 'repro');
+  const reviewStep = stage.steps.find((entry) => entry.stage === 'spec-review');
+  if (specStep?.status === 'waiting' && (!reviewStep || reviewStep.status === 'passed')) {
+    const isRepro = specStep.stage === 'repro';
     return [
-      `S0 需求与原型架构已确认并封存（slice_id: ${sliceId}）。请按 FDA 工作流在当前 worktree 中继续推进：`,
-      `1. 如尚未完成环境点火，先调用 fda_ignite(slice_id="${sliceId}", auto_prepare=True) 准备隔离运行环境。`,
-      `2. 派发 spec-author 完成立骨架（skeleton + fda_materialize_skeleton）与生成契约和时序用例（*.case.yaml）。`,
-      `3. 派发只读 reviewer 完成契约评审（spec-review），完成后汇报可审阅的契约与时序用例并等待确认锁定。`,
+      `${isRepro ? '用户已确认锁定复现用例' : '用户已确认锁定契约与时序用例'}（slice_id: ${sliceId}）。请按 FDA 工作流在当前 worktree 中继续推进：`,
+      `1. 调用 fda_check(slice_id="${sliceId}", stage="${specStep.stage}", seal=True, red_check=True) ${isRepro ? '锁定复现并验证红灯' : '封存契约与用例并验证红灯'}。`,
+      `2. 调用 fda_ignite(slice_id="${sliceId}", before_implementation=True) 检查隔离运行环境。`,
+      `3. 派发 implement 完成${isRepro ? '修复' : '前后端代码实现'}与自测（fda_validate_defs、fda_run_ut），并调用 fda_role_complete(..., seal=True)。`,
+      `4. 运行 fda_verify(slice_id="${sliceId}", tier="fast_api") 完成预览冒烟验证。`,
+    ].join('\n');
+  }
+  if (stage.blockingStep === 'spec-review' || (specStep?.status === 'passed' && reviewStep && reviewStep.status !== 'passed')) {
+    return [
+      `契约与用例草稿已生成，等待独立评审（slice_id: ${sliceId}）。请按 FDA 工作流在当前 worktree 中继续推进：`,
+      `1. 派发只读 reviewer 完成契约评审（spec-review）；如评审发现阻塞问题，派发 spec-author 修复后重评直到通过。`,
+      `2. 评审通过后汇报可审阅的契约与时序用例，并等待用户确认锁定。`,
     ].join('\n');
   }
   if (stage.blockingStep === 'implement' || stage.targetRole === 'implement') {
@@ -42,6 +59,14 @@ function buildAwaitingAgentStagePrompt(sliceId: string, stage: AwaitingAgentStag
       `1. 先调用 fda_ignite(slice_id="${sliceId}", before_implementation=True) 检查运行环境。`,
       `2. 派发 implement 完成前后端代码实现与自测（fda_validate_defs、fda_run_ut），并调用 fda_role_complete(..., seal=True)。`,
       `3. 运行 fda_verify(slice_id="${sliceId}", tier="fast_api") 完成预览冒烟验证。`,
+    ].join('\n');
+  }
+  if (['ignite', 'skeleton', 'spec', 'repro'].includes(stage.blockingStep) || stage.targetRole === 'spec-author') {
+    return [
+      `S0 需求与原型架构已确认并封存（slice_id: ${sliceId}）。请按 FDA 工作流在当前 worktree 中继续推进：`,
+      `1. 如尚未完成环境点火，先调用 fda_ignite(slice_id="${sliceId}", auto_prepare=True) 准备隔离运行环境。`,
+      `2. 派发 spec-author 完成立骨架（skeleton + fda_materialize_skeleton）与生成契约和时序用例（*.case.yaml）。`,
+      `3. 派发只读 reviewer 完成契约评审（spec-review），完成后汇报可审阅的契约与时序用例并等待确认锁定。`,
     ].join('\n');
   }
   return `当前构建流程等待推进下一阶段（slice_id: ${sliceId}，阶段：${stage.blockingStep}${stage.reason ? `，说明：${stage.reason}` : ''}）。请按 FDA 工作流继续执行。`;
@@ -77,6 +102,7 @@ export function createStudioBuildAction(
     const runtimeKey = getRuntimeKey();
     let repair: ReturnType<typeof autoRepairContextSchema.parse> | undefined;
     let awaitingStage: AwaitingAgentStageInfo | undefined;
+    let stageSteps: ReadonlyArray<{ stage: string; status: string }> = [];
     let registered = false;
     let delegated = false;
     let finished = false;
@@ -85,6 +111,10 @@ export function createStudioBuildAction(
     try {
       await appStudioApi.buildSliceStream(sliceId, { targetDir, confirmS0: true }, (event) => {
         if (!current()) return;
+        if (event.event === 'stage_progress') {
+          const parsedSteps = stageProgressStepsSchema.safeParse(event.data.steps);
+          if (parsedSteps.success) stageSteps = parsedSteps.data;
+        }
         if (event.event === 'build_finished') {
           finished = true;
           const parsed = autoRepairContextSchema.safeParse(event.data.auto_repair_context);
@@ -96,6 +126,7 @@ export function createStudioBuildAction(
               blockingStep: readSseString(event.data, 'blocking_step') || 'ignite',
               targetRole: pending.success ? (pending.data.target_role ?? null) : null,
               reason: (pending.success && pending.data.reason) || readSseString(event.data, 'summary') || '',
+              steps: stageSteps,
             };
           }
         }

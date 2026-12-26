@@ -2635,4 +2635,151 @@ describe('RunInsightsPane', () => {
       getInsightsSpy.mockRestore();
     }
   });
+
+  test('RequirementWorkflowCard renders lock-spec button after spec-review passes and resume button when spec-review is pending', async () => {
+    const { appStudioApi } = await import('@/lib/app-studio/apiClient');
+    const { runInsightsSchema } = await import('@/lib/app-studio/apiSchemas');
+    let confirmClicks = 0;
+    let mode: 'spec-waiting' | 'repro-waiting' | 'review-pending' = 'spec-waiting';
+    const getInsightsSpy = spyOn(appStudioApi, 'getInsights').mockImplementation(async (target, slice) =>
+      runInsightsSchema.parse({
+        ...buildInsightsResponse(slice ?? null, target),
+        lifecycle: 'clarifying',
+        workflow_steps:
+          mode === 'review-pending'
+            ? [
+                {
+                  step_number: 1,
+                  stage: 'clarify',
+                  label_zh: '需求与原型架构',
+                  label_en: 'Design & clarify',
+                  execution_kind: 'gate',
+                  status: 'passed',
+                  attempt_count: 0,
+                  summary: 'clarify_ok',
+                  output_refs: [],
+                },
+                {
+                  step_number: 4,
+                  stage: 'spec',
+                  label_zh: '契约与用例',
+                  label_en: 'Contracts & cases',
+                  execution_kind: 'agent',
+                  status: 'passed',
+                  attempt_count: 1,
+                  summary: '',
+                  output_refs: [],
+                },
+                {
+                  step_number: 5,
+                  stage: 'spec-review',
+                  label_zh: '独立评审',
+                  label_en: 'Independent review',
+                  execution_kind: 'agent',
+                  status: 'pending',
+                  attempt_count: 0,
+                  summary: '',
+                  output_refs: [],
+                },
+              ]
+            : [
+                {
+                  step_number: 1,
+                  stage: 'clarify',
+                  label_zh: '需求与原型架构',
+                  label_en: 'Design & clarify',
+                  execution_kind: 'gate',
+                  status: mode === 'repro-waiting' ? 'skipped' : 'passed',
+                  attempt_count: 0,
+                  summary: mode === 'repro-waiting' ? '' : 'clarify_ok',
+                  output_refs: [],
+                },
+                {
+                  step_number: 4,
+                  stage: mode === 'repro-waiting' ? 'repro' : 'spec',
+                  label_zh: mode === 'repro-waiting' ? '复现用例' : '契约与用例',
+                  label_en: mode === 'repro-waiting' ? 'Reproduction' : 'Contracts & cases',
+                  execution_kind: 'agent',
+                  status: 'waiting',
+                  attempt_count: 1,
+                  summary: '独立评审已通过。',
+                  output_refs: [],
+                },
+                {
+                  step_number: 5,
+                  stage: 'spec-review',
+                  label_zh: '独立评审',
+                  label_en: 'Independent review',
+                  execution_kind: 'agent',
+                  status: 'passed',
+                  attempt_count: 1,
+                  summary: '',
+                  output_refs: [],
+                },
+              ],
+      }),
+    );
+
+    try {
+      mount(
+        <RequirementWorkflowCard
+          key="spec-waiting"
+          sliceId="cart-coupon"
+          targetDirectory="/workspace/.worktrees/shop-app/cart-coupon"
+          title="Cart coupon flow"
+          requirementStatus="clarifying"
+          build={{ status: 'awaiting_agent_stage', stages: [], summary: '', blockingStep: 'spec', errors: [] }}
+          sessionBusy={false}
+          driftReasons={[]}
+          onConfirm={() => {
+            confirmClicks += 1;
+          }}
+        />,
+      );
+      await waitForCondition(() => Boolean(container?.querySelector('[data-app-studio-lock-spec="true"]')));
+      const lockBtn = container?.querySelector<HTMLButtonElement>('[data-app-studio-lock-spec="true"]');
+      expect(lockBtn?.textContent).toContain('Lock contracts & cases');
+      await act(async () => {
+        lockBtn?.click();
+      });
+      expect(confirmClicks).toBe(1);
+
+      mode = 'repro-waiting';
+      mount(
+        <RequirementWorkflowCard
+          key="repro-waiting"
+          sliceId="cart-coupon"
+          targetDirectory="/workspace/.worktrees/shop-app/cart-coupon"
+          title="Fix coupon bug"
+          requirementStatus="clarifying"
+          build={{ status: 'awaiting_agent_stage', stages: [], summary: '', blockingStep: 'repro', errors: [] }}
+          sessionBusy={false}
+          driftReasons={[]}
+          onConfirm={() => {}}
+        />,
+      );
+      await waitForCondition(() =>
+        Boolean(container?.querySelector('[data-app-studio-lock-spec="true"]')?.textContent?.includes('Lock reproduction')),
+      );
+
+      mode = 'review-pending';
+      mount(
+        <RequirementWorkflowCard
+          key="review-pending"
+          sliceId="cart-coupon"
+          targetDirectory="/workspace/.worktrees/shop-app/cart-coupon"
+          title="Cart coupon flow"
+          requirementStatus="clarifying"
+          build={{ status: 'awaiting_agent_stage', stages: [], summary: '', blockingStep: 'spec-review', errors: [] }}
+          sessionBusy={false}
+          driftReasons={[]}
+          onConfirm={() => {}}
+        />,
+      );
+      await waitForCondition(() => Boolean(container?.querySelector('[data-app-studio-resume-build="true"]')));
+      expect(container?.querySelector('[data-app-studio-lock-spec="true"]')).toBeNull();
+    } finally {
+      getInsightsSpy.mockRestore();
+    }
+  });
 });

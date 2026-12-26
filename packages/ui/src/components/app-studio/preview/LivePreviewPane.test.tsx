@@ -3481,4 +3481,105 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
       useConfigStore.setState(prevConfig);
     }
   });
+
+  test('confirmAndStartBuild dispatches spec-seal and implement prompt when stage_progress shows spec waiting after spec-review passed', async () => {
+    const { appStudioApi } = await import('@/lib/app-studio/apiClient');
+    const { opencodeClient } = await import('@/lib/opencode/client');
+    const { useSelectionStore } = await import('@/sync/selection-store');
+    const { useConfigStore } = await import('@/stores/useConfigStore');
+    const prevConfig = {
+      currentProviderId: useConfigStore.getState().currentProviderId,
+      currentModelId: useConfigStore.getState().currentModelId,
+    };
+    useSelectionStore.setState({ sessionModelSelections: new Map(), lastUsedProvider: null });
+    useConfigStore.setState({ currentProviderId: 'litellm', currentModelId: 'deepseek-chat' });
+
+    const sent: Array<{ id: string; text: string }> = [];
+    const sendSpy = spyOn(opencodeClient, 'sendMessage').mockImplementation(async (params) => {
+      sent.push({ id: params.id, text: params.text });
+      return 'ok';
+    });
+    let streamMode: 'lock-spec' | 'review-pending' = 'lock-spec';
+    const streamSpy = spyOn(appStudioApi, 'buildSliceStream').mockImplementation(async (_slice, _input, emit) => {
+      if (streamMode === 'lock-spec') {
+        emit({
+          event: 'stage_progress',
+          data: {
+            blocking_step: 'spec',
+            steps: [
+              { stage: 'clarify', status: 'passed' },
+              { stage: 'spec', status: 'waiting' },
+              { stage: 'spec-review', status: 'passed' },
+              { stage: 'implement', status: 'pending' },
+            ],
+          },
+        });
+        emit({
+          event: 'build_finished',
+          data: {
+            status: 'awaiting_agent_stage',
+            passed: true,
+            blocking_step: 'spec',
+            pending_action: {
+              kind: 'awaiting_agent_stage',
+              target_role: 'spec-author',
+              reason: "Awaiting host stage 'spec'",
+            },
+          },
+        });
+        return;
+      }
+      emit({
+        event: 'stage_progress',
+        data: {
+          blocking_step: 'spec-review',
+          steps: [
+            { stage: 'clarify', status: 'passed' },
+            { stage: 'spec', status: 'passed' },
+            { stage: 'spec-review', status: 'pending' },
+          ],
+        },
+      });
+      emit({
+        event: 'build_finished',
+        data: {
+          status: 'awaiting_agent_stage',
+          passed: true,
+          blocking_step: 'spec-review',
+          pending_action: {
+            kind: 'awaiting_agent_stage',
+            target_role: 'reviewer',
+            reason: "Awaiting host stage 'spec-review'",
+          },
+        },
+      });
+    });
+
+    try {
+      await useAppStudioStageStore.getState().confirmAndStartBuild(
+        'cart-coupon',
+        '/workspace/.worktrees/shop-app/cart-coupon',
+        '/workspace/shop-app',
+      );
+      expect(sent).toHaveLength(1);
+      expect(sent[0]?.text).toContain('fda_check(slice_id="cart-coupon", stage="spec", seal=True, red_check=True)');
+      expect(sent[0]?.text).toContain('fda_ignite(slice_id="cart-coupon", before_implementation=True)');
+      expect(sent[0]?.text).toContain('implement');
+      expect(sent[0]?.text).not.toContain('spec-author');
+
+      streamMode = 'review-pending';
+      await useAppStudioStageStore.getState().confirmAndStartBuild(
+        'cart-coupon',
+        '/workspace/.worktrees/shop-app/cart-coupon',
+        '/workspace/shop-app',
+      );
+      expect(sent).toHaveLength(2);
+      expect(sent[1]?.text).toContain('reviewer');
+      expect(sent[1]?.text).toContain('spec-review');
+    } finally {
+      sendSpy.mockRestore();
+      streamSpy.mockRestore();
+      useConfigStore.setState(prevConfig);
+    }
+  });
 });

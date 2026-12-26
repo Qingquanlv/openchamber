@@ -165,6 +165,7 @@ export function RequirementWorkflowCard({
 
   const clarify = steps.find((entry) => entry.stage === 'clarify');
   const confirmed = clarify?.status === 'passed';
+  const clarifySettled = !clarify || clarify.status === 'passed' || clarify.status === 'skipped';
   const reason = hasInsightsStep && step
     ? stepReason(data?.attempts ?? [], step) ||
       (buildStatus === 'failed' && !build?.pendingRepair && (failed || step.status === 'pending')
@@ -195,7 +196,7 @@ export function RequirementWorkflowCard({
     step?.status !== 'running' &&
     buildStatus !== 'failed';
 
-  const canResumeBuild = !building &&
+  const canLockSpec = !building &&
     hasInsightsStep &&
     status === 'loaded' &&
     !sessionBusy &&
@@ -203,8 +204,20 @@ export function RequirementWorkflowCard({
     !drifted &&
     !failed &&
     !running &&
-    confirmed &&
-    Boolean(step && step.status === 'pending' && ['ignite', 'skeleton', 'spec', 'implement'].includes(step.stage));
+    clarifySettled &&
+    Boolean(step && step.status === 'waiting' && (step.stage === 'spec' || step.stage === 'repro'));
+
+  const canResumeBuild = !building &&
+    hasInsightsStep &&
+    status === 'loaded' &&
+    !sessionBusy &&
+    !canConfirm &&
+    !canLockSpec &&
+    !drifted &&
+    !failed &&
+    !running &&
+    clarifySettled &&
+    Boolean(step && step.status === 'pending' && ['ignite', 'skeleton', 'spec', 'repro', 'spec-review', 'implement'].includes(step.stage));
 
   const executedSteps = steps.filter((entry) => entry.status !== 'pending');
   if (
@@ -307,6 +320,18 @@ export function RequirementWorkflowCard({
               {drifted ? t('studio.workflow.confirmChanges') : t('studio.workflow.confirm')}
             </Button>
           </div>
+        </div>
+      ) : canLockSpec ? (
+        <div className="flex justify-end pt-0.5">
+          <Button
+            type="button"
+            size="sm"
+            data-app-studio-lock-spec="true"
+            onClick={onConfirm}
+          >
+            <Icon name="check" className="size-3.5 shrink-0" />
+            {step?.stage === 'repro' ? t('studio.workflow.lockRepro') : t('studio.workflow.lockSpec')}
+          </Button>
         </div>
       ) : canResumeBuild ? (
         <div className="flex justify-end pt-0.5">
