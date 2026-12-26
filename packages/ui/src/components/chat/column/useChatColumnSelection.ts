@@ -94,7 +94,7 @@ export const useAutoOpenDraft = ({
         if (!isHostedStudio || !autoOpenDraft || liveSessionId) return;
         if (!hasLoadedSessions) return;
         const live = useSessionUIStore.getState();
-        if (live.currentSessionId) return;
+        if (live.currentSessionId || live.newSessionDraft.open) return;
         const primarySession =
             activeSessions.find((session) => !session.parentID) ?? activeSessions[0] ?? null;
         if (primarySession) {

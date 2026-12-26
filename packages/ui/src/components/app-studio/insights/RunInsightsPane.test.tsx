@@ -2434,6 +2434,79 @@ describe('RunInsightsPane', () => {
     expect(details?.textContent).toContain('openapi_fuzz');
   });
 
+  test('RequirementWorkflowCard hides confirm CTA on pending intake stub and shows it when clarify is waiting', async () => {
+    const { appStudioApi } = await import('@/lib/app-studio/apiClient');
+    const { runInsightsSchema } = await import('@/lib/app-studio/apiSchemas');
+    let clarifyStatus: 'pending' | 'waiting' = 'pending';
+    const getInsightsSpy = spyOn(appStudioApi, 'getInsights').mockImplementation(async (target, slice) =>
+      runInsightsSchema.parse({
+        ...buildInsightsResponse(slice ?? null, target),
+        lifecycle: 'clarifying',
+        workflow_steps: [
+          {
+            step_number: 1,
+            stage: 'clarify',
+            label_zh: '需求与原型架构',
+            label_en: 'Design & clarify',
+            execution_kind: 'agent',
+            status: clarifyStatus,
+            attempt_count: 0,
+            summary: '',
+            output_refs: [],
+          },
+          {
+            step_number: 2,
+            stage: 'ignite',
+            label_zh: '环境点火',
+            label_en: 'Environment ignition',
+            execution_kind: 'command',
+            status: 'pending',
+            attempt_count: 0,
+            summary: '',
+            output_refs: [],
+          },
+        ],
+      }),
+    );
+
+    try {
+      mount(
+        <RequirementWorkflowCard
+          key="pending-stub"
+          sliceId="cart-coupon"
+          targetDirectory="/workspace/.worktrees/shop-app/cart-coupon"
+          title="Cart coupon flow"
+          requirementStatus="clarifying"
+          build={undefined}
+          sessionBusy={false}
+          driftReasons={[]}
+          onConfirm={() => {}}
+        />,
+      );
+      await waitForCondition(() => Boolean(container?.querySelector('[data-app-studio-workflow="clarify"]')));
+      expect(container?.querySelector('[data-app-studio-confirm-build="true"]')).toBeNull();
+
+      clarifyStatus = 'waiting';
+      mount(
+        <RequirementWorkflowCard
+          key="waiting-draft"
+          sliceId="cart-coupon"
+          targetDirectory="/workspace/.worktrees/shop-app/cart-coupon"
+          title="Cart coupon flow"
+          requirementStatus="clarifying"
+          build={undefined}
+          sessionBusy={false}
+          driftReasons={[]}
+          onConfirm={() => {}}
+        />,
+      );
+      await waitForCondition(() => Boolean(container?.querySelector('[data-app-studio-confirm-build="true"]')));
+      expect(container?.querySelector('[data-app-studio-confirm-build="true"]')).not.toBeNull();
+    } finally {
+      getInsightsSpy.mockRestore();
+    }
+  });
+
   test('preserves mounted QualityReportView selections on refresh failure and allows clearing a selected issue decision', async () => {
     const { appStudioApi } = await import('@/lib/app-studio/apiClient');
     qualityFixture = { saved: false, submissions: [] };
