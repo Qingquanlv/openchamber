@@ -3428,4 +3428,57 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     expect(pendingText).toContain('#hero-cta');
     expect(pendingText).toContain('立即选购');
   });
+
+  test('confirmAndStartBuild dispatches bound main session on awaiting_agent_stage using config fallback model', async () => {
+    const { appStudioApi } = await import('@/lib/app-studio/apiClient');
+    const { opencodeClient } = await import('@/lib/opencode/client');
+    const { useSelectionStore } = await import('@/sync/selection-store');
+    const { useConfigStore } = await import('@/stores/useConfigStore');
+    const prevConfig = {
+      currentProviderId: useConfigStore.getState().currentProviderId,
+      currentModelId: useConfigStore.getState().currentModelId,
+    };
+    useSelectionStore.setState({ sessionModelSelections: new Map(), lastUsedProvider: null });
+    useConfigStore.setState({ currentProviderId: 'litellm', currentModelId: 'deepseek-chat' });
+
+    const sent: Array<{ id: string; directory?: string | null; text: string; providerID?: string }> = [];
+    const sendSpy = spyOn(opencodeClient, 'sendMessage').mockImplementation(async (params) => {
+      sent.push({ id: params.id, directory: params.directory, text: params.text, providerID: params.providerID });
+      return 'ok';
+    });
+    const streamSpy = spyOn(appStudioApi, 'buildSliceStream').mockImplementation(async (_slice, _input, emit) => {
+      emit({ event: 'stage_finished', data: { stage: 'clarify', valid: true, sealed: true } });
+      emit({
+        event: 'build_finished',
+        data: {
+          status: 'awaiting_agent_stage',
+          passed: true,
+          blocking_step: 'ignite',
+          pending_action: {
+            kind: 'awaiting_agent_stage',
+            target_role: 'spec-author',
+            tool_or_endpoint: 'fda_role_prepare',
+            reason: "Awaiting host stage 'skeleton'",
+          },
+        },
+      });
+    });
+
+    try {
+      await useAppStudioStageStore.getState().confirmAndStartBuild(
+        'cart-coupon',
+        '/workspace/.worktrees/shop-app/cart-coupon',
+        '/workspace/shop-app',
+      );
+      expect(sent).toHaveLength(1);
+      expect(sent[0]?.id).toBe('ses-cart-main');
+      expect(sent[0]?.providerID).toBe('litellm');
+      expect(sent[0]?.text).toContain('fda_ignite(slice_id="cart-coupon", auto_prepare=True)');
+      expect(sent[0]?.text).toContain('spec-author');
+    } finally {
+      sendSpy.mockRestore();
+      streamSpy.mockRestore();
+      useConfigStore.setState(prevConfig);
+    }
+  });
 });

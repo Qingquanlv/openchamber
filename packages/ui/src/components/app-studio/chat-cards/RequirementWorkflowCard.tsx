@@ -195,6 +195,17 @@ export function RequirementWorkflowCard({
     step?.status !== 'running' &&
     buildStatus !== 'failed';
 
+  const canResumeBuild = !building &&
+    hasInsightsStep &&
+    status === 'loaded' &&
+    !sessionBusy &&
+    !canConfirm &&
+    !drifted &&
+    !failed &&
+    !running &&
+    confirmed &&
+    Boolean(step && step.status === 'pending' && ['ignite', 'skeleton', 'spec', 'implement'].includes(step.stage));
+
   const executedSteps = steps.filter((entry) => entry.status !== 'pending');
   if (
     !building &&
@@ -296,6 +307,18 @@ export function RequirementWorkflowCard({
               {drifted ? t('studio.workflow.confirmChanges') : t('studio.workflow.confirm')}
             </Button>
           </div>
+        </div>
+      ) : canResumeBuild ? (
+        <div className="flex justify-end pt-0.5">
+          <Button
+            type="button"
+            size="sm"
+            data-app-studio-resume-build="true"
+            onClick={onConfirm}
+          >
+            <Icon name="play" className="size-3.5 shrink-0" />
+            {t('studio.workflow.continueBuild')}
+          </Button>
         </div>
       ) : null}
 

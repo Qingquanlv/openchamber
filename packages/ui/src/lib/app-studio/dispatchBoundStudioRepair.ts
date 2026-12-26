@@ -1,8 +1,24 @@
 import { normalizeStudioDirectory } from '@/components/app-studio/sidebar/projectRequirementModel';
 import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
 import { opencodeClient } from '@/lib/opencode/client';
+import { useConfigStore } from '@/stores/useConfigStore';
 import { useSelectionStore } from '@/sync/selection-store';
 import { appStudioApi } from './apiClient';
+
+function resolveDispatchModel(sessionId: string): { providerId: string; modelId: string } | null {
+  const selection = useSelectionStore.getState();
+  const saved = selection.getSessionModelSelection(sessionId);
+  if (saved?.providerId && saved?.modelId) return saved;
+  const last = selection.lastUsedProvider;
+  if (last?.providerID && last?.modelID) {
+    return { providerId: last.providerID, modelId: last.modelID };
+  }
+  const config = useConfigStore.getState();
+  if (config.currentProviderId && config.currentModelId) {
+    return { providerId: config.currentProviderId, modelId: config.currentModelId };
+  }
+  return null;
+}
 
 export async function dispatchBoundStudioRepair(input: {
   projectDir: string; targetDir: string; sliceId: string; runtimeKey: string;
@@ -19,7 +35,7 @@ export async function dispatchBoundStudioRepair(input: {
   const id = bound?.main_session_id;
   if (!id || getRuntimeKey() !== runtimeKey) throw new Error('无法定位需求绑定的主会话');
   const selection = useSelectionStore.getState();
-  const model = selection.getSessionModelSelection(id);
+  const model = resolveDispatchModel(id);
   if (!model) throw new Error('主会话缺少模型配置');
   const key = JSON.stringify(['fda-repair', runtimeKey, normalizedTargetDir, id, dispatchId]);
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key));

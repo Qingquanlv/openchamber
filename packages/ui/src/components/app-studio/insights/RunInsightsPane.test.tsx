@@ -2558,4 +2558,81 @@ describe('RunInsightsPane', () => {
       qualityFixture = null;
     }
   });
+
+  test('RequirementWorkflowCard renders continue-build button when S0 is confirmed and ignite is pending idle', async () => {
+    const { appStudioApi } = await import('@/lib/app-studio/apiClient');
+    const { runInsightsSchema } = await import('@/lib/app-studio/apiSchemas');
+    let confirmClicks = 0;
+    const getInsightsSpy = spyOn(appStudioApi, 'getInsights').mockImplementation(async (target, slice) =>
+      runInsightsSchema.parse({
+        ...buildInsightsResponse(slice ?? null, target),
+        lifecycle: 'clarifying',
+        workflow_steps: [
+          {
+            step_number: 1,
+            stage: 'clarify',
+            label_zh: '需求与原型架构',
+            label_en: 'Design & clarify',
+            execution_kind: 'gate',
+            status: 'passed',
+            attempt_count: 0,
+            summary: 'clarify_ok',
+            output_refs: [],
+          },
+          {
+            step_number: 2,
+            stage: 'ignite',
+            label_zh: '环境点火',
+            label_en: 'Environment ignition',
+            execution_kind: 'command',
+            status: 'pending',
+            attempt_count: 0,
+            summary: '',
+            output_refs: [],
+          },
+        ],
+      }),
+    );
+
+    try {
+      mount(
+        <RequirementWorkflowCard
+          key="confirmed-idle"
+          sliceId="cart-coupon"
+          targetDirectory="/workspace/.worktrees/shop-app/cart-coupon"
+          title="Cart coupon flow"
+          requirementStatus="clarifying"
+          build={{ status: 'awaiting_agent_stage', stages: [], summary: '', blockingStep: 'ignite', errors: [] }}
+          sessionBusy={false}
+          driftReasons={[]}
+          onConfirm={() => {
+            confirmClicks += 1;
+          }}
+        />,
+      );
+      await waitForCondition(() => Boolean(container?.querySelector('[data-app-studio-resume-build="true"]')));
+      await act(async () => {
+        container?.querySelector<HTMLButtonElement>('[data-app-studio-resume-build="true"]')?.click();
+      });
+      expect(confirmClicks).toBe(1);
+
+      mount(
+        <RequirementWorkflowCard
+          key="confirmed-busy"
+          sliceId="cart-coupon"
+          targetDirectory="/workspace/.worktrees/shop-app/cart-coupon"
+          title="Cart coupon flow"
+          requirementStatus="clarifying"
+          build={{ status: 'awaiting_agent_stage', stages: [], summary: '', blockingStep: 'ignite', errors: [] }}
+          sessionBusy={true}
+          driftReasons={[]}
+          onConfirm={() => {}}
+        />,
+      );
+      await flushMicrotasks();
+      expect(container?.querySelector('[data-app-studio-resume-build="true"]')).toBeNull();
+    } finally {
+      getInsightsSpy.mockRestore();
+    }
+  });
 });
