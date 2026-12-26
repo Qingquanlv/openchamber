@@ -240,6 +240,13 @@ const DataBaselinesContent: React.FC<DataBaselinesViewProps> = ({
             </div>
           </div>
 
+          <p
+            data-baselines-catalog-note="true"
+            className="mt-2.5 typography-micro text-muted-foreground"
+          >
+            {t('studio.appMgmt.baselines.catalogVsLiveNote')}
+          </p>
+
           {restoreNotice ? (
             <p
               role={restoreNotice.ok ? 'status' : 'alert'}
@@ -301,6 +308,13 @@ const DataBaselinesContent: React.FC<DataBaselinesViewProps> = ({
                             )}
                           />
                           <span>{entry.integrity_ok ? 'SHA-256 完整' : '摘要异常'}</span>
+                        </span>
+                        <span
+                          data-baseline-stored-badge={key}
+                          title={t('studio.appMgmt.baselines.catalogVsLiveNote')}
+                          className="shrink-0 rounded bg-muted/60 px-1.5 py-0.5 typography-micro text-muted-foreground"
+                        >
+                          {t('studio.appMgmt.baselines.storedSnapshotBadge')}
                         </span>
                       </div>
 

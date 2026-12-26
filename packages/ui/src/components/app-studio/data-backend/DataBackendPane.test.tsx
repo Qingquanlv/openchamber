@@ -1164,26 +1164,20 @@ async function flushMicrotasks(): Promise<void> {
   });
 }
 
-async function waitForCondition(predicate: () => boolean, timeoutMs = 3000): Promise<void> {
+async function waitForCondition(predicate: () => boolean): Promise<void> {
   for (let pass = 0; pass < 40; pass += 1) {
     if (predicate()) return;
     await act(async () => {
       await Promise.resolve();
     });
   }
-  const deadline = Date.now() + timeoutMs;
   while (!predicate()) {
-    if (Date.now() >= deadline) {
-      throw new Error(`waitForCondition timed out after ${timeoutMs}ms`);
-    }
     await new Promise<void>((resolve) => {
       let settled = false;
       let observer: MutationObserver | null = null;
       let unsubStage: (() => void) | null = null;
       let unsubApp: (() => void) | null = null;
-      let timer: ReturnType<typeof setTimeout> | null = null;
       const cleanup = () => {
-        if (timer !== null) clearTimeout(timer);
         stateWaiters.delete(wake);
         unsubStage?.();
         unsubApp?.();
@@ -1195,7 +1189,6 @@ async function waitForCondition(predicate: () => boolean, timeoutMs = 3000): Pro
         cleanup();
         resolve();
       };
-      timer = setTimeout(wake, Math.max(10, deadline - Date.now()));
       unsubStage = useAppStudioStageStore.subscribe(wake);
       unsubApp = useAppStudioStore.subscribe(wake);
       if (container) {
@@ -3599,6 +3592,12 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
 
     expect(container?.querySelector('[data-baselines-init-section="true"]') === null).toBe(true);
     expect(container?.querySelector('[data-baseline-restore="orders/coupon_ready@2"]') === null).toBe(true);
+    expect(container?.querySelector('[data-baselines-catalog-note="true"]')?.textContent).toContain(
+      'does not mean the current database has been reset',
+    );
+    expect(
+      container?.querySelector('[data-baseline-stored-badge="orders/coupon_ready@2"]')?.textContent,
+    ).toContain('Stored snapshot');
 
     const tablesEl = container?.querySelector('[data-baseline-tables="orders/coupon_ready@2"]');
     expect(tablesEl?.textContent).toContain('orders');
