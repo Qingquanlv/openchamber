@@ -98,20 +98,17 @@ export async function executeTryItRequest(input: {
   targetDirectory: string;
   sliceId: string | null;
   cleanBaseUrl: string;
-  isHostedStudio: boolean;
   endpoint: ParsedOpenApiEndpoint;
   paramDrafts: { [key: string]: string };
   bearerToken: string;
   bodyDraft: string;
   previewOrigin: string | null | undefined;
+  missingBaseMessage: string;
   invalidTokenMessage: string;
+  requestFailedMessage: string;
 }): Promise<{ response: TryItResponseState } | { error: string }> {
   if (!input.cleanBaseUrl) {
-    return {
-      error: input.isHostedStudio
-        ? '尚未就绪 Preview 服务地址，请在上方填写目标服务 Base URL 后再发送请求。'
-        : '请先在“应用设置”中绑定 Preview 端口，或在上方填写目标服务 Base URL 后再发送请求。',
-    };
+    return { error: input.missingBaseMessage };
   }
   const headers = new Headers({ Accept: 'application/json' });
   if (input.bearerToken.trim()) {
@@ -155,7 +152,7 @@ export async function executeTryItRequest(input: {
       },
     };
   } catch (err) {
-    const message = err instanceof Error ? err.message : '请求执行失败';
+    const message = err instanceof Error ? err.message : input.requestFailedMessage;
     recordTryItHttpRequest({
       targetDirectory: input.targetDirectory,
       sliceId: input.sliceId,

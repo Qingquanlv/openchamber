@@ -253,13 +253,16 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
         targetDirectory,
         sliceId,
         cleanBaseUrl,
-        isHostedStudio,
         endpoint: activeEndpoint,
         paramDrafts: activeParamDrafts,
         bearerToken,
         bodyDraft: activeBodyDraft,
         previewOrigin,
+        missingBaseMessage: t(
+          isHostedStudio ? 'studio.api.missingBaseHosted' : 'studio.api.missingBaseLocal',
+        ),
         invalidTokenMessage: t('studio.api.invalidToken'),
+        requestFailedMessage: t('studio.api.requestFailed'),
       });
       if ('error' in outcome) {
         setTryError({ endpoint, message: outcome.error });

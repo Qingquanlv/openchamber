@@ -82,6 +82,7 @@ function formatReplayBody(rawText: string): { text: string; truncated: boolean }
 const RequestHistoryReplayContent: React.FC<RequestHistoryReplayViewProps> = ({ targetDirectory, sliceId }) => {
   const { t } = useI18n();
   const [confirmingId, setConfirmingId] = React.useState<string | null>(null);
+  const [refreshDismissedStageAuth, setRefreshDismissedStageAuth] = React.useState<PreviewAuthData | null>(null);
   const scopeKey = buildDiagnosticsScopeKey(targetDirectory, sliceId);
   const workspaceKey = resolvePreviewWorkspaceKey(sliceId, targetDirectory);
   const requests = useAppStudioDiagnosticsStore((state) =>
@@ -93,14 +94,25 @@ const RequestHistoryReplayContent: React.FC<RequestHistoryReplayViewProps> = ({ 
   const identitiesQuery = useStudioTestIdentities({ enabled: true, targetDirectory });
   const replay = useSafePreviewReplay(scopeKey);
 
-  const activeAuth =
+  const stageAuthMatches =
     stagePreviewAuth && (!storedSelectedActorId || stagePreviewAuth.selected_actor_id === storedSelectedActorId)
       ? stagePreviewAuth
-      : identitiesQuery.auth;
-  const identityLabel = resolveIdentityLabel(activeAuth, t);
+      : null;
+  const useStageAuth = stageAuthMatches !== null && stageAuthMatches !== refreshDismissedStageAuth;
+  const activeAuth = useStageAuth ? stageAuthMatches : identitiesQuery.auth;
+  const identitiesFailed = Boolean(identitiesQuery.error && !activeAuth);
+  const identityLabel = identitiesFailed
+    ? t('studio.appMgmt.identity.unavailable')
+    : resolveIdentityLabel(activeAuth, t);
   const orderedRequests = [...requests].sort((left, right) => right.timestamp - left.timestamp);
 
+  const handleRefreshIdentities = () => {
+    setRefreshDismissedStageAuth(stageAuthMatches);
+    identitiesQuery.refresh();
+  };
+
   const handleConfirmReplay = (req: RecordedHttpRequest) => {
+    if (identitiesFailed) return;
     setConfirmingId(null);
     replay.startReplay({
       requestId: req.id,
@@ -129,8 +141,14 @@ const RequestHistoryReplayContent: React.FC<RequestHistoryReplayViewProps> = ({ 
           <Icon name="history" className="size-4 shrink-0 text-muted-foreground" />
           <span className="whitespace-nowrap typography-ui-label font-semibold text-foreground">{t('studio.appMgmt.nav.requests')}</span>
           <span className="whitespace-nowrap rounded-md bg-muted px-2 py-0.5 typography-micro text-muted-foreground tabular-nums">{orderedRequests.length}</span>
-          <span data-requests-identity="true" className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md bg-muted px-2 py-0.5 typography-micro text-muted-foreground">
-            <Icon name="shield-user" className="size-3 shrink-0" />
+          <span
+            data-requests-identity="true"
+            className={cn(
+              'inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 py-0.5 typography-micro',
+              identitiesFailed ? `${statusFill.error} ${statusText.error}` : 'bg-muted text-muted-foreground',
+            )}
+          >
+            <Icon name={identitiesFailed ? 'error-warning' : 'shield-user'} className="size-3 shrink-0" />
             <span>{t('studio.appMgmt.requests.identityLabel', { identity: identityLabel })}</span>
           </span>
         </div>
@@ -140,7 +158,7 @@ const RequestHistoryReplayContent: React.FC<RequestHistoryReplayViewProps> = ({ 
             size="icon"
             variant="ghost"
             aria-label={t('studio.appMgmt.requests.refreshAria')}
-            onClick={identitiesQuery.refresh}
+            onClick={handleRefreshIdentities}
             className="oc-quiet-icon shrink-0"
           >
             <Icon name={identitiesQuery.status === 'loading' ? 'loader-4' : 'refresh'} className={cn('size-3.5', identitiesQuery.status === 'loading' && 'animate-spin')} />
@@ -159,6 +177,20 @@ const RequestHistoryReplayContent: React.FC<RequestHistoryReplayViewProps> = ({ 
           </Button>
         </div>
       </div>
+
+      {identitiesQuery.error ? (
+        <div
+          role="alert"
+          data-requests-identity-error="true"
+          className={cn('mx-3 mt-2 flex shrink-0 items-center gap-2 rounded-lg p-3 typography-meta', statusFill.error, statusText.error)}
+        >
+          <Icon name="error-warning" className="size-4 shrink-0" />
+          <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{identitiesQuery.error}</span>
+          <Button type="button" size="sm" variant="outline" onClick={handleRefreshIdentities}>
+            {t('studio.appMgmt.permissions.retry')}
+          </Button>
+        </div>
+      ) : null}
 
       {orderedRequests.length === 0 ? (
         <div data-requests-empty="true" className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center typography-meta text-muted-foreground">
@@ -186,7 +218,7 @@ const RequestHistoryReplayContent: React.FC<RequestHistoryReplayViewProps> = ({ 
                     type="button"
                     size="sm"
                     variant="outline"
-                    disabled={disabledReason !== null}
+                    disabled={disabledReason !== null || identitiesFailed}
                     data-request-replay={req.id}
                     onClick={() => setConfirmingId(confirmingId === req.id ? null : req.id)}
                     className="shrink-0"
@@ -200,7 +232,7 @@ const RequestHistoryReplayContent: React.FC<RequestHistoryReplayViewProps> = ({ 
                   <p data-request-disabled-reason={req.id} className="typography-micro text-muted-foreground">{disabledReason}</p>
                 ) : null}
 
-                {confirmingId === req.id && disabledReason === null ? (
+                {confirmingId === req.id && disabledReason === null && !identitiesFailed ? (
                   <div
                     data-replay-confirm={req.id}
                     className={cn('flex flex-nowrap items-center justify-between gap-2 overflow-x-auto rounded-lg px-3 py-2 typography-micro', statusFill.warning, statusText.warning)}

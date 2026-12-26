@@ -4681,4 +4681,157 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
     expect(JSON.stringify(recorded[0])).not.toContain('top-secret-value');
     expect(JSON.stringify(recorded[0])).not.toContain('tok-try-secret');
   });
+
+  test('runtime diagnostics RequestHistoryReplayView surfaces identity load failure without showing Guest and disables replay until Retry succeeds', async () => {
+    const cartDir = '/workspace/.worktrees/shop-app/cart-coupon';
+    const scopeKey = `${cartDir}::cart-coupon`;
+    useAppStudioDiagnosticsStore.getState().recordHttpRequest(scopeKey, {
+      id: 'req-auth-fail',
+      method: 'GET',
+      url: '/api/v1/orders',
+      pathname: '/api/v1/orders',
+      sameOrigin: true,
+      status: 200,
+      ok: true,
+      durationMs: 8,
+      timestamp: Date.now(),
+      route: '/orders',
+    });
+    mockState.previewAuthOverride = () =>
+      Response.json({ error: 'identity service down' }, { status: 503 });
+
+    mount(
+      React.createElement(RequestHistoryReplayView, {
+        targetDirectory: cartDir,
+        sliceId: 'cart-coupon',
+      }),
+    );
+    await waitForCondition(() => Boolean(container?.querySelector('[data-requests-identity-error="true"]')));
+
+    const alertEl = container?.querySelector('[data-requests-identity-error="true"]');
+    expect(alertEl?.textContent).toContain('identity service down');
+    expect(container?.querySelector('[data-requests-identity="true"]')?.textContent).toContain('Unavailable');
+    expect(container?.querySelector('[data-requests-identity="true"]')?.textContent).not.toContain('Guest');
+    expect(container?.querySelector<HTMLButtonElement>('[data-request-replay="req-auth-fail"]')?.disabled).toBe(true);
+
+    mockState.previewAuthOverride = () =>
+      Response.json({
+        schema_version: '1',
+        preview_port: 5173,
+        actors: [{ actor_id: 'admin_1', label: 'Recovered Admin', role: 'superuser', available: true, authenticated: true }],
+        selected_actor_id: 'admin_1',
+        authenticated: true,
+        access_token: 'tok-recovered',
+        token_type: 'bearer',
+        headers: { Authorization: 'Bearer tok-recovered' },
+        storage_state: {},
+      });
+
+    await act(async () => {
+      alertEl?.querySelector('button')?.click();
+    });
+    await waitForCondition(() => Boolean(container?.querySelector('[data-requests-identity="true"]')?.textContent?.includes('Recovered Admin')));
+    expect(container?.querySelector('[data-requests-identity-error="true"]') === null).toBe(true);
+    expect(container?.querySelector<HTMLButtonElement>('[data-request-replay="req-auth-fail"]')?.disabled).toBe(false);
+  });
+
+  test('runtime diagnostics RequestHistoryReplayView refresh button replaces cached stagePreviewAuth for the same actor', async () => {
+    const cartDir = '/workspace/.worktrees/shop-app/cart-coupon';
+    const scopeKey = `${cartDir}::cart-coupon`;
+    useAppStudioDiagnosticsStore.getState().recordHttpRequest(scopeKey, {
+      id: 'req-refresh-token',
+      method: 'GET',
+      url: '/api/v1/orders',
+      pathname: '/api/v1/orders',
+      sameOrigin: true,
+      status: 200,
+      ok: true,
+      durationMs: 6,
+      timestamp: Date.now(),
+      route: '/orders',
+    });
+    useAppStudioStageStore.setState({
+      selectedActorIdByDir: { [cartDir]: 'admin_1' },
+      previewAuthByDir: {
+        [cartDir]: {
+          schema_version: '1',
+          preview_port: 5173,
+          actors: [{ actor_id: 'admin_1', label: 'Expired Admin', role: 'superuser', available: true, authenticated: true }],
+          selected_actor_id: 'admin_1',
+          authenticated: true,
+          access_token: 'tok-expired',
+          token_type: 'bearer',
+          headers: { Authorization: 'Bearer tok-expired', 'X-Tenant-Id': 'tenant-old' },
+          storage_state: {},
+        },
+      },
+    });
+    mockState.previewAuthOverride = () =>
+      Response.json({
+        schema_version: '1',
+        preview_port: 5173,
+        actors: [{ actor_id: 'admin_1', label: 'Refreshed Admin', role: 'superuser', available: true, authenticated: true }],
+        selected_actor_id: 'admin_1',
+        authenticated: true,
+        access_token: 'tok-fresh',
+        token_type: 'bearer',
+        headers: { Authorization: 'Bearer tok-fresh', 'X-Tenant-Id': 'tenant-new' },
+        storage_state: {},
+      });
+    mockState.proxyReadOverride = () =>
+      Response.json({
+        status: 200,
+        ok: true,
+        durationMs: 4,
+        contentType: 'application/json',
+        bodyText: '{"fresh":true}',
+        redirected: false,
+        redirectLocation: null,
+      });
+
+    mount(
+      React.createElement(RequestHistoryReplayView, {
+        targetDirectory: cartDir,
+        sliceId: 'cart-coupon',
+      }),
+    );
+    await waitForCondition(() => Boolean(container?.querySelector('[data-requests-identity="true"]')?.textContent?.includes('Expired Admin')));
+
+    await act(async () => {
+      container?.querySelector<HTMLButtonElement>('[aria-label="Refresh test identities"]')?.click();
+    });
+    await waitForCondition(() => Boolean(container?.querySelector('[data-requests-identity="true"]')?.textContent?.includes('Refreshed Admin')));
+
+    await act(async () => {
+      container?.querySelector<HTMLButtonElement>('[data-request-replay="req-refresh-token"]')?.click();
+    });
+    await act(async () => {
+      container?.querySelector<HTMLButtonElement>('[data-replay-confirm-send="req-refresh-token"]')?.click();
+    });
+    await waitForCondition(() => mockState.proxyReadCalls.length === 1);
+    expect(mockState.proxyReadCalls[0]?.appAuthorization).toBe('Bearer tok-fresh');
+    expect(mockState.proxyReadCalls[0]?.appHeaders).toEqual({ 'X-Tenant-Id': 'tenant-new' });
+  });
+
+  test('runtime diagnostics OpenApiDocView uses localized Try-It error copy for missing base URL', async () => {
+    const cartDir = '/workspace/.worktrees/shop-app/cart-coupon';
+    mockState.emptyPreviewTargets = true;
+    mount(
+      React.createElement(OpenApiDocView, {
+        targetDirectory: cartDir,
+        sliceId: 'cart-coupon',
+      }),
+    );
+    await waitForCondition(() => Boolean(container?.querySelector('[data-openapi-try-toggle="true"]')));
+    await act(async () => {
+      container?.querySelector<HTMLButtonElement>('[data-openapi-try-toggle="true"]')?.click();
+    });
+    await act(async () => {
+      container?.querySelector<HTMLButtonElement>('[data-openapi-try-send="true"]')?.click();
+    });
+    await waitForCondition(() => Boolean(container?.querySelector('[data-openapi-try-error="true"]')));
+    expect(container?.querySelector('[data-openapi-try-error="true"]')?.textContent).toBe(
+      'Bind a preview port in App settings or enter a target Base URL above before sending a request.',
+    );
+  });
 });
