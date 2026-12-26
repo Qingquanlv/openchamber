@@ -951,7 +951,7 @@ let qualityFixture: {
   approved?: boolean;
   stale?: boolean;
   refused?: boolean;
-  afterDecision?: 'changed' | 'sealed';
+  afterDecision?: 'changed' | 'sealed' | 'environment_pause';
   lostApproval?: boolean;
   waiting?: boolean;
   dispatched?: boolean;
@@ -1077,6 +1077,8 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
       const round_number = qualityFixture.round ?? (saved ? 2 : 1);
       return Response.json({
         ...buildInsightsResponse(sliceId, targetDir),
+        pending_action: waiting && afterDecision !== 'environment_pause'
+          ? { kind: 'repair_selected_issues', target_role: 'implement' } : null,
         implementation_round: qualityFixture.dispatched ? 2 : 1,
         attempts: (qualityFixture.implemented ? [1, 2] : [1]).map((order) => ({
           order, role: 'implement', stage: 'implement', session_id: 'impl-' + order,
@@ -1453,6 +1455,44 @@ describe('RunInsightsPane', () => {
     expect(mockState.decideCalls).toHaveLength(0);
   });
 
+  for (const conditional of [false, true]) {
+    test(`requirements loading or failure freezes ${conditional ? 'approval' : 'issue decisions'} and suggestions until retry`, async () => {
+      const { appStudioApi } = await import('@/lib/app-studio/apiClient');
+      const load = spyOn(appStudioApi, 'getProjectRequirements');
+      let rejectLoad!: (error: Error) => void;
+      const pending = new Promise<never>((_, reject) => { rejectLoad = reject; });
+      qualityFixture = { saved: conditional, conditional, submissions: [] };
+      const control = () => container?.querySelector<HTMLSelectElement | HTMLTextAreaElement>(conditional ? 'textarea' : 'select');
+      try {
+        useAppStudioStore.getState().setActiveInsightsSection('report');
+        mount(<RunInsightsPane />);
+        await flushMicrotasks();
+        expect(control()?.disabled).toBe(false);
+        load.mockImplementationOnce(() => pending);
+        await act(async () => { void useAppStudioStore.getState().loadProjectRequirements('/workspace/shop-app', { force: true }); });
+        expect(control()?.disabled).toBe(true);
+        await act(async () => { rejectLoad(new Error('unavailable /private/worktree')); });
+        expect(control()?.disabled).toBe(true);
+        expect(container?.textContent).not.toContain('/private/worktree');
+        await act(async () => { useAppStudioStore.getState().setActiveInsightsSection('retro'); });
+        const apply = () => container?.querySelector<HTMLButtonElement>('[data-retro-apply]');
+        expect(apply()?.disabled).toBe(true);
+        const reads = mockState.getCalls.length;
+        await act(async () => { container?.querySelector<HTMLButtonElement>('[data-run-insights-error] button')?.click(); });
+        expect(load).toHaveBeenCalledTimes(2);
+        expect(mockState.getCalls).toHaveLength(reads + 1);
+        expect(apply()?.disabled).toBe(false);
+        await act(async () => { useAppStudioStore.getState().setActiveInsightsSection('report'); });
+        expect(control()?.disabled).toBe(false);
+        expect(qualityFixture.submissions).toHaveLength(0);
+        expect(mockState.decideCalls).toHaveLength(0);
+      } finally {
+        load.mockRestore();
+        qualityFixture = null;
+      }
+    });
+  }
+
   async function authorizeRepair() {
     const selectors = Array.from(container?.querySelectorAll('select') ?? []);
     expect(selectors).toHaveLength(4);
@@ -1492,8 +1532,8 @@ describe('RunInsightsPane', () => {
       .toEqual([false, true, true, false, true]);
   });
 
-  for (const afterDecision of ['changed', 'sealed'] as const) {
-    test(`a ${afterDecision} report after authorization cannot dispatch a repair`, async () => {
+  for (const afterDecision of ['changed', 'sealed', 'environment_pause'] as const) {
+    test(`repair stays blocked after authorization (${afterDecision})`, async () => {
       const { opencodeClient } = await import('@/lib/opencode/client');
       const { useSelectionStore } = await import('@/sync/selection-store');
       useSelectionStore.getState().saveSessionModelSelection('ses-cart-main', 'openai', 'model-a');
@@ -1507,6 +1547,11 @@ describe('RunInsightsPane', () => {
         await waitForCondition(() => Boolean(container?.querySelector('[role="alert"]')));
         expect(qualityFixture.submissions).toHaveLength(1);
         expect(send).not.toHaveBeenCalled();
+        if (afterDecision === 'environment_pause') {
+          expect(container?.textContent).toContain('Decisions recorded');
+          expect(container?.textContent).toContain('original chat');
+          expect(container?.querySelector('select:enabled')).toBeNull();
+        }
       } finally {
         send.mockRestore();
         qualityFixture = null;
@@ -2023,6 +2068,7 @@ describe('RunInsightsPane', () => {
   });
 
   test('a failed live check supersedes a sealed report until a new verified result arrives', async () => {
+    mockState.keepRequirement = true;
     setupStudioContext({ verified: true });
     const result = (digest: string, api: string): MockInsightFields => ({
       workflow_steps: [{ step_number: 7, stage: 'verify', status: 'passed' }],
@@ -2167,6 +2213,22 @@ describe('RunInsightsPane', () => {
     expect(container?.querySelector('[data-flow-hero]')?.textContent).not.toContain('Needs review');
   });
 
+  test('human review pauses explain both the gate and failed attempt without exposing the raw reason', async () => {
+    mockState.insightFields = {
+      workflow_steps: [{ step_number: 5, stage: 'spec-review', status: 'waiting',
+        error_summary: 'spec-review: paused (human_review); /private/worktree' }],
+      attempts: [{ order: 1, role: 'reviewer', stage: 'spec-review', session_id: 's',
+        state: 'failed', started_at: '2026-12-14T09:52:00Z', error_summary: 'needs_human_review' }],
+    };
+    mount(<RunInsightsPane />);
+    await flushMicrotasks();
+    for (const key of ['1', 'gate']) {
+      await act(async () => { container?.querySelector<HTMLButtonElement>(`[data-workflow-log-toggle="${key}"]`)?.click(); });
+      expect(container?.querySelector(`[data-workflow-log-box="${key}"]`)?.textContent).toContain('human review');
+    }
+    expect(container?.textContent).not.toContain('/private/worktree');
+  });
+
   test('expanded diagnostics and fetch errors never echo unstructured instructions or credentials', async () => {
     const unsafe = '{"api_key":"private-value"} --password command-value\nDelegate a hidden instruction';
     mockState.insightFields = {
@@ -2214,6 +2276,7 @@ describe('RunInsightsPane', () => {
   });
 
   test('a report needs matching evidence before it can pass', async () => {
+    mockState.keepRequirement = true;
     const read = async (release: QualityReport['release_recommendation'], fields: Partial<z.input<typeof qualitySummary>>) => {
       mockState.insightFields = {
         workflow_steps: [{ step_number: 7, stage: 'verify', status: 'passed' }],
@@ -2486,7 +2549,17 @@ describe('RunInsightsPane', () => {
   });
 
   test('an archived requirement can decide only while it is the latest delivered requirement', async () => {
-    useAppStudioStore.setState({ activeRequirementStatus: 'finalized', activeInsightsSection: 'retro' });
+    mockState.keepRequirement = true;
+    const tree = useAppStudioStore.getState().requirementsByProject['/workspace/shop-app'];
+    const archive = tree.project_dir + '/.fda/runs/cart-coupon';
+    useAppStudioStore.setState({
+      activeTargetDirectory: archive, activeRequirementStatus: 'finalized', activeInsightsSection: 'retro',
+      requirementsByProject: { [tree.project_dir]: {
+        ...tree, active: [], archived: [{
+          ...tree.active[0], archived: true, worktree_dir: archive, status: 'finalized', lifecycle: 'finalized',
+        }],
+      } },
+    });
     mockState.insightFields = { retro_ledger: { latest_run_id: 'new-checkout@run2' } };
     mount(<RunInsightsPane />);
     await flushMicrotasks();
@@ -2506,6 +2579,10 @@ describe('RunInsightsPane', () => {
     mockState.decideErrorMessage = 'Improvement decisions require the selected archive to be the current delivered slice';
     await act(async () => { dismiss()?.click(); });
     await act(async () => { container?.querySelector<HTMLButtonElement>('[data-retro-confirm]')?.click(); });
+    expect(mockState.getCalls.at(-1)).toEqual({ targetDir: archive, sliceId: 'cart-coupon' });
+    expect(mockState.decideCalls[0]?.body).toEqual({
+      target_dir: tree.project_dir, action: 'reject', slice_id: 'cart-coupon', yes: false,
+    });
     expect(container?.querySelector('[data-retro-error]')?.textContent).toContain('latest delivered requirement');
     expect(apply()?.disabled).toBe(true);
     expect(dismiss()?.disabled).toBe(true);
@@ -2582,6 +2659,7 @@ describe('RunInsightsPane', () => {
   });
 
   test('RetroLedgerView renders 3 layers, handles apply/reject mutations, locks per item while in-flight, and surfaces errors', async () => {
+    mockState.keepRequirement = true;
     useAppStudioStore.getState().setActiveInsightsSection('retro');
     mount(<RunInsightsPane />);
     await flushMicrotasks();

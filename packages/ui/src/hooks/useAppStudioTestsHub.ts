@@ -1,8 +1,7 @@
 import React from 'react';
 import { normalizeStudioDirectory } from '@/components/app-studio/sidebar/projectRequirementModel';
-import { appStudioApi, type AppStudioSseEvent } from '@/lib/app-studio/apiClient';
+import { appStudioApi, AppStudioApiError, type AppStudioSseEvent } from '@/lib/app-studio/apiClient';
 import {
-  formatCaughtError,
   hasSseKey,
   isAbortCause,
   readSseBool,
@@ -62,6 +61,12 @@ export interface TestRunLogEntry {
   itemId?: string;
 }
 
+type DiagnosticError = { kind: 'workspaceUnavailable' | 'loadFailed' | 'runFailed' };
+
+function diagnosticError(cause: unknown, fallback: 'loadFailed' | 'runFailed'): DiagnosticError {
+  return { kind: cause instanceof AppStudioApiError && cause.code === 'invalid_target_root' ? 'workspaceUnavailable' : fallback };
+}
+
 export interface TestRunState {
   status: 'idle' | 'running' | 'completed' | 'stopped' | 'stop_unconfirmed' | 'incomplete' | 'failed';
   runId: string | null;
@@ -71,7 +76,7 @@ export interface TestRunState {
   failed: number;
   total: number;
   isStopping: boolean;
-  error: string | null;
+  error: DiagnosticError | { kind: 'runnerExit'; exitCode: number } | null;
   logs: TestRunLogEntry[];
 }
 
@@ -289,7 +294,7 @@ export function useUnifiedTestsHub(options: {
     scopeKey: string;
     status: 'idle' | 'loading' | 'loaded' | 'error';
     data: UnifiedTestsData | null;
-    error: string | null;
+    error: DiagnosticError | null;
   }>({ scopeKey: '', status: 'idle', data: null, error: null });
 
   const [liveOverrides, setLiveOverrides] = React.useState<Map<string, LiveCaseOverride>>(
@@ -348,7 +353,7 @@ export function useUnifiedTestsHub(options: {
           scopeKey,
           status: 'error',
           data: prev.scopeKey === scopeKey ? prev.data : null,
-          error: formatCaughtError(cause, '加载统一测试列表失败'),
+          error: diagnosticError(cause, 'loadFailed'),
         }));
       });
 
@@ -551,37 +556,24 @@ export function useUnifiedTestsHub(options: {
               const passed = readSseNumber(event.data, 'passed');
               const failed = readSseNumber(event.data, 'failed');
               const total = readSseNumber(event.data, 'total');
-              const eventError =
-                readSseString(event.data, 'error') || readSseString(event.data, 'message');
               const isStopped = stopped || finishStatus === 'stopped';
               const isFailed =
                 !isStopped &&
                 (finishStatus === 'failed' || (returncode !== null && returncode !== 0));
 
               setLiveOverrides(clearRunningFlags);
-              setRunState((prev) => {
-                let nextError = prev.error;
-                if (isFailed) {
-                  const lastErrorLog = [...prev.logs]
-                    .reverse()
-                    .find((entry) => entry.level === 'error')?.message;
-                  const fallbackError =
-                    returncode !== null && returncode !== 0
-                      ? `测试运行器异常退出（退出码 ${returncode}）`
-                      : '测试运行器执行失败';
-                  nextError = eventError || lastErrorLog || prev.error || fallbackError;
-                }
-                return {
-                  ...prev,
-                  status: isStopped ? 'stopped' : isFailed ? 'failed' : finishStatus === 'completed' ? 'completed' : 'incomplete',
-                  targetItemId: null,
-                  isStopping: false,
-                  passed: hasSseKey(event.data, 'passed') ? passed : prev.passed,
-                  failed: hasSseKey(event.data, 'failed') ? failed : prev.failed,
-                  total: hasSseKey(event.data, 'total') && total > 0 ? total : prev.total,
-                  error: nextError,
-                };
-              });
+              const failure: TestRunState['error'] = returncode !== null && returncode !== 0
+                ? { kind: 'runnerExit', exitCode: returncode } : { kind: 'runFailed' };
+              setRunState((prev) => ({
+                ...prev,
+                status: isStopped ? 'stopped' : isFailed ? 'failed' : finishStatus === 'completed' ? 'completed' : 'incomplete',
+                targetItemId: null,
+                isStopping: false,
+                passed: hasSseKey(event.data, 'passed') ? passed : prev.passed,
+                failed: hasSseKey(event.data, 'failed') ? failed : prev.failed,
+                total: hasSseKey(event.data, 'total') && total > 0 ? total : prev.total,
+                error: isFailed ? failure : null,
+              }));
             }
           },
           controller.signal,
@@ -597,14 +589,13 @@ export function useUnifiedTestsHub(options: {
         ) {
           return;
         }
-        const message = formatCaughtError(cause, '测试执行流中断');
         setLiveOverrides(clearRunningFlags);
         setRunState((prev) => ({
           ...prev,
           status: 'failed',
           targetItemId: null,
           isStopping: false,
-          error: message,
+          error: diagnosticError(cause, 'runFailed'),
         }));
       } finally {
         token.streamEnded = true;

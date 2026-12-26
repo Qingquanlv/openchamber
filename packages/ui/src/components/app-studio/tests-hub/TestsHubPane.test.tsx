@@ -356,7 +356,7 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
     const sliceId = url.searchParams.get('sliceId');
     mockState.getCalls.push({ targetDir, sliceId });
     if (mockState.getTestsErrorMessage) {
-      return Response.json({ error: mockState.getTestsErrorMessage }, { status: 500 });
+      return Response.json({ ok: false, code: 'invalid_target_root', error: mockState.getTestsErrorMessage }, { status: 422 });
     }
     const isBilling = Boolean(targetDir?.includes('billing-ws') || sliceId === 'billing-ws');
     const items = isBilling ? mockState.billingItems : mockState.cartItems;
@@ -1207,12 +1207,13 @@ describe('TestsHubPane', () => {
   });
 
   test('renders workspace-empty guidance and API load error banners cleanly', async () => {
-    mockState.getTestsErrorMessage = 'Tests projection temporarily unavailable';
+    mockState.getTestsErrorMessage = 'Target directory does not exist: /private/worktree';
     mount(<RunInsightsPane />);
     await waitForCondition(() => Boolean(container?.querySelector('[data-tests-error-banner="true"]')));
     expect(container?.querySelector('[data-tests-error-banner="true"]')?.textContent).toContain(
-      'Tests projection temporarily unavailable',
+      '无法访问工作区',
     );
+    expect(container?.textContent).not.toContain('/private/worktree');
     expect(container?.querySelector('[data-tests-empty]')).toBeNull();
     expect(container?.querySelector('[data-tests-family-tab="all"]')?.textContent).toContain('—');
 
@@ -1332,7 +1333,7 @@ describe('TestsHubPane', () => {
           type: 'case_log',
           run_id: 'run-crash-1',
           level: 'error',
-          message: 'ModuleNotFoundError: No module named fastapi_dev_agent',
+          message: 'File "/private/worktree/worker.py": ModuleNotFoundError: No module named fastapi_dev_agent',
         },
       },
       {
@@ -1362,8 +1363,10 @@ describe('TestsHubPane', () => {
 
     await waitForCondition(() => Boolean(container?.querySelector('[data-tests-error-banner="true"]')));
     expect(container?.querySelector('[data-tests-error-banner="true"]')?.textContent).toContain(
-      'ModuleNotFoundError: No module named fastapi_dev_agent',
+      '退出码 1',
     );
+    expect(container?.textContent).not.toContain('/private/worktree');
+    expect(container?.textContent).not.toContain('ModuleNotFoundError');
     expect(container?.querySelector('[data-tests-run-batch="true"]')).not.toBeNull();
 
     mockState.autoSseEvents = [

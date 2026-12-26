@@ -296,6 +296,22 @@ export function extractStorageAuthEntries(auth: PreviewAuthData): PreviewAuthEnt
   }];
 }
 
+export function currentDecisionScope(targetDir: string, sliceId: string) {
+  const studio = useAppStudioStore.getState();
+  const project = useProjectsStore.getState().projects.find((item) => item.id === studio.activeProjectId);
+  const projectDir = normalizeStudioDirectory(project?.path);
+  const tree = studio.requirementsByProject[projectDir];
+  if (!tree || studio.requirementsLoadingByProject[projectDir] || studio.requirementsErrorByProject[projectDir] != null) {
+    return null;
+  }
+  const target = normalizeStudioDirectory(targetDir);
+  const matches = (item: (typeof tree.active)[number]) =>
+    item.slice_id === sliceId && normalizeStudioDirectory(item.worktree_dir) === target;
+  const requirement = tree.active.find(matches) ?? tree.archived.find(matches);
+  if (!requirement || requirement.preview_dirty) return null;
+  return { projectDir: tree.project_dir, archived: requirement.archived || requirement.status === 'finalized' };
+}
+
 export function findProjectDirForTarget(targetDir: string | null): string | null {
   const studio = useAppStudioStore.getState();
   const normalizedTarget = normalizeStudioDirectory(targetDir);

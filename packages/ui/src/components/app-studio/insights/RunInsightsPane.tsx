@@ -10,6 +10,7 @@ import { useAppStudioReportEvidence } from '@/hooks/useAppStudioReportEvidence';
 import { useAppStudioStreamResults } from '@/hooks/useAppStudioStreamResults';
 import { useEffectiveStudioScope } from '@/hooks/useEffectiveStudioScope';
 import { cn } from '@/lib/utils';
+import { currentDecisionScope } from '@/stores/appStudioStageHelpers';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { SyncRuntimeContext } from '@/sync/sync-runtime-context';
@@ -67,6 +68,8 @@ export const RunInsightsPane: React.FC = () => {
 
   const activeTitle = useAppStudioStore((state) => state.activeRequirementTitle);
   const tree = useAppStudioStore((state) => activeProjectPath ? state.requirementsByProject[activeProjectPath] : undefined);
+  const requirementsLoading = useAppStudioStore((state) => Boolean(activeProjectPath && state.requirementsLoadingByProject[activeProjectPath]));
+  const requirementsFailed = useAppStudioStore((state) => Boolean(activeProjectPath && state.requirementsErrorByProject[activeProjectPath] != null));
   const matches = (item: NonNullable<typeof fallbackSlice>) =>
     item.slice_id === effectiveSliceId && normalizeStudioDirectory(item.worktree_dir) === effectiveTargetDirectory;
   const requirement = fallbackSlice ?? tree?.active.find(matches) ?? tree?.archived.find(matches);
@@ -91,6 +94,13 @@ export const RunInsightsPane: React.FC = () => {
       followWorkflow: sessionBusy || checking || building ? 'busy' : 'idle',
     });
 
+  const refreshAll = () => {
+    if (activeProjectPath) void useAppStudioStore.getState().loadProjectRequirements(activeProjectPath, { force: true });
+    refresh();
+  };
+  const loading = status === 'loading' || requirementsLoading;
+  const unavailable = Boolean(error) || requirementsFailed;
+  const ready = status === 'loaded' && !requirementsLoading && !requirementsFailed;
   const summary = data?.qualityReportSummary;
   const report = data?.qualityReport;
   const stale = Boolean(requirement?.preview_dirty || data?.workflowSteps.some((step) => step.status === 'stale'));
@@ -101,7 +111,7 @@ export const RunInsightsPane: React.FC = () => {
   const { terminalBuild, terminalDeep, interrupted } = useAppStudioStreamResults({
     workspace, activeProjectPath, revision, insightsEnabled: activeSection !== 'tests',
     requirement, build, acceptance, building, checking, data, refresh,
-    canReconcile: status === 'loaded' && !incomplete && !stale,
+    canReconcile: ready && !incomplete && !stale,
   });
   const liveChecks = checking || (terminalDeep && interrupted !== 'deep')
     ? Object.fromEntries(acceptance.stages.map(({ stage, status }) => [stage, status]))
@@ -200,19 +210,19 @@ export const RunInsightsPane: React.FC = () => {
                 size="sm"
                 variant="ghost"
                 data-run-insights-refresh="true"
-                disabled={status === 'loading'}
-                onClick={refresh}
+                disabled={loading}
+                onClick={refreshAll}
                 className="h-7 shrink-0 gap-1 whitespace-nowrap px-2 text-xs"
               >
                 <Icon
-                  name={status === 'loading' ? 'loader-4' : 'refresh'}
-                  className={cn('size-3.5 shrink-0', status === 'loading' && 'animate-spin')}
+                  name={loading ? 'loader-4' : 'refresh'}
+                  className={cn('size-3.5 shrink-0', loading && 'animate-spin')}
                 />
                 <span>{t('studio.insights.refresh')}</span>
               </Button>
             </div>
 
-            {error ? (
+            {unavailable ? (
               <div
                 role="alert"
                 data-run-insights-error="true"
@@ -222,7 +232,7 @@ export const RunInsightsPane: React.FC = () => {
                   <Icon name="error-warning" className="mt-0.5 size-4 shrink-0" />
                   <span className="min-w-0 [overflow-wrap:anywhere]">{t('studio.workflow.unavailable')}</span>
                 </div>
-                <Button type="button" size="sm" variant="outline" className="shrink-0" onClick={refresh}>
+                <Button type="button" size="sm" variant="outline" className="shrink-0" onClick={refreshAll}>
                   {t('diffView.actions.retry')}
                 </Button>
               </div>
@@ -233,7 +243,7 @@ export const RunInsightsPane: React.FC = () => {
                 <Icon name="loader-4" className="size-4 animate-spin" />
                 <span>正在加载运行洞察数据...</span>
               </div>
-            ) : !data && !error ? (
+            ) : !data && !unavailable ? (
               <div className="flex flex-1 items-center justify-center p-6 text-xs text-muted-foreground">
                 暂无运行洞察数据。
               </div>
@@ -254,10 +264,10 @@ export const RunInsightsPane: React.FC = () => {
                 archived={archived}
                 archiveStatus={closing ? 'running' : archiveError ? 'failed' : undefined}
                 stale={stale}
-                incomplete={incomplete || conflict || Boolean(error)}
+                incomplete={incomplete || conflict || unavailable}
                 readOnly={readOnly}
                 onOpen={handleSelectSection}
-                onRefresh={refresh}
+                onRefresh={refreshAll}
                 details={
                   <WorkflowTimelineView
                     sliceId={data.sliceId}
@@ -306,7 +316,7 @@ export const RunInsightsPane: React.FC = () => {
                     report={evidence.report}
                     summary={evidence.summary}
                     readOnly={readOnly || evidence.held}
-                    disabled={status !== 'loaded' || evidence.frozen}
+                    disabled={!ready || evidence.frozen}
                     onSubmit={evidence.submit}
                     onOpenTests={() => handleSelectSection('tests')}
                   />
@@ -333,14 +343,19 @@ export const RunInsightsPane: React.FC = () => {
                 requirements={new Map(tree && [...tree.active, ...tree.archived].map((entry) => [entry.slice_id, entry.title]))}
                 items={data.retroItems}
                 record={currentRecap}
-                readOnly={status !== 'loaded' || !requirement || data.sliceId !== effectiveSliceId || stale || olderArchive || archiveMismatch}
+                readOnly={!ready || !requirement || data.sliceId !== effectiveSliceId || stale || olderArchive || archiveMismatch}
                 olderArchive={olderArchive}
                 onOverview={() => handleSelectSection('workflow')}
                 patterns={data.retroPatterns}
                 hotspots={data.retroHotspots}
                 pendingById={pendingById}
                 decisionErrorById={decisionErrorById}
-                onDecide={decideRetro}
+                onDecide={async (candidateId, action, note) => {
+                  if (!effectiveSliceId) return false;
+                  const scope = currentDecisionScope(effectiveTargetDirectory, effectiveSliceId);
+                  if (!scope) return false;
+                  return decideRetro(scope.archived ? scope.projectDir : effectiveTargetDirectory, candidateId, action, note);
+                }}
               />
             )}
           </>

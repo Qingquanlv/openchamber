@@ -48,6 +48,7 @@ export const TestsHubPane: React.FC<TestsHubPaneProps> = ({
     sliceId,
   });
 
+  const error = runState.error ?? loadError;
   const filteredItems = React.useMemo(
     () =>
       filterUnifiedTestItems(items, {
@@ -246,14 +247,16 @@ export const TestsHubPane: React.FC<TestsHubPaneProps> = ({
         </div>
       ) : null}
 
-      {loadError || runState.error ? (
+      {error ? (
         <div
           role="alert"
           data-tests-error-banner="true"
           className="m-3 mb-0 flex shrink-0 items-center gap-2 rounded-lg bg-[color-mix(in_srgb,var(--status-error)_9%,transparent)] p-2.5 text-xs text-[var(--status-error-text)]"
         >
           <Icon name="error-warning" className="size-4 shrink-0" />
-          <span>{runState.error ?? loadError}</span>
+          <span>{error.kind === 'runnerExit'
+            ? t('studio.diagnostics.runnerExit', { exitCode: error.exitCode })
+            : t(`studio.diagnostics.${error.kind}`)}</span>
         </div>
       ) : null}
 

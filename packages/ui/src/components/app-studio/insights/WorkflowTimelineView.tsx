@@ -201,6 +201,17 @@ export const WorkflowTimelineView: React.FC<WorkflowTimelineViewProps> = (props)
   const { labels } = useWorkflowLabels();
   const [expandedLogs, setExpandedLogs] = React.useState<Set<string>>(() => new Set());
 
+  const explanation = (detail: string, route?: string | null) => {
+    if (/\b(needs_human_review|human_review_required|human_review)\b/.test(detail) || route === 'human_escalation') {
+      return t('studio.workflow.humanReview');
+    }
+    if (route === 'environment_pause') return t('studio.suggestions.environment');
+    if (route === 'repair_adapter') return t('studio.suggestions.adapter');
+    if (route === 'propose_spec_reconfirm') return t('studio.suggestions.spec');
+    if (route === 'fix_code') return t('studio.suggestions.product');
+    return null;
+  };
+
   const toggleLog = (key: string) => {
     setExpandedLogs((prev) => {
       const next = new Set(prev);
@@ -326,6 +337,7 @@ export const WorkflowTimelineView: React.FC<WorkflowTimelineViewProps> = (props)
         {attempt.error_summary && isOpen && (
           <div data-workflow-log-box={String(attempt.order)} dir="auto" className={logClass}>
             <bdi>{safeLogIdentifier(attempt.stage)} · {safeLogIdentifier(attempt.role)}</bdi> · {labels[status]}
+            <div>{explanation(attempt.error_summary)}</div>
             <p>{t('studio.flow.chat')}</p>
           </div>
         )}
@@ -400,6 +412,7 @@ export const WorkflowTimelineView: React.FC<WorkflowTimelineViewProps> = (props)
             {reason && expandedLogs.has('gate') && (
               <div data-workflow-log-box="gate" className={logClass}>
                 <bdi>{activeIssueStep.step_number}. {safeLogIdentifier(activeIssueStep.stage)}</bdi> · {labels[activeIssueStep.status]}
+                <div>{explanation(reason, activeIssueStep.route_decision)}</div>
                 <p>{t('studio.flow.chat')}</p>
               </div>
             )}

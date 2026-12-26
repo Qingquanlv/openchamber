@@ -716,11 +716,12 @@ export function useAppStudioRunInsights(options: {
   }, [normalizedTargetDir, scopeKey, sliceId]);
 
   const decideRetro = React.useCallback(
-    async (candidateId: string, action: 'apply' | 'reject', note?: string): Promise<boolean> => {
-      if (!normalizedTargetDir || !scopeKey || !mountedRef.current) return false;
+    async (targetDir: string, candidateId: string, action: 'apply' | 'reject', note?: string): Promise<boolean> => {
+      if (!normalizedTargetDir || !scopeKey || !sliceId || !mountedRef.current) return false;
       if (activeScopeKeyRef.current !== scopeKey || runtimeKey !== getRuntimeKey()) return false;
       if (snapshot.status !== 'loaded' || sharedInsightsRegistry.get(scopeKey)?.snapshot !== snapshot) return false;
       if (archiveMismatch || decisionErrorById.get(candidateId) === 'denied') return false;
+      if (snapshot.data?.sliceId !== sliceId) return false;
       const lockKey = `${scopeKey}::${candidateId}`;
       if (inFlightDecisionsRef.current.has(lockKey)) return false;
 
@@ -740,9 +741,9 @@ export function useAppStudioRunInsights(options: {
 
       try {
         await appStudioApi.decideRetro(candidateId, {
-          targetDir: normalizedTargetDir,
+          targetDir,
           action,
-          sliceId: sliceId ?? undefined,
+          sliceId,
           note: note?.trim() ? note.trim() : undefined,
           yes: action === 'apply',
         });

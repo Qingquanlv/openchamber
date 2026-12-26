@@ -8,6 +8,7 @@ import { explorationBriefSchema, isQualityDigest, type IssueDecision, type JsonV
 import { dispatchBoundStudioRepair } from '@/lib/app-studio/dispatchBoundStudioRepair';
 import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
 import {
+  currentDecisionScope,
   findProjectDirForTarget,
   resolvePreviewWorkspaceKey,
   reduceDeepAcceptanceEvent,
@@ -31,8 +32,9 @@ async function submitQualityReview(input: Review, onRepair: (round: number, afte
   const { sliceId, targetDir, digest } = input;
   const current = captureRuntimeInstance();
   const runtimeKey = getRuntimeKey();
-  const projectDir = findProjectDirForTarget(targetDir);
-  if (!projectDir) throw new Error('FDA project unavailable');
+  const scope = currentDecisionScope(targetDir, sliceId);
+  if (!scope || scope.archived) throw new Error('FDA project unavailable');
+  const { projectDir } = scope;
   if ('reason' in input) {
     const approval = await appStudioApi.approveReport(sliceId, targetDir, digest, input.reason);
     if (approval.report_sha256 !== digest) throw new Error('FDA approval mismatch');
@@ -57,6 +59,7 @@ async function submitQualityReview(input: Review, onRepair: (round: number, afte
         const summary = before.quality_report_summary;
         if (
           !current() || before.slice_id !== sliceId || summary?.round_number !== input.round ||
+          before.pending_action?.kind !== 'repair_selected_issues' ||
           summary.report_sha256 !== digest || summary.closure_state !== 'repair_required' || summary.sealed
         ) {
           throw new Error('FDA repair scope changed');
