@@ -6,7 +6,7 @@ import { formatCaughtError, isAbortCause } from '@/lib/app-studio/appStudioUtils
 import React from 'react';
 import { z } from 'zod';
 import { normalizeStudioDirectory } from '@/components/app-studio/sidebar/projectRequirementModel';
-import { appStudioApi } from '@/lib/app-studio/apiClient';
+import { appStudioApi, AppStudioApiError } from '@/lib/app-studio/apiClient';
 
 const stepOutputRefSchema = z.object({
   output_id: z.string(),
@@ -188,6 +188,16 @@ const retroCandidateSchema = z.object({
 });
 
 export type RetroCandidate = z.infer<typeof retroCandidateSchema>;
+
+export type RetroDecisionError = 'denied' | 'conflict' | 'evidence' | 'failed';
+
+function retroFailure(cause: unknown): RetroDecisionError {
+  if (!(cause instanceof AppStudioApiError)) return 'failed';
+  if (cause.status === 401 || cause.status === 403) return 'denied';
+  if (cause.message === 'Improvement conflicts with an authored L1 invariant') return 'conflict';
+  if (/verified|verification|evidence|candidate|archive|Retro record/i.test(cause.message)) return 'evidence';
+  return 'failed';
+}
 
 const retroCooldownSchema = z.object({
   fingerprint: z.string(),
@@ -683,7 +693,7 @@ export function useAppStudioRunInsights(options: {
   }, [followWorkflow, revision, scopeKey]);
 
   const [pendingById, setPendingById] = React.useState<Map<string, boolean>>(() => new Map());
-  const [decisionErrorById, setDecisionErrorById] = React.useState<Map<string, string>>(
+  const [decisionErrorById, setDecisionErrorById] = React.useState<Map<string, RetroDecisionError>>(
     () => new Map(),
   );
 
@@ -708,6 +718,7 @@ export function useAppStudioRunInsights(options: {
   const refresh = React.useCallback(() => {
     if (!scopeKey || !normalizedTargetDir) return;
     const entry = getOrCreateInsightsEntry(scopeKey, normalizedTargetDir, sliceId);
+    setDecisionErrorById((prev) => prev.size ? new Map([...prev].filter(([, error]) => error !== 'denied')) : prev);
     triggerEntryFetch(entry, true);
   }, [normalizedTargetDir, scopeKey, sliceId]);
 
@@ -716,6 +727,7 @@ export function useAppStudioRunInsights(options: {
       if (!normalizedTargetDir || !scopeKey || !mountedRef.current) return false;
       if (activeScopeKeyRef.current !== scopeKey || runtimeKey !== getRuntimeKey()) return false;
       if (snapshot.status !== 'loaded' || sharedInsightsRegistry.get(scopeKey)?.snapshot !== snapshot) return false;
+      if (decisionErrorById.get(candidateId) === 'denied') return false;
       const lockKey = `${scopeKey}::${candidateId}`;
       if (inFlightDecisionsRef.current.has(lockKey)) return false;
 
@@ -753,15 +765,7 @@ export function useAppStudioRunInsights(options: {
         if (!mountedRef.current || activeScopeKeyRef.current !== requestScopeKey) {
           return false;
         }
-        const message = formatCaughtError(
-          cause,
-          action === 'apply' ? '应用改进提案失败' : '忽略改进提案失败',
-        );
-        setDecisionErrorById((prev) => {
-          const next = new Map(prev);
-          next.set(candidateId, message);
-          return next;
-        });
+        setDecisionErrorById((prev) => new Map(prev).set(candidateId, retroFailure(cause)));
         return false;
       } finally {
         inFlightDecisionsRef.current.delete(lockKey);
@@ -775,7 +779,7 @@ export function useAppStudioRunInsights(options: {
         }
       }
     },
-    [normalizedTargetDir, runtimeKey, scopeKey, sliceId, snapshot],
+    [decisionErrorById, normalizedTargetDir, runtimeKey, scopeKey, sliceId, snapshot],
   );
 
   const scopedData = snapshot.scopeKey === scopeKey ? snapshot.data : null;

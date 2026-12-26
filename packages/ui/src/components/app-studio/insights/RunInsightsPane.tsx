@@ -307,6 +307,10 @@ export const RunInsightsPane: React.FC = () => {
     return Array.from(collected);
   }, [data]);
 
+  const pendingSuggestions = data?.retroItems.filter((item) => item.state === 'proposed').length;
+  const recap = data?.retroRecord;
+  const currentRecap = recap && recap.slice_id === effectiveSliceId && recap.summary.slice_id === effectiveSliceId
+    ? recap : null;
   const sliceSelector = !activeSliceId && projectActiveSlices.length > 1 ? (
     <select
       aria-label={t('studio.insights.selectRequirement')}
@@ -327,7 +331,9 @@ export const RunInsightsPane: React.FC = () => {
     <StudioSections
       kind="insights"
       label={t('studio.stage.insights')}
-      items={INSIGHTS_NAV_ITEMS.map(({ id, icon, labelKey }) => ({ id, icon, label: t(labelKey) }))}
+      items={INSIGHTS_NAV_ITEMS.map(({ id, icon, labelKey }) => ({
+        id, icon, label: t(labelKey), count: id === 'retro' && pendingSuggestions ? pendingSuggestions : undefined,
+      }))}
       activeId={visibleSection(activeSection)}
       onSelect={handleSelectSection}
     >
@@ -488,10 +494,11 @@ export const RunInsightsPane: React.FC = () => {
               <RetroLedgerView
                 key={scopeKey}
                 targetDirectory={effectiveTargetDirectory}
-                ledger={data.retroLedger}
+                requirements={new Map(tree && [...tree.active, ...tree.archived].map((entry) => [entry.slice_id, entry.title]))}
                 items={data.retroItems}
-                countsByLayer={data.retroCountsByLayer}
-                record={data.retroRecord}
+                record={currentRecap}
+                readOnly={status !== 'loaded' || !requirement || data.sliceId !== effectiveSliceId || stale}
+                onOverview={() => handleSelectSection('workflow')}
                 patterns={data.retroPatterns}
                 hotspots={data.retroHotspots}
                 pendingById={pendingById}

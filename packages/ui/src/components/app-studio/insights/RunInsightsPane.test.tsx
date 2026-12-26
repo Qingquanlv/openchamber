@@ -622,6 +622,7 @@ interface MockInsightsState {
   holdDecideUntilRelease: boolean;
   releaseDecide: (() => void) | null;
   decideErrorMessage: string | null;
+  decideErrorStatus?: number;
   getErrorMessage: string | null;
 }
 
@@ -663,6 +664,7 @@ function resetMockState(): void {
   mockState.holdDecideUntilRelease = false;
   mockState.releaseDecide = null;
   mockState.decideErrorMessage = null;
+  mockState.decideErrorStatus = undefined;
   mockState.getErrorMessage = null;
 }
 
@@ -1129,7 +1131,7 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
     }
 
     if (mockState.decideErrorMessage) {
-      return Response.json({ ok: false, error: mockState.decideErrorMessage }, { status: 422 });
+      return Response.json({ ok: false, error: mockState.decideErrorMessage }, { status: mockState.decideErrorStatus ?? 422 });
     }
 
     const nextState = parsed.action === 'apply' ? 'applied_observing' : 'rejected';
@@ -1432,11 +1434,15 @@ describe('RunInsightsPane', () => {
     useAppStudioStore.getState().setActiveInsightsSection('retro');
     mount(<RunInsightsPane />);
     await flushMicrotasks();
-    mockState.getErrorMessage = 'temporarily unavailable';
+    mockState.holdInsightsUntilRelease = true;
     await act(async () => { container?.querySelector<HTMLButtonElement>('[data-run-insights-refresh]')?.click(); });
+    expect(container?.querySelector<HTMLButtonElement>('[data-retro-apply]')?.disabled).toBe(true);
+    mockState.holdInsightsUntilRelease = false;
+    mockState.getErrorMessage = 'temporarily unavailable';
+    await act(async () => { mockState.releaseInsights?.(); });
     expect(container?.querySelector('[data-run-insights-error]')).not.toBeNull();
     const apply = container?.querySelector<HTMLButtonElement>('[data-retro-apply]');
-    expect(apply).toBeInstanceOf(HTMLButtonElement);
+    expect(apply?.disabled).toBe(true);
     await act(async () => { apply?.click(); });
     expect(mockState.decideCalls).toHaveLength(0);
   });
@@ -1813,7 +1819,7 @@ describe('RunInsightsPane', () => {
       'report',
       'retro',
     ]);
-    expect(navButtons.map((el) => el.textContent?.trim())).toEqual([
+    expect(navButtons.map((el) => el.querySelector('span')?.textContent?.trim())).toEqual([
       'Run overview',
       'Test cases',
       'Quality report',
@@ -2438,6 +2444,84 @@ describe('RunInsightsPane', () => {
     expect(filteredRows[0]?.getAttribute('data-eval-metric-key')).toBe('strict_span_match_rate');
   });
 
+  test('project suggestions remain available without a current recap and only pending items count', async () => {
+    useAppStudioStore.setState({ activeRequirementStatus: 'finalized' });
+    const project = useAppStudioStore.getState().requirementsByProject['/workspace/shop-app'];
+    useAppStudioStore.setState({
+      requirementsByProject: {
+        '/workspace/shop-app': {
+          ...project,
+          archived: [{ ...project.active[0], title: 'Previous order', slice_id: 'earlier-order', archived: true }],
+        },
+      },
+    });
+    mockState.candidates[0].proposed_at_run_id = 'earlier-order@run1';
+    mockState.candidates[1].proposed_at_run_id = '';
+    mockState.candidates[2].note = 'See /workspace/.worktrees/private';
+    useAppStudioStore.getState().setActiveInsightsSection('retro');
+    mount(<RunInsightsPane />);
+    await flushMicrotasks();
+    expect(container?.textContent).toContain('Project improvements');
+    expect(container?.textContent).toContain('No retrospective found');
+    expect(/ImprovementLedgerV1|\bSUT\b|\bRetro\b|L1|L2|\.worktrees\//.test(container?.textContent ?? '')).toBe(false);
+    expect(container?.querySelector('[data-run-insights-nav-item="retro"]')?.textContent).toContain('2');
+    expect(container?.querySelector('[data-retro-layer="sut_knowledge"]')?.textContent).toContain('Previous order');
+    expect(container?.querySelector('[data-retro-layer="agent_skill"]')?.textContent).toContain('Project');
+    expect(container?.querySelector('[data-retro-layer="platform_engine"]')?.textContent).toContain('Tool issue');
+    expect(container?.querySelector('[data-retro-apply]')?.textContent).toContain('Save project knowledge');
+    expect(container?.textContent).toContain('Create strategy draft');
+    await act(async () => { container?.querySelector<HTMLButtonElement>('[data-retro-apply]')?.click(); });
+    expect(container?.textContent).toContain('project decision record');
+    expect(container?.querySelector('[data-retro-confirm]')).not.toBeNull();
+    await act(async () => { container?.querySelector<HTMLButtonElement>('[data-retro-cancel]')?.click(); });
+    expect(container?.querySelector('[data-retro-confirm]')).toBeNull();
+    expect(container?.querySelector<HTMLButtonElement>('[data-retro-apply]')?.disabled).toBe(false);
+    expect(mockState.decideCalls).toHaveLength(0);
+  });
+
+  test('unavailable insights offer retry and an empty project has one next action', async () => {
+    mockState.candidates = [];
+    mockState.getErrorMessage = 'unavailable';
+    useAppStudioStore.getState().setActiveInsightsSection('retro');
+    mount(<RunInsightsPane />);
+    await flushMicrotasks();
+    expect(container?.querySelector('[data-retro-empty]')).toBeNull();
+    mockState.getErrorMessage = null;
+    await act(async () => { container?.querySelector<HTMLButtonElement>('[data-run-insights-error] button')?.click(); });
+    expect(container?.querySelectorAll('[data-retro-empty]')).toHaveLength(1);
+    expect(container?.querySelector('[data-retro-layer]')).toBeNull();
+    expect(container?.querySelector('[data-run-insights-nav-item="retro"]')?.textContent).toBe('Suggestions');
+    await act(async () => { container?.querySelector<HTMLButtonElement>('[data-retro-empty] button')?.click(); });
+    expect(container?.querySelector('[data-run-insights-nav-item="workflow"]')?.getAttribute('aria-selected')).toBe('true');
+    expect(mockState.decideCalls).toHaveLength(0);
+  });
+
+  test('a permission refusal locks this suggestion until refresh and does not follow the candidate elsewhere', async () => {
+    mockState.keepRequirement = true;
+    mockState.decideErrorMessage = 'Permission denied /workspace/.worktrees/private';
+    mockState.decideErrorStatus = 403;
+    useAppStudioStore.getState().setActiveInsightsSection('retro');
+    mount(<RunInsightsPane />);
+    await flushMicrotasks();
+    const apply = () => container?.querySelector<HTMLButtonElement>('[data-retro-apply]');
+    const confirm = () => container?.querySelector<HTMLButtonElement>('[data-retro-confirm]');
+    await act(async () => { apply()?.click(); });
+    await act(async () => { confirm()?.click(); });
+    expect(container?.querySelector('[data-retro-error]')?.textContent).toContain('permission');
+    expect(container?.textContent).not.toContain('.worktrees');
+    expect(apply()?.disabled).toBe(true);
+    expect(container?.querySelector<HTMLButtonElement>('[data-retro-reject]')?.disabled).toBe(true);
+    await act(async () => { apply()?.click(); });
+    expect(mockState.decideCalls).toHaveLength(1);
+    await act(async () => { container?.querySelector<HTMLButtonElement>('[data-run-insights-refresh]')?.click(); });
+    expect(apply()?.disabled).toBe(false);
+    await act(async () => { confirm()?.click(); });
+    expect(apply()?.disabled).toBe(true);
+    await act(async () => { setupStudioContext({ sliceId: 'other' }); });
+    expect(container?.querySelector('[data-retro-error]')).toBeNull();
+    expect(apply()?.disabled).toBe(false);
+  });
+
   test('RetroLedgerView renders 3 layers, handles apply/reject mutations, locks per item while in-flight, and surfaces errors', async () => {
     useAppStudioStore.getState().setActiveInsightsSection('retro');
     mount(<RunInsightsPane />);
@@ -2464,6 +2548,9 @@ describe('RunInsightsPane', () => {
     await act(async () => {
       applyBtnA?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
+    expect(mockState.decideCalls).toHaveLength(0);
+    const confirmA = container?.querySelector<HTMLButtonElement>('[data-retro-confirm]');
+    await act(async () => { confirmA?.click(); });
     await flushMicrotasks();
 
     const lockedApplyA = container?.querySelector(`[data-retro-apply="${candA}"]`);
@@ -2474,7 +2561,7 @@ describe('RunInsightsPane', () => {
     expect(unlockedApplyB instanceof HTMLButtonElement && unlockedApplyB.disabled).toBe(false);
 
     await act(async () => {
-      container?.querySelector(`[data-retro-apply="${candA}"]`)?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      confirmA?.click();
     });
     expect(mockState.decideCalls.length).toBe(1);
 
@@ -2504,23 +2591,31 @@ describe('RunInsightsPane', () => {
       container?.querySelector(`[data-retro-reject="${candB}"]`)?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
 
+    expect(container?.textContent).toContain('next 2');
+    const confirmB = () => container?.querySelector<HTMLButtonElement>('[data-retro-confirm]');
+    await act(async () => { confirmB()?.click(); });
+
     await waitForCondition(() => Boolean(container?.querySelector(`[data-retro-error="${candB}"]`)));
-    expect(container?.querySelector(`[data-retro-error="${candB}"]`)?.textContent).toContain(
-      'Improvement conflicts with an authored L1 invariant',
-    );
+    await act(async () => { container?.querySelector<HTMLButtonElement>('[data-run-insights-refresh]')?.click(); });
+    expect(container?.querySelector(`[data-retro-error="${candB}"]`)?.textContent).toContain('existing rule');
+    expect(container?.textContent).not.toContain('L1');
+    expect(container?.querySelector('[data-run-insights-nav-item="retro"]')?.textContent).toContain('1');
     const unlockedRejectB = container?.querySelector(`[data-retro-reject="${candB}"]`);
     expect(unlockedRejectB instanceof HTMLButtonElement && unlockedRejectB.disabled).toBe(false);
 
+    mockState.decideErrorMessage = '--password hidden-value';
+    await act(async () => { confirmB()?.click(); });
+    expect(container?.textContent).not.toContain('hidden-value');
+    expect(container?.querySelector('[data-retro-error]')?.textContent).toContain('Decision unconfirmed');
     mockState.decideErrorMessage = null;
-    await act(async () => {
-      container?.querySelector(`[data-retro-reject="${candB}"]`)?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    });
+    await act(async () => { confirmB()?.click(); });
 
     await waitForCondition(
       () =>
         container?.querySelector(`[data-retro-card="${candB}"]`)?.getAttribute('data-retro-state') ===
         'rejected',
     );
+    expect(container?.querySelector('[data-run-insights-nav-item="retro"]')?.textContent).toBe('Suggestions');
     expect(mockState.decideCalls.at(-1)).toEqual({
       candidateId: candB,
       body: {
@@ -2937,6 +3032,7 @@ describe('RunInsightsPane', () => {
   });
 
   test('RetroLedgerView displays retro_record summary, artifacts, and observed retro_patterns when proposals are empty', async () => {
+    setupStudioContext({ sliceId: 'items-list-contract' });
     mockState.candidates = [];
     mockState.retroRecord = {
       schema_version: '1',
@@ -2989,6 +3085,7 @@ describe('RunInsightsPane', () => {
     await waitForCondition(() => Boolean(container?.querySelector('[data-retro-observation-summary="true"]')));
 
     const summaryEl = container?.querySelector('[data-retro-observation-summary="true"]');
+    expect(container?.textContent).toContain('No project suggestions found');
     expect(summaryEl?.textContent).toContain('knowledge/domains/items/spec.yaml');
     expect(summaryEl?.textContent).toContain('qa/baselines/items/retro-items-list-contract.case.yaml');
 
