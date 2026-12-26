@@ -330,4 +330,65 @@ describe('useAppStudioStore', () => {
     store.selectRequirement(reqA);
     expect(useAppStudioStore.getState().previewPath).toBe('/orders/alpha');
   });
+
+  test('ignores stale loadProjectRequirements completion after a newer force reload and retries failed warmup', async () => {
+    const firstDeferred: { resolve?: (res: Response) => void } = {};
+    let loadCalls = 0;
+    let warmupCalls = 0;
+
+    env.respond(async (url) => {
+      if (url.pathname === '/api/fda/projects/requirements') {
+        loadCalls += 1;
+        if (loadCalls === 1) {
+          return new Promise<Response>((resolve) => {
+            firstDeferred.resolve = resolve;
+          });
+        }
+        return Response.json({
+          schema_version: '1',
+          project_dir: '/workspace/shop-app',
+          project_name: 'shop-app-fresh',
+          worktrees_bucket: '/workspace/.worktrees/shop-app',
+          active: [],
+          archived: [],
+        });
+      }
+      if (url.pathname === '/api/fda/projects/warmup') {
+        warmupCalls += 1;
+        if (warmupCalls === 1) {
+          return Response.json({ ok: false, error: 'starting' }, { status: 503 });
+        }
+        return Response.json({ ok: true, status: 'warmed', project_dir: '/workspace/shop-app' });
+      }
+      return Response.json({ ok: true });
+    });
+
+    const store = useAppStudioStore.getState();
+    const firstPromise = store.loadProjectRequirements('/workspace/shop-app');
+    const secondPromise = store.loadProjectRequirements('/workspace/shop-app', { force: true });
+    const freshTree = await secondPromise;
+    expect(freshTree?.project_name).toBe('shop-app-fresh');
+
+    firstDeferred.resolve?.(
+      Response.json({
+        schema_version: '1',
+        project_dir: '/workspace/shop-app',
+        project_name: 'shop-app-stale',
+        worktrees_bucket: '/workspace/.worktrees/shop-app',
+        active: [],
+        archived: [],
+      }),
+    );
+    const staleResult = await firstPromise;
+    expect(staleResult).toBeNull();
+    expect(useAppStudioStore.getState().requirementsByProject['/workspace/shop-app']?.project_name).toBe(
+      'shop-app-fresh',
+    );
+
+    await store.warmupProjectSilent('/workspace/shop-app');
+    expect(useAppStudioStore.getState().warmedProjectDirs['/workspace/shop-app']).toBeUndefined();
+    await store.warmupProjectSilent('/workspace/shop-app');
+    expect(useAppStudioStore.getState().warmedProjectDirs['/workspace/shop-app']).toBe(true);
+    expect(warmupCalls).toBe(2);
+  });
 });

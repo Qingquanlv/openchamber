@@ -282,7 +282,12 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
     const endpoint = activeEndpoint.id;
     setTryResponse(null);
     if (!cleanBaseUrl) {
-      setTryError({ endpoint, message: '请先在“应用设置”中绑定 Preview 端口，或在上方填写目标服务 Base URL 后再发送请求。' });
+      setTryError({
+        endpoint,
+        message: isHostedStudio
+          ? '尚未就绪 Preview 服务地址，请在上方填写目标服务 Base URL 后再发送请求。'
+          : '请先在“应用设置”中绑定 Preview 端口，或在上方填写目标服务 Base URL 后再发送请求。',
+      });
       return;
     }
     const headers = new Headers({ Accept: 'application/json' });
@@ -555,7 +560,9 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
                       />
                       {!cleanBaseUrl ? (
                         <span className={cn('typography-micro', statusText.warning)}>
-                          尚未绑定 Preview 端口，请先在应用设置绑定或手动输入 Base URL。
+                          {isHostedStudio
+                            ? '尚未就绪 Preview 服务地址，可手动输入 Base URL。'
+                            : '尚未绑定 Preview 端口，请先在应用设置绑定或手动输入 Base URL。'}
                         </span>
                       ) : null}
                     </label>

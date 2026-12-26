@@ -2433,4 +2433,45 @@ describe('RunInsightsPane', () => {
     expect(details?.textContent).toContain('python_ruff');
     expect(details?.textContent).toContain('openapi_fuzz');
   });
+
+  test('preserves mounted QualityReportView selections on refresh failure and allows clearing a selected issue decision', async () => {
+    const { appStudioApi } = await import('@/lib/app-studio/apiClient');
+    qualityFixture = { saved: false, submissions: [] };
+    try {
+      useAppStudioStore.getState().setActiveInsightsSection('report');
+      mount(<RunInsightsPane />);
+      await flushMicrotasks();
+
+      const selectors = Array.from(container?.querySelectorAll('select') ?? []);
+      expect(selectors).toHaveLength(4);
+      await act(async () => {
+        selectors[1].value = 'known_issue';
+        selectors[1].dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      expect(selectors[1].value).toBe('known_issue');
+
+      const failSpy = spyOn(appStudioApi, 'getInsights').mockRejectedValueOnce(new Error('FDA temporary 503'));
+      try {
+        await act(async () => {
+          container?.querySelector<HTMLButtonElement>('[data-run-insights-refresh="true"]')?.click();
+        });
+        await flushMicrotasks();
+      } finally {
+        failSpy.mockRestore();
+      }
+
+      expect(container?.querySelector('[data-run-insights-error="true"]')?.textContent).toContain('FDA temporary 503');
+      const retainedSelectors = Array.from(container?.querySelectorAll('select') ?? []);
+      expect(retainedSelectors).toHaveLength(4);
+      expect(retainedSelectors[1].value).toBe('known_issue');
+
+      await act(async () => {
+        retainedSelectors[1].value = '';
+        retainedSelectors[1].dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      expect(retainedSelectors[1].value).toBe('');
+    } finally {
+      qualityFixture = null;
+    }
+  });
 });

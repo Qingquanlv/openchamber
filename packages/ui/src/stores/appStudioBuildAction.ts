@@ -42,12 +42,14 @@ export function createStudioBuildAction(
     let repair: ReturnType<typeof autoRepairContextSchema.parse> | undefined;
     let registered = false;
     let delegated = false;
+    let finished = false;
     let previewUrl: string | undefined;
     let verified: SliceBuildProgressState | undefined;
     try {
       await appStudioApi.buildSliceStream(sliceId, { targetDir, confirmS0: true }, (event) => {
         if (!current()) return;
         if (event.event === 'build_finished') {
+          finished = true;
           const parsed = autoRepairContextSchema.safeParse(event.data.auto_repair_context);
           if (parsed.success && parsed.data.slice_id === sliceId) repair = parsed.data;
           if (event.data.preview_ready === true) previewUrl = previewUrlSchema.safeParse(event.data.preview_url).data;
@@ -59,6 +61,7 @@ export function createStudioBuildAction(
       });
 
       if (!current()) return;
+      if (!finished) throw new Error('FDA stream interrupted');
       if (resolvedProjectDir) {
         await useAppStudioStore.getState().loadProjectRequirements(resolvedProjectDir, { force: true });
       }

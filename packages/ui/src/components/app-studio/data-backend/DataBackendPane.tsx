@@ -6,6 +6,7 @@ import type { IconName } from '@/components/icon/icons';
 import { useStudioComponents } from '@/hooks/useAppStudioDataBackend';
 import { useEffectiveStudioScope } from '@/hooks/useEffectiveStudioScope';
 import type { StudioComponentKind } from '@/lib/app-studio/apiSchemas';
+import { useHostCapabilities } from '@/lib/app-studio/hostCapabilities';
 import { AppSettingsView } from './AppSettingsView';
 import {
   COMPONENT_KIND_NAV_META,
@@ -61,8 +62,11 @@ function parseComponentSectionKind(section: DataBackendSectionId): StudioCompone
 export const DataBackendPane: React.FC<DataBackendPaneProps> = ({
   initialSection = 'openapi',
 }) => {
+  const { isHostedStudio } = useHostCapabilities();
   const { t } = useI18n();
-  const [activeSection, setActiveSection] = React.useState<DataBackendSectionId>(initialSection);
+  const [activeSection, setActiveSection] = React.useState<DataBackendSectionId>(() =>
+    isHostedStudio && initialSection === 'settings' ? 'openapi' : initialSection,
+  );
   const { effectiveTargetDirectory, effectiveSliceId } = useEffectiveStudioScope();
 
   const componentsQuery = useStudioComponents({
@@ -87,18 +91,23 @@ export const DataBackendPane: React.FC<DataBackendPaneProps> = ({
         }
       }
     }
-    return [
+    const items: DataBackendNavItem[] = [
       { id: 'openapi', label: t('studio.data.openapi'), icon: 'file-code' },
       { id: 'database', label: t('studio.data.tables'), icon: 'database-2' },
       ...dynamicItems,
       { id: 'baselines', label: t('studio.data.baselines'), icon: 'archive-stack' },
       { id: 'kb', label: t('studio.data.knowledge'), icon: 'book-open' },
       { id: 'mock', label: t('studio.data.mock'), icon: 'shield-check' },
-      { id: 'settings', label: t('studio.data.settings'), icon: 'settings-3' },
     ];
-  }, [componentsQuery.data, t]);
+    if (!isHostedStudio) {
+      items.push({ id: 'settings', label: t('studio.data.settings'), icon: 'settings-3' });
+    }
+    return items;
+  }, [componentsQuery.data, isHostedStudio, t]);
 
-  const activeComponentKind = parseComponentSectionKind(activeSection);
+  const effectiveSection: DataBackendSectionId =
+    isHostedStudio && activeSection === 'settings' ? 'openapi' : activeSection;
+  const activeComponentKind = parseComponentSectionKind(effectiveSection);
 
   React.useEffect(() => {
     if (!activeComponentKind) return;
@@ -114,7 +123,7 @@ export const DataBackendPane: React.FC<DataBackendPaneProps> = ({
       kind="data-backend"
       label={t('studio.stage.data')}
       items={navItems}
-      activeId={activeSection}
+      activeId={effectiveSection}
       onSelect={setActiveSection}
     >
       <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
@@ -123,9 +132,9 @@ export const DataBackendPane: React.FC<DataBackendPaneProps> = ({
             <Icon name="database-2" className="size-7 text-muted-foreground/50" />
             <p className="text-xs">请先在左侧选择项目或需求工作区以加载其他配置视图。</p>
           </div>
-        ) : activeSection === 'openapi' ? (
+        ) : effectiveSection === 'openapi' ? (
           <OpenApiDocView targetDirectory={effectiveTargetDirectory} sliceId={effectiveSliceId} />
-        ) : activeSection === 'database' ? (
+        ) : effectiveSection === 'database' ? (
           <DatabaseGridAndErdView targetDirectory={effectiveTargetDirectory} sliceId={effectiveSliceId} />
         ) : activeComponentKind ? (
           <ComponentKindExplorerView
@@ -137,11 +146,11 @@ export const DataBackendPane: React.FC<DataBackendPaneProps> = ({
             error={componentsQuery.error}
             onRefresh={componentsQuery.refresh}
           />
-        ) : activeSection === 'baselines' ? (
+        ) : effectiveSection === 'baselines' ? (
           <DataBaselinesView targetDirectory={effectiveTargetDirectory} sliceId={effectiveSliceId} />
-        ) : activeSection === 'kb' ? (
+        ) : effectiveSection === 'kb' ? (
           <KnowledgeBaseView targetDirectory={effectiveTargetDirectory} sliceId={effectiveSliceId} />
-        ) : activeSection === 'mock' ? (
+        ) : effectiveSection === 'mock' ? (
           <MockSandboxView targetDirectory={effectiveTargetDirectory} />
         ) : (
           <AppSettingsView targetDirectory={effectiveTargetDirectory} sliceId={effectiveSliceId} />

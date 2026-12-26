@@ -9,6 +9,7 @@ import { useAppStudioRuntimeBootstrap } from '@/hooks/useAppStudioPreviewBridge'
 import { useActiveProjectLayoutMode } from '@/hooks/useAppStudioSync';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
 import { useAppStudioStageStore } from '@/stores/useAppStudioStageStore';
+import { normalizeStudioDirectory } from '../sidebar/projectRequirementModel';
 
 export const AppStudioChatCards: React.FC<{ sessionBusy?: boolean }> = ({ sessionBusy = false }) => {
   const { activeProject, isAppStudioMode } = useActiveProjectLayoutMode();
@@ -38,7 +39,10 @@ export const AppStudioChatCards: React.FC<{ sessionBusy?: boolean }> = ({ sessio
   const activeBuild = activeSliceId ? buildStreamByWorkspace[resolvePreviewWorkspaceKey(activeSliceId, activeTargetDir)] : undefined;
   if (!isAppStudioMode) return null;
   const driftReasons = activeSliceId ? contractDriftBySlice[activeSliceId] ?? [] : [];
-  const activeSettings = activeTargetDir ? settingsByDir[activeTargetDir] : undefined;
+  const normalizedTargetDir = activeTargetDir
+    ? normalizeStudioDirectory(activeTargetDir) || activeTargetDir
+    : null;
+  const activeSettings = normalizedTargetDir ? settingsByDir[normalizedTargetDir] : undefined;
   const missingEnvKeys = activeSettings?.missing_env_keys ?? [];
 
   const showWorkflow = activeChatScopeKind === 'requirement' && activeSliceId && activeTargetDir &&

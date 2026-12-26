@@ -185,7 +185,7 @@ export const RunInsightsPane: React.FC = () => {
               <div
                 role="alert"
                 data-run-insights-error="true"
-                className="m-3 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[color-mix(in_srgb,var(--status-error)_9%,transparent)] p-3 text-xs text-[var(--status-error-text)]"
+                className="m-3 flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg bg-[color-mix(in_srgb,var(--status-error)_9%,transparent)] p-3 text-xs text-[var(--status-error-text)]"
               >
                 <div className="flex min-w-0 flex-1 items-start gap-2">
                   <Icon name="error-warning" className="mt-0.5 size-4 shrink-0" />
@@ -195,16 +195,18 @@ export const RunInsightsPane: React.FC = () => {
                   重试
                 </Button>
               </div>
-            ) : !data && status === 'loading' ? (
+            ) : null}
+
+            {!data && status === 'loading' ? (
               <div className="flex flex-1 items-center justify-center gap-2 p-6 text-xs text-muted-foreground">
                 <Icon name="loader-4" className="size-4 animate-spin" />
                 <span>正在加载运行洞察数据...</span>
               </div>
-            ) : !data ? (
+            ) : !data && !error ? (
               <div className="flex flex-1 items-center justify-center p-6 text-xs text-muted-foreground">
                 暂无运行洞察数据。
               </div>
-            ) : activeSection === 'workflow' ? (
+            ) : !data ? null : activeSection === 'workflow' ? (
               <WorkflowTimelineView
                 key={scopeKey}
                 targetDirectory={effectiveTargetDirectory}

@@ -1,3 +1,4 @@
+import { normalizeStudioDirectory } from '@/components/app-studio/sidebar/projectRequirementModel';
 import type { StoreApi } from 'zustand';
 import type { AppStudioStageState } from './useAppStudioStageStore';
 import { waitForRepairCompletion } from '@/lib/app-studio/waitForRepairCompletion';
@@ -72,7 +73,8 @@ async function dispatchExploration(
   const brief = parsed.data;
   if (
     brief.slice_id !== sliceId ||
-    brief.worktree_path !== targetDir
+    (normalizeStudioDirectory(brief.worktree_path) || brief.worktree_path) !==
+      (normalizeStudioDirectory(targetDir) || targetDir)
   ) {
     throw new Error('FDA Step 9 assignment mismatch');
   }
