@@ -19,7 +19,7 @@ interface OverviewProps {
   repairing: boolean;
   building: boolean;
   checking: boolean;
-  interrupted: boolean;
+  interrupted?: 'build' | 'deep';
   archived: boolean;
   archiveStatus?: 'failed' | 'running';
   stale: boolean;
@@ -130,7 +130,8 @@ function useRunGroups(props: OverviewProps) {
     const run = summary?.test_runs.find((item) => item.family === key);
     const family = summary?.families.find((item) => item.family === key);
     const countStatus = family?.failed ? 'failed' : family?.passed ? 'passed' : family?.skipped ? 'skipped' : undefined;
-    const result = deepChecks[key] ?? run?.status ?? countStatus;
+    const result = run?.status === 'failed' || countStatus === 'failed' ? 'failed'
+      : deepChecks[key] ?? run?.status ?? countStatus;
     if (!result && (key === 'baseline' || backend && key === 'e2e')) continue;
     let state = checkState(result);
     if (key === 'exploratory') {
@@ -148,6 +149,9 @@ function useRunGroups(props: OverviewProps) {
     backend ? t('studio.flow.quick') : t('studio.flow.generation'), t('studio.flow.verification')];
   const priority = ['handoff', 'running', 'failed', 'blocked', 'lock', 'waiting', 'stale', 'pending', 'passed', 'skipped'] as const;
   const sections = rows.map((list, index) => {
+    if ((index === 2 && props.interrupted === 'build') || (index === 3 && props.interrupted === 'deep')) {
+      return { title: titles[index], list: [], state: 'review', current: undefined } as const;
+    }
     const state = priority.find((value) => list.some((row) => row.state === value)) ?? 'missing';
     const current = state === 'passed' ? [...list].reverse().find((row) => row.state === state)
       : list.find((row) => row.state === state);
@@ -159,7 +163,7 @@ function useRunGroups(props: OverviewProps) {
   const focus = repairing ? 2 : checking ? 3 : focusGroup(groups.flatMap((steps, index) => {
     const { state } = sections[index];
     if (!steps.length || state === 'missing') return [];
-    const status: WorkflowStepStatus = state === 'lock' || state === 'handoff' ? 'waiting' : state;
+    const status: WorkflowStepStatus = state === 'lock' || state === 'handoff' || state === 'review' ? 'waiting' : state;
     return [{ ...steps[0], status }];
   }));
   return { sections, focus, quality: qualityState(props, quality[0]?.status), ending: ending[0]?.status };
@@ -252,7 +256,7 @@ export function RunOverviewView(props: OverviewProps): React.ReactElement {
                     </button>
                     {expanded && (
                       <div className="px-4 pb-3 ps-12 typography-meta">
-                        {!list.length && <p className="text-muted-foreground">{t('studio.workflow.noRecord')}</p>}
+                        {!list.length && <p className="text-muted-foreground">{state === 'review' ? t('studio.flow.chat') : t('studio.workflow.noRecord')}</p>}
                         {list.map((row, i) => (
                           <div key={i} className="flex items-center justify-between gap-2 py-1.5">
                             <span>{row.title}</span>{tag(row.state)}

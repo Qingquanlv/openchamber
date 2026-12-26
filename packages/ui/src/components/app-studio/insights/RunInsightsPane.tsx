@@ -51,14 +51,21 @@ function useOptionalSessionBusy(sessionId: string | null, directory: string | nu
 // reopening Insights must not restore that obsolete result. Each event creates a new object.
 const superseded = new WeakSet<object>();
 
-function useTerminalRead(stream: object | undefined, data: ParsedRunInsights | null) {
+function usePriorResult(stream: object | undefined, data: ParsedRunInsights | null) {
   const [receipt, setReceipt] = React.useState({ stream, before: stream ? data : null });
   if (receipt.stream !== stream || (stream && !receipt.before && data)) {
     setReceipt({ stream, before: stream ? data : null });
   }
-  const fresh = Boolean(stream && stream === receipt.stream && receipt.before && data &&
-    receipt.before !== data && data.workflowStepsComplete);
-  return { fresh, previousDigest: receipt.before?.qualityReportSummary?.report_sha256 };
+  return stream && stream === receipt.stream ? receipt.before : null;
+}
+
+function stepAdvanced(before: ParsedRunInsights, data: ParsedRunInsights, stage: string) {
+  const current = data.workflowSteps.find((step) => step.stage === stage);
+  if (!current || (current.status !== 'passed' && current.status !== 'failed')) return false;
+  const prior = before.workflowSteps.find((step) => step.stage === stage);
+  return !prior || prior.status !== current.status || current.attempt_count > prior.attempt_count ||
+    (current.attempt_orders?.at(-1) ?? 0) > (prior.attempt_orders?.at(-1) ?? 0) ||
+    Boolean(current.ended_at && current.ended_at !== prior.ended_at);
 }
 
 export const RunInsightsPane: React.FC = () => {
@@ -114,39 +121,49 @@ export const RunInsightsPane: React.FC = () => {
       report.slice_id !== effectiveSliceId || summary.round_number <= 0 || report.round_number !== summary.round_number));
   const buildResult = build?.status === 'failed' || build?.status === 'awaiting_agent_stage' ? build : undefined;
   const deepResult = acceptance?.status === 'failed' ? acceptance : undefined;
-  const buildRead = useTerminalRead(buildResult, data);
-  const deepRead = useTerminalRead(deepResult, data);
-  const blockedAt = buildResult?.blockingStep || buildResult?.stages.find((entry) => entry.status === 'failed')?.stage;
-  const buildSettled = buildRead.fresh && !incomplete && !stale && (
-    requirement?.fast_verify_passed || data?.previewChecks[blockedAt ?? 'fast_api'] === 'passed' ||
-    data?.workflowSteps.some((step) => step.stage === (blockedAt || 'implement') && step.status === 'passed')
+  const priorBuild = usePriorResult(buildResult, data);
+  const priorDeep = usePriorResult(deepResult, data);
+  const blockedAt = buildResult?.blockingStep || buildResult?.stages.find((entry) =>
+    entry.status === 'failed' || entry.status === 'running')?.stage || 'implement';
+  const canReconcile = status === 'loaded' && !incomplete && !stale;
+  const buildSettled = canReconcile && priorBuild && data && (
+    stepAdvanced(priorBuild, data, blockedAt) ||
+    (data.previewChecks[blockedAt] === 'passed' && (priorBuild.previewChecks[blockedAt] !== 'passed' ||
+      data.implementationRound > priorBuild.implementationRound)) ||
+    (data.implementationRound > priorBuild.implementationRound && requirement?.fast_verify_passed)
   );
   const failedStage = deepResult?.stages.some((stage) => stage.status === 'failed');
-  const newReport = report && summary && summary.report_sha256 !== deepRead.previousDigest &&
+  const newReport = report && summary && summary.report_sha256 !== priorDeep?.qualityReportSummary?.report_sha256 &&
     (!summary.mandatory_passed || (summary.sealed && requirement?.deep_acceptance_passed));
-
-  const deepSettled = deepRead.fresh && !incomplete && !stale && (
-    failedStage
-      ? newReport
-      : !data?.hasExploreBrief && data?.workflowSteps.some((step) =>
-        (step.stage === 'verify' || step.stage === 'exploratory') && (step.status === 'passed' || step.status === 'failed'))
-  );
+  const deepSettled = canReconcile && priorDeep && data && (newReport ||
+    (!failedStage && !report && !data.hasExploreBrief &&
+      (stepAdvanced(priorDeep, data, 'verify') || stepAdvanced(priorDeep, data, 'exploratory'))));
   React.useEffect(() => {
     if (buildResult && buildSettled) superseded.add(buildResult);
     if (deepResult && deepSettled) superseded.add(deepResult);
   }, [buildResult, buildSettled, deepResult, deepSettled]);
   const terminalBuild = buildResult && !buildSettled && !superseded.has(buildResult) && !checking ? buildResult : undefined;
   const terminalDeep = deepResult && !deepSettled && !superseded.has(deepResult) && !building ? deepResult : undefined;
-  const interrupted = !building && !checking && [terminalBuild, terminalDeep].some((stream) =>
+  const interruption = !building && !checking && [terminalDeep, terminalBuild].find((stream) =>
     stream?.status === 'failed' && !stream.stages.some((entry) => entry.status === 'failed') &&
     (stream.summary === 'FDA stream interrupted' || stream.errors.length || stream.stages.some((entry) => entry.status === 'running')));
-  const liveChecks = checking || (terminalDeep && !interrupted)
+  const interrupted = !interruption ? undefined : interruption === terminalDeep ? 'deep' : 'build';
+  const liveChecks = checking || (terminalDeep && interrupted !== 'deep')
     ? Object.fromEntries(acceptance.stages.map(({ stage, status }) => [stage, status]))
     : undefined;
-  const deepChecks = checking ? liveChecks ?? {} : {
+  const deepChecks: Record<string, string> = checking ? liveChecks ?? {} : {
     ...data?.baselineChecks, ...(building ? build.baselineChecks : undefined), ...liveChecks,
-    ...(terminalDeep && !interrupted ? { verify: 'failed' } : undefined),
+    ...(terminalDeep && interrupted !== 'deep' ? { verify: 'failed' } : undefined),
   };
+  // An older successful baseline is insufficient evidence to clear a report failure.
+  if (summary && !checking && !building && !stale) {
+    for (const row of summary.families) {
+      if (row.failed && deepChecks[row.family] === 'passed') deepChecks[row.family] = 'failed';
+    }
+    for (const row of summary.test_runs) {
+      if (row.status === 'failed' && deepChecks[row.family] === 'passed') deepChecks[row.family] = 'failed';
+    }
+  }
   const conflict = Boolean(summary?.mandatory_passed && Object.values(deepChecks).some((value) =>
     value === 'failed' || value === 'blocked'));
   const archived = finalized || requirement?.archived || requirement?.status === 'finalized' ||
@@ -290,7 +307,7 @@ export const RunInsightsPane: React.FC = () => {
                 data={data}
                 requirement={requirement}
                 buildChecks={build?.pendingRepair ? { implement: 'running' }
-                  : !interrupted && (building || terminalBuild)
+                  : interrupted !== 'build' && (building || terminalBuild)
                     ? Object.fromEntries(build.stages.map(({ stage, status }) => [stage, status]))
                     : data.previewChecks}
                 deepChecks={deepChecks}

@@ -1246,6 +1246,7 @@ function setupStudioContext(overrides?: {
   mainSessionId?: string | null;
   backend?: boolean;
   verified?: boolean;
+  fastPassed?: boolean;
   dirty?: boolean;
 }): void {
   const targetDir = overrides?.targetDirectory ?? '/workspace/.worktrees/shop-app/cart-coupon';
@@ -1285,7 +1286,7 @@ function setupStudioContext(overrides?: {
             prototype_ready: false,
             preview_ready: false,
             preview_dirty: Boolean(overrides?.dirty),
-            fast_verify_passed: false,
+            fast_verify_passed: Boolean(overrides?.fastPassed),
             deep_acceptance_passed: Boolean(overrides?.verified),
             archived: false,
           },
@@ -1865,6 +1866,73 @@ describe('RunInsightsPane', () => {
     expect(quality()).not.toContain('Passed');
   });
 
+  test('an interrupted rerun stays unresolved across automatic and manual rereads of the same passing report', async () => {
+    setupStudioContext({ verified: true });
+    mockState.keepRequirement = true;
+    const report = (digest: string) => ({
+      workflow_steps: [{ step_number: 7, stage: 'verify', status: 'passed', attempt_orders: [1] }],
+      quality_report: { slice_id: 'cart-coupon', round_number: 2, release_recommendation: 'ready' },
+      quality_report_summary: { round_number: 2, report_sha256: digest, mandatory_passed: true, sealed: true },
+    });
+    mockState.insightFields = report(DUMMY_SHA);
+    mount(<RunInsightsPane />);
+    await flushMicrotasks();
+    expect(quality()).toContain('Passed');
+    for (const status of ['running', 'failed'] as const) {
+      await act(async () => { useAppStudioStageStore.setState({ deepAcceptanceBySlice: {
+        [workspaceKey()]: { status, stages: [{ stage: 'api', status: 'running' }], errors: [],
+          summary: status === 'failed' ? 'FDA stream interrupted' : '' },
+      } }); });
+    }
+    expect(quality()).toContain('Needs review');
+    await act(async () => { container?.querySelector<HTMLButtonElement>('[data-run-insights-refresh]')?.click(); });
+    expect(quality()).toContain('Needs review');
+    expect(group(3)?.textContent).not.toContain('Passed');
+    mockState.insightFields = report(DUMMY_SHA_B);
+    await act(async () => { container?.querySelector<HTMLButtonElement>('[data-flow-hero] button')?.click(); });
+    expect(quality()).toContain('Passed');
+  });
+
+  test('a previous fast check cannot erase a new build failure', async () => {
+    setupStudioContext({ fastPassed: true });
+    mockState.keepRequirement = true;
+    mockState.insightFields = {
+      workflow_steps: [{ step_number: 6, stage: 'implement', status: 'passed' }],
+      preview_checks: { service_health: 'passed' }, implementation_round: 1,
+    };
+    mount(<RunInsightsPane />);
+    await flushMicrotasks();
+    for (const status of ['building', 'failed'] as const) {
+      await act(async () => { useAppStudioStageStore.setState({ buildStreamByWorkspace: {
+        [workspaceKey()]: { status, stages: [{ stage: 'service_health', status: status === 'failed' ? 'failed' : 'running' }],
+          summary: '', errors: [], blockingStep: null },
+      } }); });
+    }
+    expect(group(2)?.textContent).toContain('Failed');
+    await act(async () => { container?.querySelector<HTMLButtonElement>('[data-run-insights-refresh]')?.click(); });
+    expect(group(2)?.textContent).toContain('Failed');
+    mockState.insightFields.implementation_round = 2;
+    await act(async () => { container?.querySelector<HTMLButtonElement>('[data-run-insights-refresh]')?.click(); });
+    expect(group(2)?.textContent).toContain('Passed');
+  });
+
+  test('a successful baseline cannot conceal failed report families or individual runs', async () => {
+    setupStudioContext({ verified: true });
+    mockState.insightFields = {
+      workflow_steps: [{ step_number: 7, stage: 'verify', status: 'passed' }],
+      quality_baseline_progress: { api: 'passed', fuzz: 'passed' },
+      quality_report: { slice_id: 'cart-coupon', round_number: 2, release_recommendation: 'ready' },
+      quality_report_summary: { round_number: 2, report_sha256: DUMMY_SHA, mandatory_passed: true, sealed: true,
+        families: [{ family: 'api', failed: 1 }], test_runs: [{ family: 'fuzz', status: 'failed' }] },
+    };
+    mount(<RunInsightsPane />);
+    await flushMicrotasks();
+    expect(group(3)?.textContent).toContain('Failed');
+    expect(group(3)?.parentElement?.textContent).toContain('APIFailed');
+    expect(group(3)?.parentElement?.textContent).toContain('Fuzz testingFailed');
+    expect(quality()).toContain('Needs review');
+  });
+
   test('fresh scoped implementation results retire an obsolete wait or interrupted build', async () => {
     mockState.keepRequirement = true;
     mockState.insightFields = {
@@ -1889,6 +1957,9 @@ describe('RunInsightsPane', () => {
     expect(group(2)?.textContent).toContain('Passed');
     await setBuild('failed');
     expect(container?.querySelector('[data-flow-hero]')?.textContent).toContain('Needs review');
+    await act(async () => { container?.querySelector<HTMLButtonElement>('[data-flow-hero] button')?.click(); });
+    expect(container?.querySelector('[data-flow-hero]')?.textContent).toContain('Needs review');
+    mockState.insightFields.workflow_steps = [{ step_number: 6, stage: 'implement', status: 'passed', attempt_orders: [2] }];
     await act(async () => { container?.querySelector<HTMLButtonElement>('[data-flow-hero] button')?.click(); });
     expect(group(2)?.textContent).toContain('Passed');
     expect(container?.querySelector('[data-flow-hero]')?.textContent).not.toContain('Needs review');
