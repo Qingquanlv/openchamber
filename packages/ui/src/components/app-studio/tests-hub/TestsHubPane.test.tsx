@@ -1127,18 +1127,45 @@ describe('TestsHubPane', () => {
     expect(container?.querySelector('[data-test-family="e2e"]')?.getAttribute('data-test-outcome')).toBe('passed');
   });
 
-  test('an already finished diagnostic reads back the results and reports completion', async () => {
+  test('a diagnostic that finished before Stop drains delayed results without changing the formal list', async () => {
     await startDiagnostic();
     const reads = mockState.getCalls.length;
     actions.stop.mockResolvedValueOnce({
       ok: true, run_id: 'run-current', status: 'completed', lock_released: true, already_finished: true,
     });
-    mockState.cartItems[0] = { ...mockState.cartItems[0], run_count: 4, outcome: 'failed' };
     await clickAction('[data-tests-stop-batch]');
+    expect(mockState.latestStreamController?.aborted()).toBe(false);
+    expect(container?.textContent).not.toContain('已完成');
+    await act(async () => {
+      mockState.latestStreamController?.emit('case_finished', {
+        run_id: 'run-current', id: 'api:apply_coupon_happy:0', outcome: 'failed',
+        first_divergence: 'Late diagnostic failure', execution_digest: DIGEST_AFTER_RUN,
+      });
+      mockState.latestStreamController?.emit('run_finished', {
+        run_id: 'run-current', status: 'completed', passed: 1, failed: 1, total: 2,
+      });
+      mockState.latestStreamController?.close();
+    });
+    expect(mockState.cartItems[0].outcome).toBe('passed');
     expect(mockState.getCalls.length).toBe(reads + 1);
     expect(container?.textContent).toContain('已完成');
     expect(container?.textContent).not.toContain('已停止');
     expect(container?.querySelector('[data-test-family="api"]')?.getAttribute('data-test-outcome')).toBe('failed');
+    await clickAction('[data-test-family="api"]');
+    expect(container?.querySelector('[data-tests-detail-failure]')?.textContent).toBe('Late diagnostic failure');
+    expect(actions.decide.mock.calls).toHaveLength(0);
+  });
+
+  test('an already finished receipt cannot supply results lost to a broken stream', async () => {
+    await startDiagnostic();
+    actions.stop.mockImplementationOnce(async (runId) => {
+      mockState.latestStreamController?.close();
+      return { ok: true, run_id: runId, status: 'completed', lock_released: true, already_finished: true };
+    });
+    await clickAction('[data-tests-stop-batch]');
+    expect(container?.querySelector('[data-tests-run-banner]')?.textContent).toContain('未收到结果');
+    expect(container?.textContent).not.toContain('已完成');
+    expect(container?.querySelector('[data-test-family="e2e"]')?.getAttribute('data-test-outcome')).toBe('passed');
   });
 
   test('a different run cannot finish or confirm stopping the current diagnostic', async () => {

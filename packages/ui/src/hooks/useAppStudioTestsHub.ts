@@ -238,18 +238,17 @@ function clearRunningFlags(
 interface ActiveRunToken {
   controller: AbortController;
   runId: string | null;
-  stopRequested: boolean;
+  stopState: 'pending' | 'already_finished' | null;
+  streamEnded: boolean;
 }
 
-async function requestStop(runId: string | null): Promise<'stopped' | 'stop_unconfirmed' | 'completed' | 'failed'> {
+async function requestStop(runId: string | null): Promise<'stopped' | 'stop_unconfirmed' | 'already_finished'> {
   if (!runId) return 'stop_unconfirmed';
   try {
     const result = await appStudioApi.stopTestRun(runId);
     if (!result.ok || !result.lock_released || result.run_id !== runId) return 'stop_unconfirmed';
+    if (result.already_finished) return 'already_finished';
     if (result.status === 'stopped') return 'stopped';
-    if (result.already_finished && (result.status === 'completed' || result.status === 'failed')) {
-      return result.status;
-    }
   } catch {
     // A disconnected stream alone cannot confirm that the runner stopped.
   }
@@ -384,7 +383,8 @@ export function useUnifiedTestsHub(options: {
       const token: ActiveRunToken = {
         controller,
         runId: null,
-        stopRequested: false,
+        stopState: null,
+        streamEnded: false,
       };
       activeRunRef.current = token;
 
@@ -590,7 +590,7 @@ export function useUnifiedTestsHub(options: {
       } catch (cause) {
         if (
           sawRunFinished ||
-          token.stopRequested ||
+          token.stopState !== null ||
           controller.signal.aborted ||
           isAbortCause(cause) ||
           unmountedRef.current ||
@@ -608,8 +608,9 @@ export function useUnifiedTestsHub(options: {
           error: message,
         }));
       } finally {
+        token.streamEnded = true;
         if (
-          !token.stopRequested &&
+          (sawRunFinished || token.stopState !== 'pending') &&
           activeRunRef.current === token &&
           !controller.signal.aborted &&
           !unmountedRef.current &&
@@ -622,6 +623,7 @@ export function useUnifiedTestsHub(options: {
               ...prev,
               status: prev.status === 'running' ? 'incomplete' : prev.status,
               targetItemId: null,
+              isStopping: false,
             }));
           }
           triggerPostRunRefresh();
@@ -643,20 +645,25 @@ export function useUnifiedTestsHub(options: {
 
   const stopActiveRun = React.useCallback(async () => {
     const token = activeRunRef.current;
-    if (!token || token.stopRequested) return;
+    if (!token || token.stopState) return;
 
-    token.stopRequested = true;
+    token.stopState = 'pending';
     setRunState((prev) => ({ ...prev, isStopping: true }));
-    const response = requestStop(token.runId);
-    token.controller.abort();
-    const status = await response;
+    const status = await requestStop(token.runId);
     if (activeRunRef.current !== token || activeScopeKeyRef.current !== scopeKey) return;
 
+    // Only the stream carries diagnostic results. The list refresh reads formal evidence.
+    if (status === 'already_finished' && !token.streamEnded) {
+      token.stopState = 'already_finished';
+      return;
+    }
+
+    token.controller.abort();
     activeRunRef.current = null;
     setLiveOverrides(clearRunningFlags);
     setRunState((prev) => ({
       ...prev,
-      status,
+      status: status === 'already_finished' ? 'incomplete' : status,
       targetItemId: null,
       isStopping: false,
     }));
