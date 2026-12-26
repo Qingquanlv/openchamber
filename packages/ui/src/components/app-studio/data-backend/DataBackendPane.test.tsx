@@ -106,6 +106,7 @@ const couponApplyBodySchema = z.object({
 interface MockDataBackendState {
   unavailable: boolean;
   healthReadOnly: boolean | null;
+  baselinesStatusOverride: (() => Response) | null;
   baselinesOverride: {
     schema_version: '1';
     catalog_path: string;
@@ -204,6 +205,7 @@ interface MockDataBackendState {
 const mockState: MockDataBackendState = {
   unavailable: false,
   healthReadOnly: null,
+  baselinesStatusOverride: null,
   baselinesOverride: null,
   openApiCalls: [],
   componentsCalls: [],
@@ -249,6 +251,7 @@ const mockState: MockDataBackendState = {
 function resetMockState(): void {
   mockState.unavailable = false;
   mockState.healthReadOnly = null;
+  mockState.baselinesStatusOverride = null;
   mockState.baselinesOverride = null;
   delete mockState.openApiRoute;
   mockState.openApiCalls = [];
@@ -828,6 +831,9 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
     return Response.json({ ok: true, status: 'ok', read_only: mockState.healthReadOnly });
   }
   if (url.pathname === '/api/fda/studio/baselines') {
+    if (mockState.baselinesStatusOverride) {
+      return mockState.baselinesStatusOverride();
+    }
     if (mockState.baselinesOverride) {
       return Response.json(mockState.baselinesOverride);
     }
@@ -3621,7 +3627,9 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
         });
       }
       await waitForCondition(() => Boolean(container?.querySelector('[data-openapi-try-base="true"]')));
-      expect(container?.textContent).not.toContain('应用设置');
+      expect(
+        container?.querySelector('[data-data-backend-nav-item="settings"]')?.textContent?.trim(),
+      ).toBe('App settings');
     } finally {
       dom.happyDOM.setURL('https://local.test/');
     }
@@ -4970,7 +4978,16 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
       ['errors', 'logs', 'requests'],
       ['kb', 'env', 'settings'],
     ]);
-    expect(container?.querySelector('[data-data-backend-nav-item="overview"]') !== null).toBe(true);
+    const overviewEl = container?.querySelector('[data-data-backend-nav-item="overview"]');
+    const firstGroupEl = groups[0];
+    expect(overviewEl !== null).toBe(true);
+    expect(
+      Boolean(
+        overviewEl &&
+          firstGroupEl &&
+          overviewEl.compareDocumentPosition(firstGroupEl) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
+    ).toBe(true);
     expect(
       container?.querySelector('[data-data-backend-db-engine="postgresql"]')?.textContent,
     ).toContain('PostgreSQL');
@@ -5008,12 +5025,65 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
     );
   });
 
+  test('narrow horizontal sidebar search renders matched tables in a compact scrollable strip and selects the clicked table', async () => {
+    const originalClientWidth = Object.getOwnPropertyDescriptor(
+      dom.HTMLElement.prototype,
+      'clientWidth',
+    );
+    Object.defineProperty(dom.HTMLElement.prototype, 'clientWidth', {
+      configurable: true,
+      get: () => 400,
+    });
+    try {
+      mount(<DataBackendPane initialSection="overview" />);
+      await waitForCondition(() =>
+        Boolean(container?.querySelector('[data-data-backend-nav-search="true"]')),
+      );
+      await waitForCondition(() =>
+        Boolean(container?.querySelector('[data-data-backend-db-engine="postgresql"]')),
+      );
+      const searchInput = container?.querySelector<HTMLInputElement>(
+        '[data-data-backend-nav-search="true"]',
+      );
+      if (!searchInput) throw new Error('Missing nav search input');
+
+      setInputValue(searchInput, 'discount_amount');
+      await waitForCondition(() =>
+        Boolean(container?.querySelector('[data-data-backend-table-tree="true"]')),
+      );
+      const strip = container?.querySelector('[data-data-backend-table-tree="true"]');
+      expect(strip?.className.includes('flex-nowrap')).toBe(true);
+      expect(strip?.className.includes('overflow-x-auto')).toBe(true);
+      expect(container?.querySelector('[data-data-backend-table-item="coupons"]') === null).toBe(true);
+
+      await act(async () => {
+        container
+          ?.querySelector<HTMLButtonElement>('[data-data-backend-table-item="orders"]')
+          ?.click();
+      });
+      await waitForCondition(() =>
+        Boolean(container?.querySelector('[data-database-grid-erd-view="true"]')),
+      );
+      await waitForCondition(() =>
+        Boolean(container?.querySelector('[data-db-cell="1:discount_amount"]')),
+      );
+    } finally {
+      if (originalClientWidth) {
+        Object.defineProperty(dom.HTMLElement.prototype, 'clientWidth', originalClientWidth);
+      }
+    }
+  });
+
   test('keeps kb, env, and settings visible in Hosted Studio and enforces protected_env_keys locking and 403 handling', async () => {
     dom.happyDOM.setURL(
       'https://12345678-1234-1234-1234-1234567890ab-studio.demoso.example.com/',
     );
     mockState.healthReadOnly = false;
     mockState.protectedEnvKeys = ['DATABASE_URL'];
+    mockState.envVars = {
+      ...mockState.envVars,
+      database_url: 'postgresql://lower@127.0.0.1:5432/shop',
+    };
     try {
       mount(<DataBackendPane initialSection="env" />);
       await waitForCondition(() =>
@@ -5034,6 +5104,13 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
       expect(container?.querySelector('[data-env-protected-key="DATABASE_URL"]') !== null).toBe(
         true,
       );
+      const lowerProtectedInput = container?.querySelector<HTMLInputElement>(
+        '[data-env-input="database_url"]',
+      );
+      expect(lowerProtectedInput?.disabled).toBe(true);
+      expect(container?.querySelector('[data-env-protected-key="database_url"]') !== null).toBe(
+        true,
+      );
 
       const secretInput = container?.querySelector<HTMLInputElement>(
         '[data-env-input="OPENAI_API_KEY"]',
@@ -5049,20 +5126,20 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
       const newKeyInput = container?.querySelector<HTMLInputElement>('[data-env-new-key="true"]');
       const newValueInput = container?.querySelector<HTMLInputElement>('[data-env-new-value="true"]');
       if (!newKeyInput || !newValueInput) throw new Error('Missing new env inputs');
-      setInputValue(newKeyInput, 'DATABASE_URL');
+      setInputValue(newKeyInput, 'database_url');
       setInputValue(newValueInput, 'postgres://hijack');
       await act(async () => {
         container?.querySelector<HTMLButtonElement>('[data-settings-save-env="true"]')?.click();
       });
       await waitForCondition(() => Boolean(container?.querySelector('[role="alert"]')));
       expect(mockState.settingsUpdates).toHaveLength(0);
-      expect(container?.querySelector('[role="alert"]')?.textContent).toContain('DATABASE_URL');
+      expect(container?.querySelector('[role="alert"]')?.textContent).toContain('database_url');
 
       setInputValue(newKeyInput, 'CUSTOM_FLAG');
       setInputValue(newValueInput, '1');
       mockState.settingsPostOverride = () =>
         Response.json(
-          { code: 'protected_env_key', error: 'Protected env key: CUSTOM_FLAG' },
+          { code: 'protected_env_key', error: 'Protected env key: custom_flag' },
           { status: 403 },
         );
       await act(async () => {
@@ -5139,6 +5216,22 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
     await waitForCondition(() =>
       Boolean(container?.querySelector('[data-data-backend-table-item="coupons"]')),
     );
+    await act(async () => {
+      container?.querySelector<HTMLButtonElement>('[data-data-backend-table-item="coupons"]')?.click();
+    });
+    await waitForCondition(
+      () =>
+        container?.querySelector<HTMLSelectElement>('[data-db-table-select="true"]')?.value ===
+        'coupons',
+    );
+    await act(async () => {
+      container?.querySelector<HTMLButtonElement>('button[aria-label="Clear search"]')?.click();
+    });
+    await waitForCondition(() => Boolean(container?.querySelector('[data-data-backend-nav-item="users"]')));
+    await act(async () => {
+      container?.querySelector<HTMLButtonElement>('[data-data-backend-nav-item="users"]')?.click();
+    });
+    await waitForCondition(() => Boolean(container?.textContent?.includes('page1@example.com')));
 
     const nextPageBtn = container?.querySelector<HTMLButtonElement>(
       'button[aria-label="Next page of users"]',
@@ -5147,6 +5240,10 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
       nextPageBtn?.click();
     });
     await waitForCondition(() => Boolean(container?.textContent?.includes('page2@example.com')));
+    setInputValue(searchInput, 'coupons');
+    await waitForCondition(() =>
+      Boolean(container?.querySelector('[data-data-backend-table-item="coupons"]')),
+    );
 
     await act(async () => {
       useAppStudioStore.setState({
@@ -5168,6 +5265,14 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
     });
     await waitForCondition(() => Boolean(container?.querySelector('[data-data-backend-nav-item="users"]')));
     await act(async () => {
+      container?.querySelector<HTMLButtonElement>('[data-data-backend-nav-item="database"]')?.click();
+    });
+    await waitForCondition(
+      () =>
+        container?.querySelector<HTMLSelectElement>('[data-db-table-select="true"]')?.value ===
+        'orders',
+    );
+    await act(async () => {
       container?.querySelector<HTMLButtonElement>('[data-data-backend-nav-item="users"]')?.click();
     });
     await waitForCondition(() => Boolean(container?.textContent?.includes('page1@example.com')));
@@ -5186,18 +5291,38 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
     await waitForCondition(() => Boolean(container?.querySelector('[data-app-settings-view="true"]')));
   });
 
-  test('AppOverviewView distinguishes identity load errors from unconfigured empty state', async () => {
+  test('AppOverviewView distinguishes load errors from empty or unconfigured states across identities, database, permissions, and baselines', async () => {
     mockState.previewAuthOverride = () =>
       Response.json({ error: 'identity service down' }, { status: 503 });
+    mockState.databaseStatusOverride = () =>
+      Response.json({ error: 'db status unavailable' }, { status: 500 });
+    mockState.authorizationOverride = () =>
+      Response.json({ error: 'auth matrix unavailable' }, { status: 500 });
+    mockState.baselinesStatusOverride = () =>
+      Response.json({ error: 'baselines unavailable' }, { status: 500 });
 
     mount(<DataBackendPane initialSection="overview" />);
     await waitForCondition(() =>
-      Boolean(container?.querySelector('[data-overview-identities-error="true"]')),
+      Boolean(
+        container?.querySelector('[data-overview-identities-error="true"]') &&
+          container?.querySelector('[data-overview-card="database"] [role="alert"]') &&
+          container?.querySelector('[data-overview-card="permissions"] [role="alert"]') &&
+          container?.querySelector('[data-overview-card="baselines"] [role="alert"]'),
+      ),
     );
     expect(container?.querySelector('[data-overview-identities-error="true"]')?.textContent).toContain(
       'identity service down',
     );
     expect(container?.querySelector('[data-overview-identities-empty="true"]') === null).toBe(true);
+    const dbCard = container?.querySelector('[data-overview-card="database"]');
+    expect(dbCard?.textContent).toContain('db status unavailable');
+    expect(dbCard?.textContent).not.toContain('No database connection is configured');
+    const permissionsCard = container?.querySelector('[data-overview-card="permissions"]');
+    expect(permissionsCard?.textContent).toContain('auth matrix unavailable');
+    expect(permissionsCard?.textContent).not.toContain('Routes: 0');
+    const baselinesCard = container?.querySelector('[data-overview-card="baselines"]');
+    expect(baselinesCard?.textContent).toContain('baselines unavailable');
+    expect(baselinesCard?.textContent).not.toContain('Baselines: 0');
 
     mockState.previewAuthOverride = () =>
       Response.json({
@@ -5210,16 +5335,55 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
         headers: {},
         storage_state: {},
       });
+    mockState.databaseStatusOverride = () =>
+      Response.json({
+        schema_version: '1',
+        configured: false,
+        reachable: false,
+        engine: 'unconfigured',
+        read_only_override: false,
+        code: null,
+        error: null,
+      });
+    mockState.authorizationOverride = () =>
+      Response.json({
+        schema_version: '1',
+        slice_id: null,
+        source_digest: 'empty',
+        roles: [],
+        routes: [],
+      });
+    mockState.baselinesStatusOverride = () =>
+      Response.json({
+        schema_version: '1',
+        catalog_path: '.fda/baselines/catalog.json',
+        database_configured: false,
+        baselines: [],
+      });
 
     await act(async () => {
       container
-        ?.querySelector<HTMLButtonElement>('[data-overview-identities-error="true"] button')
+        ?.querySelector<HTMLButtonElement>('[data-app-overview-view="true"] button[aria-label="Refresh overview"]')
         ?.click();
     });
     await waitForCondition(() =>
-      Boolean(container?.querySelector('[data-overview-identities-empty="true"]')),
+      Boolean(
+        container?.querySelector('[data-overview-identities-empty="true"]') &&
+          container
+            ?.querySelector('[data-overview-card="database"]')
+            ?.textContent?.includes('No database connection is configured') &&
+          container
+            ?.querySelector('[data-overview-card="permissions"]')
+            ?.textContent?.includes('Routes: 0') &&
+          container
+            ?.querySelector('[data-overview-card="baselines"]')
+            ?.textContent?.includes('Baselines: 0'),
+      ),
     );
     expect(container?.querySelector('[data-overview-identities-error="true"]') === null).toBe(true);
+    expect(container?.querySelector('[data-overview-card="database"] [role="alert"]') === null).toBe(true);
+    expect(container?.querySelector('[data-overview-card="permissions"] [role="alert"]') === null).toBe(true);
+    expect(container?.querySelector('[data-overview-card="baselines"] [role="alert"]') === null).toBe(true);
   });
 
   test('clears previous project diagnostics when switching projects without clearing diagnostics on slice switches', async () => {

@@ -331,6 +331,44 @@ export const DataBackendNav: React.FC<DataBackendNavProps> = ({
         </ScrollShadow>
         <ScrollShadowBands orientation={orientation} surface="var(--background)" size={16} />
       </div>
+
+      {!vertical && isSearching && matchingTables.length > 0 ? (
+        <div
+          data-data-backend-table-tree="true"
+          className="scrollbar-none flex shrink-0 flex-nowrap items-center gap-1 overflow-x-auto border-t border-edge-muted px-2 py-1"
+        >
+          {matchingTables.map((entry) => {
+            const tableActive = activeId === 'database' && selectedTable === entry.tableName;
+            return (
+              <button
+                key={entry.tableName}
+                type="button"
+                data-data-backend-table-item={entry.tableName}
+                onClick={() => onSelectTable(entry.tableName)}
+                className={cn(
+                  'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-1 text-start transition-colors',
+                  tableActive
+                    ? 'bg-interactive-selection text-foreground'
+                    : 'text-muted-foreground hover:bg-interactive-hover hover:text-foreground',
+                )}
+              >
+                <Icon name="database-2" className="size-3 shrink-0" />
+                <code dir="ltr" className="font-mono typography-micro">
+                  {entry.tableName}
+                </code>
+                {entry.matchedColumns.length > 0 ? (
+                  <code
+                    dir="ltr"
+                    className="font-mono typography-micro text-muted-foreground"
+                  >
+                    {entry.matchedColumns.slice(0, 2).join(', ')}
+                  </code>
+                ) : null}
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
     </div>
   );
 };

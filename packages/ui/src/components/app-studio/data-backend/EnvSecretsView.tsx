@@ -42,8 +42,12 @@ const EnvSecretsContent: React.FC<EnvSecretsViewProps> = ({ targetDirectory }) =
     [settings?.missing_env_keys],
   );
   const protectedSet = React.useMemo(
-    () => new Set(settings?.protected_env_keys ?? []),
+    () => new Set((settings?.protected_env_keys ?? []).map((key) => key.trim().toUpperCase())),
     [settings?.protected_env_keys],
+  );
+  const isProtectedKey = React.useCallback(
+    (key: string) => protectedSet.has(key.trim().toUpperCase()),
+    [protectedSet],
   );
 
   const mergedEnvRows = React.useMemo(() => {
@@ -63,7 +67,7 @@ const EnvSecretsContent: React.FC<EnvSecretsViewProps> = ({ targetDirectory }) =
         value: settings?.env_vars[missingKey] ?? '',
         isSecret: SECRET_KEY_RE.test(missingKey),
         missing: true,
-        isProtected: protectedSet.has(missingKey),
+        isProtected: isProtectedKey(missingKey),
       });
     }
     for (const entry of settings?.env_entries ?? []) {
@@ -74,11 +78,11 @@ const EnvSecretsContent: React.FC<EnvSecretsViewProps> = ({ targetDirectory }) =
         value: entry.value,
         isSecret: entry.is_secret,
         missing: missingSet.has(entry.key),
-        isProtected: protectedSet.has(entry.key),
+        isProtected: isProtectedKey(entry.key),
       });
     }
     return rows;
-  }, [missingSet, protectedSet, settings]);
+  }, [isProtectedKey, missingSet, settings]);
 
   const handleToggleSecret = (key: string) => {
     setRevealedSecrets((prev) => {
@@ -90,7 +94,7 @@ const EnvSecretsContent: React.FC<EnvSecretsViewProps> = ({ targetDirectory }) =
   };
 
   const handleDraftChange = (key: string, value: string) => {
-    if (protectedSet.has(key)) return;
+    if (isProtectedKey(key)) return;
     setEnvDrafts((prev) => {
       const next = new Map(prev);
       next.set(key, value);
@@ -104,7 +108,7 @@ const EnvSecretsContent: React.FC<EnvSecretsViewProps> = ({ targetDirectory }) =
     setEnvNotice(null);
 
     const trimmedNewKey = newEnvKey.trim();
-    if (trimmedNewKey && protectedSet.has(trimmedNewKey)) {
+    if (trimmedNewKey && isProtectedKey(trimmedNewKey)) {
       setEnvNotice({
         ok: false,
         text: t('studio.appMgmt.env.protectedKeyError', { key: trimmedNewKey }),
@@ -114,7 +118,7 @@ const EnvSecretsContent: React.FC<EnvSecretsViewProps> = ({ targetDirectory }) =
 
     const updates: { [key: string]: string } = {};
     for (const row of mergedEnvRows) {
-      if (row.isProtected || protectedSet.has(row.key)) continue;
+      if (row.isProtected || isProtectedKey(row.key)) continue;
       const draft = envDrafts.get(row.key);
       if (draft !== undefined) {
         updates[row.key] = draft;
@@ -157,7 +161,10 @@ const EnvSecretsContent: React.FC<EnvSecretsViewProps> = ({ targetDirectory }) =
         error.status === 403 &&
         error.code === 'protected_env_key'
       ) {
-        const matchedKey = Object.keys(updates).find((key) => error.message.includes(key));
+        const normalizedErrorMessage = error.message.toUpperCase();
+        const matchedKey = Object.keys(updates).find((key) =>
+          normalizedErrorMessage.includes(key.toUpperCase()),
+        );
         setEnvNotice({
           ok: false,
           text: matchedKey
