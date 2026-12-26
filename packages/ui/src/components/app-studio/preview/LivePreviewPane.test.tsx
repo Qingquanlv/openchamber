@@ -2915,6 +2915,96 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     expect(posted.some((m) => m.type === 'set-preview-route' && m.payload?.path === '/orders')).toBe(true);
   });
 
+  test('loads draft prototype routes and roles from prototype-meta and syncs role switching with role-gated pages', async () => {
+    const { appStudioApi } = await import('@/lib/app-studio/apiClient');
+    const targetDir = '/workspace/.worktrees/shop-app/cart-coupon';
+    useAppStudioStore.setState({
+      activeSliceId: 'cart-coupon',
+      activeTargetDirectory: targetDir,
+      previewPath: '/',
+    });
+    useAppStudioStageStore.setState({
+      draftActorIdByDir: {},
+      selectedActorIdByDir: {},
+    });
+    const metaSpy = spyOn(appStudioApi, 'getPrototypeMeta').mockResolvedValue({
+      schema_version: '1',
+      slice_id: 'cart-coupon',
+      roles: [
+        { actor_id: 'guest', label: '游客', role: 'guest', authenticated: false, available: true, landing_path: '/' },
+        { actor_id: 'buyer', label: '普通买家', role: 'buyer', authenticated: true, available: true, landing_path: '/' },
+        { actor_id: 'merchant', label: '商家', role: 'merchant', authenticated: true, available: true, landing_path: '/merchant' },
+        { actor_id: 'admin', label: '管理员', role: 'admin', authenticated: true, available: true, landing_path: '/admin' },
+      ],
+      routes: [
+        { path: '/', label: '首页', roles: [] },
+        { path: '/phones', label: '全部手机', roles: [] },
+        { path: '/merchant', label: '商家工作台', roles: ['merchant'] },
+        { path: '/admin', label: '平台总览', roles: ['admin'] },
+      ],
+    });
+
+    try {
+      mount(
+        <LivePreviewPane
+          enabled={false}
+          draftPrototypeUrl="/api/fda/studio/prototype?targetDir=%2Fworkspace%2Fshop-app&sliceId=cart-coupon"
+        />,
+      );
+      await waitForCondition(() =>
+        Boolean(queryButton(container, '[data-preview-role-trigger="true"]')?.textContent?.includes('游客')),
+      );
+
+      const iframe = queryIframe(container, 'iframe[data-app-preview-iframe="true"]');
+      expect(iframe).not.toBeNull();
+      const posted: PostedHostMessage[] = [];
+      Object.defineProperty(iframe, 'contentWindow', {
+        configurable: true,
+        value: {
+          postMessage(message: PostedHostMessage, targetOrigin: string) {
+            const parsed = postedHostMessageSchema.safeParse(message);
+            if (targetOrigin === '*' && parsed.success) posted.push(parsed.data);
+          },
+        },
+      });
+
+      const routeTrigger = queryButton(container, '[data-preview-route-dropdown-trigger="true"]');
+      await act(async () => {
+        routeTrigger?.click();
+      });
+      await flushMicrotasks();
+
+      const merchantRoute = queryButton(container, '[data-preview-route-option="/merchant"]');
+      expect(merchantRoute?.textContent).toContain('商家工作台');
+      expect(merchantRoute?.textContent).toContain('商家');
+      expect(queryButton(container, '[data-preview-route-option="/phones"]')).not.toBeNull();
+
+      await act(async () => {
+        merchantRoute?.click();
+      });
+      await flushMicrotasks();
+
+      expect(useAppStudioStore.getState().previewPath).toBe('/merchant');
+      expect(useAppStudioStageStore.getState().draftActorIdByDir[targetDir]).toBe('merchant');
+      expect(posted.some((m) => m.type === 'set-preview-actor' && m.payload?.actorId === 'merchant')).toBe(true);
+      expect(posted.some((m) => m.type === 'set-preview-route' && m.payload?.path === '/merchant')).toBe(true);
+
+      useAppStudioStore.setState({ previewPath: '/' });
+      await openPreviewSetting('role');
+      const adminOption = document.querySelector<HTMLElement>('[data-preview-role-option="admin"]');
+      expect(adminOption?.textContent).toContain('管理员');
+      await act(async () => {
+        adminOption?.click();
+      });
+      await flushMicrotasks();
+
+      expect(useAppStudioStageStore.getState().draftActorIdByDir[targetDir]).toBe('admin');
+      expect(useAppStudioStore.getState().previewPath).toBe('/admin');
+    } finally {
+      metaSpy.mockRestore();
+    }
+  });
+
   test('dispatchBoundStudioRepair clears sending lock after sendMessage failure so retry succeeds with normalized worktree path', async () => {
     const { dispatchBoundStudioRepair } = await import('@/lib/app-studio/dispatchBoundStudioRepair');
     const { opencodeClient } = await import('@/lib/opencode/client');

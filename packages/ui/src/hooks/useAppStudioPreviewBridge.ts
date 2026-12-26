@@ -89,6 +89,11 @@ const routeChangedPayloadSchema = z.object({
   path: z.string(),
 });
 
+const actorChangedPayloadSchema = z.object({
+  actorId: z.string().optional(),
+  role: z.string().optional(),
+});
+
 const routesDiscoveredPayloadSchema = z.object({
   routes: z
     .array(
@@ -118,6 +123,7 @@ const previewBridgeEnvelopeSchema = z.object({
     'element-text-edited',
     'route-changed',
     'routes-discovered',
+    'actor-changed',
     'runtime-error',
   ]),
   payload: z.unknown(),
@@ -482,24 +488,28 @@ export function usePreviewIframeNavigation(options: {
 
 export function usePreviewPostMessageBridge(options: {
   enabled: boolean;
+  draftMode?: boolean;
   iframeRef: React.RefObject<HTMLIFrameElement | null>;
   targetDirectory: string | null;
   sessionId: string | null;
   previewPath: string;
   previewOrigin?: string | null;
   onRouteSync?: (path: string) => void;
+  onActorSync?: (actorId: string) => void;
   onRoutesDiscovered?: (routes: ReadonlyArray<{ path: string; label?: string }>) => void;
   onElementPicked?: (inspection: PreviewPickedElementInspection) => void;
   onElementTextEdited?: (edit: PreviewElementTextEdited) => void;
 }): void {
   const {
     enabled,
+    draftMode = false,
     iframeRef,
     targetDirectory,
     sessionId,
     previewPath,
     previewOrigin: previewOriginOverride,
     onRouteSync,
+    onActorSync,
     onRoutesDiscovered,
     onElementPicked,
     onElementTextEdited,
@@ -516,6 +526,8 @@ export function usePreviewPostMessageBridge(options: {
   sessionIdRef.current = sessionId;
   const onRouteSyncRef = React.useRef(onRouteSync);
   onRouteSyncRef.current = onRouteSync;
+  const onActorSyncRef = React.useRef(onActorSync);
+  onActorSyncRef.current = onActorSync;
   const onRoutesDiscoveredRef = React.useRef(onRoutesDiscovered);
   onRoutesDiscoveredRef.current = onRoutesDiscovered;
   const onElementPickedRef = React.useRef(onElementPicked);
@@ -527,7 +539,10 @@ export function usePreviewPostMessageBridge(options: {
     if (!enabled) return;
 
     const handleMessage = (event: MessageEvent) => {
-      if (event.origin !== resolvePreviewPeerOrigin(previewOriginRef.current)) return;
+      const originMatches = draftMode
+        ? event.origin === 'null' || event.origin === window.location.origin
+        : event.origin === resolvePreviewPeerOrigin(previewOriginRef.current);
+      if (!originMatches) return;
       const frameWindow = iframeRef.current?.contentWindow;
       if (!frameWindow || event.source !== frameWindow) return;
 
@@ -606,6 +621,14 @@ export function usePreviewPostMessageBridge(options: {
         return;
       }
 
+      if (type === 'actor-changed') {
+        const parsed = actorChangedPayloadSchema.safeParse(payload);
+        if (!parsed.success) return;
+        const nextActor = parsed.data.actorId?.trim() || parsed.data.role?.trim();
+        if (nextActor) onActorSyncRef.current?.(nextActor);
+        return;
+      }
+
       if (type === 'runtime-error') {
         const parsed = runtimeErrorPayloadSchema.safeParse(payload);
         if (!parsed.success) return;
@@ -629,7 +652,7 @@ export function usePreviewPostMessageBridge(options: {
     return () => {
       window.removeEventListener('message', handleMessage);
     };
-  }, [enabled, iframeRef]);
+  }, [draftMode, enabled, iframeRef]);
 }
 
 function ownsPreviewPort(result: DevServerDiscovery, directory: string, port: number) {

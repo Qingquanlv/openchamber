@@ -41,6 +41,7 @@ import {
   type StudioComponentsPayloadV1,
   type TrackKind,
 } from './apiSchemas';
+import { studioPrototypeMetaSchema } from './prototypeMetaSchema';
 
 export type {
   ProjectRequirementTreeV1,
@@ -535,6 +536,15 @@ export const appStudioApi = {
         api_base_url: input.apiBaseUrl,
       }),
     ),
+
+  getPrototypeMeta: (targetDir: string, sliceId: string, signal?: AbortSignal) =>
+    requestJson('/api/fda/studio/prototype-meta', studioPrototypeMetaSchema, {
+      query: {
+        targetDir,
+        sliceId,
+      },
+      signal,
+    }),
 
   getTests: (targetDir: string, sliceId?: string, signal?: AbortSignal) =>
     requestJson('/api/fda/studio/tests', unifiedTestsSchema, {

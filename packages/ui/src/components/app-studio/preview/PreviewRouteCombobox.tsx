@@ -47,7 +47,9 @@ export const PreviewRouteCombobox: React.FC<PreviewRouteComboboxProps> = ({
     }
     return options.filter(
       (item) =>
-        item.path.toLowerCase().includes(query) || item.label.toLowerCase().includes(query),
+        item.path.toLowerCase().includes(query) ||
+        item.label.toLowerCase().includes(query) ||
+        (item.roleLabel?.toLowerCase().includes(query) ?? false),
     );
   }, [normalizedCurrent, options, query]);
 
@@ -206,7 +208,7 @@ export const PreviewRouteCombobox: React.FC<PreviewRouteComboboxProps> = ({
                       {item.path}
                     </span>
                     <span className="rounded bg-muted px-1 py-0.5 text-[0.625rem] text-muted-foreground">
-                      {SOURCE_BADGE_LABEL[item.source]}
+                      {item.roleLabel || SOURCE_BADGE_LABEL[item.source]}
                     </span>
                   </span>
                 </button>

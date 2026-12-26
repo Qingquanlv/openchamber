@@ -39,6 +39,12 @@ import { normalizeRoutePath } from './previewRoutes';
 import { PreviewToolbar } from './PreviewToolbar';
 import { PreviewVisualInspector } from './PreviewVisualInspector';
 import {
+  resolveDraftActorForRoute,
+  resolveDraftLandingPath,
+  useDraftPrototypeMeta,
+  type DraftPrototypeActor,
+} from '@/hooks/useDraftPrototypeMeta';
+import {
   buildDraftFromPreset,
   renderUnifiedThemeCss,
   type ThemeColorMode,
@@ -160,35 +166,31 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
   });
   const isDraftPrototype = !enabled && Boolean(draftPrototypeUrl);
   const activeSettings = effectiveTargetDir ? settingsByDir[effectiveTargetDir] : undefined;
+  const { draftActors, draftRoutes, reportedActorId, setReportedActorId } = useDraftPrototypeMeta({
+    enabled: isDraftPrototype, targetDirectory: effectiveTargetDir, sliceId: activeSliceId, previewReloadNonce, draftPrototypeUrl,
+  });
   const draftIframeSrc = React.useMemo(() => {
     if (!draftPrototypeUrl) return 'about:blank';
     if (!selectedActorId) return draftPrototypeUrl;
-    const separator = draftPrototypeUrl.includes('?') ? '&' : '?';
-    return `${draftPrototypeUrl}${separator}role=${encodeURIComponent(selectedActorId)}`;
+    return `${draftPrototypeUrl}${draftPrototypeUrl.includes('?') ? '&' : '?'}role=${encodeURIComponent(selectedActorId)}`;
   }, [draftPrototypeUrl, selectedActorId]);
   const iframeSrc = enabled ? frameSrc : draftIframeSrc;
-
   const { routeOptions, handleRoutesDiscovered } = usePreviewDiscoveredRoutes({
-    enabled,
-    workspaceKey,
-    previewReloadNonce,
-    targetDirectory: effectiveTargetDir,
-    previewPath,
-    filesApi: runtimeApis?.files,
+    enabled, workspaceKey, previewReloadNonce, targetDirectory: effectiveTargetDir, previewPath, filesApi: runtimeApis?.files,
+    extraRoutes: isDraftPrototype ? draftRoutes : undefined,
   });
-
   const availablePresets = activeSettings?.available_presets ?? [];
-  const findPreset = (id: string | null | undefined) =>
-    id ? availablePresets.find((item) => item.id === id) : undefined;
+  const findPreset = (id: string | null | undefined) => (id ? availablePresets.find((item) => item.id === id) : undefined);
   const selectedThemeId = activeSettings?.theme_preset ?? null;
-  const effectiveThemeDraft: ThemeCustomizerDraft =
-    themeDraftOverride ?? buildDraftFromPreset(findPreset(selectedThemeId));
-  const toolbarActors = React.useMemo(() => {
-    const actors = activeAuth?.actors ?? [
-      { actor_id: 'guest', label: '游客（未登录）', role: 'anonymous', available: true, authenticated: false },
-    ];
+  const effectiveThemeDraft: ThemeCustomizerDraft = themeDraftOverride ?? buildDraftFromPreset(findPreset(selectedThemeId));
+  const toolbarActors = React.useMemo<DraftPrototypeActor[]>(() => {
+    if (isDraftPrototype && draftActors.length > 0) return draftActors;
+    const actors = activeAuth?.actors ?? [{ actor_id: 'guest', label: '游客（未登录）', role: 'anonymous', available: true, authenticated: false }];
     return isDraftPrototype ? actors.map((actor) => ({ ...actor, available: true })) : actors;
-  }, [activeAuth?.actors, isDraftPrototype]);
+  }, [activeAuth?.actors, draftActors, isDraftPrototype]);
+  const toolbarSelectedActorId = isDraftPrototype
+    ? (reportedActorId ?? selectedActorId ?? (draftActors.length > 0 ? (draftActors.find((item) => !item.authenticated)?.actor_id ?? draftActors[0]?.actor_id ?? null) : null))
+    : selectedActorId;
 
   const handleElementPicked = React.useCallback((inspection: PreviewPickedElementInspection) => {
     setActiveInspection(inspection);
@@ -227,15 +229,14 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
     previewMode: isDraftPrototype ? 'draft' : 'live',
   });
   usePreviewPostMessageBridge({
-    enabled,
-    iframeRef,
-    targetDirectory: effectiveTargetDir,
-    sessionId: currentSessionId,
-    previewPath,
-    onRouteSync: markRouteChangedFromIframe,
-    onRoutesDiscovered: handleRoutesDiscovered,
-    onElementPicked: handleElementPicked,
-    onElementTextEdited: handleElementTextEdited,
+    enabled: enabled || isDraftPrototype, draftMode: isDraftPrototype, iframeRef,
+    targetDirectory: effectiveTargetDir, sessionId: currentSessionId, previewPath,
+    onRouteSync: markRouteChangedFromIframe, onRoutesDiscovered: handleRoutesDiscovered,
+    onActorSync: (incoming) => {
+      const matched = toolbarActors.find((item) => item.actor_id.toLowerCase() === incoming.toLowerCase() || item.role.toLowerCase() === incoming.toLowerCase());
+      if (matched) setReportedActorId(matched.actor_id);
+    },
+    onElementPicked: handleElementPicked, onElementTextEdited: handleElementTextEdited,
   });
 
   const handleTogglePickMode = () => {
@@ -273,17 +274,9 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
 
   const handleIframeLoad = () => {
     if (isDraftPrototype) {
-      const currentActor = toolbarActors.find((item) => item.actor_id === selectedActorId);
+      const currentActor = toolbarActors.find((item) => item.actor_id === toolbarSelectedActorId);
       if (currentActor) sendDraftActor(iframeRef.current, currentActor);
-      postMessageToPreviewFrame(
-        iframeRef.current,
-        {
-          source: 'oc-app-preview-host',
-          type: 'set-preview-route',
-          payload: { path: normalizeRoutePath(previewPath) },
-        },
-        '*',
-      );
+      postMessageToPreviewFrame(iframeRef.current, { source: 'oc-app-preview-host', type: 'set-preview-route', payload: { path: normalizeRoutePath(previewPath) } }, '*');
       return;
     }
     if (!enabled) return;
@@ -309,17 +302,14 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
     commitManualRouteNavigation(normalized);
     setPreviewPath(normalized);
     writePreviewPathQueryParam(normalized);
-    if (isDraftPrototype) {
-      postMessageToPreviewFrame(
-        iframeRef.current,
-        {
-          source: 'oc-app-preview-host',
-          type: 'set-preview-route',
-          payload: { path: normalized },
-        },
-        '*',
-      );
+    if (!isDraftPrototype) return;
+    const nextActor = resolveDraftActorForRoute(routeOptions.find((item) => item.path === normalized), toolbarActors, toolbarSelectedActorId);
+    if (nextActor) {
+      setReportedActorId(null);
+      if (effectiveTargetDir) setDraftPreviewActor(effectiveTargetDir, nextActor.actor_id);
+      sendDraftActor(iframeRef.current, nextActor);
     }
+    postMessageToPreviewFrame(iframeRef.current, { source: 'oc-app-preview-host', type: 'set-preview-route', payload: { path: normalized } }, '*');
   };
 
   const handleRouteSubmit = (event: React.FormEvent<HTMLFormElement>) => {
@@ -335,16 +325,18 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
     const frame = iframeRef.current;
     const actor = toolbarActors.find((item) => item.actor_id === actorId);
     if (isDraftPrototype) {
-      if (!actor) {
-        setActorError(true);
-        return;
-      }
+      if (!actor) { setActorError(true); return; }
       setActorError(false);
-      if (effectiveTargetDir) {
-        setDraftPreviewActor(effectiveTargetDir, actor.actor_id);
-        stage.setDiagramRole(workspaceKey, undefined);
-      }
+      setReportedActorId(null);
+      if (effectiveTargetDir) { setDraftPreviewActor(effectiveTargetDir, actor.actor_id); stage.setDiagramRole(workspaceKey, undefined); }
       sendDraftActor(frame, actor);
+      const landing = resolveDraftLandingPath(actor, previewPath);
+      if (landing) {
+        commitManualRouteNavigation(landing);
+        setPreviewPath(landing);
+        writePreviewPathQueryParam(landing);
+        postMessageToPreviewFrame(frame, { source: 'oc-app-preview-host', type: 'set-preview-route', payload: { path: landing } }, '*');
+      }
       return;
     }
     if (!effectiveTargetDir || !enabled || !frame || (!diagramRole && !actor?.available)) {
@@ -615,7 +607,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
       routeDraft={routeDraft}
       routeOptions={routeOptions}
       actors={toolbarActors}
-      selectedActorId={selectedActorId}
+      selectedActorId={toolbarSelectedActorId}
       themePresets={availablePresets}
       themeDraft={effectiveThemeDraft}
       themeSaving={themeSaving}

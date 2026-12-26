@@ -89,14 +89,15 @@ export function RequirementWorkflowCard({
   const loading = status === 'loading' || status === 'idle';
   const steps = data?.sliceId === sliceId && status !== 'error' ? data.workflowSteps : [];
   const step = currentWorkflowStep(steps);
-  const qualityChecks = Object.entries(data?.qualityProgress ?? {});
+  const rawQualityChecks = Object.entries(data?.qualityProgress ?? {});
   const fuzz = data?.qualityReportSummary?.test_runs.find((run) => run.family === 'fuzz');
-  const baseline = qualityChecks.find(([key]) => key === 'openapi_fuzz');
+  const baseline = rawQualityChecks.find(([key]) => key === 'openapi_fuzz');
   if (baseline) {
     baseline[0] = 'openapi_fuzz_baseline';
     if (baseline[1] === 'pending' && fuzz?.baseline_status) baseline[1] = fuzz.baseline_status;
   }
-  if (fuzz) qualityChecks.push(['openapi_fuzz', fuzz.status]);
+  if (fuzz) rawQualityChecks.push(['openapi_fuzz', fuzz.status]);
+  const qualityChecks = rawQualityChecks.filter(([, checkStatus]) => checkStatus.toLowerCase() !== 'pending');
 
   const refreshButton = !building ? (
     <Button
@@ -195,6 +196,18 @@ export function RequirementWorkflowCard({
     buildStatus !== 'failed';
 
   const executedSteps = steps.filter((entry) => entry.status !== 'pending');
+  if (
+    !building &&
+    !hasBuildProgress &&
+    !canConfirm &&
+    !drifted &&
+    !failed &&
+    !running &&
+    executedSteps.length === 0 &&
+    step?.status === 'pending'
+  ) {
+    return null;
+  }
   const buildStagesToShow = build?.stages.length
     ? (building || executedSteps.length === 0 ? build.stages : [])
     : [];

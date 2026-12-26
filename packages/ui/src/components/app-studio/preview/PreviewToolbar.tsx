@@ -33,6 +33,7 @@ const VIEWPORTS = [
 
 const toolButtonClass = 'min-w-7 shrink rounded-lg text-muted-foreground aria-pressed:bg-interactive-selection aria-pressed:text-foreground @max-[40rem]/preview:size-7 @max-[40rem]/preview:has-[>svg]:px-0';
 const settingButtonClass = 'min-w-7 shrink rounded-lg text-muted-foreground data-[popup-open]:bg-interactive-selection data-[popup-open]:text-foreground @max-[32rem]/preview:size-7 @max-[32rem]/preview:has-[>svg]:px-0';
+const roleButtonClass = 'min-w-7 shrink-0 rounded-lg text-muted-foreground data-[popup-open]:bg-interactive-selection data-[popup-open]:text-foreground @max-[22rem]/preview:size-7 @max-[22rem]/preview:has-[>svg]:px-0';
 
 interface PreviewActorItem {
   actor_id: string;
@@ -270,11 +271,11 @@ export const PreviewToolbar: React.FC<PreviewToolbarProps> = ({
               aria-label={roleLabel}
               aria-description={activeActor?.label}
               title={activeActor ? `${roleLabel} · ${activeActor.label}` : roleLabel}
-              className={settingButtonClass}
+              className={roleButtonClass}
             >
               <Icon name="user" />
-              <span dir="auto" className="max-w-28 truncate @max-[32rem]/preview:sr-only">{activeActor?.label || roleLabel}</span>
-              <Icon name="arrow-down-s" className="size-3.5 @max-[32rem]/preview:hidden" />
+              <span dir="auto" className="max-w-28 truncate @max-[22rem]/preview:sr-only">{activeActor?.label || roleLabel}</span>
+              <Icon name="arrow-down-s" className="size-3.5 @max-[22rem]/preview:hidden" />
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" data-preview-role-menu="true" className="w-60">

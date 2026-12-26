@@ -2434,14 +2434,20 @@ describe('RunInsightsPane', () => {
     expect(details?.textContent).toContain('openapi_fuzz');
   });
 
-  test('RequirementWorkflowCard hides confirm CTA on pending intake stub and shows it when clarify is waiting', async () => {
+  test('RequirementWorkflowCard stays hidden on idle pending intake stub and omits pending background checks once clarify is waiting', async () => {
     const { appStudioApi } = await import('@/lib/app-studio/apiClient');
     const { runInsightsSchema } = await import('@/lib/app-studio/apiSchemas');
     let clarifyStatus: 'pending' | 'waiting' = 'pending';
-    const getInsightsSpy = spyOn(appStudioApi, 'getInsights').mockImplementation(async (target, slice) =>
-      runInsightsSchema.parse({
+    let loadedCount = 0;
+    const getInsightsSpy = spyOn(appStudioApi, 'getInsights').mockImplementation(async (target, slice) => {
+      loadedCount += 1;
+      return runInsightsSchema.parse({
         ...buildInsightsResponse(slice ?? null, target),
         lifecycle: 'clarifying',
+        quality_baseline_progress: {
+          python_ruff: 'pending',
+          python_pyright: 'pending',
+        },
         workflow_steps: [
           {
             step_number: 1,
@@ -2466,8 +2472,8 @@ describe('RunInsightsPane', () => {
             output_refs: [],
           },
         ],
-      }),
-    );
+      });
+    });
 
     try {
       mount(
@@ -2483,8 +2489,11 @@ describe('RunInsightsPane', () => {
           onConfirm={() => {}}
         />,
       );
-      await waitForCondition(() => Boolean(container?.querySelector('[data-app-studio-workflow="clarify"]')));
+      await waitForCondition(() => loadedCount >= 1);
+      await flushMicrotasks();
+      expect(container?.querySelector('[data-app-studio-workflow]')).toBeNull();
       expect(container?.querySelector('[data-app-studio-confirm-build="true"]')).toBeNull();
+      expect(container?.textContent ?? '').not.toContain('python_ruff');
 
       clarifyStatus = 'waiting';
       mount(
@@ -2501,7 +2510,9 @@ describe('RunInsightsPane', () => {
         />,
       );
       await waitForCondition(() => Boolean(container?.querySelector('[data-app-studio-confirm-build="true"]')));
+      expect(container?.querySelector('[data-app-studio-workflow="clarify"]')).not.toBeNull();
       expect(container?.querySelector('[data-app-studio-confirm-build="true"]')).not.toBeNull();
+      expect(container?.querySelector('[data-app-studio-workflow-checks="true"]')).toBeNull();
     } finally {
       getInsightsSpy.mockRestore();
     }
