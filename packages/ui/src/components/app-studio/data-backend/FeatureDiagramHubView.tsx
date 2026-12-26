@@ -79,7 +79,10 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps & { workspac
   const previewId = useAppStudioStageStore((state) =>
     detached ? null : (previewMode === 'draft' ? state.draftActorIdByDir : state.selectedActorIdByDir)[targetDirectory],
   );
-  const actors = React.useMemo(() => diagramRoles(data, accounts), [data, accounts]);
+  const actors = React.useMemo(
+    () => diagramRoles(data, accounts, previewMode === 'draft'),
+    [accounts, data, previewMode],
+  );
   const account = accounts?.find((item) => item.actor_id === previewId);
   const activeRole = choice
     ? actors.find((actor) => actor.actor_id === choice.roleId)

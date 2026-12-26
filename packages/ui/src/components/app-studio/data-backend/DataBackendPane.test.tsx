@@ -3312,4 +3312,47 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
       dom.happyDOM.setURL('https://local.test/');
     }
   });
+
+  test('syncs draft prototype roles bidirectionally in FeatureDiagramHubView without marking them design-only', async () => {
+    const { FeatureDiagramHubView } = await import('./FeatureDiagramHubView');
+    mockState.enableMultiRoleC4 = true;
+    const dir = '/workspace/.worktrees/shop-app/cart-coupon';
+    useAppStudioStageStore.setState({
+      previewAuthByDir: {
+        [dir]: {
+          schema_version: '1',
+          actors: [{ actor_id: 'guest', label: '游客', role: 'anonymous', available: true, authenticated: false }],
+          selected_actor_id: 'guest',
+          authenticated: false,
+          access_token: null,
+          token_type: 'bearer',
+          headers: {},
+          storage_state: {},
+          preview_port: null,
+        },
+      },
+      draftActorIdByDir: { [dir]: 'seller' },
+    });
+
+    mount(<FeatureDiagramHubView targetDirectory={dir} sliceId="cart-coupon" previewMode="draft" />);
+    await waitForCondition(() => Boolean(container?.querySelector('[data-c4-feature-card="coupons"]')));
+
+    const trigger = container?.querySelector<HTMLButtonElement>('[data-diagram-role-trigger]');
+    expect(trigger?.textContent).toContain('卖家');
+    expect(trigger?.textContent).not.toContain('仅查看');
+    expect(trigger?.textContent).not.toContain('Design only');
+
+    await act(async () => trigger?.click());
+    const auditorOption = document.querySelector<HTMLElement>('[data-diagram-role-option="auditor"]');
+    expect(auditorOption).not.toBeNull();
+    expect(auditorOption?.textContent).toContain('auditor');
+    expect(auditorOption?.textContent).not.toContain('仅查看');
+    expect(auditorOption?.textContent).not.toContain('Design only');
+
+    await act(async () => auditorOption?.click());
+    expect(useAppStudioStageStore.getState().draftActorIdByDir[dir]).toBe('auditor');
+    expect(
+      Object.values(useAppStudioStageStore.getState().diagramRoleByWorkspace).some((c) => c?.pendingPreviewActorId),
+    ).toBe(false);
+  });
 });

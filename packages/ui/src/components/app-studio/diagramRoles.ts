@@ -10,7 +10,8 @@ export function diagramRoleId(role: string) {
   return id === 'superuser_account' ? 'superuser' : id;
 }
 
-function previewBinding(actor: DiagramActor, accounts: readonly Account[]) {
+function previewBinding(actor: DiagramActor, accounts: readonly Account[], draftMode: boolean) {
+  if (draftMode) return actor.actor_id;
   if (actor.preview_available !== undefined || actor.preview_actor_id !== undefined) {
     return actor.preview_available === true ? actor.preview_actor_id || undefined : undefined;
   }
@@ -18,7 +19,11 @@ function previewBinding(actor: DiagramActor, accounts: readonly Account[]) {
   return matches.length === 1 ? matches[0].actor_id : undefined;
 }
 
-export function diagramRoles(data: FeatureDiagramHubData | null, accounts: readonly Account[] | null = []) {
+export function diagramRoles(
+  data: FeatureDiagramHubData | null,
+  accounts: readonly Account[] | null = [],
+  draftMode = false,
+) {
   const actors = new Map<string, DiagramActor>();
   for (const actor of data?.actors ?? []) actors.set(actor.actor_id, actor);
   for (const item of data?.cases ?? []) {
@@ -27,7 +32,7 @@ export function diagramRoles(data: FeatureDiagramHubData | null, accounts: reado
   }
   return Array.from(actors.values(), (actor) => ({
     ...actor,
-    previewActorId: accounts ? previewBinding(actor, accounts) : undefined,
+    previewActorId: accounts ? previewBinding(actor, accounts, draftMode) : undefined,
   }));
 }
 
