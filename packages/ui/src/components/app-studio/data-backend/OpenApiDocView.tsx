@@ -3,6 +3,7 @@ import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useOpenApiDocument } from '@/hooks/useAppStudioDataBackend';
+import { useHostCapabilities } from '@/lib/app-studio/hostCapabilities';
 import { useI18n } from '@/lib/i18n';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import { afterDelay } from '@/lib/timing/afterDelay';
@@ -200,10 +201,6 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
   const hasRegisteredTarget = Boolean(
     resolveEffectivePreviewTarget(previewTargets, defaultPreviewTarget, workspaceKey),
   );
-  const defaultBaseUrl = hasRegisteredTarget ? `/__app_preview/${encodeURIComponent(workspaceKey)}` : '';
-  const effectiveBaseUrl = baseUrlOverride ?? defaultBaseUrl;
-  const cleanBaseUrl = effectiveBaseUrl.trim().replace(/\/+$/, '');
-
   const { status, data, error, refresh } = useOpenApiDocument({
     enabled: true,
     targetDirectory,
@@ -233,6 +230,15 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
     if (filteredEndpoints.length === 0) return null;
     return filteredEndpoints.find((ep) => ep.id === selectedEndpointId) ?? filteredEndpoints[0];
   }, [filteredEndpoints, selectedEndpointId]);
+
+  const { isHostedStudio } = useHostCapabilities();
+  const needsApiPrefix = isHostedStudio && data?.source === 'ast' && activeEndpoint
+    && !/^\/(?:api|v\d+)(?:\/|$)/.test(activeEndpoint.path);
+  const defaultBaseUrl = hasRegisteredTarget
+    ? `/__app_preview/${encodeURIComponent(workspaceKey)}${needsApiPrefix ? '/api/v1' : ''}`
+    : '';
+  const effectiveBaseUrl = baseUrlOverride ?? defaultBaseUrl;
+  const cleanBaseUrl = effectiveBaseUrl.trim().replace(/\/+$/, '');
 
   const groupedEndpoints = React.useMemo(() => {
     const groups = new Map<string, ParsedOpenApiEndpoint[]>();

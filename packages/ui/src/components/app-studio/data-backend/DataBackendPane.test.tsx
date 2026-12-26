@@ -104,6 +104,7 @@ const couponApplyBodySchema = z.object({
 
 interface MockDataBackendState {
   unavailable: boolean;
+  openApiRoute?: { source: string; path: string };
   openApiCalls: Array<{ targetDir: string | null; onlyChanged: boolean; sliceId: string | null }>;
   componentsCalls: Array<{ targetDir: string | null; sliceId: string | null }>;
   componentsPayloadByDir: { [dir: string]: { [key: string]: TestJsonValue } };
@@ -160,6 +161,7 @@ const mockState: MockDataBackendState = {
 
 function resetMockState(): void {
   mockState.unavailable = false;
+  delete mockState.openApiRoute;
   mockState.openApiCalls = [];
   mockState.componentsCalls = [];
   mockState.componentsPayloadByDir = {};
@@ -474,11 +476,11 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
       slice_id: sliceId,
       only_changed: onlyChanged,
       changed_route_signatures: ['POST /api/v1/coupons/apply'],
-      source: 'asgi',
+      source: mockState.openApiRoute?.source ?? 'asgi',
       openapi: {
         openapi: '3.1.0',
         info: { title: 'Shop FastAPI', version: '1.2.0' },
-        paths,
+        paths: mockState.openApiRoute ? { [mockState.openApiRoute.path]: { get: { responses: {} } } } : paths,
         components: {
           schemas: {
             CouponApplyIn: {
@@ -1423,6 +1425,38 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
     expect(mockState.tryItCalls).toHaveLength(0);
     expect(send.disabled).toBe(false);
   });
+
+  for (const [host, source, path, prefix] of [
+    ['aba1-studio.localhost', 'ast', '/health', '/api/v1'],
+    ['aba1-studio.localhost', 'ast', '/api/v1/health', ''],
+    ['aba1-studio.localhost', 'ast', '/api/v2/items', ''],
+    ['aba1-studio.localhost', 'ast', '/v2/orders', ''],
+    ['aba1-studio.localhost', 'runtime', '/health', ''],
+    ['local.test', 'ast', '/health', ''],
+  ] as const) {
+    test(`OpenAPI sends ${host} ${source} ${path} through the correct preview base`, async () => {
+      const originalUrl = dom.location.href;
+      try {
+        dom.happyDOM.setURL(`https://${host}/`);
+        mockState.openApiRoute = { source, path };
+        mount(<DataBackendPane />);
+        await waitForCondition(() => Boolean(container?.querySelector('[data-openapi-endpoint]')));
+        act(() => container?.querySelector<HTMLButtonElement>('[data-openapi-try-toggle]')?.click());
+        const base = container?.querySelector<HTMLInputElement>('[data-openapi-try-base]');
+        const send = container?.querySelector<HTMLButtonElement>('[data-openapi-try-send]');
+        if (!base || !send) throw new Error('Missing request controls');
+        const proxy = `/__app_preview/${cartPreviewKey()}`;
+        expect(base.value).toBe(proxy + prefix);
+        await act(async () => send.click());
+        expect(mockState.tryItCalls[0]?.path).toBe(proxy + prefix + path);
+        setInputValue(base, proxy + '/custom/');
+        await act(async () => send.click());
+        expect(mockState.tryItCalls[1]?.path).toBe(proxy + '/custom' + path);
+      } finally {
+        dom.happyDOM.setURL(originalUrl);
+      }
+    });
+  }
 
   test('Row 1 OpenApiDocView renders offline spec, toggles changed filter, and executes Try-It request', async () => {
     mount(<DataBackendPane />);
