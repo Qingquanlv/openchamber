@@ -1,148 +1,100 @@
 import React from 'react';
-import { z } from 'zod';
-import { StudioQueryBody } from './StudioQueryBody';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { useStudioBaselines, useStudioReadOnly } from '@/hooks/useAppMgmtQueries';
 import { useStudioErd, useStudioTablesAndRows, type StudioTablePage } from '@/hooks/useAppStudioDataBackend';
 import { appStudioApi, AppStudioApiError } from '@/lib/app-studio/apiClient';
-import type { JsonValue, StudioBaselineEntryV1 } from '@/lib/app-studio/apiSchemas';
+import type { JsonValue } from '@/lib/app-studio/apiSchemas';
+import type { StudioDatabaseStatusV1 } from '@/lib/app-studio/appMgmtSchemas';
+import { formatDbEngineLabel } from '@/lib/app-studio/urlSanitizer';
+import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { normalizeStudioDirectory } from '../sidebar/projectRequirementModel';
+import { statusFill, statusText } from '../studioStatus';
 import { attachContextToChat, buildTableDraftPayload } from './chatContextBridge';
 import { DatabaseErdCanvas } from './DatabaseErdCanvas';
+import {
+  buildRowKey,
+  buildRowPkValues,
+  DATABASE_PAGE_SIZE_OPTIONS,
+  DEFAULT_DATABASE_PAGE_SIZE,
+  EMPTY_BASELINES,
+  formatBaselineKey,
+  formatCellValue,
+  parseDatabasePageSize,
+  parseEditedCellValue,
+  resolveDbStatusNotice,
+  type DatabasePageSize,
+  type EditingCellState,
+} from './databaseGridHelpers';
+import { StudioQueryBody } from './StudioQueryBody';
 
-interface DatabaseGridAndErdViewProps {
+export interface DatabaseGridAndErdViewProps {
   targetDirectory: string;
   sliceId: string | null;
-}
-
-const primitiveScalarSchema = z.union([z.string(), z.number(), z.boolean()]);
-
-type PrimaryKeyValues = { [key: string]: JsonValue };
-
-interface EditingCellState {
-  rowKey: string;
-  columnName: string;
-  pkValues: PrimaryKeyValues;
-  draftValue: string;
-  isNull: boolean;
-  nullable: boolean;
-  columnType: string;
-}
-
-function formatCellValue(value: JsonValue | undefined): string {
-  if (value === null || value === undefined) return 'NULL';
-  const scalar = primitiveScalarSchema.safeParse(value);
-  if (scalar.success) return String(scalar.data);
-  return JSON.stringify(value);
-}
-
-function parseEditedCellValue(draft: string, isNull: boolean, columnType: string): JsonValue {
-  if (isNull) return null;
-  const trimmed = draft.trim();
-  const normalizedType = columnType.trim().toLowerCase();
-  if (
-    normalizedType.startsWith('int') ||
-    normalizedType.startsWith('bigint') ||
-    normalizedType.startsWith('smallint') ||
-    normalizedType.startsWith('serial')
-  ) {
-    if (/^-?\d+$/.test(trimmed)) {
-      const parsed = Number(trimmed);
-      return Number.isSafeInteger(parsed) ? parsed : trimmed;
-    }
-    throw new Error(`无效的整数格式（${columnType}）：${draft}`);
-  }
-  if (normalizedType.startsWith('bool')) {
-    if (trimmed.toLowerCase() === 'true') return true;
-    if (trimmed.toLowerCase() === 'false') return false;
-  }
-  if (normalizedType.startsWith('numeric') || normalizedType.startsWith('decimal')) {
-    if (/^[+-]?\d+(?:\.\d+)?$/.test(trimmed)) {
-      const normalized = trimmed.replace(/^\+/, '');
-      if (Number.isFinite(Number(normalized))) {
-        return normalized;
-      }
-    }
-    throw new Error(`无效的数值格式（${columnType}）：${draft}`);
-  }
-  if (
-    normalizedType.startsWith('float') ||
-    normalizedType.startsWith('double') ||
-    normalizedType.startsWith('real')
-  ) {
-    if (/^[+-]?\d+(?:\.\d+)?$/.test(trimmed)) {
-      const parsed = Number(trimmed);
-      if (Number.isFinite(parsed)) {
-        return parsed;
-      }
-    }
-    throw new Error(`无效的浮点数值（${columnType}）：${draft}`);
-  }
-  return draft;
-}
-
-function buildRowPkValues(
-  row: { [key: string]: JsonValue },
-  primaryKeys: readonly string[],
-): PrimaryKeyValues {
-  return Object.fromEntries(primaryKeys.map((pk) => [pk, row[pk] ?? null]));
-}
-
-function buildRowKey(
-  row: { [key: string]: JsonValue },
-  primaryKeys: readonly string[],
-  fallbackIndex: number,
-): string {
-  if (primaryKeys.length === 0) return `row-${fallbackIndex}`;
-  return primaryKeys.map((pk) => formatCellValue(row[pk])).join(':');
+  readOnly?: boolean;
+  selectedTableOverride?: string | null;
+  onSelectTableChange?: (tableName: string | null) => void;
+  dbStatus?: StudioDatabaseStatusV1 | null;
 }
 
 const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
   targetDirectory,
   sliceId,
+  readOnly,
+  selectedTableOverride,
+  onSelectTableChange,
+  dbStatus,
 }) => {
-  const [viewMode, setViewMode] = React.useState<'grid' | 'erd'>('grid');
-  const [selectedTable, setSelectedTable] = React.useState<string | null>(null);
-  const [offset, setOffset] = React.useState(0);
-  const limit = 25;
+  const { t } = useI18n();
+  const studioReadOnly = useStudioReadOnly();
+  const effectiveReadOnly = (readOnly ?? studioReadOnly) || Boolean(dbStatus?.read_only_override);
 
+  const [viewMode, setViewMode] = React.useState<'grid' | 'erd'>('grid');
+  const [selectedTable, setSelectedTable] = React.useState<string | null>(selectedTableOverride ?? null);
+  const [prevTableOverride, setPrevTableOverride] = React.useState<string | null | undefined>(
+    selectedTableOverride,
+  );
+  const [limit, setLimit] = React.useState<DatabasePageSize>(DEFAULT_DATABASE_PAGE_SIZE);
+  const [offset, setOffset] = React.useState(0);
   const [editingCell, setEditingCell] = React.useState<EditingCellState | null>(null);
   const [savingCell, setSavingCell] = React.useState(false);
   const [cellError, setCellError] = React.useState<string | null>(null);
   const [lastPinnedHint, setLastPinnedHint] = React.useState<string | null>(null);
-  const [availableBaselines, setAvailableBaselines] = React.useState<StudioBaselineEntryV1[]>([]);
   const [selectedBaselineKey, setSelectedBaselineKey] = React.useState<string>('');
+  const [resettingSeed, setResettingSeed] = React.useState(false);
+  const [resetBanner, setResetBanner] = React.useState<{ ok: boolean; message: string } | null>(null);
 
-  React.useEffect(() => {
-    const controller = new AbortController();
-    appStudioApi
-      .getBaselines(targetDirectory, sliceId ?? undefined, controller.signal)
-      .then((res) => {
-        if (controller.signal.aborted) return;
-        setAvailableBaselines(res.baselines);
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) {
-          setAvailableBaselines([]);
-        }
-      });
-    return () => controller.abort();
-  }, [sliceId, targetDirectory]);
+  if (prevTableOverride !== selectedTableOverride) {
+    setPrevTableOverride(selectedTableOverride);
+    setSelectedTable(selectedTableOverride ?? null);
+    setOffset(0);
+    setEditingCell(null);
+    setCellError(null);
+    setLastPinnedHint(null);
+  }
+
+  const baselinesQuery = useStudioBaselines({
+    enabled: !effectiveReadOnly,
+    targetDirectory,
+    sliceId,
+  });
+  const availableBaselines = baselinesQuery.data?.baselines ?? EMPTY_BASELINES;
 
   const effectiveBaseline = React.useMemo(() => {
     if (availableBaselines.length === 0) return null;
     return (
-      availableBaselines.find(
-        (b) => `${b.module}/${b.baseline_id}@${b.version}` === selectedBaselineKey,
-      ) ?? availableBaselines[0]
+      availableBaselines.find((b) => formatBaselineKey(b) === selectedBaselineKey) ??
+      availableBaselines[0]
     );
   }, [availableBaselines, selectedBaselineKey]);
-  const [resettingSeed, setResettingSeed] = React.useState(false);
-  const [resetBanner, setResetBanner] = React.useState<{
-    ok: boolean;
-    message: string;
-  } | null>(null);
 
   const {
     tablesStatus,
@@ -175,6 +127,7 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
     setEditingCell(null);
     setCellError(null);
     setLastPinnedHint(null);
+    onSelectTableChange?.(tableName);
   };
 
   const handleAttachTable = (tableName: string) => {
@@ -203,7 +156,7 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
     columnType: string,
     nullable: boolean,
   ) => {
-    if (!page || page.primary_keys.length === 0) return;
+    if (effectiveReadOnly || !page || page.primary_keys.length === 0) return;
     const colMeta = page.columns.find((c) => c.name === columnName);
     if (colMeta?.primary_key || page.primary_keys.includes(columnName)) return;
     const rawVal = row[columnName];
@@ -220,7 +173,7 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
   };
 
   const handleCommitCellEdit = async () => {
-    if (!editingCell || !effectiveTable || savingCell) return;
+    if (effectiveReadOnly || !editingCell || !effectiveTable || savingCell) return;
     setSavingCell(true);
     setCellError(null);
     try {
@@ -253,6 +206,7 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
   };
 
   const handleResetSeed0 = async () => {
+    if (effectiveReadOnly) return;
     setResettingSeed(true);
     setResetBanner(null);
     setCellError(null);
@@ -295,13 +249,47 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
 
   const canPrev = offset > 0;
   const canNext = page ? offset + page.limit < page.total_count : false;
+  const dbEngineLabel = dbStatus ? formatDbEngineLabel(dbStatus.engine, t) : null;
+  const dbStatusNotice = resolveDbStatusNotice(dbStatus, dbEngineLabel, t);
+
+  const handlePageSizeChange = (value: string) => {
+    const nextSize = parseDatabasePageSize(value);
+    if (nextSize === null || nextSize === limit) return;
+    setLimit(nextSize);
+    setOffset(0);
+    setEditingCell(null);
+    setCellError(null);
+  };
+
+  const handleRefresh = () => {
+    if (viewMode === 'grid') {
+      reloadTables();
+      reloadRows();
+    } else {
+      erdState.refresh();
+    }
+  };
+
+  const dbStatusDotClass =
+    dbStatus && dbStatus.configured && dbStatus.reachable && dbStatus.engine !== 'unsupported'
+      ? 'bg-[var(--status-success)]'
+      : !dbStatus?.configured || dbStatus?.engine === 'unsupported'
+        ? 'bg-[var(--status-warning)]'
+        : 'bg-[var(--status-error)]';
+
+  const getCellTitle = (isPrimaryKey: boolean): string | undefined => {
+    if (effectiveReadOnly || !page) return undefined;
+    if (page.primary_keys.length === 0) return '该表缺少主键，不支持在线编辑';
+    if (isPrimaryKey) return '主键列不支持在线编辑';
+    return '双击编辑单元格';
+  };
 
   return (
     <div data-database-grid-erd-view="true" className="flex h-full min-h-0 flex-col bg-background">
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-edge-muted bg-background px-3 py-2">
-        <div className="flex flex-wrap items-center gap-2">
+      <div className="flex shrink-0 flex-nowrap items-center justify-between gap-2 overflow-x-auto border-b border-edge-muted bg-background px-3 py-2">
+        <div className="flex min-w-0 flex-nowrap items-center gap-2">
           {viewMode === 'grid' ? (
-            <label className="flex min-w-0 max-w-full items-center gap-1.5 text-xs">
+            <label className="flex min-w-0 shrink items-center gap-1.5 text-xs">
               <span className="shrink-0 font-medium text-muted-foreground">数据表</span>
               <select
                 aria-label="选择数据表"
@@ -309,7 +297,7 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
                 value={effectiveTable ?? ''}
                 onChange={(event) => handleSelectTable(event.target.value)}
                 disabled={tables.length === 0}
-                className="h-7 min-w-0 max-w-full rounded-md border border-edge-muted bg-background px-2 font-mono text-xs text-foreground"
+                className="h-7 min-w-0 max-w-52 rounded-md border border-edge-muted bg-background px-2 font-mono text-xs text-foreground"
               >
                 {tables.length === 0 ? (
                   <option value="">{tablesStatus === 'loaded' ? '暂无数据表' : '—'}</option>
@@ -324,25 +312,31 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
               </select>
             </label>
           ) : (
-            <span className="typography-ui-label font-semibold text-foreground">
+            <span className="truncate typography-ui-label font-semibold text-foreground">
               字段级 Foreign-Key ER 图
             </span>
           )}
 
-          {availableBaselines.length > 1 ? (
+          {dbStatus && dbEngineLabel ? (
+            <span
+              data-db-engine-badge={dbStatus.engine}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-muted/60 px-2 py-0.5 typography-micro font-medium text-foreground"
+            >
+              <span className={cn('size-1.5 shrink-0 rounded-full', dbStatusDotClass)} />
+              <span className="whitespace-nowrap">{dbEngineLabel}</span>
+            </span>
+          ) : null}
+
+          {!effectiveReadOnly && availableBaselines.length > 1 ? (
             <select
               aria-label="选择要恢复的数据基线"
               data-db-baseline-select="true"
-              value={
-                effectiveBaseline
-                  ? `${effectiveBaseline.module}/${effectiveBaseline.baseline_id}@${effectiveBaseline.version}`
-                  : ''
-              }
+              value={effectiveBaseline ? formatBaselineKey(effectiveBaseline) : ''}
               onChange={(event) => setSelectedBaselineKey(event.target.value)}
-              className="h-7 min-w-0 max-w-full rounded-md border border-edge-muted bg-background px-2 font-mono text-xs text-foreground"
+              className="h-7 min-w-0 max-w-44 rounded-md border border-edge-muted bg-background px-2 font-mono text-xs text-foreground"
             >
               {availableBaselines.map((b) => {
-                const key = `${b.module}/${b.baseline_id}@${b.version}`;
+                const key = formatBaselineKey(b);
                 return (
                   <option key={key} value={key}>
                     {b.module}/{b.baseline_id} (v{b.version})
@@ -352,23 +346,23 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
             </select>
           ) : null}
 
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            data-db-reset-seed0="true"
-            disabled={resettingSeed}
-            onClick={() => void handleResetSeed0()}
-            className="h-7 shrink-0 gap-1.5 whitespace-nowrap px-2.5 text-xs"
-          >
-            <Icon
-              name={resettingSeed ? 'loader-4' : 'restart'}
-              className={cn('size-3.5 shrink-0 text-muted-foreground', resettingSeed && 'animate-spin')}
-            />
-            <span>
-              {effectiveBaseline ? `重置 ${effectiveBaseline.baseline_id}` : '重置 seed0'}
-            </span>
-          </Button>
+          {!effectiveReadOnly ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              data-db-reset-seed0="true"
+              disabled={resettingSeed}
+              onClick={() => void handleResetSeed0()}
+              className="shrink-0"
+            >
+              <Icon
+                name={resettingSeed ? 'loader-4' : 'restart'}
+                className={cn('size-3.5 shrink-0 text-muted-foreground', resettingSeed && 'animate-spin')}
+              />
+              <span>{effectiveBaseline ? `重置 ${effectiveBaseline.baseline_id}` : '重置 seed0'}</span>
+            </Button>
+          ) : null}
 
           {viewMode === 'grid' && effectiveTable ? (
             <Button
@@ -377,7 +371,7 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
               variant="outline"
               data-table-attach-chat="true"
               onClick={() => handleAttachTable(effectiveTable)}
-              className="h-7 shrink-0 gap-1.5 whitespace-nowrap px-2.5 text-xs"
+              className="shrink-0"
             >
               <Icon name="chat-forward" className="size-3.5 shrink-0 text-muted-foreground" />
               <span>引用到对话</span>
@@ -385,25 +379,25 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
           ) : null}
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex shrink-0 flex-nowrap items-center gap-1.5">
           {lastPinnedHint ? (
             <span
               role="status"
               data-table-pinned-hint="true"
-              className="max-w-64 truncate rounded-md bg-muted/50 px-2 py-0.5 typography-micro text-foreground"
+              className="max-w-56 truncate rounded-md bg-muted/50 px-2 py-0.5 typography-micro text-foreground"
               title={lastPinnedHint}
             >
               {lastPinnedHint}
             </span>
           ) : null}
-          <div className="inline-flex items-center gap-0.5 oc-recessed rounded-lg p-0.5">
+          <div className="inline-flex shrink-0 items-center gap-0.5 oc-recessed rounded-lg p-0.5">
             <button
               type="button"
               data-db-view-mode="grid"
               aria-pressed={viewMode === 'grid'}
               onClick={() => setViewMode('grid')}
               className={cn(
-                'rounded px-2.5 py-1 typography-micro font-medium transition-colors',
+                'whitespace-nowrap rounded px-2.5 py-1 typography-micro font-medium transition-colors',
                 viewMode === 'grid'
                   ? 'oc-raised text-foreground'
                   : 'text-muted-foreground hover:text-foreground',
@@ -417,7 +411,7 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
               aria-pressed={viewMode === 'erd'}
               onClick={() => setViewMode('erd')}
               className={cn(
-                'rounded px-2.5 py-1 typography-micro font-medium transition-colors',
+                'whitespace-nowrap rounded px-2.5 py-1 typography-micro font-medium transition-colors',
                 viewMode === 'erd'
                   ? 'oc-raised text-foreground'
                   : 'text-muted-foreground hover:text-foreground',
@@ -427,46 +421,33 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
             </button>
           </div>
 
-          <Button
-            type="button"
-            size="icon"
-            variant="ghost"
-            aria-label="刷新数据视图"
-            onClick={() => {
-              if (viewMode === 'grid') {
-                reloadTables();
-                reloadRows();
-              } else {
-                erdState.refresh();
-              }
-            }}
-            className="h-7 w-7 shrink-0"
-          >
+          <Button type="button" size="icon" variant="ghost" aria-label="刷新数据视图" onClick={handleRefresh} className="shrink-0">
             <Icon name="refresh" className="size-3.5" />
           </Button>
         </div>
       </div>
 
+      {dbStatusNotice ? (
+        <div
+          role={dbStatusNotice.tone === 'error' ? 'alert' : 'status'}
+          data-db-status-notice="true"
+          className={cn('mx-3 mt-2 flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs', statusFill[dbStatusNotice.tone], statusText[dbStatusNotice.tone])}
+        >
+          <Icon name="error-warning" className="size-3.5 shrink-0" />
+          <span className="min-w-0 [overflow-wrap:anywhere]">{dbStatusNotice.message}</span>
+        </div>
+      ) : null}
+
       {resetBanner ? (
         <div
           role={resetBanner.ok ? 'status' : 'alert'}
-          className={cn(
-            'mx-3 mt-2 flex items-center justify-between gap-2 rounded-md border px-3 py-1.5 text-xs',
-            resetBanner.ok
-              ? 'border-border/70 bg-muted/40 text-foreground'
-              : 'border-destructive/40 bg-destructive/10 text-[var(--status-error-text)]',
-          )}
+          className={cn('mx-3 mt-2 flex items-center justify-between gap-2 rounded-md px-3 py-1.5 text-xs', resetBanner.ok ? `${statusFill.success} ${statusText.success}` : `${statusFill.error} ${statusText.error}`)}
         >
           <span className="inline-flex items-center gap-1.5">
             {resetBanner.ok ? <span className="size-1.5 shrink-0 rounded-full bg-[var(--status-success)]" /> : null}
             <span>{resetBanner.message}</span>
           </span>
-          <button
-            type="button"
-            aria-label="关闭基线提示"
-            onClick={() => setResetBanner(null)}
-            className="rounded p-0.5 hover:bg-background/50"
-          >
+          <button type="button" aria-label="关闭基线提示" onClick={() => setResetBanner(null)} className="rounded p-0.5 hover:bg-background/50">
             <Icon name="close" className="size-3" />
           </button>
         </div>
@@ -476,18 +457,13 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
         <div
           role="alert"
           data-db-cell-error="true"
-          className="mx-3 mt-2 flex items-center justify-between gap-2 rounded-md bg-[color-mix(in_srgb,var(--status-error)_9%,transparent)] px-3 py-1.5 text-xs text-[var(--status-error-text)]"
+          className={cn('mx-3 mt-2 flex items-center justify-between gap-2 rounded-md px-3 py-1.5 text-xs', statusFill.error, statusText.error)}
         >
           <div className="flex items-center gap-1.5">
             <Icon name="error-warning" className="size-3.5 shrink-0" />
             <span>{cellError}</span>
           </div>
-          <button
-            type="button"
-            aria-label="关闭单元格错误"
-            onClick={() => setCellError(null)}
-            className="rounded p-0.5 hover:bg-background/50"
-          >
+          <button type="button" aria-label="关闭单元格错误" onClick={() => setCellError(null)} className="rounded p-0.5 hover:bg-background/50">
             <Icon name="close" className="size-3" />
           </button>
         </div>
@@ -527,7 +503,7 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
                                 data-table-column-attach={col.name}
                                 onClick={() => handleAttachColumn(page.table_name, col)}
                                 title={`引用列 ${page.table_name}.${col.name} 到左侧对话`}
-                                className="inline-flex items-center gap-1 rounded font-mono font-semibold text-foreground transition-colors hover:text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                className="inline-flex items-center gap-1 rounded font-mono font-semibold text-foreground transition-colors hover:text-primary hover:underline"
                               >
                                 <span>{col.name}</span>
                               </button>
@@ -570,6 +546,7 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
                             <tr key={rowKey} className="hover:bg-muted/20">
                               {page.columns.map((col) => {
                                 const isEditing =
+                                  !effectiveReadOnly &&
                                   editingCell?.rowKey === rowKey &&
                                   editingCell?.columnName === col.name;
                                 const cellId = `${rowKey}:${col.name}`;
@@ -578,7 +555,8 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
                                   row[col.name] === null || row[col.name] === undefined;
                                 const isPrimaryKey =
                                   col.primary_key || page.primary_keys.includes(col.name);
-                                const canEdit = page.primary_keys.length > 0 && !isPrimaryKey;
+                                const canEdit =
+                                  !effectiveReadOnly && page.primary_keys.length > 0 && !isPrimaryKey;
 
                                 return (
                                   <td
@@ -586,22 +564,10 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
                                     data-db-cell={cellId}
                                     onDoubleClick={() => {
                                       if (canEdit) {
-                                        handleStartCellEdit(
-                                          rowKey,
-                                          row,
-                                          col.name,
-                                          col.type,
-                                          col.nullable,
-                                        );
+                                        handleStartCellEdit(rowKey, row, col.name, col.type, col.nullable);
                                       }
                                     }}
-                                    title={
-                                      page.primary_keys.length === 0
-                                        ? '该表缺少主键，不支持在线编辑'
-                                        : isPrimaryKey
-                                          ? '主键列不支持在线编辑'
-                                          : '双击编辑单元格'
-                                    }
+                                    title={getCellTitle(isPrimaryKey)}
                                     className={cn(
                                       'max-w-[16rem] border-e border-edge-muted px-2.5 py-1.5 font-mono typography-micro last:border-e-0',
                                       canEdit && 'cursor-pointer',
@@ -632,7 +598,7 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
                                               setEditingCell(null);
                                             }
                                           }}
-                                          className="h-6 min-w-0 flex-1 rounded border border-ring bg-background px-1.5 font-mono typography-micro text-foreground focus-visible:outline-none"
+                                          className="h-6 min-w-0 flex-1 rounded border border-edge bg-background px-1.5 font-mono typography-micro text-foreground outline-none"
                                         />
                                         {editingCell.nullable ? (
                                           <button
@@ -677,34 +643,37 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
                 </div>
               </div>
 
-              <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-edge-muted bg-muted/10 px-3 py-1.5 typography-micro text-muted-foreground">
+              <div className="flex shrink-0 flex-nowrap items-center justify-between gap-2 overflow-x-auto border-t border-edge-muted bg-muted/10 px-3 py-1.5 typography-micro text-muted-foreground">
                 <span className="min-w-0 truncate tabular-nums">
-                  共 {page.total_count} 行 · 双击单元格可直接编辑（校验失败自动回滚）
+                  {effectiveReadOnly
+                    ? t('studio.appMgmt.db.readOnlySummary', { count: page.total_count })
+                    : `共 ${page.total_count} 行 · 双击单元格可直接编辑（校验失败自动回滚）`}
                 </span>
-                <div className="flex shrink-0 items-center gap-1.5">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={!canPrev}
-                    onClick={() => setOffset((prev) => Math.max(0, prev - limit))}
-                    className="h-6 shrink-0 whitespace-nowrap px-2 typography-micro"
-                  >
+                <div className="flex shrink-0 flex-nowrap items-center gap-1.5">
+                  <Select value={String(limit)} onValueChange={handlePageSizeChange}>
+                    <SelectTrigger
+                      aria-label={t('studio.appMgmt.db.pageSizeAria')}
+                      data-db-page-size-select="true"
+                      className="shrink-0 tabular-nums"
+                    >
+                      <SelectValue>{t('studio.appMgmt.db.rowsPerPage', { count: limit })}</SelectValue>
+                    </SelectTrigger>
+                    <SelectContent>
+                      {DATABASE_PAGE_SIZE_OPTIONS.map((size) => (
+                        <SelectItem key={size} value={String(size)}>
+                          {t('studio.appMgmt.db.rowsPerPage', { count: size })}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <Button type="button" size="xs" variant="outline" disabled={!canPrev} onClick={() => setOffset((prev) => Math.max(0, prev - limit))} className="shrink-0">
                     <Icon name="arrow-left-s" className="size-3.5" />
                     <span>上一页</span>
                   </Button>
                   <span className="shrink-0 whitespace-nowrap px-1 font-mono tabular-nums">
-                    {page.total_count === 0 ? 0 : offset + 1}-
-                    {Math.min(offset + page.rows.length, page.total_count)} / {page.total_count}
+                    {page.total_count === 0 ? 0 : offset + 1}-{Math.min(offset + page.rows.length, page.total_count)} / {page.total_count}
                   </span>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={!canNext}
-                    onClick={() => setOffset((prev) => prev + limit)}
-                    className="h-6 shrink-0 whitespace-nowrap px-2 typography-micro"
-                  >
+                  <Button type="button" size="xs" variant="outline" disabled={!canNext} onClick={() => setOffset((prev) => prev + limit)} className="shrink-0">
                     <span>下一页</span>
                     <Icon name="arrow-right-s" className="size-3.5" />
                   </Button>
@@ -727,6 +696,10 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
 export const DatabaseGridAndErdView: React.FC<DatabaseGridAndErdViewProps> = ({
   targetDirectory,
   sliceId,
+  readOnly,
+  selectedTableOverride,
+  onSelectTableChange,
+  dbStatus,
 }) => {
   const normalizedTargetDirectory = normalizeStudioDirectory(targetDirectory) || targetDirectory;
   return (
@@ -734,6 +707,10 @@ export const DatabaseGridAndErdView: React.FC<DatabaseGridAndErdViewProps> = ({
       key={normalizedTargetDirectory}
       targetDirectory={normalizedTargetDirectory}
       sliceId={sliceId}
+      readOnly={readOnly}
+      selectedTableOverride={selectedTableOverride}
+      onSelectTableChange={onSelectTableChange}
+      dbStatus={dbStatus}
     />
   );
 };

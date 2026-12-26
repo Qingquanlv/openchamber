@@ -28,6 +28,7 @@ const globals = {
   CustomEvent: dom.CustomEvent,
   KeyboardEvent: dom.KeyboardEvent,
   MouseEvent: dom.MouseEvent,
+  PointerEvent: dom.PointerEvent,
   MutationObserver: dom.MutationObserver,
   ResizeObserver: dom.ResizeObserver,
   getComputedStyle: dom.getComputedStyle.bind(dom),
@@ -104,6 +105,34 @@ const couponApplyBodySchema = z.object({
 
 interface MockDataBackendState {
   unavailable: boolean;
+  healthReadOnly: boolean | null;
+  baselinesOverride: {
+    schema_version: '1';
+    catalog_path: string;
+    database_configured: boolean;
+    baselines: Array<{
+      module: string;
+      baseline_id: string;
+      version: string;
+      profile_path: string;
+      profile_sha256: string;
+      dump_path: string;
+      dump_sha256: string;
+      dump_size_bytes: number;
+      integrity_ok: boolean;
+      integrity_error: string | null;
+      application_id: string;
+      schema_id: string;
+      table_names: string[];
+      guarantees: Array<{
+        name: string;
+        description: string;
+        auth_login_path: string | null;
+        checks: Array<{ table: string; column: string; value: string; expect: 'present' | 'absent' }>;
+      }>;
+      forbidden_checks: Array<{ table: string; column: string; value: string; expect: 'present' | 'absent' }>;
+    }>;
+  } | null;
   openApiRoute?: { source: string; path: string };
   openApiCalls: Array<{ targetDir: string | null; onlyChanged: boolean; sliceId: string | null }>;
   componentsCalls: Array<{ targetDir: string | null; sliceId: string | null }>;
@@ -130,6 +159,8 @@ interface MockDataBackendState {
 
 const mockState: MockDataBackendState = {
   unavailable: false,
+  healthReadOnly: null,
+  baselinesOverride: null,
   openApiCalls: [],
   componentsCalls: [],
   componentsPayloadByDir: {},
@@ -161,6 +192,8 @@ const mockState: MockDataBackendState = {
 
 function resetMockState(): void {
   mockState.unavailable = false;
+  mockState.healthReadOnly = null;
+  mockState.baselinesOverride = null;
   delete mockState.openApiRoute;
   mockState.openApiCalls = [];
   mockState.componentsCalls = [];
@@ -705,7 +738,16 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
     });
   }
 
+  if (url.pathname === '/api/fda/health') {
+    if (mockState.healthReadOnly === null) {
+      return Response.json({ ok: true, status: 'ok' });
+    }
+    return Response.json({ ok: true, status: 'ok', read_only: mockState.healthReadOnly });
+  }
   if (url.pathname === '/api/fda/studio/baselines') {
+    if (mockState.baselinesOverride) {
+      return Response.json(mockState.baselinesOverride);
+    }
     return Response.json({
       schema_version: '1',
       catalog_path: '.fda/baselines/catalog.json',
@@ -1099,6 +1141,7 @@ const { I18nProvider } = await import('@/lib/i18n');
 const { TooltipProvider } = await import('@/components/ui/tooltip');
 const { useAppStudioStore } = await import('@/stores/useAppStudioStore');
 const { useAppStudioStageStore } = await import('@/stores/useAppStudioStageStore');
+const { useAppStudioDiagnosticsStore } = await import('@/stores/useAppStudioDiagnosticsStore');
 const { useInlineCommentDraftStore } = await import('@/stores/useInlineCommentDraftStore');
 const { useInputStore } = await import('@/sync/input-store');
 const { useProjectsStore } = await import('@/stores/useProjectsStore');
@@ -1106,6 +1149,8 @@ const { createProjectIdFromPath } = await import('@/lib/projectId');
 const { ProjectActionsRunnerContext } = await import('@/components/layout/projectActionsRunnerContext');
 testProjectId = createProjectIdFromPath('/workspace/shop-app') ?? 'proj-shop';
 const { DataBackendPane } = await import('./DataBackendPane');
+const { DatabaseGridAndErdView } = await import('./DatabaseGridAndErdView');
+const { DataBaselinesView } = await import('./DataBaselinesView');
 const { AppStudioStage } = await import('../AppStudioStage');
 
 let mountedRoot: Root | null = null;
@@ -1119,20 +1164,26 @@ async function flushMicrotasks(): Promise<void> {
   });
 }
 
-async function waitForCondition(predicate: () => boolean): Promise<void> {
+async function waitForCondition(predicate: () => boolean, timeoutMs = 3000): Promise<void> {
   for (let pass = 0; pass < 40; pass += 1) {
     if (predicate()) return;
     await act(async () => {
       await Promise.resolve();
     });
   }
+  const deadline = Date.now() + timeoutMs;
   while (!predicate()) {
+    if (Date.now() >= deadline) {
+      throw new Error(`waitForCondition timed out after ${timeoutMs}ms`);
+    }
     await new Promise<void>((resolve) => {
       let settled = false;
       let observer: MutationObserver | null = null;
       let unsubStage: (() => void) | null = null;
       let unsubApp: (() => void) | null = null;
+      let timer: ReturnType<typeof setTimeout> | null = null;
       const cleanup = () => {
+        if (timer !== null) clearTimeout(timer);
         stateWaiters.delete(wake);
         unsubStage?.();
         unsubApp?.();
@@ -1144,6 +1195,7 @@ async function waitForCondition(predicate: () => boolean): Promise<void> {
         cleanup();
         resolve();
       };
+      timer = setTimeout(wake, Math.max(10, deadline - Date.now()));
       unsubStage = useAppStudioStageStore.subscribe(wake);
       unsubApp = useAppStudioStore.subscribe(wake);
       if (container) {
@@ -1235,6 +1287,7 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
     resetMockState();
     useAppStudioStore.getState().resetStudioStateForTests();
     useAppStudioStageStore.getState().resetStageStateForTests();
+    useAppStudioDiagnosticsStore.getState().resetDiagnosticsForTests();
     useInputStore.getState().setComposerAddress(null);
     useInputStore.getState().setPendingInputText(null);
     useInlineCommentDraftStore.getState().clearDrafts({
@@ -1512,6 +1565,10 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
   });
 
   test('Row 2 DatabaseGridAndErdView supports inline edit with rollback on error, seed0 reset, and field ERD toggle', async () => {
+    mockState.healthReadOnly = false;
+    await act(async () => {
+      await useAppStudioDiagnosticsStore.getState().loadStudioHealth({ force: true });
+    });
     mount(<DataBackendPane initialSection="database" />);
     await flushMicrotasks();
 
@@ -1861,6 +1918,10 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
   });
 
   test('Row 3 DataBaselinesView lists multiple baselines, opens profile drawer, restores baseline, and prepares a new baseline', async () => {
+    mockState.healthReadOnly = false;
+    await act(async () => {
+      await useAppStudioDiagnosticsStore.getState().loadStudioHealth({ force: true });
+    });
     mount(<DataBackendPane initialSection="baselines" />);
     await flushMicrotasks();
 
@@ -2063,7 +2124,11 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
   });
 
   test('seed0 reset resets pagination offset to 0, stale component diagrams do not flash, and workspace switch resets local state', async () => {
-    mockState.totalOrderCount = 30;
+    mockState.healthReadOnly = false;
+    await act(async () => {
+      await useAppStudioDiagnosticsStore.getState().loadStudioHealth({ force: true });
+    });
+    mockState.totalOrderCount = 60;
     mount(<DataBackendPane initialSection="database" />);
     await flushMicrotasks();
 
@@ -2075,7 +2140,7 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
     await act(async () => {
       nextPageBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
-    await waitForCondition(() => mockState.rowCalls.some((call) => call.offset === 25));
+    await waitForCondition(() => mockState.rowCalls.some((call) => call.offset === 50));
 
     await act(async () => {
       container?.querySelector('[data-db-reset-seed0="true"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
@@ -2084,7 +2149,7 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
       () =>
         mockState.resetBaselineCalls.length === 1 &&
         mockState.rowCalls.at(-1)?.offset === 0 &&
-        (container?.textContent ?? '').includes('1-2 / 30'),
+        (container?.textContent ?? '').includes('1-2 / 60'),
     );
 
     const pkCell = container?.querySelector('[data-db-cell="1:id"]');
@@ -3311,5 +3376,260 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
     } finally {
       dom.happyDOM.setURL('https://local.test/');
     }
+  });
+
+  test('DatabaseGridAndErdView read-only mode hides mutations, uses shared Select for 50/100/200, resets offset on selectedTableOverride, and shows dbStatus engine', async () => {
+    mockState.totalOrderCount = 120;
+    const pressElement = async (target: Element | null | undefined) => {
+      if (!target) throw new Error('Expected element to press');
+      for (const type of [
+        'pointerover',
+        'pointerenter',
+        'pointermove',
+        'mousemove',
+        'pointerdown',
+        'mousedown',
+        'pointerup',
+        'mouseup',
+        'click',
+      ]) {
+        const init = { bubbles: true, cancelable: true, button: 0 };
+        await act(async () => {
+          target.dispatchEvent(
+            type.startsWith('pointer')
+              ? new PointerEvent(type, { ...init, pointerType: 'mouse' })
+              : new MouseEvent(type, init),
+          );
+        });
+      }
+    };
+
+    const cartDir = '/workspace/.worktrees/shop-app/cart-coupon';
+    const selectedChanges: Array<string | null> = [];
+    const renderGrid = (props: {
+      readOnly?: boolean;
+      selectedTableOverride?: string | null;
+      dbStatus?: {
+        schema_version: '1';
+        configured: boolean;
+        reachable: boolean;
+        engine: 'postgresql' | 'mysql' | 'sqlite' | 'unconfigured' | 'unsupported';
+        read_only_override: boolean;
+        code: string | null;
+        error: string | null;
+      };
+    }) =>
+      mount(
+        React.createElement(DatabaseGridAndErdView, {
+          targetDirectory: cartDir,
+          sliceId: 'cart-coupon',
+          readOnly: props.readOnly,
+          selectedTableOverride: props.selectedTableOverride,
+          onSelectTableChange: (next: string | null) => selectedChanges.push(next),
+          dbStatus: props.dbStatus,
+        }),
+      );
+
+    renderGrid({
+      selectedTableOverride: 'orders',
+      dbStatus: {
+        schema_version: '1',
+        configured: true,
+        reachable: true,
+        engine: 'postgresql',
+        read_only_override: false,
+        code: null,
+        error: null,
+      },
+    });
+    await waitForCondition(() => Boolean(container?.querySelector('[data-db-cell="1:status"]')));
+
+    expect(useAppStudioDiagnosticsStore.getState().studioHealthStatus).toBe('idle');
+    expect(container?.querySelector('[data-db-reset-seed0="true"]') === null).toBe(true);
+    expect(container?.querySelector('[data-db-baseline-select="true"]') === null).toBe(true);
+    expect(container?.querySelector('[data-db-engine-badge="postgresql"]')?.textContent).toContain('PostgreSQL');
+    expect(container?.textContent).not.toContain('双击单元格可直接编辑');
+
+    await act(async () => {
+      container
+        ?.querySelector('[data-db-cell="1:status"]')
+        ?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    });
+    expect(container?.querySelector('[data-db-cell-input="1:status"]') === null).toBe(true);
+
+    const pageSizeTrigger = container?.querySelector<HTMLButtonElement>(
+      '[data-db-page-size-select="true"][data-slot="select-trigger"]',
+    );
+    expect(pageSizeTrigger !== null).toBe(true);
+    expect(pageSizeTrigger?.textContent).toContain('50');
+    expect(container?.querySelector('select[data-db-page-size-select="true"]') === null).toBe(true);
+
+    await pressElement(pageSizeTrigger);
+    await waitForCondition(() => Boolean(document.querySelector('[data-slot="select-item"]')));
+    const optionValues = Array.from(document.querySelectorAll('[data-slot="select-item"]')).map(
+      (item) => item.textContent?.trim() ?? '',
+    );
+    expect(optionValues.some((label) => label.includes('50'))).toBe(true);
+    expect(optionValues.some((label) => label.includes('100'))).toBe(true);
+    expect(optionValues.some((label) => label.includes('200'))).toBe(true);
+
+    const opt100 = Array.from(document.querySelectorAll('[data-slot="select-item"]')).find((item) =>
+      item.textContent?.includes('100'),
+    );
+    await pressElement(opt100);
+    await waitForCondition(() => mockState.rowCalls.some((call) => call.table === 'orders' && call.limit === 100));
+
+    const opt200Trigger = container?.querySelector<HTMLButtonElement>(
+      '[data-db-page-size-select="true"][data-slot="select-trigger"]',
+    );
+    await pressElement(opt200Trigger);
+    await waitForCondition(() => Boolean(document.querySelector('[data-slot="select-item"]')));
+    const opt200 = Array.from(document.querySelectorAll('[data-slot="select-item"]')).find((item) =>
+      item.textContent?.includes('200'),
+    );
+    await pressElement(opt200);
+    await waitForCondition(() => mockState.rowCalls.some((call) => call.table === 'orders' && call.limit === 200));
+
+    await pressElement(
+      container?.querySelector<HTMLButtonElement>(
+        '[data-db-page-size-select="true"][data-slot="select-trigger"]',
+      ),
+    );
+    await waitForCondition(() => Boolean(document.querySelector('[data-slot="select-item"]')));
+    const opt50 = Array.from(document.querySelectorAll('[data-slot="select-item"]')).find((item) =>
+      item.textContent?.includes('50'),
+    );
+    await pressElement(opt50);
+    await waitForCondition(() => mockState.rowCalls.at(-1)?.limit === 50);
+
+    const nextPageBtn = Array.from(container?.querySelectorAll('button') ?? []).find((btn) =>
+      btn.textContent?.includes('下一页'),
+    );
+    await act(async () => {
+      nextPageBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await waitForCondition(() => mockState.rowCalls.some((call) => call.table === 'orders' && call.offset === 50));
+
+    renderGrid({
+      selectedTableOverride: 'coupons',
+      dbStatus: {
+        schema_version: '1',
+        configured: true,
+        reachable: true,
+        engine: 'unsupported',
+        read_only_override: false,
+        code: 'unsupported_engine',
+        error: null,
+      },
+    });
+    await waitForCondition(() => mockState.rowCalls.some((call) => call.table === 'coupons' && call.offset === 0));
+    expect(container?.querySelector('[data-db-engine-badge="unsupported"]')?.textContent).toContain(
+      'Unsupported database',
+    );
+    expect(container?.querySelector('[data-db-status-notice="true"]')?.textContent).toContain(
+      'Unsupported database',
+    );
+
+    renderGrid({
+      selectedTableOverride: 'orders',
+      readOnly: false,
+      dbStatus: {
+        schema_version: '1',
+        configured: true,
+        reachable: true,
+        engine: 'postgresql',
+        read_only_override: true,
+        code: null,
+        error: null,
+      },
+    });
+    await waitForCondition(() => mockState.rowCalls.at(-1)?.table === 'orders');
+    expect(mockState.rowCalls.at(-1)?.offset).toBe(0);
+    expect(container?.querySelector('[data-db-reset-seed0="true"]') === null).toBe(true);
+    expect(container?.querySelector('[data-db-baseline-select="true"]') === null).toBe(true);
+    expect(selectedChanges).toEqual([]);
+  });
+
+  test('DataBaselinesView renders table_names, guarantees checks, forbidden_checks, and enforces read-only mode and empty state', async () => {
+    const cartDir = '/workspace/.worktrees/shop-app/cart-coupon';
+    mockState.baselinesOverride = {
+      schema_version: '1',
+      catalog_path: '.fda/baselines/catalog.json',
+      database_configured: true,
+      baselines: [
+        {
+          module: 'orders',
+          baseline_id: 'coupon_ready',
+          version: '2',
+          profile_path: '.fda/baselines/orders/coupon_ready/2/profile.json',
+          profile_sha256: 'c'.repeat(64),
+          dump_path: '.fda/baselines/orders/coupon_ready/2/dump.sql',
+          dump_sha256: 'd'.repeat(64),
+          dump_size_bytes: 512,
+          integrity_ok: true,
+          integrity_error: null,
+          application_id: 'api',
+          schema_id: 'alembic_head',
+          table_names: ['orders', 'coupons'],
+          guarantees: [
+            {
+              name: 'active_coupon',
+              description: 'Active SAVE20 coupon exists',
+              auth_login_path: '/api/v1/login',
+              checks: [
+                { table: 'coupons', column: 'code', value: 'SAVE20', expect: 'present' },
+              ],
+            },
+          ],
+          forbidden_checks: [
+            { table: 'users', column: 'email', value: 'banned@example.com', expect: 'absent' },
+          ],
+        },
+      ],
+    };
+
+    mount(
+      React.createElement(DataBaselinesView, {
+        targetDirectory: cartDir,
+        sliceId: 'cart-coupon',
+        readOnly: true,
+      }),
+    );
+    await waitForCondition(() => Boolean(container?.querySelector('[data-baseline-entry="orders/coupon_ready@2"]')));
+
+    expect(container?.querySelector('[data-baselines-init-section="true"]') === null).toBe(true);
+    expect(container?.querySelector('[data-baseline-restore="orders/coupon_ready@2"]') === null).toBe(true);
+
+    const tablesEl = container?.querySelector('[data-baseline-tables="orders/coupon_ready@2"]');
+    expect(tablesEl?.textContent).toContain('orders');
+    expect(tablesEl?.textContent).toContain('coupons');
+
+    const checksEl = container?.querySelector(
+      '[data-baseline-guarantee-checks="orders/coupon_ready@2:active_coupon"]',
+    );
+    expect(checksEl?.textContent).toContain('coupons.code = SAVE20');
+    expect(checksEl?.textContent).toContain('Must exist');
+
+    const forbiddenEl = container?.querySelector('[data-baseline-forbidden-checks="orders/coupon_ready@2"]');
+    expect(forbiddenEl?.textContent).toContain('users.email = banned@example.com');
+    expect(forbiddenEl?.textContent).toContain('Must be absent');
+
+    mockState.baselinesOverride = {
+      schema_version: '1',
+      catalog_path: '.fda/baselines/catalog.json',
+      database_configured: true,
+      baselines: [],
+    };
+    mount(
+      React.createElement(DataBaselinesView, {
+        targetDirectory: '/workspace/.worktrees/shop-app/billing-ws',
+        sliceId: 'billing-ws',
+        readOnly: true,
+      }),
+    );
+    await waitForCondition(() => Boolean(container?.querySelector('[data-baselines-empty="true"]')));
+    const emptyText = container?.querySelector('[data-baselines-empty="true"]')?.textContent ?? '';
+    expect(emptyText).toContain('read-only');
+    expect(emptyText).not.toContain('下方');
   });
 });
