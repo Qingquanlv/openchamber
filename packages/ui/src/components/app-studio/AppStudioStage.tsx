@@ -8,7 +8,7 @@ import { ScrollShadow, ScrollShadowBands } from '@/components/ui/ScrollShadow';
 import { scrollTabsWithWheel } from '@/components/ui/tab-strip-wheel';
 import { useRestoredPreview } from '@/hooks/useAppStudioPreviewBridge';
 import { Spinner } from '@/components/ui/spinner';
-import { useActiveProjectLayoutMode, usePreviewScope } from '@/hooks/useAppStudioSync';
+import { useActiveProjectLayoutMode, usePreviewRequirementsSync, usePreviewScope } from '@/hooks/useAppStudioSync';
 import { useActiveStageTabRef, useElementWidth } from '@/hooks/useAppStudioWorkspaceHooks';
 import { useEffectiveStudioScope } from '@/hooks/useEffectiveStudioScope';
 import { useConsumeHostedInitialPrompt } from '@/hooks/useHostedInitialPrompt';
@@ -50,7 +50,6 @@ export const AppStudioStage: React.FC = () => {
   const activeRequirementStatus = useAppStudioStore((state) => state.activeRequirementStatus);
   const activeChatScopeKind = useAppStudioStore((state) => state.activeChatScopeKind);
   const requirementsByProject = useAppStudioStore((state) => state.requirementsByProject);
-  const loadProjectRequirements = useAppStudioStore((state) => state.loadProjectRequirements);
 
   const runDeepAcceptance = useAppStudioStageStore((state) => state.runDeepAcceptance);
   const runFinalizeSlice = useAppStudioStageStore((state) => state.runFinalizeSlice);
@@ -103,21 +102,13 @@ export const AppStudioStage: React.FC = () => {
   const isPreviewTab = activeStageTab === 'preview';
   const waitingForPreview = previewStatus === 'inactive' && !draftPrototypeUrl;
   const retryPreview = scopeStatus === 'failed' ? retryScope : previewStatus === 'failed' ? reloadTargets : undefined;
-  React.useEffect(() => {
-    if (!isPreviewTab || !projectDir || !activeSliceId || showLivePreview || scopeStatus !== 'ready' || !activeReq) {
-      return;
-    }
-    if (previewReloadNonce > 0) {
-      void loadProjectRequirements(projectDir, { force: true });
-    }
-    if (activeReq.prototypeReady) {
-      return;
-    }
-    const timer = window.setInterval(() => {
-      void loadProjectRequirements(projectDir, { force: true });
-    }, 5000);
-    return () => window.clearInterval(timer);
-  }, [activeReq, activeSliceId, isPreviewTab, loadProjectRequirements, previewReloadNonce, projectDir, scopeStatus, showLivePreview]);
+  usePreviewRequirementsSync({
+    enabled: Boolean(isPreviewTab && projectDir && activeSliceId && !showLivePreview && scopeStatus === 'ready' && activeReq),
+    workspaceKey,
+    projectDir,
+    previewReloadNonce,
+    prototypeReady: Boolean(activeReq?.prototypeReady),
+  });
   const denseHeader = headerWidth > 0 && headerWidth < 460;
   const drawerTarget = effectiveTargetDirectory ?? projectDir;
   const activeTabRef = useActiveStageTabRef(activeStageTab, headerWidth, locale, primaryCta.kind);

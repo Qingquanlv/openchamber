@@ -92,6 +92,7 @@ interface AppStudioState {
 const AUTO_REQUIREMENTS_TTL_MS = 15_000;
 const inFlightRequirements = new Map<string, Promise<ProjectRequirementTreeV1 | null>>();
 const lastLoadedRequirementsAt = new Map<string, number>();
+const requirementsLoadGeneration = new Map<string, number>();
 const inFlightWarmups = new Map<string, Promise<void>>();
 
 function registerFdaWorktreeInSessionUI(
@@ -232,10 +233,14 @@ export const useAppStudioStore = create<AppStudioState>()(
           }));
 
           const current = captureRuntimeInstance();
+          const generation = (requirementsLoadGeneration.get(dir) ?? 0) + 1;
+          requirementsLoadGeneration.set(dir, generation);
+          const isLatest = () => current() && requirementsLoadGeneration.get(dir) === generation;
+
           const task = (async (): Promise<ProjectRequirementTreeV1 | null> => {
             try {
               const tree = await appStudioApi.getProjectRequirements(dir);
-              if (!current()) return null;
+              if (!isLatest()) return null;
               const normTreeDir = normalizeStudioDirectory(tree.project_dir) || dir;
               const now = Date.now();
               lastLoadedRequirementsAt.set(dir, now);
@@ -260,7 +265,7 @@ export const useAppStudioStore = create<AppStudioState>()(
               }));
               return tree;
             } catch (error) {
-              if (!current()) return null;
+              if (!isLatest()) return null;
               const msg = error instanceof Error ? error.message : String(error);
               set((state) => ({
                 requirementsLoadingByProject: { ...state.requirementsLoadingByProject, [dir]: false },
@@ -292,21 +297,26 @@ export const useAppStudioStore = create<AppStudioState>()(
           const pending = inFlightWarmups.get(dir);
           if (pending) return pending;
 
+          const current = captureRuntimeInstance();
           const task = (async () => {
             try {
               await appStudioApi.warmupProject(dir, { background: true });
-            } catch {
-              void 0;
-            } finally {
+              if (!current()) return;
               set((state) => ({
                 warmedProjectDirs: { ...state.warmedProjectDirs, [dir]: true },
               }));
-              inFlightWarmups.delete(dir);
+            } catch {
+              void 0;
             }
           })();
 
-          inFlightWarmups.set(dir, task);
-          return task;
+          const tracked = task.finally(() => {
+            if (inFlightWarmups.get(dir) === tracked) {
+              inFlightWarmups.delete(dir);
+            }
+          });
+          inFlightWarmups.set(dir, tracked);
+          return tracked;
         },
 
         selectGlobalChat: ({ projectId, projectDirectory, sessionId }) => {
@@ -468,40 +478,51 @@ export const useAppStudioStore = create<AppStudioState>()(
           const trimmed = firstMessage.trim();
           if (!dir || !trimmed) return null;
 
+          const current = captureRuntimeInstance();
           set({ creatingRequirement: true, createRequirementError: null });
           try {
             const intake = await appStudioApi.intakeSlice({
               projectDir: dir,
               firstMessage: trimmed,
             });
-            await get().loadProjectRequirements(dir, { force: true });
-            const wtDir = normalizeStudioDirectory(intake.worktree_dir) || intake.worktree_dir;
+            if (!current()) return null;
+            const tree = await get().loadProjectRequirements(dir, { force: true });
+            if (!current()) return null;
+            const loadedSlice = tree?.active.find((item) => item.slice_id === intake.slice_id);
+            const wtDir =
+              normalizeStudioDirectory(loadedSlice?.worktree_dir || intake.worktree_dir) ||
+              loadedSlice?.worktree_dir ||
+              intake.worktree_dir;
             const node: RequirementRowNode = {
               kind: 'requirement',
               sliceId: intake.slice_id,
-              title: intake.title,
-              requirement: trimmed,
-              track: intake.track,
-              scope: intake.scope,
-              status: 'clarifying',
-              lifecycle: 'clarifying',
+              title: loadedSlice?.title || intake.title,
+              requirement: loadedSlice?.requirement || trimmed,
+              track: loadedSlice?.track ?? intake.track,
+              scope: loadedSlice?.scope ?? intake.scope,
+              status: loadedSlice?.status ?? 'clarifying',
+              lifecycle: loadedSlice?.lifecycle ?? 'clarifying',
               projectId,
               projectDirectory: dir,
               worktreeDir: wtDir,
-              branch: `slice/${intake.slice_id}`,
-              sessionId: null,
-              previewReady: false,
-              previewDirty: false,
-              fastVerifyPassed: false,
-              deepAcceptancePassed: false,
-              startedAt: null,
-              terminalAt: null,
-              archived: false,
+              branch: loadedSlice?.branch || `slice/${intake.slice_id}`,
+              sessionId: loadedSlice?.main_session_id ?? null,
+              prototypeReady: loadedSlice?.prototype_ready ?? false,
+              previewReady: loadedSlice?.preview_ready ?? false,
+              previewDirty: loadedSlice?.preview_dirty ?? false,
+              fastVerifyPassed: loadedSlice?.fast_verify_passed ?? false,
+              deliveryGate: loadedSlice?.delivery_gate,
+              primaryCta: loadedSlice?.primary_cta ?? null,
+              deepAcceptancePassed: loadedSlice?.deep_acceptance_passed ?? false,
+              startedAt: loadedSlice?.started_at ?? null,
+              terminalAt: loadedSlice?.terminal_at ?? null,
+              archived: loadedSlice?.archived ?? false,
             };
             set({ creatingRequirement: false, newRequirementProjectDir: null });
             get().selectRequirement(node, { initialPrompt: trimmed });
             return node;
           } catch (error) {
+            if (!current()) return null;
             const msg = error instanceof Error ? error.message : String(error);
             set({ creatingRequirement: false, createRequirementError: msg });
             return null;
@@ -552,6 +573,7 @@ export const useAppStudioStore = create<AppStudioState>()(
         resetStudioStateForTests: () => {
           inFlightRequirements.clear();
           lastLoadedRequirementsAt.clear();
+          requirementsLoadGeneration.clear();
           inFlightWarmups.clear();
           set({
             activeStageTab: 'preview',
@@ -609,3 +631,27 @@ export const useAppStudioStore = create<AppStudioState>()(
     { name: 'app-studio-store' },
   ),
 );
+
+subscribeRuntimeEndpointChanged(() => {
+  lastLoadedRequirementsAt.clear();
+  requirementsLoadGeneration.clear();
+  inFlightWarmups.clear();
+  useAppStudioStore.setState((state) => {
+    const nextLoading: { [projectDir: string]: boolean } = {};
+    const nextErrors: { [projectDir: string]: string | null } = {};
+    for (const dir of Object.keys(state.requirementsLoadingByProject)) {
+      nextLoading[dir] = false;
+    }
+    for (const dir of Object.keys(state.requirementsErrorByProject)) {
+      nextErrors[dir] = null;
+    }
+    return {
+      requirementsByProject: {},
+      requirementsLoadingByProject: nextLoading,
+      requirementsErrorByProject: nextErrors,
+      warmedProjectDirs: {},
+      creatingRequirement: false,
+      createRequirementError: null,
+    };
+  });
+});

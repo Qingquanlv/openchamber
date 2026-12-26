@@ -3,6 +3,7 @@ import { normalizeStudioDirectory } from '@/components/app-studio/sidebar/projec
 import { appStudioApi, type AppStudioSseEvent } from '@/lib/app-studio/apiClient';
 import {
   formatCaughtError,
+  hasSseKey,
   isAbortCause,
   readSseBool,
   readSseNullableNumber,
@@ -11,6 +12,7 @@ import {
   readSseString,
   stripSourceLineSuffix,
 } from '@/lib/app-studio/appStudioUtils';
+import { getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 export { stripSourceLineSuffix };
 import {
   formatPreviewTargetOrigin,
@@ -258,7 +260,13 @@ export function useUnifiedTestsHub(options: {
   const normalizedTargetDir = targetDirectory
     ? normalizeStudioDirectory(targetDirectory) || targetDirectory
     : null;
-  const scopeKey = enabled && normalizedTargetDir ? `${normalizedTargetDir}::${sliceId ?? ''}` : '';
+  const runtimeKey = React.useSyncExternalStore(
+    subscribeRuntimeEndpointChanged,
+    getRuntimeKey,
+    getRuntimeKey,
+  );
+  const scopeKey =
+    enabled && normalizedTargetDir ? `${runtimeKey}::${normalizedTargetDir}::${sliceId ?? ''}` : '';
 
   const [nonce, setNonce] = React.useState(0);
   const [testsState, setTestsState] = React.useState<{
@@ -278,12 +286,15 @@ export function useUnifiedTestsHub(options: {
   const unmountedRef = React.useRef(false);
   const activeRunRef = React.useRef<ActiveRunToken | null>(null);
   const itemsSnapshotRef = React.useRef<readonly UnifiedTestItem[]>([]);
+  const logSeqRef = React.useRef(0);
 
   const scopedData = testsState.scopeKey === scopeKey ? testsState.data : null;
   itemsSnapshotRef.current = scopedData?.items ?? [];
 
   React.useEffect(() => {
     unmountedRef.current = false;
+    setLiveOverrides(new Map());
+    setRunState(INITIAL_RUN_STATE);
     return () => {
       unmountedRef.current = true;
       activeRunRef.current?.controller.abort();
@@ -478,7 +489,7 @@ export function useUnifiedTestsHub(options: {
                 const nextLogs = [
                   ...prev.logs,
                   {
-                    id: `${prev.logs.length}-${caseId ?? 'log'}`,
+                    id: `${++logSeqRef.current}-${caseId ?? 'log'}`,
                     level,
                     message,
                     caseId,
@@ -568,9 +579,9 @@ export function useUnifiedTestsHub(options: {
                   runId: null,
                   targetItemId: null,
                   isStopping: false,
-                  passed: passed || prev.passed,
-                  failed: failed || prev.failed,
-                  total: total > 0 ? total : prev.total,
+                  passed: hasSseKey(event.data, 'passed') ? passed : prev.passed,
+                  failed: hasSseKey(event.data, 'failed') ? failed : prev.failed,
+                  total: hasSseKey(event.data, 'total') && total > 0 ? total : prev.total,
                   error: nextError,
                 };
               });

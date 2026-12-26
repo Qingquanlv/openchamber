@@ -158,7 +158,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
     iframeRef,
   });
   const isDraftPrototype = !enabled && Boolean(draftPrototypeUrl);
-  const activeSettings = activeTargetDir ? settingsByDir[activeTargetDir] : undefined;
+  const activeSettings = effectiveTargetDir ? settingsByDir[effectiveTargetDir] : undefined;
   const draftIframeSrc = React.useMemo(() => {
     if (!draftPrototypeUrl) return 'about:blank';
     if (!selectedActorId) return draftPrototypeUrl;
@@ -228,7 +228,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
   usePreviewPostMessageBridge({
     enabled,
     iframeRef,
-    targetDirectory: activeTargetDir,
+    targetDirectory: effectiveTargetDir,
     sessionId: currentSessionId,
     previewPath,
     onRouteSync: markRouteChangedFromIframe,
@@ -268,11 +268,6 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
     setStagedEditsBySelector({});
     setInspectorStatus(null);
     bumpPreviewReload(workspaceKey);
-    try {
-      iframeRef.current?.contentWindow?.location.reload();
-    } catch {
-      void 0;
-    }
   };
 
   const handleIframeLoad = () => {
@@ -391,10 +386,10 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
     setThemeDraftOverride(nextDraft);
     setThemeSaveStatus(null);
     pushThemeDraftToIframe(nextDraft);
-    if (!activeTargetDir) return;
+    if (!effectiveTargetDir) return;
     setThemeSaving(true);
     try {
-      const updated = await applyThemePreset(activeTargetDir, presetId);
+      const updated = await applyThemePreset(effectiveTargetDir, presetId);
       if (themeRequestGenRef.current !== requestGen) return;
       if (updated?.tokens_css) {
         postMessageToPreviewFrame(iframeRef.current, {
@@ -429,8 +424,8 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
     setThemeSaving(true);
     setThemeSaveStatus(null);
     try {
-      if (effectiveThemeDraft.presetId && activeTargetDir) {
-        const updated = await applyThemePreset(activeTargetDir, effectiveThemeDraft.presetId);
+      if (effectiveThemeDraft.presetId && effectiveTargetDir) {
+        const updated = await applyThemePreset(effectiveTargetDir, effectiveThemeDraft.presetId);
         if (updated) {
           setThemeSaveStatus({
             ok: true,
@@ -625,7 +620,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
       themeSaving={themeSaving}
       themeSaveStatus={themeSaveStatus}
       canPersistThemeCss={Boolean(
-        (effectiveThemeDraft.presetId && activeTargetDir) ||
+        (effectiveThemeDraft.presetId && effectiveTargetDir) ||
           (activeSettings?.tokens_css_path && runtimeApis?.files?.writeFile),
       )}
       iframeSrc={iframeSrc}

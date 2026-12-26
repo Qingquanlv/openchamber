@@ -439,15 +439,18 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
     if (existingLoad) {
       return existingLoad;
     }
+    const current = captureRuntimeInstance();
     set((state) => ({
       settingsStatusByDir: { ...state.settingsStatusByDir, [norm]: 'loading' },
     }));
     const taskPromise = (async (): Promise<StudioSettingsData | null> => {
       try {
         const settings = await appStudioApi.getSettings(norm);
+        if (!current()) return null;
         set((state) => loadedStudioSettings(state, norm, settings));
         return settings;
       } catch {
+        if (!current()) return null;
         set((state) => ({
           settingsStatusByDir: { ...state.settingsStatusByDir, [norm]: 'error' },
         }));
@@ -466,15 +469,18 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
   applyThemePreset: async (targetDir, presetId) => {
     const norm = normalizeStudioDirectory(targetDir) || targetDir;
     if (!norm) return null;
+    const current = captureRuntimeInstance();
     set({ settingsSaving: true });
     try {
       const updated = await appStudioApi.updateSettings({ targetDir: norm, themePreset: presetId });
+      if (!current()) return null;
       set((state) => ({
         settingsSaving: false,
         ...loadedStudioSettings(state, norm, updated),
       }));
       return updated;
     } catch {
+      if (!current()) return null;
       set({ settingsSaving: false });
       return null;
     }
@@ -483,15 +489,18 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
   saveEnvUpdates: async (targetDir, envUpdates) => {
     const norm = normalizeStudioDirectory(targetDir) || targetDir;
     if (!norm) return null;
+    const current = captureRuntimeInstance();
     set({ settingsSaving: true });
     try {
       const updated = await appStudioApi.updateSettings({ targetDir: norm, envUpdates });
+      if (!current()) return null;
       set((state) => ({
         settingsSaving: false,
         ...loadedStudioSettings(state, norm, updated),
       }));
       return updated;
     } catch {
+      if (!current()) return null;
       set({ settingsSaving: false });
       return null;
     }
@@ -784,6 +793,7 @@ useInlineCommentDraftStore.subscribe((state, prevState) => {
 });
 
 subscribeRuntimeEndpointChanged(() => {
+  inFlightSettingsLoads.clear();
   useAppStudioStageStore.setState({
     previewTargets: [],
     lastRegisteredTarget: null,
@@ -791,10 +801,17 @@ subscribeRuntimeEndpointChanged(() => {
     previewOrigin: null,
     previewTargetsStatus: 'pending',
     previewPortInput: '5173',
+    previewRuntimeError: null,
+    settingsByDir: {},
+    settingsStatusByDir: {},
+    settingsSaving: false,
     ...emptyStudioPreviewRoles(),
+    buildStreamByWorkspace: {},
     deepAcceptanceBySlice: {},
     qualityOpen: null,
     finalizePendingBySlice: {},
     finalizeErrorBySlice: {},
+    blockedGlobalEdit: null,
+    contractDriftBySlice: {},
   });
 });

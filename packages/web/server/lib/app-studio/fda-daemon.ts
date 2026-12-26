@@ -234,8 +234,8 @@ export function createFdaDaemonManager(options: FdaDaemonOptions = {}): FdaDaemo
   let activeRequests = 0;
   let consecutiveCrashes = 0;
   let hasStartedOnce = false;
-  let stopping = false;
   let disposed = false;
+  const intentionallyStopped = new WeakSet<ChildProcess>();
 
   const clearTimers = () => {
     if (restartTimer) {
@@ -307,19 +307,17 @@ export function createFdaDaemonManager(options: FdaDaemonOptions = {}): FdaDaemo
   };
 
   const scheduleIdleStop = () => {
-    if (idleMs <= 0 || disposed || stopping || activeRequests > 0 || !childProcess) return;
+    if (idleMs <= 0 || disposed || activeRequests > 0 || !childProcess) return;
     if (idleTimer) clearTimeout(idleTimer);
     idleTimer = setTimeout(() => {
       idleTimer = null;
-      if (disposed || stopping || activeRequests > 0) return;
+      if (disposed || activeRequests > 0) return;
       const proc = childProcess;
       if (!proc) return;
-      stopping = true;
+      intentionallyStopped.add(proc);
       childProcess = null;
       endpoint = null;
-      void terminateChild(proc).finally(() => {
-        stopping = false;
-      });
+      void terminateChild(proc);
     }, idleMs);
     idleTimer.unref?.();
   };
@@ -367,6 +365,7 @@ export function createFdaDaemonManager(options: FdaDaemonOptions = {}): FdaDaemo
         if (settled) return;
         settled = true;
         clearTimeout(startupTimer);
+        intentionallyStopped.add(proc);
         if (childProcess === proc) {
           childProcess = null;
           endpoint = null;
@@ -452,7 +451,7 @@ export function createFdaDaemonManager(options: FdaDaemonOptions = {}): FdaDaemo
           failStartup(new Error(`fda serve exited before ready (${reason})${detail ? `: ${detail}` : ''}`));
           return;
         }
-        if (!disposed && !stopping && hasStartedOnce) {
+        if (!disposed && !intentionallyStopped.has(proc) && hasStartedOnce) {
           consecutiveCrashes += 1;
           if (consecutiveCrashes <= MAX_CONSECUTIVE_CRASHES) {
             const backoffMs = Math.min(1_000, 50 * Math.pow(2, consecutiveCrashes - 1));
@@ -582,7 +581,11 @@ export function createFdaDaemonManager(options: FdaDaemonOptions = {}): FdaDaemo
           if (!req.complete) onClientAbort();
         };
 
+        let activeDrainCleanup: (() => void) | null = null;
+
         const cleanup = () => {
+          activeDrainCleanup?.();
+          activeDrainCleanup = null;
           res.off('close', onResClose);
           res.off('finish', onResFinish);
           req.off('aborted', onClientAbort);
@@ -597,13 +600,20 @@ export function createFdaDaemonManager(options: FdaDaemonOptions = {}): FdaDaemo
         req.on('close', onReqClose);
 
         upstreamReq.on('error', (error) => {
-          if (!aborted && !responseReceived && canRetryRefused && isRetryableUpstreamDisconnect(error)) {
+          if (!aborted && !responseReceived && isRetryableUpstreamDisconnect(error)) {
             if (endpoint === target) {
+              const staleProc = childProcess;
               endpoint = null;
               childProcess = null;
+              if (staleProc && isChildProcessAlive(staleProc)) {
+                intentionallyStopped.add(staleProc);
+                void terminateChild(staleProc);
+              }
             }
-            finish('retry');
-            return;
+            if (canRetryRefused) {
+              finish('retry');
+              return;
+            }
           }
           if (!aborted && !res.headersSent && !res.writableEnded) {
             res.status(502).json({
@@ -646,6 +656,7 @@ export function createFdaDaemonManager(options: FdaDaemonOptions = {}): FdaDaemo
             res.socket?.setNoDelay?.(true);
 
             const onDrain = () => upstreamRes.resume();
+            activeDrainCleanup = () => res.off('drain', onDrain);
             upstreamRes.on('data', (chunk: Buffer) => {
               if (aborted || res.writableEnded || res.destroyed) return;
               const accepted = res.write(chunk);
@@ -710,9 +721,9 @@ export function createFdaDaemonManager(options: FdaDaemonOptions = {}): FdaDaemo
 
   const stop = async (): Promise<void> => {
     disposed = true;
-    stopping = true;
     clearTimers();
     const proc = childProcess;
+    if (proc) intentionallyStopped.add(proc);
     childProcess = null;
     endpoint = null;
     await terminateChild(proc);
@@ -725,7 +736,6 @@ export function createFdaDaemonManager(options: FdaDaemonOptions = {}): FdaDaemo
       tokenDir = null;
       tokenFilePath = null;
     }
-    stopping = false;
   };
 
   return {

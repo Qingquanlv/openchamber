@@ -1,9 +1,11 @@
 import React from 'react';
 import { formatCaughtError, isAbortCause } from '@/lib/app-studio/appStudioUtils';
+import { getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 
 export type ScopedQueryStatus = 'idle' | 'loading' | 'loaded' | 'error';
 
 export interface ScopedQueryState<T> {
+  runtimeKey: string;
   scopeKey: string;
   status: ScopedQueryStatus;
   data: T | null;
@@ -29,8 +31,14 @@ export function useScopedStudioQuery<T>(options: {
     requestKey = scopeKey,
   } = options;
 
+  const runtimeKey = React.useSyncExternalStore(
+    subscribeRuntimeEndpointChanged,
+    getRuntimeKey,
+    getRuntimeKey,
+  );
   const [nonce, setNonce] = React.useState(0);
   const [state, setState] = React.useState<ScopedQueryState<T>>({
+    runtimeKey: '',
     scopeKey: '',
     status: 'idle',
     data: null,
@@ -44,15 +52,16 @@ export function useScopedStudioQuery<T>(options: {
 
   React.useEffect(() => {
     if (!enabled || !scopeKey) {
-      setState({ scopeKey: '', status: 'idle', data: null, error: null });
+      setState({ runtimeKey: '', scopeKey: '', status: 'idle', data: null, error: null });
       return;
     }
 
     const controller = new AbortController();
     setState((prev) => ({
+      runtimeKey,
       scopeKey,
       status: 'loading',
-      data: prev.scopeKey === scopeKey ? prev.data : null,
+      data: prev.runtimeKey === runtimeKey && prev.scopeKey === scopeKey ? prev.data : null,
       error: null,
     }));
     onBeforeFetchRef.current?.();
@@ -61,14 +70,19 @@ export function useScopedStudioQuery<T>(options: {
       .current(controller.signal)
       .then((data) => {
         if (controller.signal.aborted) return;
-        setState({ scopeKey, status: 'loaded', data, error: null });
+        setState({ runtimeKey, scopeKey, status: 'loaded', data, error: null });
       })
       .catch((cause: unknown) => {
         if (controller.signal.aborted || isAbortCause(cause)) return;
         setState((prev) => ({
+          runtimeKey,
           scopeKey,
           status: 'error',
-          data: resetDataOnError ? null : prev.scopeKey === scopeKey ? prev.data : null,
+          data: resetDataOnError
+            ? null
+            : prev.runtimeKey === runtimeKey && prev.scopeKey === scopeKey
+              ? prev.data
+              : null,
           error: formatCaughtError(cause, errorFallback),
         }));
       });
@@ -76,16 +90,17 @@ export function useScopedStudioQuery<T>(options: {
     return () => {
       controller.abort();
     };
-  }, [enabled, errorFallback, nonce, requestKey, resetDataOnError, scopeKey]);
+  }, [enabled, errorFallback, nonce, requestKey, resetDataOnError, runtimeKey, scopeKey]);
 
   const refresh = React.useCallback(() => {
     setNonce((prev) => prev + 1);
   }, []);
 
-  const scopedData = state.scopeKey === scopeKey ? state.data : null;
+  const matchesScope = state.runtimeKey === runtimeKey && state.scopeKey === scopeKey;
+  const scopedData = matchesScope ? state.data : null;
   const scopedStatus: ScopedQueryStatus =
-    state.scopeKey === scopeKey ? state.status : enabled && scopeKey ? 'loading' : 'idle';
-  const scopedError = state.scopeKey === scopeKey ? state.error : null;
+    matchesScope ? state.status : enabled && scopeKey ? 'loading' : 'idle';
+  const scopedError = matchesScope ? state.error : null;
 
   return {
     status: scopedStatus,

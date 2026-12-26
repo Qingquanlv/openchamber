@@ -409,6 +409,7 @@ interface SharedInsightsEntry {
   subscribers: Map<symbol, SubscriberMeta>;
   inFlight: AbortController | null;
   pollTimer: ReturnType<typeof setTimeout> | null;
+  consecutiveErrors: number;
   lastQualityRunning: boolean;
   lastWorkflowRunning: boolean;
   visibilityBound: boolean;
@@ -480,7 +481,11 @@ function scheduleEntryPoll(entry: SharedInsightsEntry): void {
   const workflowRunning = hasBusySubscriber(entry) || entry.lastWorkflowRunning;
   const shouldPoll = entry.lastQualityRunning || (follow && workflowRunning && !hidden);
   if (!shouldPoll) return;
-  const intervalMs = entry.lastQualityRunning ? 2500 : 5000;
+  const baseIntervalMs = entry.lastQualityRunning ? 2500 : 5000;
+  const intervalMs =
+    entry.consecutiveErrors > 0
+      ? Math.min(30_000, baseIntervalMs * Math.pow(2, Math.min(entry.consecutiveErrors, 3)))
+      : baseIntervalMs;
   entry.pollTimer = setTimeout(() => {
     entry.pollTimer = null;
     if (entry.listeners.size === 0) return;
@@ -519,6 +524,7 @@ function triggerEntryFetch(entry: SharedInsightsEntry, force: boolean): void {
         throw new Error('FDA slice mismatch');
       }
       const parsed = parseRunInsightsPayload(raw);
+      entry.consecutiveErrors = 0;
       entry.lastQualityRunning = Object.values(raw.quality_baseline_progress).some((status) =>
         ['running', 'queued'].includes(status),
       );
@@ -537,6 +543,7 @@ function triggerEntryFetch(entry: SharedInsightsEntry, force: boolean): void {
       if (entry.inFlight === controller) {
         entry.inFlight = null;
       }
+      entry.consecutiveErrors += 1;
       entry.snapshot = {
         scopeKey: entry.scopeKey,
         status: 'error',
@@ -544,6 +551,7 @@ function triggerEntryFetch(entry: SharedInsightsEntry, force: boolean): void {
         error: formatCaughtError(cause, '加载运行洞察失败'),
       };
       notifyEntry(entry);
+      scheduleEntryPoll(entry);
     });
 }
 
@@ -563,6 +571,7 @@ function getOrCreateInsightsEntry(
     subscribers: new Map(),
     inFlight: null,
     pollTimer: null,
+    consecutiveErrors: 0,
     lastQualityRunning: false,
     lastWorkflowRunning: false,
     visibilityBound: false,

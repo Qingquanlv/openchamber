@@ -202,3 +202,23 @@ test('binds approval and decisions to the supplied digest', async () => {
     ],
   ]);
 });
+
+test('flushes trailing multibyte UTF-8 characters on SSE stream completion', async () => {
+  const payload = new TextEncoder().encode('event: build_finished\ndata: {"summary":"已完成构建"}');
+  const splitIndex = payload.length - 4;
+  handler = () =>
+    new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(payload.slice(0, splitIndex));
+          controller.enqueue(payload.slice(splitIndex));
+          controller.close();
+        },
+      }),
+      { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+    );
+
+  const events: AppStudioSseEvent[] = [];
+  await appStudioApi.buildSliceStream('cart-coupon', { targetDir: '/work' }, (ev) => events.push(ev));
+  expect(events).toEqual([{ event: 'build_finished', data: { summary: '已完成构建' } }]);
+});

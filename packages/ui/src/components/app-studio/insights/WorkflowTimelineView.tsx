@@ -440,7 +440,7 @@ export const WorkflowTimelineView: React.FC<WorkflowTimelineViewProps> = (props)
                           <span>{labels.failed} {step.command_runs.filter((item) => !item.passed).length}</span>
                         </summary>
                         {step.command_runs.map((command, index) => (
-                          <div key={command.ended_at} className={cn(rowClass, 'py-1.5 ps-4')} data-workflow-command={index + 1}>
+                          <div key={`${index}-${command.ended_at}`} className={cn(rowClass, 'py-1.5 ps-4')} data-workflow-command={index + 1}>
                             <bdi className="text-muted-foreground">#{index + 1}</bdi>
                             {timeRange(command.started_at, command.ended_at)}
                             <span className={cn(statusClass, command.passed ? statusText.success : statusText.error)}>

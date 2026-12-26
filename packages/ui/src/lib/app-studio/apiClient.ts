@@ -119,7 +119,7 @@ function parseSseBlock(block: string): AppStudioSseEvent | null {
     if (rawLine.startsWith('event:')) {
       eventName = rawLine.slice('event:'.length).trim() || 'message';
     } else if (rawLine.startsWith('data:')) {
-      dataLines.push(rawLine.slice('data:'.length).trimStart());
+      dataLines.push(rawLine.startsWith('data: ') ? rawLine.slice('data: '.length) : rawLine.slice('data:'.length));
     }
   }
   if (dataLines.length === 0) return null;
@@ -168,6 +168,7 @@ async function streamPostSse(
         if (parsed) onEvent(parsed);
       }
     }
+    buffer += decoder.decode();
     const remaining = buffer.trim();
     if (remaining) {
       const parsed = parseSseBlock(remaining);
