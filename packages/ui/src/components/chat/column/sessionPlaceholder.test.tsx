@@ -49,6 +49,17 @@ describe("resolveSessionPlaceholder", () => {
     expect(resolveSessionPlaceholder({ ...base, sessionIsWorking: true, messageCount: 4 })).toBeUndefined()
   })
 
+  test("hosted guidance is limited to drafts and idle empty conversations", () => {
+    const hosted = { ...base, isHostedStudio: true, isSessionHydrating: false, useCompactDraftLayout: true }
+    expect(markup({ ...hosted, draftOpen: true })).toContain("studio.start.changeHint")
+    expect(markup(hosted)).toContain("studio.start.changeTitle")
+    expect(markup({ ...hosted, isHostedStudio: false })).not.toContain("studio.start.changeTitle")
+    expect(markup({ ...hosted, isSessionHydrating: true })).toContain("data-chat-hydration-skeleton")
+    expect(markup({ ...hosted, isDesktopExpandedInput: true })).not.toContain("studio.start.changeHint")
+    expect(resolveSessionPlaceholder({ ...hosted, sessionIsWorking: true })).toBeUndefined()
+    expect(resolveSessionPlaceholder({ ...hosted, messageCount: 1 })).toBeUndefined()
+  })
+
   test("a loaded session with no messages renders no loading or error surface", () => {
     const html = markup({ ...base, isSessionHydrating: false })
     expect(html).not.toContain("data-chat-hydration-skeleton")

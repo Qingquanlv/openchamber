@@ -501,16 +501,46 @@ ${String.raw`
       window.location.assign(previewPrefix() + targetPath);
       return;
     }
-    if (msg.type === 'apply-auth-token' && msg.payload && typeof msg.payload.token === 'string') {
-      var storageKey = typeof msg.payload.storageKey === 'string' && msg.payload.storageKey
-        ? msg.payload.storageKey
-        : 'auth_token';
+    if (msg.type === 'apply-auth-token' || msg.type === 'verify-auth-token') {
+      if (event.source !== window.parent || !msg.payload) return;
+      var auth = msg.payload;
+      var entries = auth.entries || [{
+        name: auth.storageKey || 'auth_token',
+        storage: auth.storage || 'localStorage',
+        value: auth.token
+      }];
+      var reply = function (ok) {
+        if (typeof auth.requestId === 'string') {
+          emit('preview-auth-result', { requestId: auth.requestId, ok: ok });
+        }
+      };
+      if (!Array.isArray(entries) || !entries.length || !entries.every(function (entry) {
+        return entry && (entry.storage === 'localStorage' || entry.storage === 'sessionStorage')
+          && typeof entry.name === 'string' && entry.name && typeof entry.value === 'string';
+      })) return reply(false);
+      var before = [];
       try {
-        window.localStorage.setItem(storageKey, msg.payload.token);
+        if (msg.type === 'verify-auth-token') {
+          return reply(entries.every(function (entry) {
+            return window[entry.storage].getItem(entry.name) === (entry.value || null);
+          }));
+        }
+        entries.forEach(function (entry) {
+          var store = window[entry.storage];
+          before.push({ store: store, name: entry.name, value: store.getItem(entry.name) });
+          if (entry.value) store.setItem(entry.name, entry.value);
+          else store.removeItem(entry.name);
+        });
+        if (auth.reload) window.location.reload();
       } catch (e) {
-        void e;
+        before.reverse().forEach(function (item) {
+          try {
+            if (item.value === null) item.store.removeItem(item.name);
+            else item.store.setItem(item.name, item.value);
+          } catch (_) { /* storage can be blocked by the browser */ }
+        });
+        reply(false);
       }
-      if (msg.payload.reload) window.location.reload();
       return;
     }
     if (msg.type === 'select-element-by-selector' && msg.payload && typeof msg.payload.selector === 'string') {

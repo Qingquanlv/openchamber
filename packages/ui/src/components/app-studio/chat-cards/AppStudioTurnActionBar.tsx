@@ -64,7 +64,7 @@ export const AppStudioTurnActionBar: React.FC<AppStudioTurnActionBarProps> = ({
               paths: changedPaths,
             });
           }}
-          className="inline-flex h-6 items-center gap-1 rounded-md border border-border/80 bg-background/80 px-2 text-[0.6875rem] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
+          className="oc-recessed inline-flex h-7 items-center gap-1.5 rounded-lg px-2.5 typography-micro font-medium text-muted-foreground transition-colors hover:bg-interactive-hover hover:text-foreground disabled:opacity-50"
         >
           <Icon name="arrow-go-back" className="size-3 shrink-0 text-muted-foreground" />
           <span>{revertPending ? '正在回退...' : '回退到此版本'}</span>
@@ -80,7 +80,7 @@ export const AppStudioTurnActionBar: React.FC<AppStudioTurnActionBarProps> = ({
               targetDirectory: resolvedTargetDir ?? null,
             });
           }}
-          className="inline-flex h-6 items-center gap-1 rounded-md border border-border/80 bg-background/80 px-2 text-[0.6875rem] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          className="oc-recessed inline-flex h-7 items-center gap-1.5 rounded-lg px-2.5 typography-micro font-medium text-muted-foreground transition-colors hover:bg-interactive-hover hover:text-foreground"
         >
           <Icon name="code" className="size-3 shrink-0" />
           <span>查看改动 ({changedFilesCount} 文件)</span>
@@ -91,7 +91,7 @@ export const AppStudioTurnActionBar: React.FC<AppStudioTurnActionBarProps> = ({
         <div
           role="alert"
           data-app-studio-turn-revert-error="true"
-          className="text-[0.6875rem] text-destructive"
+          className="typography-micro text-[var(--status-error-text)]"
         >
           {revertError}
         </div>

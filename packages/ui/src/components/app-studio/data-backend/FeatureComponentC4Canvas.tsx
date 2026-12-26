@@ -55,7 +55,6 @@ interface FeatureComponentC4CanvasProps {
   cases?: FeatureDiagramHubData['cases'];
   roleModuleEdges?: FeatureDiagramHubData['role_module_edges'];
   databaseLabel?: string;
-  selectedRoles?: ReadonlySet<string>;
   selectedFeatures?: ReadonlySet<string>;
   onSelectModuleForFlow?: (featureId: string) => void;
   onAttachC4ItemToChat?: (label: string, codeLines: string[]) => void;
@@ -73,7 +72,6 @@ export const FeatureComponentC4Canvas: React.FC<FeatureComponentC4CanvasProps> =
   cases = [],
   roleModuleEdges = [],
   databaseLabel = 'PostgreSQL',
-  selectedRoles,
   selectedFeatures,
   onSelectModuleForFlow,
   onAttachC4ItemToChat,
@@ -86,21 +84,16 @@ export const FeatureComponentC4Canvas: React.FC<FeatureComponentC4CanvasProps> =
   const multiRoleGraph = React.useMemo(() => {
     if (!useMultiRoleC4) return null;
 
-    const visibleActors =
-      selectedRoles && selectedRoles.size > 0
-        ? effectiveActors.filter((a) => selectedRoles.has(a.actor_id))
-        : effectiveActors;
-    const resolvedActors = visibleActors.length > 0 ? visibleActors : effectiveActors;
     const visibleFeatures =
       selectedFeatures && selectedFeatures.size > 0
         ? features.filter((f) => selectedFeatures.has(f.feature_id))
         : features;
 
-    if (resolvedActors.length === 0 || visibleFeatures.length === 0) {
+    if (visibleFeatures.length === 0) {
       return { width: 880, height: 260, columns: [] as Array<{ title: string; x: number; w: number }>, cards: [] as C4Card[], edges: [] as C4Edge[], tableCollapsed: false };
     }
 
-    const visibleActorSet = new Set(resolvedActors.map((a) => a.actor_id));
+    const visibleActorSet = new Set(effectiveActors.map((a) => a.actor_id));
     const visibleFeatureSet = new Set(visibleFeatures.map((f) => f.feature_id));
 
     // Collect distinct UI routes from selected features
@@ -229,7 +222,7 @@ export const FeatureComponentC4Canvas: React.FC<FeatureComponentC4CanvasProps> =
     // Col 0: Actors
     placeCol(
       0,
-      resolvedActors.map((actor) => ({
+      effectiveActors.map((actor) => ({
         id: `actor:${actor.actor_id}`,
         tag: 'ACTOR',
         title: actor.label,
@@ -333,13 +326,15 @@ export const FeatureComponentC4Canvas: React.FC<FeatureComponentC4CanvasProps> =
     );
 
     if (hasUiCol) {
-      // Actor -> UI (via edge.ui_route or feature's ui_routes) & UI -> Module
+      // A backend declaration alone does not imply access to a module’s pages.
       for (const edge of relevantRoleEdges) {
         const feat = visibleFeatures.find((f) => f.feature_id === edge.feature_id);
         const edgeRoute = edge.ui_route?.replace(/^ui-route:/, '').trim();
         const routes = edgeRoute
           ? [edgeRoute]
-          : (feat?.ui_routes.map((r) => r.replace(/^ui-route:/, '').trim()).filter(Boolean) ?? []);
+          : edge.origin === 'source'
+            ? []
+            : (feat?.ui_routes.map((r) => r.replace(/^ui-route:/, '').trim()).filter(Boolean) ?? []);
         const isBlocked = edge.access === 'block';
         const isFocal = Boolean(edge.changed || (feat && (feat.change === 'added' || feat.change === 'modified')));
         if (routes.length > 0) {
@@ -434,7 +429,7 @@ export const FeatureComponentC4Canvas: React.FC<FeatureComponentC4CanvasProps> =
     const height = maxBottom + 36;
 
     return { width, height, columns, cards, edges, tableCollapsed, topHeaderY };
-  }, [useMultiRoleC4, effectiveActors, features, cases, roleModuleEdges, databaseLabel, selectedRoles, selectedFeatures]);
+  }, [useMultiRoleC4, effectiveActors, features, cases, roleModuleEdges, databaseLabel, selectedFeatures]);
 
   if (useMultiRoleC4 && multiRoleGraph) {
     const cardMap = new Map(multiRoleGraph.cards.map((c) => [c.id, c]));
@@ -736,7 +731,7 @@ export const FeatureComponentC4Canvas: React.FC<FeatureComponentC4CanvasProps> =
         <span>{architectureTitle}</span>
       </div>
       <div className="flex min-h-0 min-w-0 flex-1 items-center justify-center bg-muted/20 p-4 text-xs text-muted-foreground">
-        {loading ? '正在加载组件架构图...' : '当前 Feature 暂无结构化组件拓扑。'}
+        {loading ? '正在加载组件架构图...' : t('studio.architecture.noModules')}
       </div>
     </div>
   );

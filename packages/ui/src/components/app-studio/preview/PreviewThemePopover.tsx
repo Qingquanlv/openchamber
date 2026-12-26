@@ -1,6 +1,7 @@
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
+import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import {
   getPresetPreviewSwatches,
@@ -42,14 +43,15 @@ export const PreviewThemePopover: React.FC<PreviewThemePopoverProps> = ({
   onPersistToCss,
   onReset,
 }) => {
+  const { t } = useI18n();
   return (
     <div
       data-preview-theme-menu="true"
       className="flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-3 p-3"
     >
       <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-semibold text-foreground">主题与 Design Tokens</span>
-        <div className="flex items-center gap-1">
+        <span className="truncate typography-ui-label font-semibold text-foreground">{t('studio.preview.theme')}</span>
+        <div className="flex shrink-0 items-center gap-1 whitespace-nowrap">
           <div className="oc-recessed inline-flex items-center gap-0.5 rounded-md p-0.5">
             <button
               type="button"
@@ -57,7 +59,7 @@ export const PreviewThemePopover: React.FC<PreviewThemePopoverProps> = ({
               aria-pressed={draft.mode === 'light'}
               onClick={() => onChangeMode('light')}
               className={cn(
-                'inline-flex h-6 items-center gap-1 rounded px-2 text-[0.6875rem] font-medium transition-colors',
+                'inline-flex h-6 items-center gap-1 rounded px-2 typography-micro font-medium transition-colors',
                 draft.mode === 'light'
                   ? 'oc-raised text-foreground'
                   : 'text-muted-foreground hover:text-foreground',
@@ -72,7 +74,7 @@ export const PreviewThemePopover: React.FC<PreviewThemePopoverProps> = ({
               aria-pressed={draft.mode === 'dark'}
               onClick={() => onChangeMode('dark')}
               className={cn(
-                'inline-flex h-6 items-center gap-1 rounded px-2 text-[0.6875rem] font-medium transition-colors',
+                'inline-flex h-6 items-center gap-1 rounded px-2 typography-micro font-medium transition-colors',
                 draft.mode === 'dark'
                   ? 'oc-raised text-foreground'
                   : 'text-muted-foreground hover:text-foreground',
@@ -88,7 +90,7 @@ export const PreviewThemePopover: React.FC<PreviewThemePopoverProps> = ({
             variant="ghost"
             onClick={onReset}
             title="恢复默认样式"
-            className="h-6 px-1.5 text-[0.6875rem] text-muted-foreground hover:text-foreground"
+            className="h-6 px-1.5 typography-micro text-muted-foreground hover:text-foreground"
           >
             重置
           </Button>
@@ -96,7 +98,7 @@ export const PreviewThemePopover: React.FC<PreviewThemePopoverProps> = ({
       </div>
 
       <div>
-        <div className="mb-1.5 text-[0.6875rem] font-medium text-muted-foreground">
+        <div className="mb-1.5 typography-micro font-medium text-muted-foreground">
           {presets.length > 0 ? `风格预设（${presets.length} 套）` : '风格预设'}
         </div>
         {presets.length > 0 ? (
@@ -127,7 +129,7 @@ export const PreviewThemePopover: React.FC<PreviewThemePopoverProps> = ({
                     ))}
                   </div>
                   <div className="flex items-center justify-between gap-1">
-                    <span className="truncate text-[0.6875rem] font-medium text-foreground">
+                    <span className="truncate typography-micro font-medium text-foreground">
                       {preset.name}
                     </span>
                     {active ? <Icon name="check" className="size-3 shrink-0 text-primary" /> : null}
@@ -137,7 +139,7 @@ export const PreviewThemePopover: React.FC<PreviewThemePopoverProps> = ({
             })}
           </div>
         ) : (
-          <div className="rounded-lg border border-dashed border-border/60 px-2.5 py-2 text-[0.6875rem] text-muted-foreground">
+          <div className="rounded-lg border border-dashed border-border/60 px-2.5 py-2 typography-micro text-muted-foreground">
             正在从 FDA Studio 加载主题预设...
           </div>
         )}
@@ -145,7 +147,7 @@ export const PreviewThemePopover: React.FC<PreviewThemePopoverProps> = ({
 
       <div className="space-y-2.5 border-t border-edge-muted pt-2.5">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-[0.6875rem] font-medium text-muted-foreground">主色</span>
+          <span className="typography-micro font-medium text-muted-foreground">主色</span>
           <div className="flex items-center gap-1.5">
             {THEME_QUICK_ACCENTS.map((hex) => (
               <button
@@ -162,7 +164,7 @@ export const PreviewThemePopover: React.FC<PreviewThemePopoverProps> = ({
                 style={{ backgroundColor: hex }}
               />
             ))}
-            <label className="relative inline-flex h-6 cursor-pointer items-center gap-1 rounded border border-border/70 bg-background px-1.5 font-mono text-[0.625rem] text-foreground">
+            <label className="relative inline-flex h-6 cursor-pointer items-center gap-1 rounded border border-border/70 bg-background px-1.5 font-mono typography-micro text-foreground">
               <input
                 type="color"
                 aria-label="自定义主色"
@@ -177,7 +179,7 @@ export const PreviewThemePopover: React.FC<PreviewThemePopoverProps> = ({
         </div>
 
         <div className="flex items-center justify-between gap-2">
-          <span className="text-[0.6875rem] font-medium text-muted-foreground">圆角</span>
+          <span className="typography-micro font-medium text-muted-foreground">圆角</span>
           <div className="oc-recessed inline-flex items-center gap-0.5 rounded-md p-0.5">
             {THEME_RADIUS_OPTIONS.map((px) => (
               <button
@@ -187,7 +189,7 @@ export const PreviewThemePopover: React.FC<PreviewThemePopoverProps> = ({
                 aria-pressed={draft.radiusPx === px}
                 onClick={() => onChangeRadius(px)}
                 className={cn(
-                  'h-6 rounded px-2 font-mono text-[0.6875rem] transition-colors',
+                  'h-6 rounded px-2 font-mono typography-micro transition-colors',
                   draft.radiusPx === px
                     ? 'oc-raised font-medium text-foreground'
                     : 'text-muted-foreground hover:text-foreground',
@@ -200,7 +202,7 @@ export const PreviewThemePopover: React.FC<PreviewThemePopoverProps> = ({
         </div>
 
         <div className="flex items-center justify-between gap-2">
-          <span className="text-[0.6875rem] font-medium text-muted-foreground">字体</span>
+          <span className="typography-micro font-medium text-muted-foreground">字体</span>
           <div className="oc-recessed inline-flex items-center gap-0.5 rounded-md p-0.5">
             {THEME_FONT_PRESETS.map((font) => (
               <button
@@ -210,7 +212,7 @@ export const PreviewThemePopover: React.FC<PreviewThemePopoverProps> = ({
                 aria-pressed={draft.fontPreset === font.id}
                 onClick={() => onChangeFont(font.id)}
                 className={cn(
-                  'h-6 rounded px-1.5 text-[0.6875rem] transition-colors',
+                  'h-6 rounded px-1.5 typography-micro transition-colors',
                   draft.fontPreset === font.id
                     ? 'oc-raised font-medium text-foreground'
                     : 'text-muted-foreground hover:text-foreground',
@@ -239,8 +241,8 @@ export const PreviewThemePopover: React.FC<PreviewThemePopoverProps> = ({
           <p
             data-theme-save-status="true"
             className={cn(
-              'text-[0.6875rem]',
-              saveStatus.ok ? 'text-[var(--status-success)]' : 'text-destructive',
+              'typography-micro',
+              saveStatus.ok ? 'text-[var(--status-success)]' : 'text-[var(--status-error-text)]',
             )}
           >
             {saveStatus.message}

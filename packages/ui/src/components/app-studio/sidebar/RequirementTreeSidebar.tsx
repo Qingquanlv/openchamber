@@ -51,22 +51,22 @@ interface StatusMetaItem {
 
 const STATUS_META = {
   clarifying: {
-    dotClass: 'bg-violet-400',
+    dotClass: 'bg-[var(--status-info)]',
     badge: '澄清',
     title: '需求澄清中',
   },
   building: {
-    dotClass: 'bg-sky-500',
+    dotClass: 'bg-[var(--status-info)]',
     badge: '构建',
     title: '自动构建中',
   },
   preview_ready: {
-    dotClass: 'bg-emerald-500',
+    dotClass: 'bg-[var(--status-success)]',
     badge: '就绪',
     title: '预览已就绪',
   },
   needs_attention: {
-    dotClass: 'bg-amber-500',
+    dotClass: 'bg-[var(--status-warning)]',
     badge: '待处理',
     title: '需要关注或修复',
   },
@@ -86,18 +86,21 @@ function RequirementRowButton({
   isSelected: boolean;
   onSelect: (req: RequirementRowNode) => void;
 }): React.ReactElement {
-  const {t}=useI18n();
+  const { t } = useI18n();
   const meta = STATUS_META[item.status];
-  const merging = item.status==='finalized' && !item.archived;
-  const badge = merging ? t('studio.quality.merge') : meta.badge;
+  const merging = item.status === 'finalized' && !item.archived;
+  const dirty = item.previewDirty && !item.archived;
+  const badge = dirty ? '待重验' : merging ? t('studio.quality.merge') : meta.badge;
   return (
     <button
       type="button"
       data-requirement-slice-id={item.sliceId}
       data-requirement-status={item.status}
+      title={item.title}
+      aria-current={isSelected || undefined}
       onClick={() => onSelect(item)}
       className={cn(
-        'group flex h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-start text-[13px] transition-colors',
+        'group flex h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-start typography-ui-label transition-colors',
         isSelected
           ? 'bg-interactive-selection text-interactive-selection-foreground font-medium'
           : item.archived
@@ -117,24 +120,23 @@ function RequirementRowButton({
         {item.title}
       </span>
       <span
-        title={merging ? badge : meta.title}
+        title={dirty || merging ? badge : meta.title}
         className={cn(
-          'inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[0.625rem] font-medium leading-none',
+          'inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-0.5 typography-micro font-medium',
           isSelected
             ? 'bg-background/25 text-interactive-selection-foreground'
-            : 'border border-border/50 bg-muted/60 text-muted-foreground',
+            : 'bg-muted/60 text-muted-foreground',
         )}
       >
         {!item.archived ? (
           <span
             className={cn(
               'size-1.5 shrink-0 rounded-full',
-              meta.dotClass,
-              item.previewDirty && 'ring-1 ring-amber-400/70',
+              dirty ? 'bg-[var(--status-warning)]' : meta.dotClass,
             )}
           />
         ) : null}
-        <span>{item.previewDirty && !item.archived ? '待重验' : badge}</span>
+        <span>{badge}</span>
       </span>
     </button>
   );
@@ -247,7 +249,7 @@ function ProjectRequirementSection({
               data-global-chat-project={group.projectId}
               onClick={onSelectGlobalChat}
               className={cn(
-                'flex h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-start text-[13px] transition-colors',
+                'flex h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-start typography-ui-label transition-colors',
                 isGlobalSelected
                   ? 'bg-interactive-selection text-interactive-selection-foreground font-medium'
                   : 'text-foreground/85 hover:bg-interactive-hover hover:text-foreground',
@@ -301,7 +303,7 @@ function ProjectRequirementSection({
                     className="w-full rounded border border-border/70 bg-background px-2 py-1 text-xs text-foreground outline-none focus:border-ring"
                   />
                   {createRequirementError ? (
-                    <p className="text-[0.6875rem] text-destructive">{createRequirementError}</p>
+                    <p className="typography-micro text-[var(--status-error-text)]">{createRequirementError}</p>
                   ) : null}
                   <div className="flex items-center justify-end gap-1.5">
                     <Button
@@ -340,13 +342,13 @@ function ProjectRequirementSection({
           ))}
 
           {group.archivedRequirements.length > 0 ? (
-            <div className="mt-1.5 border-t border-border/40 pt-1.5">
+            <div className="mt-1.5 border-t border-edge-muted pt-1.5">
               <button
                 type="button"
                 data-archived-toggle={group.projectId}
                 onClick={onToggleArchived}
                 aria-expanded={isArchivedExpanded}
-                className="flex w-full items-center gap-1.5 rounded-lg px-2.5 py-1 text-start text-[0.6875rem] text-muted-foreground transition-colors hover:bg-interactive-hover/60 hover:text-foreground"
+                className="flex w-full items-center gap-1.5 rounded-lg px-2.5 py-1 text-start typography-micro text-muted-foreground transition-colors hover:bg-interactive-hover/60 hover:text-foreground"
               >
                 <Icon
                   name={isArchivedExpanded ? 'arrow-down-s' : 'arrow-right-s'}
@@ -518,7 +520,7 @@ export const RequirementTreeSidebar: React.FC<RequirementTreeSidebarProps> = ({
                 value={searchText}
                 onChange={(event) => setSearchText(event.target.value)}
                 placeholder={hostedAppId ? '搜索需求…' : '搜索项目或需求…'}
-                className="min-w-0 flex-1 bg-transparent text-[13px] leading-none text-foreground outline-none placeholder:text-muted-foreground"
+                className="min-w-0 flex-1 bg-transparent typography-ui-label leading-none text-foreground outline-none placeholder:text-muted-foreground"
               />
               {searchText ? (
                 <button
@@ -582,7 +584,7 @@ export const RequirementTreeSidebar: React.FC<RequirementTreeSidebarProps> = ({
                           onSessionSelected?.(session.id);
                         }}
                         className={cn(
-                          'flex h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-start text-[13px] transition-colors',
+                          'flex h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-start typography-ui-label transition-colors',
                           isSelected
                             ? 'bg-interactive-selection text-interactive-selection-foreground font-medium'
                             : 'text-foreground/85 hover:bg-interactive-hover hover:text-foreground',

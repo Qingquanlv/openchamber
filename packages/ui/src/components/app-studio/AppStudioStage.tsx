@@ -1,3 +1,4 @@
+import { studioBadge } from './studioStatus';
 import { useI18n, type I18nKey } from '@/lib/i18n';
 import { resolvePreviewWorkspaceKey } from '@/stores/appStudioStageHelpers';
 import React from 'react';
@@ -88,7 +89,7 @@ export const AppStudioStage: React.FC = () => {
   const previewReloadNonce = useAppStudioStageStore((state) => state.previewReloadByWorkspace[workspaceKey] ?? 0);
 
   const projectDir = activeReq?.projectDirectory ?? activeProject?.path ?? null;
-  const { effectiveTargetDirectory, effectiveSliceId } = useEffectiveStudioScope(null, projectDir);
+  const { effectiveTargetDirectory, effectiveSliceId, fallbackSlice } = useEffectiveStudioScope(null, projectDir);
   const previewTargetDirectory = normalizeStudioDirectory(activeTargetDir ?? projectDir);
   const restoredPreview = useRestoredPreview(workspaceKey, previewTargetDirectory, previewVerified);
   const { status: scopeStatus, retry: retryScope } = usePreviewScope();
@@ -100,6 +101,8 @@ export const AppStudioStage: React.FC = () => {
       ? `/api/fda/studio/prototype?targetDir=${encodeURIComponent(previewTargetDirectory)}&sliceId=${encodeURIComponent(activeSliceId)}`
       : null;
   const isPreviewTab = activeStageTab === 'preview';
+  const waitingForPreview = previewStatus === 'inactive' && !draftPrototypeUrl;
+  const retryPreview = scopeStatus === 'failed' ? retryScope : previewStatus === 'failed' ? reloadTargets : undefined;
   React.useEffect(() => {
     if (!isPreviewTab || !projectDir || !activeSliceId || showLivePreview || scopeStatus !== 'ready' || !activeReq) {
       return;
@@ -168,7 +171,10 @@ export const AppStudioStage: React.FC = () => {
             <span
               data-stage-dirty-badge="true"
               title="已修改 · 需深度重验"
-              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md bg-muted/60 px-2 py-0.5 text-[0.6875rem] font-medium text-foreground"
+              className={cn(
+                'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-0.5 typography-micro font-medium',
+                studioBadge('warning').className,
+              )}
             >
               <span className="size-1.5 shrink-0 rounded-full bg-[var(--status-warning)]" />
               <span className={cn(headerWidth > 0 && headerWidth < 680 && 'sr-only')}>
@@ -182,7 +188,7 @@ export const AppStudioStage: React.FC = () => {
               data-stage-finalized-badge="true"
               className={cn(
                 'inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md bg-muted/60 font-medium text-foreground',
-                denseHeader ? 'px-2 text-[0.6875rem]' : 'px-2.5 text-xs',
+                denseHeader ? 'px-2 typography-micro' : 'px-2.5 text-xs',
               )}
             >
               <span className="size-1.5 shrink-0 rounded-full bg-[var(--status-success)]" />
@@ -310,7 +316,7 @@ export const AppStudioStage: React.FC = () => {
             </Button>
           ) : null}
         </div>
-        {isPreviewTab ? (
+        {isPreviewTab && !waitingForPreview ? (
           <div ref={setPreviewToolbarSlot} data-stage-preview-toolbar-slot="true" className="contents" />
         ) : (
           <StageMoreMenu targetDirectory={drawerTarget} />
@@ -328,34 +334,21 @@ export const AppStudioStage: React.FC = () => {
               <span
                 key={stage.stage}
                 className={cn(
-                  'inline-flex items-center gap-1.5 rounded-md bg-muted/60 px-2 py-0.5 text-[0.6875rem] font-medium',
-                  stage.status === 'failed'
-                    ? 'text-destructive'
-                    : stage.status === 'passed'
-                      ? 'text-foreground'
-                      : 'text-muted-foreground',
+                  'inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 typography-micro font-medium',
+                  studioBadge(stage.status === 'failed' ? 'error' : stage.status === 'passed' ? 'success' : 'neutral').className,
                 )}
               >
-                <span
-                  className={cn(
-                    'size-1.5 shrink-0 rounded-full',
-                    stage.status === 'passed'
-                      ? 'bg-[var(--status-success)]'
-                      : stage.status === 'failed'
-                        ? 'bg-[var(--status-error)]'
-                        : 'bg-muted-foreground/50',
-                  )}
-                />
+                <span className="size-1.5 shrink-0 rounded-full bg-current" />
                 <span>
                   {stage.stage}: {stage.status}
                 </span>
               </span>
             ))}
           </div>
-          {finalizeError ? <span className="text-destructive">{finalizeError}</span> : null}
+          {finalizeError ? <span className="text-[var(--status-error-text)]">{finalizeError}</span> : null}
         </div>
       ) : finalizeError ? (
-        <div className="shrink-0 border-b border-destructive/30 bg-destructive/10 px-3 py-1.5 text-xs text-destructive">
+        <div className="shrink-0 border-b border-edge-muted bg-[color-mix(in_srgb,var(--status-error)_9%,transparent)] px-3 py-1.5 text-xs text-[var(--status-error-text)]">
           {finalizeError}
         </div>
       ) : null}
@@ -363,21 +356,47 @@ export const AppStudioStage: React.FC = () => {
       <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
         {activeStageTab === 'spec' ? (
           effectiveTargetDirectory ? (
-            <FeatureDiagramHubView targetDirectory={effectiveTargetDirectory} sliceId={effectiveSliceId} />
+            <FeatureDiagramHubView
+              targetDirectory={effectiveTargetDirectory}
+              sliceId={effectiveSliceId}
+              previewMode={fallbackSlice ? 'detached' : draftPrototypeUrl ? 'draft' : 'live'}
+            />
           ) : (
             <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-muted-foreground">
               <Icon name="flow-chart" className="size-7 text-muted-foreground/50" />
               <p className="text-xs">请先在左侧选择项目或需求工作区以加载架构设计视图。</p>
             </div>
           )
-        ) : activeStageTab === 'preview' ? (
+        ) : isPreviewTab && waitingForPreview ? (
+          <div data-preview-empty="true" className="flex h-full overflow-y-auto p-5">
+            <div className="m-auto flex max-w-sm flex-col items-center gap-3 text-center [overflow-wrap:anywhere]">
+              <div className="flex size-12 items-center justify-center rounded-2xl bg-muted text-muted-foreground">
+                {buildStatus === 'building' ? <Spinner aria-hidden="true" /> : <Icon name="code-box" className="size-6" />}
+              </div>
+              <div role="status" className="space-y-1">
+                <h2 className="typography-ui-header text-foreground">
+                  {t(buildStatus === 'building' ? 'studio.workflow.building' : 'studio.preview.notReady')}
+                </h2>
+                <p className="typography-ui-label text-muted-foreground">{t('studio.preview.waitHint')}</p>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                data-preview-progress="true"
+                onClick={() => setActiveInsightsSection('workflow')}
+              >
+                {t('studio.preview.progress')}
+              </Button>
+            </div>
+          </div>
+        ) : isPreviewTab ? (
           <LivePreviewPane
             enabled={showLivePreview}
-            onRetry={scopeStatus === 'failed' ? retryScope : previewStatus === 'failed' ? reloadTargets : undefined}
+            onRetry={retryPreview}
             draftPrototypeUrl={draftPrototypeUrl}
             toolbarContainer={previewToolbarSlot}
             drawerTarget={drawerTarget}
-            compactToolbar={headerWidth > 0 && headerWidth < 340}
           />
         ) : activeStageTab === 'insights' ? (
           <RunInsightsPane />
@@ -395,6 +414,9 @@ export const AppStudioStage: React.FC = () => {
         {isPreviewTab && previewStatus === 'failed' ? (
           <div role="alert" data-preview-unavailable="true" className="absolute inset-0 flex items-center justify-center bg-background text-xs text-muted-foreground">
             {t('common.unavailable')}
+            <Button type="button" size="sm" variant="outline" onClick={() => void retryPreview?.()}>
+              {t('contextPanel.preview.actions.retry')}
+            </Button>
           </div>
         ) : null}
       </div>

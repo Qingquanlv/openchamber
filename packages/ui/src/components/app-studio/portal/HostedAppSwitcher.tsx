@@ -1,5 +1,6 @@
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
+import { Button } from '@/components/ui/button';
 import { OpenChamberLogo } from '@/components/ui/OpenChamberLogo';
 import {
   DropdownMenu,
@@ -10,7 +11,6 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { dropdownTriggerVariants } from '@/components/ui/dropdown-trigger';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useDismissOnOutsideOrEscape } from '@/hooks/useAppStudioUiUtils';
 import {
   buildPortalNavigationUrl,
@@ -271,31 +271,28 @@ export const HostedStudioTitlebarControls: React.FC<HostedAppSwitcherProps> = ({
     : [{ id: appId, name: currentLabel }];
 
   return (
-    <div data-hosted-titlebar-controls="true" className="flex min-w-0 items-center gap-1.5">
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <a
-            href={portalHomeHref}
-            data-hosted-titlebar-home="true"
-            aria-label={t('studio.start.home')}
-            className="app-region-no-drag inline-flex size-7 shrink-0 items-center justify-center rounded-md text-foreground transition-colors hover:bg-interactive-hover"
-          >
-            <OpenChamberLogo width={18} height={18} />
-          </a>
-        </TooltipTrigger>
-        <TooltipContent side="bottom">
-          <p>{t('studio.start.home')}</p>
-        </TooltipContent>
-      </Tooltip>
+    <div data-hosted-titlebar-controls="true" className="flex min-w-0 items-center gap-2">
+      <Button
+        asChild
+        variant="ghost"
+        size="sm"
+        className="app-region-no-drag focus-visible:bg-interactive-hover active:bg-interactive-active pointer-coarse:min-h-11"
+      >
+        <a href={portalHomeHref} data-hosted-titlebar-home="true">
+          <Icon name="arrow-left" className="size-4" />
+          {t('studio.start.home')}
+        </a>
+      </Button>
+      <span aria-hidden="true" className="h-4 w-px shrink-0 bg-edge-strong" />
 
-      <DropdownMenu open={open} onOpenChange={setOpen}>
+      <DropdownMenu open={open} onOpenChange={setOpen} disableGlobalShortcuts>
         <DropdownMenuTrigger
           ref={triggerRef}
           data-hosted-titlebar-switcher-trigger="true"
           aria-label={t('sessions.sidebar.project.selectAria', { project: currentLabel })}
           className={cn(
             dropdownTriggerVariants(),
-            'min-w-0 max-w-[min(13rem,30vw)] pointer-coarse:min-h-11',
+            'min-w-0 max-w-[min(13rem,30vw)] pointer-coarse:h-11',
           )}
         >
           <span dir="auto" title={currentLabel} className="oc-ui-start-align min-w-0 flex-1 truncate font-medium">
@@ -310,26 +307,34 @@ export const HostedStudioTitlebarControls: React.FC<HostedAppSwitcherProps> = ({
         >
           <DropdownMenuLabel>{t('mobile.sessions.section.projects')}</DropdownMenuLabel>
           {switcherApps.map((item) => {
-            const current = item.id === appId;
+            const project = (
+              <>
+                <Icon name="folder" className="size-4 shrink-0" />
+                <span dir="auto" title={item.name} className="oc-ui-start-align min-w-0 flex-1 truncate">
+                  {item.name}
+                </span>
+              </>
+            );
+            if (item.id === appId) {
+              return (
+                <DropdownMenuLabel
+                  key={item.id}
+                  aria-current="page"
+                  className="oc-selected flex min-w-0 items-center gap-2 rounded-lg pointer-coarse:min-h-11"
+                >
+                  {project}
+                  <Icon name="check" className="size-3.5 shrink-0" />
+                </DropdownMenuLabel>
+              );
+            }
             return (
               <DropdownMenuItem
                 key={item.id}
                 label={item.name}
-                disabled={current}
-                aria-current={current ? 'page' : undefined}
-                render={current ? undefined : (
-                  <a href={buildPortalNavigationUrl(`/wake/${encodeURIComponent(item.id)}`)} />
-                )}
-                className={cn(
-                  'min-w-0 pointer-coarse:min-h-11',
-                  current && 'oc-selected font-medium data-[disabled]:opacity-100',
-                )}
+                render={<a href={buildPortalNavigationUrl(`/wake/${encodeURIComponent(item.id)}`)} />}
+                className="min-w-0 pointer-coarse:min-h-11"
               >
-                <Icon name="folder" className="size-4" />
-                <span dir="auto" title={item.name} className="oc-ui-start-align min-w-0 flex-1 truncate">
-                  {item.name}
-                </span>
-                {current ? <Icon name="check" /> : null}
+                {project}
               </DropdownMenuItem>
             );
           })}

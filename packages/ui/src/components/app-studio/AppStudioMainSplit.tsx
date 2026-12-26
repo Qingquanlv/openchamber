@@ -206,7 +206,7 @@ const AppStudioMainSplitInner: React.FC<AppStudioMainSplitProps & AppStudioMainS
       ref={splitRef}
       data-app-studio-split="true"
       data-app-studio-welcome-only={isEmptyWelcomeState ? 'true' : undefined}
-      className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden"
+      className="relative flex min-h-0 min-w-0 flex-1 overflow-x-auto overflow-y-hidden"
     >
       <div
         data-workspace-chat="true"
@@ -242,7 +242,7 @@ const AppStudioMainSplitInner: React.FC<AppStudioMainSplitProps & AppStudioMainS
         data-app-studio-stage-shell="true"
         data-app-studio-stage-hidden={effectiveHideStage ? 'true' : undefined}
         className={cn(
-          'relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden',
+          'relative flex min-h-0 min-w-[320px] flex-1 flex-col overflow-hidden',
           effectiveHideStage && 'hidden',
         )}
       >

@@ -1,6 +1,4 @@
 import React from 'react';
-import type { ActiveStageTab } from '@/components/app-studio/sidebar/projectRequirementModel';
-import type { StudioPrimaryCta } from '@/lib/app-studio/studioPrimaryCta';
 import type { Locale } from '@/lib/i18n';
 import {
   deriveRouteLabel,
@@ -30,15 +28,15 @@ export function useElementWidth<T extends HTMLElement>(): [React.RefCallback<T>,
 }
 
 export function useActiveStageTabRef(
-  activeStageTab: ActiveStageTab,
+  activeStageTab: string,
   headerWidth: number,
   locale: Locale,
-  ctaKind: StudioPrimaryCta['kind'],
+  layoutKey: string | number,
 ) {
   const activeTabRef = React.useRef<HTMLButtonElement>(null);
   React.useLayoutEffect(() => {
     activeTabRef.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  }, [activeStageTab, headerWidth, locale, ctaKind]);
+  }, [activeStageTab, headerWidth, locale, layoutKey]);
   return activeTabRef;
 }
 

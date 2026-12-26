@@ -168,8 +168,8 @@ const DataBaselinesContent: React.FC<DataBaselinesViewProps> = ({
         data-baselines-view="true"
         className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-xs text-muted-foreground"
       >
-        <Icon name="error-warning" className="size-6 text-destructive" />
-        <p className="text-destructive">{error}</p>
+        <Icon name="error-warning" className="size-6 text-[var(--status-error-text)]" />
+        <p className="text-[var(--status-error-text)]">{error}</p>
         <Button
           type="button"
           size="sm"
@@ -188,28 +188,28 @@ const DataBaselinesContent: React.FC<DataBaselinesViewProps> = ({
   return (
     <div
       data-baselines-view="true"
-      className="flex h-full min-h-0 flex-col overflow-y-auto bg-background p-4"
+      className="flex h-full min-h-0 flex-col overflow-y-auto bg-background p-4 [overflow-wrap:anywhere]"
     >
       <div className="mx-auto flex w-full max-w-4xl flex-col gap-4">
         <section
           data-baselines-catalog-section="true"
-          className="rounded-lg border border-border/70 bg-card p-4"
+          className="oc-tile rounded-xl p-4"
         >
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-edge-muted pb-2.5">
             <div className="flex min-w-0 flex-wrap items-center gap-2">
               <Icon name="archive-stack" className="size-3.5 shrink-0 text-muted-foreground" />
-              <h3 className="text-xs font-semibold text-foreground">
+              <h3 className="typography-ui-label font-semibold text-foreground">
                 已准备基线目录 ({baselines.length})
               </h3>
               <span
                 className={cn(
-                  'inline-flex shrink-0 items-center gap-1.5 rounded-md bg-muted/60 px-2 py-0.5 text-[0.6875rem] font-medium text-foreground',
+                  'inline-flex shrink-0 items-center gap-1.5 rounded-md bg-muted/60 px-2 py-0.5 typography-micro font-medium text-foreground',
                 )}
               >
                 <span
                   className={cn(
                     'size-1.5 shrink-0 rounded-full',
-                    catalog?.database_configured ? 'bg-emerald-500' : 'bg-amber-500',
+                    catalog?.database_configured ? 'bg-[var(--status-success)]' : 'bg-[var(--status-warning)]',
                   )}
                 />
                 <span>{catalog?.database_configured ? '已配置数据库' : '未检测到数据库'}</span>
@@ -251,7 +251,7 @@ const DataBaselinesContent: React.FC<DataBaselinesViewProps> = ({
               data-baselines-restore-notice="true"
               className={cn(
                 'mt-2.5 text-xs',
-                restoreNotice.ok ? 'text-emerald-600' : 'text-destructive',
+                restoreNotice.ok ? 'text-[var(--status-success-text)]' : 'text-[var(--status-error-text)]',
               )}
             >
               {restoreNotice.text}
@@ -259,7 +259,7 @@ const DataBaselinesContent: React.FC<DataBaselinesViewProps> = ({
           ) : null}
 
           {baselines.length === 0 ? (
-            <div className="mt-3 rounded-md border border-dashed border-border/70 p-4 text-center text-xs text-muted-foreground">
+            <div className="mt-3 oc-tile rounded-lg p-4 text-center text-xs text-muted-foreground">
               <p>当前项目尚未在 `.fda/baselines/` 准备固定数据基线。</p>
               <p className="mt-1">
                 按 AA 流程，请在下方提前准备并封存一组或多组基线（如 `base/seed0`），测试执行前按需恢复。
@@ -274,24 +274,24 @@ const DataBaselinesContent: React.FC<DataBaselinesViewProps> = ({
                   <article
                     key={key}
                     data-baseline-entry={key}
-                    className="space-y-2 rounded-lg border border-border/60 bg-background p-3"
+                    className="space-y-2 oc-tile-inset rounded-lg p-3"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                        <span className="font-mono text-xs font-semibold text-foreground">
+                        <span className="font-mono typography-ui-label font-semibold text-foreground">
                           {entry.module}/{entry.baseline_id}
                         </span>
-                        <span className="rounded bg-muted/60 px-1.5 py-0.5 font-mono text-[0.625rem] text-muted-foreground">
+                        <span className="rounded bg-muted/60 px-1.5 py-0.5 font-mono typography-micro text-muted-foreground">
                           v{entry.version}
                         </span>
                         <span
                           data-baseline-integrity={entry.integrity_ok ? 'ok' : 'error'}
-                          className="inline-flex items-center gap-1 rounded bg-muted/60 px-1.5 py-0.5 text-[0.625rem] font-medium text-foreground"
+                          className="inline-flex items-center gap-1 rounded bg-muted/60 px-1.5 py-0.5 typography-micro font-medium text-foreground"
                         >
                           <span
                             className={cn(
                               'size-1.5 rounded-full',
-                              entry.integrity_ok ? 'bg-emerald-500' : 'bg-rose-500',
+                              entry.integrity_ok ? 'bg-[var(--status-success)]' : 'bg-[var(--status-error)]',
                             )}
                           />
                           <span>{entry.integrity_ok ? 'SHA-256 完整' : '摘要异常'}</span>
@@ -319,12 +319,12 @@ const DataBaselinesContent: React.FC<DataBaselinesViewProps> = ({
                     </div>
 
                     {entry.integrity_error ? (
-                      <p role="alert" className="text-[0.6875rem] text-destructive">
+                      <p role="alert" className="typography-micro text-[var(--status-error-text)]">
                         {entry.integrity_error}
                       </p>
                     ) : null}
 
-                    <div className="flex flex-wrap items-center gap-2 font-mono text-[0.6875rem] text-muted-foreground tabular-nums">
+                    <div className="flex flex-wrap items-center gap-2 font-mono typography-micro text-muted-foreground tabular-nums">
                       <span title={entry.dump_sha256}>
                         dump: {entry.dump_sha256.slice(0, 12)} ({formatBytes(entry.dump_size_bytes)})
                       </span>
@@ -336,7 +336,7 @@ const DataBaselinesContent: React.FC<DataBaselinesViewProps> = ({
                     </div>
 
                     {entry.guarantees.length > 0 ? (
-                      <div className="flex flex-wrap items-center gap-1.5 text-[0.6875rem]">
+                      <div className="flex flex-wrap items-center gap-1.5 typography-micro">
                         {entry.guarantees.map((g) => (
                           <span
                             key={g.name}
@@ -354,7 +354,7 @@ const DataBaselinesContent: React.FC<DataBaselinesViewProps> = ({
                         type="button"
                         data-baseline-open-profile={key}
                         onClick={() => handleOpenFile(entry.profile_path)}
-                        className="inline-flex max-w-full items-center gap-1 text-[0.6875rem] text-muted-foreground hover:text-foreground hover:underline"
+                        className="inline-flex max-w-full items-center gap-1 typography-micro text-muted-foreground hover:text-foreground hover:underline"
                       >
                         <Icon name="file-code" className="size-3 shrink-0" />
                         <span className="truncate font-mono">{entry.profile_path}</span>
@@ -363,7 +363,7 @@ const DataBaselinesContent: React.FC<DataBaselinesViewProps> = ({
                         type="button"
                         data-baseline-open-dump={key}
                         onClick={() => handleOpenFile(entry.dump_path)}
-                        className="inline-flex max-w-full items-center gap-1 text-[0.6875rem] text-muted-foreground hover:text-foreground hover:underline"
+                        className="inline-flex max-w-full items-center gap-1 typography-micro text-muted-foreground hover:text-foreground hover:underline"
                       >
                         <Icon name="file-code" className="size-3 shrink-0" />
                         <span className="truncate font-mono">{entry.dump_path}</span>
@@ -378,11 +378,11 @@ const DataBaselinesContent: React.FC<DataBaselinesViewProps> = ({
 
         <section
           data-baselines-init-section="true"
-          className="rounded-lg border border-border/70 bg-card p-4"
+          className="oc-tile rounded-xl p-4"
         >
-          <div className="flex items-center gap-2 border-b border-border/60 pb-2.5">
+          <div className="flex items-center gap-2 border-b border-edge-muted pb-2.5">
             <Icon name="add" className="size-3.5 shrink-0 text-muted-foreground" />
-            <h3 className="text-xs font-semibold text-foreground">前置准备新基线</h3>
+            <h3 className="typography-ui-label font-semibold text-foreground">前置准备新基线</h3>
           </div>
 
           <form
@@ -392,7 +392,7 @@ const DataBaselinesContent: React.FC<DataBaselinesViewProps> = ({
           >
             <div className="flex flex-wrap items-end gap-2.5">
               <label className="flex min-w-0 flex-[1_1_8rem] flex-col gap-1">
-                <span className="text-[0.6875rem] text-muted-foreground">模块 (module)</span>
+                <span className="typography-micro text-muted-foreground">模块 (module)</span>
                 <input
                   type="text"
                   data-baseline-init-module="true"
@@ -403,7 +403,7 @@ const DataBaselinesContent: React.FC<DataBaselinesViewProps> = ({
                 />
               </label>
               <label className="flex min-w-0 flex-[1_1_9rem] flex-col gap-1">
-                <span className="text-[0.6875rem] text-muted-foreground">基线名 (baseline_id)</span>
+                <span className="typography-micro text-muted-foreground">基线名 (baseline_id)</span>
                 <input
                   type="text"
                   data-baseline-init-id="true"
@@ -414,7 +414,7 @@ const DataBaselinesContent: React.FC<DataBaselinesViewProps> = ({
                 />
               </label>
               <label className="flex w-24 shrink-0 flex-col gap-1">
-                <span className="text-[0.6875rem] text-muted-foreground">版本</span>
+                <span className="typography-micro text-muted-foreground">版本</span>
                 <input
                   type="text"
                   data-baseline-init-version="true"
@@ -427,16 +427,16 @@ const DataBaselinesContent: React.FC<DataBaselinesViewProps> = ({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <div className="inline-flex items-center gap-0.5 rounded-md bg-muted/50 p-0.5">
+              <div className="inline-flex items-center gap-0.5 oc-recessed rounded-lg p-0.5">
                 <button
                   type="button"
                   data-baseline-source-mode="live_db"
                   aria-pressed={sourceMode === 'live_db'}
                   onClick={() => setSourceMode('live_db')}
                   className={cn(
-                    'rounded px-2.5 py-1 text-[0.6875rem] font-medium transition-colors',
+                    'rounded px-2.5 py-1 typography-micro font-medium transition-colors',
                     sourceMode === 'live_db'
-                      ? 'bg-background text-foreground shadow-2xs'
+                      ? 'oc-raised text-foreground'
                       : 'text-muted-foreground hover:text-foreground',
                   )}
                 >
@@ -448,9 +448,9 @@ const DataBaselinesContent: React.FC<DataBaselinesViewProps> = ({
                   aria-pressed={sourceMode === 'sql'}
                   onClick={() => setSourceMode('sql')}
                   className={cn(
-                    'rounded px-2.5 py-1 text-[0.6875rem] font-medium transition-colors',
+                    'rounded px-2.5 py-1 typography-micro font-medium transition-colors',
                     sourceMode === 'sql'
-                      ? 'bg-background text-foreground shadow-2xs'
+                      ? 'oc-raised text-foreground'
                       : 'text-muted-foreground hover:text-foreground',
                   )}
                 >
@@ -461,7 +461,7 @@ const DataBaselinesContent: React.FC<DataBaselinesViewProps> = ({
 
             {sourceMode === 'sql' ? (
               <label className="flex flex-col gap-1">
-                <span className="text-[0.6875rem] text-muted-foreground">
+                <span className="typography-micro text-muted-foreground">
                   可重定位 SQL 内容（禁止 CREATE/DROP DATABASE 与 \connect）
                 </span>
                 <textarea
@@ -497,7 +497,7 @@ const DataBaselinesContent: React.FC<DataBaselinesViewProps> = ({
                 data-baselines-init-notice="true"
                 className={cn(
                   'text-xs',
-                  createNotice.ok ? 'text-emerald-600' : 'text-destructive',
+                  createNotice.ok ? 'text-[var(--status-success-text)]' : 'text-[var(--status-error-text)]',
                 )}
               >
                 {createNotice.text}

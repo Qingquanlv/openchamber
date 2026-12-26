@@ -21,7 +21,14 @@ This folder owns the OpenChamber Node/Express server side of App Studio:
 
 - **Frozen `runtime.ts` seam:** `packages/web/server/runtime.ts` stays limited to its 5-line registration/path-predicate wiring; all new routes, env config, and lifecycle handling belong inside `packages/web/server/lib/app-studio/` so upstream server merges stay conflict-free.
 
+The preview bridge accepts storage changes only from its parent at the configured Studio origin. An identity change updates named local or session storage entries together. An empty value removes the key. The parent verifies the result after reload, reading same-origin storage directly or requesting a receipt from the cross-origin frame. A receipt contains only the request ID and success flag.
+
 ## Decisions
+
+### Why the preview verifies storage after reload
+
+Hosted previews use a separate origin. The host cannot inspect that storage directly, and a load event alone cannot tell whether the application retained the token. The host matches the frame, origin and request ID before changing the selected role.
+
 
 ### Why `/__app_preview` WebSocket HMR upgrades forward raw HTTP sockets via `net.connect`
 

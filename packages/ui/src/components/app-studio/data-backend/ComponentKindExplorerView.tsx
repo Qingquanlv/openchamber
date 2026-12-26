@@ -1,4 +1,5 @@
 import React from 'react';
+import { StudioQueryBody } from './StudioQueryBody';
 import { Icon } from '@/components/icon/Icon';
 import type { IconName } from '@/components/icon/icons';
 import { Button } from '@/components/ui/button';
@@ -36,19 +37,19 @@ const KIND_META_BY_ID = new Map<StudioComponentKind, ComponentKindNavMeta>(
 );
 
 const HTTP_METHOD_BADGE_MAP = new Map<string, string>([
-  ['GET', 'bg-muted/70 text-emerald-700 dark:text-emerald-400'],
-  ['POST', 'bg-muted/70 text-sky-700 dark:text-sky-400'],
-  ['PUT', 'bg-muted/70 text-amber-700 dark:text-amber-400'],
-  ['PATCH', 'bg-muted/70 text-amber-700 dark:text-amber-400'],
-  ['DELETE', 'bg-muted/70 text-rose-700 dark:text-rose-400'],
+  ['GET', 'bg-muted/70 text-[var(--status-success-text)]'],
+  ['POST', 'bg-muted/70 text-[var(--status-info-text)]'],
+  ['PUT', 'bg-muted/70 text-[var(--status-warning-text)]'],
+  ['PATCH', 'bg-muted/70 text-[var(--status-warning-text)]'],
+  ['DELETE', 'bg-muted/70 text-[var(--status-error-text)]'],
 ]);
 
 const DIRECTION_BADGE_MAP = new Map<string, string>([
-  ['PUB', 'bg-muted/70 text-sky-700 dark:text-sky-400'],
-  ['SUB', 'bg-muted/70 text-emerald-700 dark:text-emerald-400'],
-  ['READ', 'bg-muted/70 text-emerald-700 dark:text-emerald-400'],
-  ['WRITE', 'bg-muted/70 text-amber-700 dark:text-amber-400'],
-  ['SMTP', 'bg-muted/70 text-sky-700 dark:text-sky-400'],
+  ['PUB', 'bg-muted/70 text-[var(--status-info-text)]'],
+  ['SUB', 'bg-muted/70 text-[var(--status-success-text)]'],
+  ['READ', 'bg-muted/70 text-[var(--status-success-text)]'],
+  ['WRITE', 'bg-muted/70 text-[var(--status-warning-text)]'],
+  ['SMTP', 'bg-muted/70 text-[var(--status-info-text)]'],
 ]);
 
 export interface ComponentKindExplorerViewProps {
@@ -167,7 +168,7 @@ interface MetaRowProps {
 
 const MetaRow: React.FC<MetaRowProps> = ({ label, value, mono = false }) => (
   <div className="flex flex-col gap-0.5">
-    <span className="text-[0.6875rem] font-medium text-muted-foreground">{label}</span>
+    <span className="typography-micro font-medium text-muted-foreground">{label}</span>
     <span className={cn('break-all text-xs text-foreground', mono && 'font-mono')}>
       {value || <span className="text-muted-foreground">-</span>}
     </span>
@@ -251,13 +252,13 @@ const ComponentKindExplorerContent: React.FC<ComponentKindExplorerViewProps> = (
       data-component-explorer-view={kind}
       className="flex h-full min-h-0 flex-col bg-background"
     >
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-background px-3 py-2">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-edge-muted bg-background px-3 py-1.5">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <Icon name={meta.icon} className="size-3.5 shrink-0 text-muted-foreground" />
-          <span className="truncate text-xs font-semibold text-foreground">{meta.label}</span>
-          <span className="rounded-md bg-muted/60 px-1.5 py-0.5 text-[0.6875rem] text-muted-foreground tabular-nums">
-            {filteredItems.length} 项
-          </span>
+          <span className="truncate typography-ui-label font-semibold text-foreground">{meta.label}</span>
+          {data && (
+            <span className="rounded-md bg-muted/60 px-1.5 py-0.5 typography-micro text-muted-foreground tabular-nums">{filteredItems.length} 项</span>
+          )}
           <div className="relative flex items-center">
             <Icon
               name="search"
@@ -278,7 +279,7 @@ const ComponentKindExplorerContent: React.FC<ComponentKindExplorerViewProps> = (
           {showEgressBadge && data ? (
             <span
               data-component-egress-badge="true"
-              className="rounded-md bg-muted/60 px-2 py-0.5 text-[0.6875rem] font-medium text-muted-foreground"
+              className="rounded-md bg-muted/60 px-2 py-0.5 typography-micro font-medium text-muted-foreground"
             >
               {formatEgressGuardLabel(data.egress_guard)}
             </span>
@@ -287,7 +288,7 @@ const ComponentKindExplorerContent: React.FC<ComponentKindExplorerViewProps> = (
           {sandboxDisabled ? (
             <span
               data-component-sandbox-disabled-badge="true"
-              className="rounded-md bg-muted/60 px-2 py-0.5 text-[0.6875rem] font-medium text-amber-700 dark:text-amber-400"
+              className="rounded-md bg-muted/60 px-2 py-0.5 typography-micro font-medium text-[var(--status-warning-text)]"
             >
               沙盒已关闭
             </span>
@@ -297,7 +298,7 @@ const ComponentKindExplorerContent: React.FC<ComponentKindExplorerViewProps> = (
             <span
               role="status"
               data-component-pinned-hint="true"
-              className="max-w-64 truncate rounded-md bg-muted/50 px-2 py-0.5 text-[0.6875rem] text-foreground"
+              className="max-w-64 truncate rounded-md bg-muted/50 px-2 py-0.5 typography-micro text-foreground"
               title={lastPinnedHint}
             >
               {lastPinnedHint}
@@ -310,7 +311,7 @@ const ComponentKindExplorerContent: React.FC<ComponentKindExplorerViewProps> = (
             variant="ghost"
             aria-label={`刷新${meta.label}`}
             onClick={onRefresh}
-            className="h-7 w-7 shrink-0"
+            className="oc-quiet-icon size-7 shrink-0 rounded-lg"
           >
             <Icon
               name={status === 'loading' ? 'loader-4' : 'refresh'}
@@ -320,19 +321,9 @@ const ComponentKindExplorerContent: React.FC<ComponentKindExplorerViewProps> = (
         </div>
       </div>
 
-      {error ? (
-        <div
-          role="alert"
-          className="m-3 flex items-center gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive"
-        >
-          <Icon name="error-warning" className="size-4 shrink-0" />
-          <span>{error}</span>
-        </div>
-      ) : null}
-
-      <div className="@container/components flex min-h-0 min-w-0 flex-1 overflow-hidden">
+      <StudioQueryBody error={error} hasData={Boolean(data)} className="@container/components">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden @[560px]/components:flex-row">
-          <aside className="max-h-52 w-full shrink-0 space-y-1 overflow-y-auto border-b border-border/60 bg-muted/10 p-2 @[560px]/components:max-h-none @[560px]/components:w-60 @[560px]/components:border-b-0 @[560px]/components:border-e">
+          <aside className="max-h-52 w-full shrink-0 space-y-1 overflow-y-auto border-b border-edge-muted p-2 @[560px]/components:max-h-none @[560px]/components:w-56 @[560px]/components:border-b-0 @[560px]/components:border-e">
           {status === 'loading' && filteredItems.length === 0 ? (
             <div className="flex items-center justify-center gap-2 py-8 text-xs text-muted-foreground">
               <Icon name="loader-4" className="size-4 animate-spin" />
@@ -363,7 +354,7 @@ const ComponentKindExplorerContent: React.FC<ComponentKindExplorerViewProps> = (
                   <div className="flex items-center justify-between gap-1.5">
                     <span
                       className={cn(
-                        'rounded-md px-1.5 py-0.5 font-mono text-[0.625rem] font-semibold',
+                        'rounded-md px-1.5 py-0.5 font-mono typography-micro font-semibold',
                         badge.className,
                       )}
                     >
@@ -372,7 +363,7 @@ const ComponentKindExplorerContent: React.FC<ComponentKindExplorerViewProps> = (
                     {item.mock_binding ? (
                       <span
                         data-component-mock-status="true"
-                        className="rounded-md bg-muted/60 px-1.5 py-0.5 text-[0.625rem] text-muted-foreground"
+                        className="rounded-md bg-muted/60 px-1.5 py-0.5 typography-micro text-muted-foreground"
                       >
                         {item.mock_binding.enabled
                           ? sandboxDisabled
@@ -382,16 +373,16 @@ const ComponentKindExplorerContent: React.FC<ComponentKindExplorerViewProps> = (
                       </span>
                     ) : null}
                   </div>
-                  <span className="truncate font-mono text-[0.6875rem] font-medium text-foreground">
+                  <span className="truncate font-mono typography-micro font-medium text-foreground">
                     {primaryLabel}
                   </span>
                   {item.business_name ? (
-                    <span className="truncate text-[0.6875rem] text-muted-foreground">
+                    <span className="truncate typography-micro text-muted-foreground">
                       {item.business_name}
                     </span>
                   ) : null}
                   {item.source_file ? (
-                    <span className="truncate font-mono text-[0.625rem] text-muted-foreground">
+                    <span className="truncate font-mono typography-micro text-muted-foreground">
                       {formatSourceLocation(item.source_file, item.line)}
                     </span>
                   ) : null}
@@ -423,7 +414,7 @@ const ComponentKindExplorerContent: React.FC<ComponentKindExplorerViewProps> = (
                       {activeItem.business_name || activeItem.id}
                     </span>
                   </div>
-                  <code className="font-mono text-[0.6875rem] text-muted-foreground">
+                  <code className="font-mono typography-micro text-muted-foreground">
                     {activeItem.id}
                   </code>
                   {activeItem.source_file ? (
@@ -432,7 +423,7 @@ const ComponentKindExplorerContent: React.FC<ComponentKindExplorerViewProps> = (
                         type="button"
                         data-component-open-source="true"
                         onClick={() => handleOpenSource(activeItem.source_file)}
-                        className="inline-flex items-center gap-1 rounded font-mono text-[0.6875rem] text-muted-foreground transition-colors hover:text-foreground hover:underline"
+                        className="inline-flex items-center gap-1 rounded font-mono typography-micro text-muted-foreground transition-colors hover:text-foreground hover:underline"
                       >
                         <Icon name="file-code" className="size-3 shrink-0" />
                         <span>{formatSourceLocation(activeItem.source_file, activeItem.line)}</span>
@@ -457,7 +448,7 @@ const ComponentKindExplorerContent: React.FC<ComponentKindExplorerViewProps> = (
               {activeItem.kind === 'http' ? (
                 <>
                   <section className="space-y-2 rounded-lg border border-border/70 p-3">
-                    <h4 className="text-xs font-semibold text-foreground">端点契约</h4>
+                    <h4 className="typography-ui-label font-semibold text-foreground">端点契约</h4>
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                       <MetaRow
                         label="URL Pattern / 目标"
@@ -489,9 +480,9 @@ const ComponentKindExplorerContent: React.FC<ComponentKindExplorerViewProps> = (
 
                   <section className="space-y-2 rounded-lg border border-border/70 p-3">
                     <div className="flex items-center justify-between gap-2">
-                      <h4 className="text-xs font-semibold text-foreground">Mock 绑定</h4>
+                      <h4 className="typography-ui-label font-semibold text-foreground">Mock 绑定</h4>
                       {activeItem.mock_binding ? (
-                        <span className="rounded-md bg-muted/60 px-1.5 py-0.5 font-mono text-[0.6875rem] text-muted-foreground">
+                        <span className="rounded-md bg-muted/60 px-1.5 py-0.5 font-mono typography-micro text-muted-foreground">
                           {activeItem.mock_binding.binding_key}
                         </span>
                       ) : null}
@@ -533,20 +524,20 @@ const ComponentKindExplorerContent: React.FC<ComponentKindExplorerViewProps> = (
                         {activeItem.mock_binding.response_fields.length > 0 ? (
                           <div className="space-y-1.5">
                             <div className="flex items-center justify-between gap-2">
-                              <span className="text-[0.6875rem] font-medium text-muted-foreground">
+                              <span className="typography-micro font-medium text-muted-foreground">
                                 Mock 响应字段（点击行可引用到对话）
                               </span>
                             </div>
                             <div className="min-w-0 overflow-x-auto rounded-md border border-border/70">
                               <table className="w-full border-collapse text-start text-xs">
-                                <thead className="bg-muted/40 text-[0.6875rem] text-muted-foreground">
+                                <thead className="bg-muted/40 typography-micro text-muted-foreground">
                                   <tr>
                                     <th className="px-2.5 py-1.5 text-start font-medium">字段</th>
                                     <th className="px-2.5 py-1.5 text-start font-medium">类型</th>
                                     <th className="px-2.5 py-1.5 text-start font-medium">示例值</th>
                                   </tr>
                                 </thead>
-                                <tbody className="divide-y divide-border/50">
+                                <tbody className="divide-y divide-edge-muted">
                                   {activeItem.mock_binding.response_fields.map((field) => (
                                     <tr
                                       key={field.name}
@@ -571,13 +562,13 @@ const ComponentKindExplorerContent: React.FC<ComponentKindExplorerViewProps> = (
                                       }}
                                       className="cursor-pointer transition-colors hover:bg-interactive-hover focus-visible:bg-interactive-hover focus-visible:outline-none"
                                     >
-                                      <td className="px-2.5 py-1.5 font-mono text-[0.6875rem] text-foreground">
+                                      <td className="px-2.5 py-1.5 font-mono typography-micro text-foreground">
                                         {field.name}
                                       </td>
-                                      <td className="px-2.5 py-1.5 font-mono text-[0.6875rem] text-muted-foreground">
+                                      <td className="px-2.5 py-1.5 font-mono typography-micro text-muted-foreground">
                                         {field.type}
                                       </td>
-                                      <td className="px-2.5 py-1.5 font-mono text-[0.6875rem] text-muted-foreground">
+                                      <td className="px-2.5 py-1.5 font-mono typography-micro text-muted-foreground">
                                         {field.sample || '-'}
                                       </td>
                                     </tr>
@@ -596,7 +587,7 @@ const ComponentKindExplorerContent: React.FC<ComponentKindExplorerViewProps> = (
               {activeItem.kind === 'email' ? (
                 <>
                   <section className="space-y-2 rounded-lg border border-border/70 p-3">
-                    <h4 className="text-xs font-semibold text-foreground">邮件契约</h4>
+                    <h4 className="typography-ui-label font-semibold text-foreground">邮件契约</h4>
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                       <MetaRow label="目标 / 模板" value={activeItem.target} mono />
                       <MetaRow label="操作 (Operation)" value={activeItem.operation} mono />
@@ -612,7 +603,7 @@ const ComponentKindExplorerContent: React.FC<ComponentKindExplorerViewProps> = (
                   </section>
 
                   <section className="space-y-2 rounded-lg border border-border/70 p-3">
-                    <h4 className="text-xs font-semibold text-foreground">SMTP Mock 绑定</h4>
+                    <h4 className="typography-ui-label font-semibold text-foreground">SMTP Mock 绑定</h4>
                     {!activeItem.mock_binding ? (
                       <p className="text-xs text-muted-foreground">
                         未配置 SMTP Mock 绑定（可在 Mock 沙盒中配置）
@@ -658,7 +649,7 @@ const ComponentKindExplorerContent: React.FC<ComponentKindExplorerViewProps> = (
               {activeItem.kind === 'mq' ? (
                 <>
                   <section className="space-y-2 rounded-lg border border-border/70 p-3">
-                    <h4 className="text-xs font-semibold text-foreground">消息通道契约</h4>
+                    <h4 className="typography-ui-label font-semibold text-foreground">消息通道契约</h4>
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                       <MetaRow
                         label="方向 (Direction)"
@@ -684,9 +675,9 @@ const ComponentKindExplorerContent: React.FC<ComponentKindExplorerViewProps> = (
 
                   <section className="space-y-2 rounded-lg border border-border/70 p-3">
                     <div className="flex items-center justify-between gap-2">
-                      <h4 className="text-xs font-semibold text-foreground">Payload 字段表</h4>
+                      <h4 className="typography-ui-label font-semibold text-foreground">Payload 字段表</h4>
                       {activeItem.payload_fields.length > 0 ? (
-                        <span className="text-[0.6875rem] text-muted-foreground">
+                        <span className="typography-micro text-muted-foreground">
                           点击任意字段行引用到对话
                         </span>
                       ) : null}
@@ -700,7 +691,7 @@ const ComponentKindExplorerContent: React.FC<ComponentKindExplorerViewProps> = (
                     ) : (
                       <div className="min-w-0 overflow-x-auto rounded-md border border-border/70">
                         <table className="w-full border-collapse text-start text-xs">
-                          <thead className="bg-muted/40 text-[0.6875rem] text-muted-foreground">
+                          <thead className="bg-muted/40 typography-micro text-muted-foreground">
                             <tr>
                               <th className="px-2.5 py-1.5 text-start font-medium">字段</th>
                               <th className="px-2.5 py-1.5 text-start font-medium">类型</th>
@@ -709,7 +700,7 @@ const ComponentKindExplorerContent: React.FC<ComponentKindExplorerViewProps> = (
                               <th className="px-2.5 py-1.5 text-start font-medium">约束</th>
                             </tr>
                           </thead>
-                          <tbody className="divide-y divide-border/50">
+                          <tbody className="divide-y divide-edge-muted">
                             {activeItem.payload_fields.map((field) => (
                               <tr
                                 key={field.name}
@@ -734,25 +725,25 @@ const ComponentKindExplorerContent: React.FC<ComponentKindExplorerViewProps> = (
                                 }}
                                 className="cursor-pointer transition-colors hover:bg-interactive-hover focus-visible:bg-interactive-hover focus-visible:outline-none"
                               >
-                                <td className="px-2.5 py-1.5 font-mono text-[0.6875rem] text-foreground">
+                                <td className="px-2.5 py-1.5 font-mono typography-micro text-foreground">
                                   {field.name}
                                 </td>
-                                <td className="px-2.5 py-1.5 font-mono text-[0.6875rem] text-muted-foreground">
+                                <td className="px-2.5 py-1.5 font-mono typography-micro text-muted-foreground">
                                   {field.type}
                                 </td>
-                                <td className="px-2.5 py-1.5 text-[0.6875rem]">
+                                <td className="px-2.5 py-1.5 typography-micro">
                                   {field.required ? (
-                                    <span className="font-medium text-rose-600 dark:text-rose-400">
+                                    <span className="font-medium text-[var(--status-error-text)]">
                                       必填
                                     </span>
                                   ) : (
                                     <span className="text-muted-foreground">可选</span>
                                   )}
                                 </td>
-                                <td className="px-2.5 py-1.5 font-mono text-[0.6875rem] text-muted-foreground">
+                                <td className="px-2.5 py-1.5 font-mono typography-micro text-muted-foreground">
                                   {field.default ?? '-'}
                                 </td>
-                                <td className="px-2.5 py-1.5 font-mono text-[0.6875rem] text-muted-foreground">
+                                <td className="px-2.5 py-1.5 font-mono typography-micro text-muted-foreground">
                                   {field.constraints.length > 0
                                     ? field.constraints.join(', ')
                                     : '-'}
@@ -769,7 +760,7 @@ const ComponentKindExplorerContent: React.FC<ComponentKindExplorerViewProps> = (
 
               {activeItem.kind === 'redis' ? (
                 <section className="space-y-3 rounded-lg border border-border/70 p-3">
-                  <h4 className="text-xs font-semibold text-foreground">Redis Key 模板契约</h4>
+                  <h4 className="typography-ui-label font-semibold text-foreground">Redis Key 模板契约</h4>
                   <div className="rounded-md border border-border/60 bg-muted/20 px-2.5 py-2">
                     {renderTemplateWithPlaceholders(
                       activeItem.effective_key_template ||
@@ -790,7 +781,7 @@ const ComponentKindExplorerContent: React.FC<ComponentKindExplorerViewProps> = (
                   {activeItem.description ? (
                     <MetaRow label="说明" value={activeItem.description} />
                   ) : null}
-                  <p className="text-[0.6875rem] text-muted-foreground">
+                  <p className="typography-micro text-muted-foreground">
                     当前展示离线代码契约；运行态实时键值浏览将在后续版本接入
                   </p>
                 </section>
@@ -798,7 +789,7 @@ const ComponentKindExplorerContent: React.FC<ComponentKindExplorerViewProps> = (
 
               {activeItem.kind === 'storage' ? (
                 <section className="space-y-3 rounded-lg border border-border/70 p-3">
-                  <h4 className="text-xs font-semibold text-foreground">Bucket / 路径前缀契约</h4>
+                  <h4 className="typography-ui-label font-semibold text-foreground">Bucket / 路径前缀契约</h4>
                   <div className="rounded-md border border-border/60 bg-muted/20 px-2.5 py-2">
                     {renderTemplateWithPlaceholders(activeItem.target)}
                   </div>
@@ -821,16 +812,16 @@ const ComponentKindExplorerContent: React.FC<ComponentKindExplorerViewProps> = (
               {activeItem.code_snippet.trim() ? (
                 <section className="space-y-2 rounded-lg border border-border/70 p-3">
                   <div className="flex items-center justify-between gap-2">
-                    <h4 className="text-xs font-semibold text-foreground">源码上下文</h4>
+                    <h4 className="typography-ui-label font-semibold text-foreground">源码上下文</h4>
                     {activeItem.source_file ? (
-                      <span className="font-mono text-[0.6875rem] text-muted-foreground">
+                      <span className="font-mono typography-micro text-muted-foreground">
                         {formatSourceLocation(activeItem.source_file, activeItem.line)}
                       </span>
                     ) : null}
                   </div>
                   <div
                     data-component-source-snippet="true"
-                    className="overflow-x-auto rounded-md border border-border/60 bg-muted/20 font-mono text-[0.6875rem]"
+                    className="overflow-x-auto rounded-md border border-border/60 bg-muted/20 font-mono typography-micro"
                   >
                     {activeItem.code_snippet.split(/\r?\n/).map((lineText, idx) => {
                       const lineNumber = activeItem.snippet_start_line + idx;
@@ -859,7 +850,7 @@ const ComponentKindExplorerContent: React.FC<ComponentKindExplorerViewProps> = (
           )}
         </div>
         </div>
-      </div>
+      </StudioQueryBody>
     </div>
   );
 };

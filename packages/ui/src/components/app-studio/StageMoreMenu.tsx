@@ -1,10 +1,8 @@
-import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { useHostCapabilities } from '@/lib/app-studio/hostCapabilities';
@@ -14,21 +12,18 @@ import { useAppStudioStageStore } from '@/stores/useAppStudioStageStore';
 
 interface StageMoreMenuProps {
   targetDirectory?: string | null;
-  children?: React.ReactNode;
-  triggerRef?: React.RefObject<HTMLButtonElement | null>;
-  panelOpen?: boolean;
 }
 
-export function StageMoreMenu({ targetDirectory, children, triggerRef, panelOpen }: StageMoreMenuProps) {
+export function StageMoreMenu({ targetDirectory }: StageMoreMenuProps) {
   const { t } = useI18n();
   const { studioAppId } = useHostCapabilities();
   const openCodeDrawer = useAppStudioStageStore((state) => state.openCodeDrawer);
   const label = t('documentToolbar.moreActions');
+  if (targetDirectory === undefined && !studioAppId) return null;
 
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
-        ref={triggerRef}
         data-preview-more-trigger="true"
         aria-label={label}
         title={label}
@@ -39,11 +34,8 @@ export function StageMoreMenu({ targetDirectory, children, triggerRef, panelOpen
       <DropdownMenuContent
         align="end"
         data-preview-more-menu="true"
-        className="w-56"
-        finalFocus={panelOpen ? false : undefined}
+        className="w-48"
       >
-        {children}
-        {children && targetDirectory !== undefined && <DropdownMenuSeparator />}
         {targetDirectory !== undefined && (
           <DropdownMenuItem
             data-stage-code-drawer-trigger="true"

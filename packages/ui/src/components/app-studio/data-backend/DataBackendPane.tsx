@@ -1,10 +1,11 @@
 import React from 'react';
+import { StudioSections } from '../StudioSections';
+import { useI18n } from '@/lib/i18n';
 import { Icon } from '@/components/icon/Icon';
 import type { IconName } from '@/components/icon/icons';
 import { useStudioComponents } from '@/hooks/useAppStudioDataBackend';
 import { useEffectiveStudioScope } from '@/hooks/useEffectiveStudioScope';
 import type { StudioComponentKind } from '@/lib/app-studio/apiSchemas';
-import { cn } from '@/lib/utils';
 import { AppSettingsView } from './AppSettingsView';
 import {
   COMPONENT_KIND_NAV_META,
@@ -40,18 +41,6 @@ interface DataBackendNavItem {
   count?: number;
 }
 
-const HEAD_NAV_ITEMS: ReadonlyArray<DataBackendNavItem> = [
-  { id: 'openapi', label: 'OpenAPI 接口文档', icon: 'file-code' },
-  { id: 'database', label: '数据库表 (Data)', icon: 'database-2' },
-];
-
-const TAIL_NAV_ITEMS: ReadonlyArray<DataBackendNavItem> = [
-  { id: 'baselines', label: '数据基线 (Baselines)', icon: 'archive-stack' },
-  { id: 'kb', label: '知识库 (KB)', icon: 'book-open' },
-  { id: 'mock', label: 'Mock 沙盒', icon: 'shield-check' },
-  { id: 'settings', label: '应用设置 (App Settings)', icon: 'settings-3' },
-];
-
 function parseComponentSectionKind(section: DataBackendSectionId): StudioComponentKind | null {
   switch (section) {
     case 'component:http':
@@ -72,6 +61,7 @@ function parseComponentSectionKind(section: DataBackendSectionId): StudioCompone
 export const DataBackendPane: React.FC<DataBackendPaneProps> = ({
   initialSection = 'openapi',
 }) => {
+  const { t } = useI18n();
   const [activeSection, setActiveSection] = React.useState<DataBackendSectionId>(initialSection);
   const { effectiveTargetDirectory, effectiveSliceId } = useEffectiveStudioScope();
 
@@ -97,8 +87,16 @@ export const DataBackendPane: React.FC<DataBackendPaneProps> = ({
         }
       }
     }
-    return [...HEAD_NAV_ITEMS, ...dynamicItems, ...TAIL_NAV_ITEMS];
-  }, [componentsQuery.data]);
+    return [
+      { id: 'openapi', label: t('studio.data.openapi'), icon: 'file-code' },
+      { id: 'database', label: t('studio.data.tables'), icon: 'database-2' },
+      ...dynamicItems,
+      { id: 'baselines', label: t('studio.data.baselines'), icon: 'archive-stack' },
+      { id: 'kb', label: t('studio.data.knowledge'), icon: 'book-open' },
+      { id: 'mock', label: t('studio.data.mock'), icon: 'shield-check' },
+      { id: 'settings', label: t('studio.data.settings'), icon: 'settings-3' },
+    ];
+  }, [componentsQuery.data, t]);
 
   const activeComponentKind = parseComponentSectionKind(activeSection);
 
@@ -112,86 +110,43 @@ export const DataBackendPane: React.FC<DataBackendPaneProps> = ({
   }, [activeComponentKind, componentsQuery.data, componentsQuery.status, effectiveTargetDirectory]);
 
   return (
-    <div
-      data-data-backend-pane="true"
-      className="@container/data-backend flex h-full min-h-0 min-w-0 w-full overflow-hidden bg-background"
+    <StudioSections
+      kind="data-backend"
+      label={t('studio.stage.data')}
+      items={navItems}
+      activeId={activeSection}
+      onSelect={setActiveSection}
     >
-      <div className="flex h-full min-h-0 min-w-0 w-full flex-col overflow-hidden @[720px]/data-backend:flex-row">
-        <nav
-          aria-label="其他配置子视图导航"
-          data-data-backend-nav="true"
-          role="tablist"
-          aria-orientation="vertical"
-          className="flex shrink-0 flex-wrap items-center gap-1 border-b border-border/60 bg-background px-2.5 py-1.5 @[720px]/data-backend:w-44 @[720px]/data-backend:flex-col @[720px]/data-backend:flex-nowrap @[720px]/data-backend:items-stretch @[720px]/data-backend:gap-0.5 @[720px]/data-backend:border-b-0 @[720px]/data-backend:border-e @[720px]/data-backend:p-2"
-        >
-          {navItems.map((item) => {
-            const active = activeSection === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                data-data-backend-nav-item={item.id}
-                onClick={() => setActiveSection(item.id)}
-                className={cn(
-                  'flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1.5 text-start text-xs transition-colors @[720px]/data-backend:gap-2',
-                  active
-                    ? 'bg-interactive-selection font-medium text-foreground'
-                    : 'text-muted-foreground hover:bg-interactive-hover hover:text-foreground',
-                )}
-              >
-                <Icon
-                  name={item.icon}
-                  className={cn('size-3.5 shrink-0', active ? 'text-foreground' : 'text-muted-foreground')}
-                />
-                <span className="truncate @[720px]/data-backend:min-w-0 @[720px]/data-backend:flex-1">
-                  {item.label}
-                </span>
-                {item.count !== undefined ? (
-                  <span
-                    data-data-backend-nav-count={item.id}
-                    className="shrink-0 text-[0.625rem] text-muted-foreground tabular-nums"
-                  >
-                    {item.count}
-                  </span>
-                ) : null}
-              </button>
-            );
-          })}
-        </nav>
-
-        <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
-          {!effectiveTargetDirectory ? (
-            <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-muted-foreground">
-              <Icon name="database-2" className="size-7 text-muted-foreground/50" />
-              <p className="text-xs">请先在左侧选择项目或需求工作区以加载其他配置视图。</p>
-            </div>
-          ) : activeSection === 'openapi' ? (
-            <OpenApiDocView targetDirectory={effectiveTargetDirectory} sliceId={effectiveSliceId} />
-          ) : activeSection === 'database' ? (
-            <DatabaseGridAndErdView targetDirectory={effectiveTargetDirectory} sliceId={effectiveSliceId} />
-          ) : activeComponentKind ? (
-            <ComponentKindExplorerView
-              kind={activeComponentKind}
-              targetDirectory={effectiveTargetDirectory}
-              sliceId={effectiveSliceId}
-              status={componentsQuery.status}
-              data={componentsQuery.data}
-              error={componentsQuery.error}
-              onRefresh={componentsQuery.refresh}
-            />
-          ) : activeSection === 'baselines' ? (
-            <DataBaselinesView targetDirectory={effectiveTargetDirectory} sliceId={effectiveSliceId} />
-          ) : activeSection === 'kb' ? (
-            <KnowledgeBaseView targetDirectory={effectiveTargetDirectory} sliceId={effectiveSliceId} />
-          ) : activeSection === 'mock' ? (
-            <MockSandboxView targetDirectory={effectiveTargetDirectory} />
-          ) : (
-            <AppSettingsView targetDirectory={effectiveTargetDirectory} sliceId={effectiveSliceId} />
-          )}
-        </div>
+      <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
+        {!effectiveTargetDirectory ? (
+          <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-muted-foreground">
+            <Icon name="database-2" className="size-7 text-muted-foreground/50" />
+            <p className="text-xs">请先在左侧选择项目或需求工作区以加载其他配置视图。</p>
+          </div>
+        ) : activeSection === 'openapi' ? (
+          <OpenApiDocView targetDirectory={effectiveTargetDirectory} sliceId={effectiveSliceId} />
+        ) : activeSection === 'database' ? (
+          <DatabaseGridAndErdView targetDirectory={effectiveTargetDirectory} sliceId={effectiveSliceId} />
+        ) : activeComponentKind ? (
+          <ComponentKindExplorerView
+            kind={activeComponentKind}
+            targetDirectory={effectiveTargetDirectory}
+            sliceId={effectiveSliceId}
+            status={componentsQuery.status}
+            data={componentsQuery.data}
+            error={componentsQuery.error}
+            onRefresh={componentsQuery.refresh}
+          />
+        ) : activeSection === 'baselines' ? (
+          <DataBaselinesView targetDirectory={effectiveTargetDirectory} sliceId={effectiveSliceId} />
+        ) : activeSection === 'kb' ? (
+          <KnowledgeBaseView targetDirectory={effectiveTargetDirectory} sliceId={effectiveSliceId} />
+        ) : activeSection === 'mock' ? (
+          <MockSandboxView targetDirectory={effectiveTargetDirectory} />
+        ) : (
+          <AppSettingsView targetDirectory={effectiveTargetDirectory} sliceId={effectiveSliceId} />
+        )}
       </div>
-    </div>
+    </StudioSections>
   );
 };

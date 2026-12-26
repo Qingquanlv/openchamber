@@ -1,3 +1,4 @@
+import { studioBadge } from '../studioStatus';
 import type { I18nKey } from '@/lib/i18n';
 import type { IconName } from '@/components/icon/icons';
 import type {
@@ -206,9 +207,9 @@ export const EVAL_STATUS_FILTER_OPTIONS: ReadonlyArray<{
 ];
 
 export const EVAL_STATUS_META = new Map<EvalMetricStatus, BadgeMeta>([
-  ['measured', { label: '已采集', className: 'bg-muted/60 text-foreground', dotClassName: 'bg-emerald-500' }],
-  ['not_applicable', { label: '不适用', className: 'bg-muted/60 text-muted-foreground', dotClassName: 'bg-muted-foreground/50' }],
-  ['unavailable', { label: '数据缺失', className: 'bg-muted/60 text-foreground', dotClassName: 'bg-amber-500' }],
+  ['measured', { label: '已采集', ...studioBadge('success') }],
+  ['not_applicable', { label: '不适用', ...studioBadge('neutral') }],
+  ['unavailable', { label: '数据缺失', ...studioBadge('warning') }],
 ]);
 
 interface RetroLayerMeta {
@@ -244,14 +245,14 @@ export const RETRO_LAYERS: ReadonlyArray<RetroLayerMeta> = [
 ];
 
 export const RETRO_STATE_META = new Map<RetroState, BadgeMeta>([
-  ['proposed', { label: '待审批', className: 'bg-muted/60 text-foreground', dotClassName: 'bg-sky-500' }],
-  ['applied_observing', { label: '已应用·观察中', className: 'bg-muted/60 text-foreground', dotClassName: 'bg-amber-500' }],
-  ['verified_keep', { label: '已验证保留', className: 'bg-muted/60 text-foreground', dotClassName: 'bg-emerald-500' }],
-  ['ineffective', { label: '未见效', className: 'bg-muted/60 text-foreground', dotClassName: 'bg-rose-500' }],
-  ['rolled_back', { label: '已回滚', className: 'bg-muted/60 text-muted-foreground', dotClassName: 'bg-muted-foreground/50' }],
-  ['rejected', { label: '已忽略', className: 'bg-muted/60 text-muted-foreground', dotClassName: 'bg-muted-foreground/50' }],
-  ['superseded', { label: '已被取代', className: 'bg-muted/60 text-muted-foreground', dotClassName: 'bg-muted-foreground/50' }],
-  ['reported', { label: '已上报', className: 'bg-muted/60 text-foreground', dotClassName: 'bg-violet-500' }],
+  ['proposed', { label: '待审批', ...studioBadge('info') }],
+  ['applied_observing', { label: '已应用·观察中', ...studioBadge('warning') }],
+  ['verified_keep', { label: '已验证保留', ...studioBadge('success') }],
+  ['ineffective', { label: '未见效', ...studioBadge('error') }],
+  ['rolled_back', { label: '已回滚', ...studioBadge('neutral') }],
+  ['rejected', { label: '已忽略', ...studioBadge('neutral') }],
+  ['superseded', { label: '已被取代', ...studioBadge('neutral') }],
+  ['reported', { label: '已上报', ...studioBadge('info') }],
 ]);
 
 export function computeIsoDurationSeconds(

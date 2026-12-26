@@ -2256,7 +2256,7 @@ describe('RunInsightsPane', () => {
     }
   });
 
-  test('prioritizes failed/blocked workflow steps over earlier waiting gates and formats negative retro deltas without emerald styling', async () => {
+  test('prioritizes failed/blocked workflow steps over earlier waiting gates and distinguishes negative and positive retro deltas', async () => {
     const origGetInsights = mockState.customSteps;
     mockState.customSteps = [
       {
@@ -2302,8 +2302,10 @@ describe('RunInsightsPane', () => {
       await waitForCondition(() => Boolean(container?.querySelector('[data-retro-delta-metric="env_interruption_count"]')));
       const negBadge = container?.querySelector('[data-retro-delta-metric="env_interruption_count"]');
       expect(negBadge?.textContent).toContain('-15%');
-      expect(negBadge?.className).toContain('rose');
-      expect(negBadge?.className).not.toContain('emerald');
+      expect(negBadge?.className).toContain('--status-error-text');
+      expect(negBadge?.className).not.toContain('--status-success-text');
+      const positive = container?.querySelector('[data-retro-delta-metric="strict_span_match_rate"]');
+      expect(positive?.className).toContain('--status-success-text');
     } finally {
       mockState.customSteps = origGetInsights;
     }

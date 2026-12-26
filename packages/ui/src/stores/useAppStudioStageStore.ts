@@ -31,6 +31,9 @@ import {
   type CodeDrawerMode,
   type DefaultPreviewTarget,
   type DeepAcceptanceProgressState,
+  type DiagramRoleChoice,
+  emptyStudioPreviewRoles,
+  type StudioPreviewRoleState,
   type PickedPreviewElementChip,
   type PreviewAuthData,
   type PreviewRuntimeErrorState,
@@ -57,7 +60,7 @@ export {
 const inFlightSettingsLoads = new Map<string, Promise<StudioSettingsData | null>>();
 const restorableChipsByDraftId = new Map<string, PickedPreviewElementChip>();
 
-export interface AppStudioStageState {
+export interface AppStudioStageState extends StudioPreviewRoleState {
   codeDrawerOpen: boolean;
   codeDrawerMode: CodeDrawerMode;
   codeDrawerFilePath: string | null;
@@ -79,11 +82,9 @@ export interface AppStudioStageState {
   previewRuntimeError: PreviewRuntimeErrorState | null;
   lastAiFixPrompt: string | null;
   settingsByDir: { [dir: string]: StudioSettingsData };
-  settingsLoadingByDir: { [dir: string]: boolean };
+  settingsStatusByDir: { [dir: string]: 'loading' | 'loaded' | 'error' };
   settingsSaving: boolean;
-  previewAuthByDir: { [dir: string]: PreviewAuthData };
-  selectedActorIdByDir: { [dir: string]: string | null };
-  draftActorIdByDir: { [dir: string]: string | null };
+  setDiagramRole: (workspace: string, choice: DiagramRoleChoice | undefined) => void;
   buildStreamByWorkspace: { [sliceId: string]: SliceBuildProgressState };
   submitQualityReview: (input:Review)=>Promise<void>;
   qualityOpen: {workspace:string; revision:number} | null;
@@ -156,6 +157,15 @@ export interface AppStudioStageState {
   resetStageStateForTests: () => void;
 }
 
+export function loadedStudioSettings(
+  state: AppStudioStageState, directory: string, settings: StudioSettingsData,
+): Pick<AppStudioStageState, 'settingsByDir' | 'settingsStatusByDir'> {
+  return {
+    settingsByDir: { ...state.settingsByDir, [directory]: settings },
+    settingsStatusByDir: { ...state.settingsStatusByDir, [directory]: 'loaded' },
+  };
+}
+
 export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) => ({
   codeDrawerOpen: false,
   codeDrawerMode: 'walkthrough',
@@ -178,11 +188,9 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
   previewRuntimeError: null,
   lastAiFixPrompt: null,
   settingsByDir: {},
-  settingsLoadingByDir: {},
+  settingsStatusByDir: {},
   settingsSaving: false,
-  previewAuthByDir: {},
-  selectedActorIdByDir: {},
-  draftActorIdByDir: {},
+  ...emptyStudioPreviewRoles(),
   buildStreamByWorkspace: {},
   qualityOpen: null,
   deepAcceptanceBySlice: {},
@@ -432,19 +440,16 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
       return existingLoad;
     }
     set((state) => ({
-      settingsLoadingByDir: { ...state.settingsLoadingByDir, [norm]: true },
+      settingsStatusByDir: { ...state.settingsStatusByDir, [norm]: 'loading' },
     }));
     const taskPromise = (async (): Promise<StudioSettingsData | null> => {
       try {
         const settings = await appStudioApi.getSettings(norm);
-        set((state) => ({
-          settingsByDir: { ...state.settingsByDir, [norm]: settings },
-          settingsLoadingByDir: { ...state.settingsLoadingByDir, [norm]: false },
-        }));
+        set((state) => loadedStudioSettings(state, norm, settings));
         return settings;
       } catch {
         set((state) => ({
-          settingsLoadingByDir: { ...state.settingsLoadingByDir, [norm]: false },
+          settingsStatusByDir: { ...state.settingsStatusByDir, [norm]: 'error' },
         }));
         return null;
       }
@@ -466,7 +471,7 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
       const updated = await appStudioApi.updateSettings({ targetDir: norm, themePreset: presetId });
       set((state) => ({
         settingsSaving: false,
-        settingsByDir: { ...state.settingsByDir, [norm]: updated },
+        ...loadedStudioSettings(state, norm, updated),
       }));
       return updated;
     } catch {
@@ -483,7 +488,7 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
       const updated = await appStudioApi.updateSettings({ targetDir: norm, envUpdates });
       set((state) => ({
         settingsSaving: false,
-        settingsByDir: { ...state.settingsByDir, [norm]: updated },
+        ...loadedStudioSettings(state, norm, updated),
       }));
       return updated;
     } catch {
@@ -512,6 +517,12 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
     } catch {
       return null;
     }
+  },
+
+  setDiagramRole: (workspace, choice) => {
+    set((state) => ({
+      diagramRoleByWorkspace: { ...state.diagramRoleByWorkspace, [workspace]: choice },
+    }));
   },
 
   setDraftPreviewActor: (targetDir, actorId) => {
@@ -705,11 +716,9 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
       previewRuntimeError: null,
       lastAiFixPrompt: null,
       settingsByDir: {},
-      settingsLoadingByDir: {},
+      settingsStatusByDir: {},
       settingsSaving: false,
-      previewAuthByDir: {},
-      selectedActorIdByDir: {},
-      draftActorIdByDir: {},
+      ...emptyStudioPreviewRoles(),
       buildStreamByWorkspace: {},
       qualityOpen: null,
       deepAcceptanceBySlice: {},
@@ -782,6 +791,7 @@ subscribeRuntimeEndpointChanged(() => {
     previewOrigin: null,
     previewTargetsStatus: 'pending',
     previewPortInput: '5173',
+    ...emptyStudioPreviewRoles(),
     deepAcceptanceBySlice: {},
     qualityOpen: null,
     finalizePendingBySlice: {},

@@ -38,6 +38,7 @@ for (const [key, value] of Object.entries(globals)) {
 
 const { createRoot } = await import('react-dom/client');
 const { I18nProvider } = await import('@/lib/i18n');
+const { shortcutRegistry } = await import('@/lib/shortcuts');
 const {
   buildPortalNavigationUrl,
   getHostCapabilities,
@@ -343,11 +344,17 @@ describe('HostCapabilities & Hosted Studio', () => {
       trigger?.click();
     });
     const menu = document.querySelector('[data-hosted-titlebar-switcher-menu]');
+    expect(shortcutRegistry.isSuspended()).toBe(true);
     expect(menu?.querySelector('[aria-current="page"]')?.textContent).toContain(app.name);
+    expect(menu?.querySelector('[role="menuitem"]')?.textContent).toContain('Invoice Tracker');
     expect(menu?.querySelector('a[href="https://portal.example.com/wake/app-2"]')?.textContent).toContain('Invoice Tracker');
     expect(menu?.querySelector('[data-hosted-menu-new]')?.textContent).toBe('New project');
     expect(menu?.querySelector('[data-hosted-menu-apps]')?.textContent).toBe('All apps');
     expect(menu?.querySelector('[data-hosted-menu-admin]')).toBeNull();
+    await act(async () => {
+      menu?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(shortcutRegistry.isSuspended()).toBe(false);
   });
 
   test('Studio history searches beyond the ten recent sessions and clears the filter on close', async () => {
