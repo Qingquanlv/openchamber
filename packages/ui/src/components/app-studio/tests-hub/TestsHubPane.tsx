@@ -7,6 +7,7 @@ import {
   type TestCategoryTab,
   type TestOutcomeFilter,
 } from '@/hooks/useAppStudioTestsHub';
+import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { TestsHubDetailPanel } from './TestsHubDetailPanel';
 import {
@@ -24,6 +25,8 @@ export const TestsHubPane: React.FC<TestsHubPaneProps> = ({
   targetDirectory,
   sliceId,
 }) => {
+  const { t } = useI18n();
+  const scopeDescriptionId = React.useId();
   const [activeFamily, setActiveFamily] = React.useState<TestCategoryTab>('all');
   const [searchQuery, setSearchQuery] = React.useState('');
   const [outcomeFilter, setOutcomeFilter] = React.useState<TestOutcomeFilter>('all');
@@ -45,6 +48,7 @@ export const TestsHubPane: React.FC<TestsHubPaneProps> = ({
     sliceId,
   });
 
+  const error = runState.error ?? loadError;
   const filteredItems = React.useMemo(
     () =>
       filterUnifiedTestItems(items, {
@@ -67,6 +71,15 @@ export const TestsHubPane: React.FC<TestsHubPaneProps> = ({
   };
 
   const isRunActive = runState.status === 'running';
+  const statusLabels = {
+    idle: '',
+    running: runState.isStopping ? t('studio.diagnostics.stopping') : t('studio.quality.running'),
+    stopped: t('studio.diagnostics.stopped'),
+    stop_unconfirmed: t('studio.diagnostics.stopUnconfirmed'),
+    completed: t('studio.diagnostics.completed'),
+    failed: t('studio.quality.failed'),
+    incomplete: t('studio.flow.missing'),
+  };
   const batchTargetCount =
     activeFamily === 'all'
       ? items.length
@@ -122,6 +135,11 @@ export const TestsHubPane: React.FC<TestsHubPaneProps> = ({
         </div>
       </div>
 
+      <div className="shrink-0 px-3 pt-2 text-xs text-muted-foreground">
+        <span className="text-foreground">{t('studio.diagnostics.notice')}</span>{' '}
+        <span id={scopeDescriptionId}>{t('studio.diagnostics.scope')}</span>
+      </div>
+
       <div
         data-tests-toolbar="true"
         className="flex shrink-0 flex-wrap items-center gap-2 border-b border-edge-muted bg-background px-3 py-2"
@@ -166,7 +184,7 @@ export const TestsHubPane: React.FC<TestsHubPaneProps> = ({
             size="sm"
             variant="destructive"
             data-tests-stop-batch="true"
-            aria-label="停止测试运行"
+            aria-label={t('studio.diagnostics.stop')}
             disabled={runState.isStopping}
             onClick={() => void stopActiveRun()}
             className="h-7 shrink-0 gap-1.5 whitespace-nowrap px-2.5 text-xs"
@@ -181,6 +199,7 @@ export const TestsHubPane: React.FC<TestsHubPaneProps> = ({
             variant="outline"
             data-tests-run-batch="true"
             aria-label="运行当前分类测试"
+            aria-describedby={scopeDescriptionId}
             disabled={!canRunBatch}
             onClick={() => void startBatchRun(activeFamily)}
             className="h-7 shrink-0 gap-1.5 whitespace-nowrap px-2.5 text-xs"
@@ -207,31 +226,37 @@ export const TestsHubPane: React.FC<TestsHubPaneProps> = ({
         </Button>
       </div>
 
-      {isRunActive ? (
+      {runState.status !== 'idle' ? (
         <div
+          role="status"
           data-tests-run-banner="true"
-          className="flex shrink-0 items-center justify-between gap-2 border-b border-edge-muted bg-muted/30 px-3 py-1.5 text-xs text-foreground"
+          className={cn(
+            'flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 px-3 py-1.5 text-xs',
+            runState.status === 'stop_unconfirmed'
+              ? 'bg-[var(--status-warning-background)] text-[var(--status-warning-text)]'
+              : 'bg-muted/30 text-foreground',
+          )}
         >
-          <div className="flex items-center gap-2">
-            <Icon name="loader-4" className="size-3.5 shrink-0 animate-spin text-muted-foreground" />
-            <span>
-              {runState.isStopping ? '正在停止测试运行...' : '正在执行测试...'}
+          <span>{statusLabels[runState.status]}</span>
+          {runState.runId ? <bdi dir="ltr" className="break-all font-mono">{runState.runId}</bdi> : null}
+          {isRunActive ? (
+            <span dir="ltr" className="ms-auto font-mono tabular-nums">
+              {runState.passed + runState.failed} / {runState.total}
             </span>
-          </div>
-          <span className="font-mono typography-micro text-muted-foreground tabular-nums">
-            {runState.passed + runState.failed} / {runState.total}
-          </span>
+          ) : null}
         </div>
       ) : null}
 
-      {loadError || runState.error ? (
+      {error ? (
         <div
           role="alert"
           data-tests-error-banner="true"
           className="m-3 mb-0 flex shrink-0 items-center gap-2 rounded-lg bg-[color-mix(in_srgb,var(--status-error)_9%,transparent)] p-2.5 text-xs text-[var(--status-error-text)]"
         >
           <Icon name="error-warning" className="size-4 shrink-0" />
-          <span>{runState.error ?? loadError}</span>
+          <span>{error.kind === 'runnerExit'
+            ? t('studio.diagnostics.runnerExit', { exitCode: error.exitCode })
+            : t(`studio.diagnostics.${error.kind}`)}</span>
         </div>
       ) : null}
 

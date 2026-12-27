@@ -7,6 +7,7 @@ import {
   type ResolvedTestItem,
   type TestRunState,
 } from '@/hooks/useAppStudioTestsHub';
+import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { useAppStudioStageStore } from '@/stores/useAppStudioStageStore';
 import { getFamilyBadgeStyle, getOutcomeBadgeStyle } from './testsHubBadges';
@@ -30,6 +31,7 @@ export const TestsHubDetailPanel: React.FC<TestsHubDetailPanelProps> = ({
   onStopActiveRun,
   onClose,
 }) => {
+  const { t } = useI18n();
   const [aiFixDispatchedId, setAiFixDispatchedId] = React.useState<string | null>(null);
   const openCodeDrawer = useAppStudioStageStore((state) => state.openCodeDrawer);
 
@@ -115,7 +117,7 @@ export const TestsHubDetailPanel: React.FC<TestsHubDetailPanelProps> = ({
               size="sm"
               variant="destructive"
               data-tests-detail-stop="true"
-              aria-label="停止此测试"
+              aria-label={t('studio.diagnostics.stop')}
               disabled={runState.isStopping}
               onClick={onStopActiveRun}
               className="h-7 shrink-0 whitespace-nowrap px-2.5 text-xs"
@@ -128,7 +130,7 @@ export const TestsHubDetailPanel: React.FC<TestsHubDetailPanelProps> = ({
               size="sm"
               variant="outline"
               data-tests-detail-run="true"
-              aria-label="运行此测试"
+              aria-label={t('studio.diagnostics.runOne')}
               disabled={isRunActive}
               onClick={() => onStartSingleRun(item)}
               className="h-7 shrink-0 whitespace-nowrap px-2.5 text-xs"
@@ -221,6 +223,11 @@ export const TestsHubDetailPanel: React.FC<TestsHubDetailPanelProps> = ({
               <span>{outcomeBadge.label}</span>
             </span>
           </div>
+          {item.diagnosticRunId ? (
+            <bdi dir="ltr" className="break-all font-mono typography-micro text-muted-foreground">
+              {item.diagnosticRunId}
+            </bdi>
+          ) : null}
           <code
             data-tests-detail-digest="true"
             className="block break-all oc-tile-inset rounded-md [overflow-wrap:anywhere] p-2 font-mono typography-micro text-muted-foreground"
