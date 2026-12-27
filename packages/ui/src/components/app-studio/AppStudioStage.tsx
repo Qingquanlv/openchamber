@@ -14,7 +14,7 @@ import { useEffectiveStudioScope } from '@/hooks/useEffectiveStudioScope';
 import { useConsumeHostedInitialPrompt } from '@/hooks/useHostedInitialPrompt';
 import { cn } from '@/lib/utils';
 import { useHostCapabilities } from '@/lib/app-studio/hostCapabilities';
-import { deriveStudioPrimaryCta } from '@/lib/app-studio/studioPrimaryCta';
+import { deriveStudioPrimaryCta, isStudioPreviewVerified } from '@/lib/app-studio/studioPrimaryCta';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
 import { useAppStudioStageStore } from '@/stores/useAppStudioStageStore';
 import { useInputStore } from '@/sync/input-store';
@@ -80,11 +80,7 @@ export const AppStudioStage: React.FC = () => {
     isDeepAcceptanceRunning,
   });
   const isRequirementFinalized = primaryCta.kind === 'finalized';
-  const previewVerified = Boolean(
-    activeReq?.previewReady &&
-      !activeReq.previewDirty &&
-      (!buildStatus || buildStatus === 'idle' || buildStatus === 'preview_ready'),
-  );
+  const previewVerified = isStudioPreviewVerified(activeReq, buildStatus);
   const previewReloadNonce = useAppStudioStageStore((state) => state.previewReloadByWorkspace[workspaceKey] ?? 0);
 
   const projectDir = activeReq?.projectDirectory ?? activeProject?.path ?? null;

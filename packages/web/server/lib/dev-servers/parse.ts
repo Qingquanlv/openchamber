@@ -53,7 +53,7 @@ export const isLocallyReachableHost = (host: string) => {
   return LOOPBACK_TOKENS.has(value) || WILDCARD_TOKENS.has(value);
 };
 
-const isIgnoredDevPort = (port: number) => IGNORED_PORTS.has(port);
+export const isIgnoredDevPort = (port: number) => IGNORED_PORTS.has(port);
 
 export const parseLsofListeners = (output: string | null) => {
   const byPort = new Map<number, DevServerListener>();
@@ -152,6 +152,32 @@ export const selectDevServerCandidates = (listeners: DevServerListener[], { ownP
 const PROC_STATE_LISTEN = '0A';
 const PROC_WILDCARD_ADDRESSES = new Set(['00000000', '00000000000000000000000000000000']);
 const PROC_LOOPBACK_ADDRESSES = new Set(['0100007F', '00000000000000000000000001000000']);
+
+export const parseProcNetTcpInodes = (output: string | null) => {
+  const byPort = new Map<number, string>();
+
+  for (const line of String(output || '').split('\n')) {
+    const parts = line.trim().split(/\s+/);
+    if (parts.length < 10) continue;
+    if (parts[3] !== PROC_STATE_LISTEN) continue;
+
+    const [address, portHex] = String(parts[1] || '').split(':');
+    if (!address || !portHex) continue;
+
+    const normalizedAddress = address.toUpperCase();
+    if (!PROC_WILDCARD_ADDRESSES.has(normalizedAddress) && !PROC_LOOPBACK_ADDRESSES.has(normalizedAddress)) {
+      continue;
+    }
+
+    const port = Number.parseInt(portHex, 16);
+    if (!Number.isInteger(port) || port <= 0 || port > 65535) continue;
+    const inode = String(parts[9] || '').trim();
+    if (!/^[1-9]\d*$/.test(inode)) continue;
+    if (!byPort.has(port)) byPort.set(port, inode);
+  }
+
+  return byPort;
+};
 
 export const parseProcNetTcpListeners = (output: string | null) => {
   const byPort = new Map<number, DevServerListener>();

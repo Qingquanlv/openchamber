@@ -10,7 +10,7 @@ import {
   readSseString,
   stripSourceLineSuffix,
 } from './appStudioUtils';
-import { deriveStudioPrimaryCta } from './studioPrimaryCta';
+import { deriveStudioPrimaryCta, isStudioPreviewVerified } from './studioPrimaryCta';
 import type { RequirementRowNode } from '@/components/app-studio/sidebar/projectRequirementModel';
 
 const dom = new Window({ url: 'http://localhost:3000/' });
@@ -152,6 +152,30 @@ describe('Task C2 decoupling utilities, CTA derivation, and deduplicated insight
         isDeepAcceptanceRunning: false,
       }),
     ).toEqual({ kind: 'generate-architecture' });
+
+    // Once agent completes fast_api preview after an awaiting_agent_stage handoff, preview is verified
+    // and primary CTA switches from generate-architecture to deep-acceptance.
+    const previewReadyReq = makeReq({
+      status: 'preview_ready',
+      lifecycle: 'spec_sealed',
+      previewReady: true,
+      previewDirty: false,
+      prototypeReady: true,
+    });
+    expect(isStudioPreviewVerified(previewReadyReq, 'awaiting_agent_stage')).toBe(true);
+    expect(isStudioPreviewVerified(previewReadyReq, 'building')).toBe(false);
+    expect(
+      deriveStudioPrimaryCta({
+        activeChatScopeKind: 'requirement',
+        activeSliceId: 'slice-1',
+        activeTargetDir: '/workspace/.worktrees/app/slice-1',
+        activeRequirementStatus: 'preview_ready',
+        activeReq: previewReadyReq,
+        activeStageTab: 'preview',
+        buildStatus: 'awaiting_agent_stage',
+        isDeepAcceptanceRunning: false,
+      }),
+    ).toEqual({ kind: 'deep-acceptance' });
   });
 
   test('useAppStudioRunInsights deduplicates concurrent subscribers for the same (targetDir, sliceId)', async () => {

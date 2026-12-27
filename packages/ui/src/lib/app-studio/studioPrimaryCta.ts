@@ -45,6 +45,20 @@ export interface DeriveStudioPrimaryCtaInput {
   isDeepAcceptanceRunning: boolean;
 }
 
+export function isStudioPreviewVerified(
+  activeReq: Pick<RequirementRowNode, 'previewReady' | 'previewDirty'> | null | undefined,
+  buildStatus: string | undefined,
+): boolean {
+  return Boolean(
+    activeReq?.previewReady &&
+      !activeReq.previewDirty &&
+      (!buildStatus ||
+        buildStatus === 'idle' ||
+        buildStatus === 'preview_ready' ||
+        buildStatus === 'awaiting_agent_stage'),
+  );
+}
+
 export function deriveStudioPrimaryCta(input: DeriveStudioPrimaryCtaInput): StudioPrimaryCta {
   const {
     activeChatScopeKind,
@@ -92,12 +106,7 @@ export function deriveStudioPrimaryCta(input: DeriveStudioPrimaryCtaInput): Stud
     return { kind: 'running' };
   }
 
-  const previewVerified = Boolean(
-    activeReq?.previewReady &&
-      !activeReq.previewDirty &&
-      (!buildStatus || buildStatus === 'idle' || buildStatus === 'preview_ready'),
-  );
-  if (Boolean(activeReq) && previewVerified) {
+  if (Boolean(activeReq) && isStudioPreviewVerified(activeReq, buildStatus)) {
     return { kind: 'deep-acceptance' };
   }
 

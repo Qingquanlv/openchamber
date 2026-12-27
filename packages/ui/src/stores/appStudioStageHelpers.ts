@@ -319,7 +319,10 @@ export function findProjectDirForTarget(targetDir: string | null): string | null
       return projectDir;
     }
   }
-  return studio.activeProjectId ? normalizedTarget || null : null;
+  const activeProjectPath = useProjectsStore
+    .getState()
+    .projects.find((item) => item.id === studio.activeProjectId)?.path;
+  return activeProjectPath ?? (studio.activeProjectId ? normalizedTarget || null : null);
 }
 
 export function parseLineNumberFromFileLine(fileLine: string | null): number {

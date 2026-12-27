@@ -11,7 +11,11 @@ import { captureRuntimeInstance, subscribeRuntimeEndpointChanged } from '@/lib/r
 import { fetchDevServers, type DevServerDiscovery } from '@/lib/browser/devServers';
 import { afterDelay } from '@/lib/timing/afterDelay';
 import { isLoopbackHttpUrl } from '@/lib/url';
-import { resolvePreviewWorkspaceKey, type PreviewTargetEntry } from '@/stores/appStudioStageHelpers';
+import {
+  findProjectDirForTarget,
+  resolvePreviewWorkspaceKey,
+  type PreviewTargetEntry,
+} from '@/stores/appStudioStageHelpers';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
 import {
   buildPreviewIframeSrc,
@@ -720,6 +724,44 @@ export function useVerifiedStudioPreview(sliceId: string, directory: string, por
   const boundPort = useAppStudioStageStore((state) =>
     state.previewTargets.find((target) => target.workspaceKey === workspaceKey)?.port,
   );
+  const [runtimeEpoch, setRuntimeEpoch] = React.useState(0);
+  const syncedReqKeyRef = React.useRef<string | null>(null);
+
+  React.useEffect(() => {
+    return subscribeRuntimeEndpointChanged(() => {
+      syncedReqKeyRef.current = null;
+      setRuntimeEpoch((value) => value + 1);
+    });
+  }, []);
+
+  React.useEffect(() => {
+    if (!port || !isAbsolutePath(directory)) {
+      syncedReqKeyRef.current = null;
+      return;
+    }
+    const syncKey = `${runtimeEpoch}:${workspaceKey}:${port}`;
+    if (syncedReqKeyRef.current === syncKey) return;
+    const projectDir = findProjectDirForTarget(directory);
+    if (!projectDir) return;
+    const tree = useAppStudioStore.getState().requirementsByProject[projectDir];
+    const req = [...(tree?.active ?? []), ...(tree?.archived ?? [])].find((item) => item.slice_id === sliceId);
+    if (req?.preview_ready && !req.preview_dirty) {
+      syncedReqKeyRef.current = syncKey;
+      return;
+    }
+    const current = captureRuntimeInstance();
+    let cancelled = false;
+    void useAppStudioStore
+      .getState()
+      .loadProjectRequirements(projectDir, { force: true })
+      .then((loadedTree) => {
+        if (cancelled || !current() || !loadedTree) return;
+        syncedReqKeyRef.current = syncKey;
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [boundPort, directory, port, runtimeEpoch, sliceId, workspaceKey]);
 
   React.useEffect(() => {
     if (!loaded || !port || port === boundPort || !isAbsolutePath(directory)) return;
