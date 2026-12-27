@@ -230,4 +230,61 @@ describe('Task C2 decoupling utilities, CTA derivation, and deduplicated insight
       getInsightsSpy.mockRestore();
     }
   });
+
+  test('useAppStudioRunInsights refetches immediately when followWorkflow finishes from busy to idle', async () => {
+    let callCount = 0;
+    const getInsightsSpy = spyOn(appStudioApi, 'getInsights').mockImplementation(async () => {
+      callCount += 1;
+      return runInsightsSchema.parse({
+        schema_version: '1',
+        slice_id: 'slice-turn-end',
+        lifecycle: 'spec_sealed',
+        preview_port: callCount >= 2 ? 42659 : null,
+        workflow_steps: [],
+        attempts: [],
+        eval_summary: null,
+        quality_report: null,
+        quality_report_summary: null,
+        retro_ledger: {},
+        retro_items: [],
+        retro_counts_by_layer: {},
+      });
+    });
+
+    const Consumer: React.FC<{ followWorkflow: 'busy' | 'idle' }> = ({ followWorkflow }) => {
+      const { status, data } = useAppStudioRunInsights({
+        enabled: true,
+        targetDirectory: '/workspace/.worktrees/app/slice-turn-end',
+        sliceId: 'slice-turn-end',
+        followWorkflow,
+      });
+      return <div data-port-view="true">{`${status}:${data?.previewPort ?? 'none'}`}</div>;
+    };
+
+    try {
+      await act(async () => {
+        root?.render(<Consumer followWorkflow="busy" />);
+      });
+      await act(async () => {
+        for (let i = 0; i < 15; i += 1) {
+          await Promise.resolve();
+        }
+      });
+      expect(getInsightsSpy).toHaveBeenCalledTimes(1);
+      expect(container?.querySelector('[data-port-view="true"]')?.textContent).toBe('loaded:none');
+
+      await act(async () => {
+        root?.render(<Consumer followWorkflow="idle" />);
+      });
+      await act(async () => {
+        for (let i = 0; i < 15; i += 1) {
+          await Promise.resolve();
+        }
+      });
+      expect(getInsightsSpy).toHaveBeenCalledTimes(2);
+      expect(container?.querySelector('[data-port-view="true"]')?.textContent).toBe('loaded:42659');
+    } finally {
+      getInsightsSpy.mockRestore();
+    }
+  });
 });

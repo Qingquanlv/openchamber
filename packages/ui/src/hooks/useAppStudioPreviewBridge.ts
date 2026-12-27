@@ -775,7 +775,13 @@ export function useVerifiedStudioPreview(sliceId: string, directory: string, por
       if (studio.previewTargetRegistration ||
         studio.previewTargets.find((target) => target.workspaceKey === workspaceKey)?.port !== boundPort) return;
       if (boundPort && ownsPreviewPort(result, directory, boundPort)) return;
-      if (ownsPreviewPort(result, directory, port)) void studio.registerPreviewTarget({ workspaceKey, port });
+      if (ownsPreviewPort(result, directory, port)) {
+        void studio.registerPreviewTarget({ workspaceKey, port }).then((ok) => {
+          if (ok && current()) {
+            void useAppStudioStageStore.getState().loadPreviewActors(directory);
+          }
+        });
+      }
     });
     return () => controller.abort();
   }, [boundPort, directory, loaded, port, workspaceKey]);
