@@ -22,3 +22,21 @@ export function studioBadge(tone: BadgeTone) {
     dotClassName: 'bg-current',
   };
 }
+
+export function httpMethodBadgeTone(method: string): BadgeTone {
+  switch (method.toUpperCase()) {
+    case 'GET':
+      return 'success';
+    case 'POST':
+      return 'info';
+    case 'PUT':
+    case 'PATCH':
+      return 'warning';
+    case 'DELETE':
+      return 'error';
+    case 'HEAD':
+    case 'OPTIONS':
+    default:
+      return 'neutral';
+  }
+}

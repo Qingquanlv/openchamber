@@ -6,6 +6,7 @@ import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
 import { ScrollShadow, ScrollShadowBands } from '@/components/ui/ScrollShadow';
 import { scrollTabsWithWheel } from '@/components/ui/tab-strip-wheel';
+import { useClearDiagnosticsOnProjectChange } from '@/hooks/useAppMgmtQueries';
 import { useRestoredPreview } from '@/hooks/useAppStudioPreviewBridge';
 import { Spinner } from '@/components/ui/spinner';
 import { useActiveProjectLayoutMode, usePreviewRequirementsSync, usePreviewScope } from '@/hooks/useAppStudioSync';
@@ -84,7 +85,12 @@ export const AppStudioStage: React.FC = () => {
   const previewReloadNonce = useAppStudioStageStore((state) => state.previewReloadByWorkspace[workspaceKey] ?? 0);
 
   const projectDir = activeReq?.projectDirectory ?? activeProject?.path ?? null;
-  const { effectiveTargetDirectory, effectiveSliceId, fallbackSlice } = useEffectiveStudioScope(null, projectDir);
+  const { activeProjectPath, effectiveTargetDirectory, effectiveSliceId, fallbackSlice } =
+    useEffectiveStudioScope(null, projectDir);
+  const activeWorktreesBucket = activeProjectPath
+    ? (requirementsByProject[activeProjectPath]?.worktrees_bucket ?? null)
+    : null;
+  useClearDiagnosticsOnProjectChange(activeProjectPath, activeWorktreesBucket);
   const previewTargetDirectory = normalizeStudioDirectory(activeTargetDir ?? projectDir);
   const restoredPreview = useRestoredPreview(workspaceKey, previewTargetDirectory, previewVerified);
   const { status: scopeStatus, retry: retryScope } = usePreviewScope();

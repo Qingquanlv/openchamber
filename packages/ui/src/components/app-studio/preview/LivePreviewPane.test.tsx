@@ -1298,9 +1298,20 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
       'Page preview',
       'Architecture',
       'Build & evaluation',
-      'Configuration',
+      'App management',
       'Code',
     ]);
+    const { useI18nStore } = await import('@/lib/i18n/store');
+    await act(async () => {
+      await useI18nStore.getState().setLocale('zh-CN');
+    });
+    try {
+      expect(container?.querySelector('[data-stage-tab="data-backend"]')?.textContent?.trim()).toBe('应用管理');
+    } finally {
+      await act(async () => {
+        await useI18nStore.getState().setLocale('en');
+      });
+    }
     for (const tab of tabs) {
       expect(tab.className).toContain('whitespace-nowrap');
       expect(tab.className).toContain('shrink-0');
@@ -2263,6 +2274,15 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     });
     expect(healthFailure.status).toBe('failed');
     expect(healthFailure.stages.find((entry) => entry.stage === 'smoke')?.detail).toBe('skipped');
+
+    const mixed = reduceBuildStreamEvent(undefined, {
+      event: 'build_started',
+      data: { quality_baseline_progress: { api: 'failed' }, preview_checks: { api: 'passed', smoke: 'skipped' } },
+    });
+    const skipped = reduceBuildStreamEvent(mixed, { event: 'stage_finished', data: { stage: 'smoke', status: 'skipped' } });
+    expect(skipped.stages.find((item) => item.stage === 'api')?.status).toBe('passed');
+    expect(skipped.stages.find((item) => item.stage === 'smoke')?.status).toBe('skipped');
+    expect(skipped.baselineChecks).toEqual({ api: 'failed' });
 
     const fastApiFailed = reduceBuildStreamEvent(buildState, {
       event: 'stage_finished',

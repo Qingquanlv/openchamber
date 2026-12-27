@@ -229,4 +229,93 @@ describe('i18n dictionaries', () => {
       }
     }
   });
+
+  test('app management keys are translated with matching placeholders in all 17 locales', () => {
+    expect(enDict['studio.stage.data']).toBe('App management');
+    expect(zhCnDict['studio.stage.data']).toBe('应用管理');
+
+    const translatableKeys = [
+      'studio.stage.data',
+      'studio.api.endpointCount',
+      'studio.api.filterAll',
+      'studio.api.filterChanged',
+      'studio.api.searchPlaceholder',
+      'studio.api.searchAria',
+      'studio.api.refreshAria',
+      'studio.appMgmt.requests.disabledRedacted',
+      'studio.appMgmt.overview.missingConfigTitle',
+      'studio.appMgmt.overview.missingConfigAllSet',
+      'studio.appMgmt.overview.missingConfigCountSingle',
+      'studio.appMgmt.overview.missingConfigCount',
+      'studio.appMgmt.overview.verificationTitle',
+      'studio.appMgmt.overview.verificationEmpty',
+      'studio.appMgmt.overview.verificationSummary',
+      'studio.appMgmt.db.invalidInteger',
+      'studio.appMgmt.db.invalidNumeric',
+      'studio.appMgmt.db.invalidFloat',
+      'studio.appMgmt.db.prevPage',
+      'studio.appMgmt.db.nextPage',
+      'studio.appMgmt.baselines.catalogTitle',
+      'studio.appMgmt.baselines.restoreAction',
+      'studio.appMgmt.baselines.metaDump',
+      'studio.appMgmt.baselines.metaSchema',
+      'studio.appMgmt.baselines.metaGuarantees',
+      'studio.appMgmt.baselines.metaForbidden',
+      'studio.appMgmt.dbEngine.unconfigured',
+      'studio.appMgmt.dbEngine.unsupported',
+      'studio.appMgmt.identity.guest',
+      'studio.appMgmt.errorKind.error',
+      'studio.appMgmt.errorKind.unhandledrejection',
+      'studio.appMgmt.errorKind.httpError',
+      'studio.appMgmt.errorKind.compileError',
+      'studio.appMgmt.overview.dbReadySingle',
+      'studio.appMgmt.overview.dbReadyPlural',
+      'studio.appMgmt.overview.dbUnconfigured',
+      'studio.appMgmt.overview.dbUnsupported',
+      'studio.appMgmt.overview.dbUnreachable',
+      'studio.appMgmt.overview.readOnlyBanner',
+      'studio.appMgmt.overview.healthUnknownBanner',
+      'studio.appMgmt.overview.diagnosticsSummary',
+      'studio.appMgmt.overview.identitiesCount',
+      'studio.appMgmt.overview.baselinesCount',
+      'studio.appMgmt.users.prevPageAria',
+      'studio.appMgmt.users.nextPageAria',
+      'studio.appMgmt.users.pageSummary',
+      'studio.appMgmt.users.pageSummaryUnknownTotal',
+      'studio.appMgmt.users.redirectBlocked',
+      'studio.appMgmt.users.redirectBlockedWithLocation',
+      'studio.appMgmt.users.requestFailed',
+      'studio.appMgmt.users.invalidPayload',
+      'studio.appMgmt.timeFilter.all',
+      'studio.appMgmt.timeFilter.last5m',
+      'studio.appMgmt.timeFilter.last15m',
+      'studio.appMgmt.timeFilter.last1h',
+      'studio.appMgmt.env.menuLabel',
+      'studio.appMgmt.env.protectedKeyError',
+      'studio.appMgmt.env.protectedBadge',
+      'studio.appMgmt.env.readOnlyHint',
+      'studio.appMgmt.baselines.tablesLabel',
+      'studio.appMgmt.baselines.checksLabel',
+      'studio.appMgmt.baselines.forbiddenChecksLabel',
+      'studio.appMgmt.baselines.readOnlyEmpty',
+      'studio.appMgmt.baselines.checkPresent',
+      'studio.appMgmt.baselines.checkAbsent',
+    ] as const;
+
+    const extractPlaceholders = (text: string): string[] =>
+      [...(text.match(/\{\w+\}/g) ?? [])].sort();
+
+    for (const [locale, dictionary] of Object.entries(localeDictionaries)) {
+      for (const key of translatableKeys) {
+        expect(`${locale} ${key} present: ${Boolean(dictionary[key])}`).toBe(`${locale} ${key} present: true`);
+        expect(extractPlaceholders(dictionary[key])).toEqual(extractPlaceholders(enDict[key]));
+        if (locale !== 'en') {
+          expect(`${locale} ${key} translated: ${dictionary[key] !== enDict[key]}`).toBe(`${locale} ${key} translated: true`);
+        }
+      }
+      expect(dictionary['studio.appMgmt.dbEngine.postgresql']).toBe('PostgreSQL');
+      expect(dictionary['studio.appMgmt.dbEngine.mysql']).toBe('MySQL');
+      expect(dictionary['studio.appMgmt.dbEngine.sqlite']).toBe('SQLite');
+    }
+  });
 });

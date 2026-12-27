@@ -1,8 +1,8 @@
-# App Studio roles
+# App Studio roles and app management
 
 ## Ownership
 
-FDA supplies role declarations, account bindings and case evidence. Architecture filters the diagram and the case tree together. The preview frame owns the running app's login.
+FDA supplies role declarations, account bindings, database metadata, and case evidence. Architecture filters the diagram and the case tree together. The preview frame owns the running app's login. App management reads live diagnostics from `useAppStudioDiagnosticsStore`, fixed-path dev logs from `GET /api/app-studio/backend-logs`, and read-only preview API probes from `POST /api/app-studio/preview/proxy-read`.
 
 ## Invariants
 
@@ -11,9 +11,24 @@ FDA supplies role declarations, account bindings and case evidence. Architecture
 - Manual preview choices supersede queued diagram choices even during the first frame load.
 - Blocked cases stay visible so a reviewer can inspect the permission boundary.
 - Missing availability in a legacy response permits a unique available account for the same role. An explicit unavailable or unknown binding stays view-only.
+- Write controls stay fail-closed: `useStudioReadOnly()` returns `true` unless FDA health status is `'loaded'` and `read_only` is explicitly `false`.
+- Single-shot request replay and app-user reads go exclusively through `POST /api/app-studio/preview/proxy-read` with `GET` or `HEAD`, never follow redirects, and forward only explicit `appAuthorization` and allowlisted `appHeaders` without leaking host cookies or tokens.
+- Recorded diagnostics in `useAppStudioDiagnosticsStore` never persist bearer tokens, cookies, or request bodies, normalize preview filenames against the active workspace directory before opening the Code drawer, treat Hosted `previewOrigin` URLs as `sameOrigin: true`, and clear previous-project diagnostics at `AppStudioStage` level whenever the active project changes.
+- Replaying a request requires explicit confirmation showing the active identity (localized Guest label when unauthenticated), blocks replay while identities are still loading or when recorded query parameters were redacted (`[redacted]`), preserves the selected `actorId` when refreshing replay credentials, never overwrites the original request record, and aborts via `AbortController` on workspace, runtime switch, or unmount.
+- `DataBackendPane` opens on `overview` by default and lifts `activeSection` above its keyed content subtree (`${normalizedTarget || '__none__'}::${effectiveSliceId || ''}`), so switching `sliceId` in the same directory keeps the user on the current section while resetting search, table selection, `usersMissingLive`, and `AppUsersView` pagination.
+- Hosted Studio keeps `kb`, `env`, and `settings` visible. `EnvSecretsView` keys state by runtime and workspace, locks `protected_env_keys`, omits them from submitted updates, blocks adding protected names client-side, and maps HTTP 403 `protected_env_key` responses directly without hiding the error behind the stage store.
+- `AppOverviewView` keeps identity, database, baseline, authorization, configuration, and verification load failures distinct from empty or unconfigured states, offers per-card retries on all async cards, and hides the App Users shortcut when `/api/v1/users/` 404 disabled live users.
 
 ## Decisions
 
 ### Why defer login until the preview opens
 
 Architecture can be inspected without a running app. Applying an account while browsing diagrams would also bypass the preview frame's storage verification. A role change therefore carries only the account ID to that workspace's next live preview.
+
+### Why isolate `preview/proxy-read` from `/__app_preview/*`
+
+The `/__app_preview/*` proxy serves interactive iframe traffic and may forward mutations or redirects. App management reads and diagnostics replay must remain strictly read-only, stop at 3xx redirects, and keep host session credentials isolated from the target app.
+
+### Why split `EnvSecretsView` from `AppSettingsView`
+
+Splitting `.env` editing from dev-server controls lets Hosted Studio expose `kb`, `env`, and `settings` uniformly while keeping managed keys locked with `protected_env_keys`. `AppSettingsView` keeps a shortcut card pointing to `env` so existing settings workflows stay discoverable.

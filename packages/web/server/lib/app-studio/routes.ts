@@ -7,9 +7,11 @@ import type { RequestOriginChecker } from '../security/request-security.js';
 import { createTerminalAdmission } from '../terminal/socket-upgrade.js';
 import type { createTunnelAuth } from '../tunnels/tunnel-auth.js';
 import type { createUiAuth } from '../ui-auth/ui-auth.js';
+import { createBackendLogsHandler } from './backend-logs.js';
 import { createFdaDaemonManager, type FdaDaemonManager, type FdaDaemonOptions } from './fda-daemon.js';
 import { evaluateGlobalChatEditGuard, globalChatGuardRequestSchema } from './global-chat-guard.js';
 import { PREVIEW_BRIDGE_ROUTE, PREVIEW_BRIDGE_SCRIPT } from './preview-bridge-client.js';
+import { createPreviewReadHandler } from './preview-read.js';
 import {
   createWorkspaceSyncHandler,
   resolvePreviewOriginFromEnv,
@@ -42,6 +44,7 @@ export interface AppStudioRouteDeps {
   rejectWebSocketUpgrade?: ((socket: Duplex, statusCode: number, reason: string) => void) | undefined;
   workspaceSyncOptions?: WorkspaceSyncOptions | undefined;
   previewOrigin?: string | null | undefined;
+  backendLogPath?: string | undefined;
   logger?: Pick<Console, 'warn' | 'error'> | undefined;
 }
 
@@ -146,10 +149,12 @@ export function registerAppStudioRoutes(
         }
       : undefined;
 
+  const httpAuthorizer = buildHttpAuthorizer(deps.uiAuthController, deps.tunnelAuthController);
+
   const previewProxy = createPreviewProxy({
     previewTargets,
     resolvePreviewTarget: effectiveResolvePreviewTarget,
-    authorizePreviewRequest: buildHttpAuthorizer(deps.uiAuthController, deps.tunnelAuthController),
+    authorizePreviewRequest: httpAuthorizer,
     authorizePreviewUpgrade: buildWsAuthorizer(deps.uiAuthController, deps.tunnelAuthController, deps.isRequestOriginAllowed),
     rejectWebSocketUpgrade: deps.rejectWebSocketUpgrade,
     logger,
@@ -190,6 +195,45 @@ export function registerAppStudioRoutes(
   };
 
   app.post('/api/app-studio/guard-global-edit', jsonParser, handleGlobalGuardCheck);
+  app.get(
+    '/api/app-studio/backend-logs',
+    createBackendLogsHandler({
+      logPath: deps.backendLogPath,
+      authorizeRequest: httpAuthorizer,
+    }),
+  );
+  const requireHttpAuth: RequestHandler = (req, res, next) => {
+    if (!httpAuthorizer) {
+      next();
+      return;
+    }
+    const runAuth = async () => {
+      try {
+        const allowed = await httpAuthorizer(req, res);
+        if (allowed) next();
+      } catch (error) {
+        logger.warn?.(
+          '[app-studio] http authorization failed:',
+          error instanceof Error ? error.message : String(error),
+        );
+        if (!res.headersSent && !res.writableEnded) {
+          res.status(401).json({ ok: false, code: 'unauthorized', error: 'Authentication required' });
+        }
+      }
+    };
+    void runAuth();
+  };
+
+  app.post(
+    '/api/app-studio/preview/proxy-read',
+    requireHttpAuth,
+    jsonParser,
+    createPreviewReadHandler({
+      previewTargets,
+      resolvePreviewTarget: effectiveResolvePreviewTarget,
+      logger,
+    }),
+  );
   app.post(
     '/api/app-studio/workspace/sync',
     createWorkspaceSyncHandler({

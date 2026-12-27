@@ -65,6 +65,19 @@ interface BridgeMessagePayload {
   fileLine?: string | null;
   kind?: string;
   message?: string;
+  method?: string;
+  url?: string;
+  sameOrigin?: boolean;
+  status?: number;
+  ok?: boolean;
+  durationMs?: number;
+  timestamp?: number;
+  route?: string;
+  error?: string;
+  filename?: string;
+  lineno?: number;
+  colno?: number;
+  stack?: string;
 }
 
 interface BridgePostedMessage {
@@ -206,7 +219,17 @@ const server = http.createServer((req, res) => {
     return;
   }
   if (req.url?.startsWith('/studio/tests/run')) {
-    const bodyChunks = [];
+    if (req.url?.startsWith('/studio/prototype')) {
+    const html = '<!doctype html><html><head><title>Draft</title></head><body><button id="hero-buy">Buy</button></body></html>';
+    res.writeHead(200, {
+      'content-type': 'text/html; charset=utf-8',
+      'content-security-policy': 'sandbox allow-scripts allow-forms',
+      'content-length': String(Buffer.byteLength(html, 'utf8')),
+    });
+    res.end(html);
+    return;
+  }
+  const bodyChunks = [];
     req.on('data', (c) => bodyChunks.push(c));
     req.on('end', () => {
       res.writeHead(200, {
@@ -1524,6 +1547,687 @@ process.on('SIGTERM', () => process.exit(0));
     expect(PREVIEW_BRIDGE_SCRIPT).toContain('element-text-edited');
   });
 
+  it('preview bridge script emits sanitized http-request metadata on fetch calls', async () => {
+    const { PREVIEW_BRIDGE_SCRIPT } = await import('./preview-bridge-client.js');
+    const postedMessages: BridgePostedMessage[] = [];
+    const listeners = new Map<string, Array<(event: FakeBridgeEvent & { reason?: unknown }) => void>>();
+    const addListener = (type: string, fn: (event: FakeBridgeEvent & { reason?: unknown }) => void) => {
+      const list = listeners.get(type) ?? [];
+      list.push(fn);
+      listeners.set(type, list);
+    };
+    const nullProtoErr: object = Object.create(null);
+    const throwingMsgErr: object = Object.defineProperty({}, 'message', {
+      get() {
+        throw new Error('broken message getter');
+      },
+    });
+    const fetchImpl = async (
+      input: string,
+      _init?: { method?: string; headers?: { Authorization?: string; Cookie?: string }; body?: string },
+    ) => {
+      if (input.includes('/api/v1/fail-null-proto')) {
+        throw nullProtoErr;
+      }
+      if (input.includes('/api/v1/fail-throwing-msg')) {
+        throw throwingMsgErr;
+      }
+      if (input.includes('/api/v1/fail')) {
+        throw new Error('Network down');
+      }
+      if (input.startsWith('https://api.example.com/')) {
+        return { status: 502, ok: false };
+      }
+      return { status: 200, ok: true };
+    };
+    const fakeWindow = {
+      location: {
+        origin: 'http://127.0.0.1:5173',
+        pathname: '/__app_preview/ws1/orders',
+        search: '?tab=active',
+        hash: '#summary',
+        assign: () => {},
+        reload: () => {},
+      },
+      parent: {
+        postMessage: (msg: BridgePostedMessage) => {
+          postedMessages.push(msg);
+        },
+      },
+      fetch: fetchImpl,
+      addEventListener: addListener,
+      setTimeout,
+      clearTimeout,
+    };
+    const fakeDocument = {
+      title: 'Orders',
+      getElementById: () => null,
+      documentElement: { style: { cursor: '' } },
+      body: { appendChild: () => {}, querySelector: () => null },
+      addEventListener: addListener,
+      querySelector: () => null,
+    };
+    vm.runInNewContext(PREVIEW_BRIDGE_SCRIPT, {
+      window: fakeWindow,
+      document: fakeDocument,
+      history: { pushState: () => {}, replaceState: () => {} },
+      URL,
+      URLSearchParams,
+    });
+
+    await fakeWindow.fetch('/__app_preview/ws1/api/v1/items?page=2&token=raw-secret-tok', {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer hdr-secret',
+        Cookie: 'sid=cookie-secret',
+      },
+      body: '{"secret":"body-val"}',
+    });
+    await fakeWindow.fetch('/@vite/client');
+    await fakeWindow.fetch('/__vite_ping');
+    await fakeWindow.fetch('/__app_preview/ws1/@react-refresh');
+    await fakeWindow.fetch('https://api.example.com/v2/users?api_key=ext-secret&sort=asc');
+    await expect(
+      fakeWindow.fetch('/__app_preview/ws1/api/v1/fail?access_token=tok2'),
+    ).rejects.toThrow('Network down');
+    await fakeWindow.fetch(
+      '/__app_preview/ws1/api/v1/camel?page=3&accessToken=camel-tok&refreshToken=rtok&idToken=itok&clientSecret=csec&sessionId=sid1&authToken=atok&privateKey=pkey&user_sid=usid&req_sig=rsig&userId=42',
+    );
+    let caughtNullProtoMatch = false;
+    try {
+      await fakeWindow.fetch('/__app_preview/ws1/api/v1/fail-null-proto');
+    } catch (caught) {
+      caughtNullProtoMatch = caught === nullProtoErr;
+    }
+    expect(caughtNullProtoMatch).toBe(true);
+
+    let caughtThrowingMsgMatch = false;
+    try {
+      await fakeWindow.fetch('/__app_preview/ws1/api/v1/fail-throwing-msg');
+    } catch (caught) {
+      caughtThrowingMsgMatch = caught === throwingMsgErr;
+    }
+    expect(caughtThrowingMsgMatch).toBe(true);
+
+    const httpRequests = postedMessages.filter((m) => m.type === 'http-request');
+    expect(httpRequests).toHaveLength(6);
+
+    expect(httpRequests[0]?.payload).toMatchObject({
+      method: 'POST',
+      url: '/api/v1/items?page=2&token=[redacted]',
+      pathname: '/api/v1/items',
+      sameOrigin: true,
+      status: 200,
+      ok: true,
+      route: '/orders?tab=active#summary',
+    });
+    expect(httpRequests[0]?.payload.durationMs).toBeGreaterThanOrEqual(0);
+    expect(httpRequests[0]?.payload.timestamp).toBeGreaterThan(0);
+
+    const serializedHttp = JSON.stringify(httpRequests);
+    expect(serializedHttp).not.toContain('raw-secret-tok');
+    expect(serializedHttp).not.toContain('hdr-secret');
+    expect(serializedHttp).not.toContain('cookie-secret');
+    expect(serializedHttp).not.toContain('body-val');
+    expect(serializedHttp).not.toContain('ext-secret');
+    expect(serializedHttp).not.toContain('tok2');
+    expect(serializedHttp).not.toContain('camel-tok');
+    expect(serializedHttp).not.toContain('rtok');
+    expect(serializedHttp).not.toContain('itok');
+    expect(serializedHttp).not.toContain('csec');
+    expect(serializedHttp).not.toContain('sid1');
+    expect(serializedHttp).not.toContain('atok');
+    expect(serializedHttp).not.toContain('pkey');
+    expect(serializedHttp).not.toContain('usid');
+    expect(serializedHttp).not.toContain('rsig');
+    expect(Object.keys(httpRequests[0]?.payload ?? {})).not.toContain('headers');
+    expect(Object.keys(httpRequests[0]?.payload ?? {})).not.toContain('body');
+
+    expect(httpRequests[1]?.payload).toMatchObject({
+      method: 'GET',
+      url: 'https://api.example.com/v2/users?api_key=[redacted]&sort=asc',
+      pathname: '/v2/users',
+      sameOrigin: false,
+      status: 502,
+      ok: false,
+      route: '/orders?tab=active#summary',
+    });
+
+    expect(httpRequests[2]?.payload).toMatchObject({
+      method: 'GET',
+      url: '/api/v1/fail?access_token=[redacted]',
+      pathname: '/api/v1/fail',
+      sameOrigin: true,
+      status: 0,
+      ok: false,
+      route: '/orders?tab=active#summary',
+      error: 'Network down',
+    });
+
+    expect(httpRequests[3]?.payload).toMatchObject({
+      method: 'GET',
+      url: '/api/v1/camel?page=3&accessToken=[redacted]&refreshToken=[redacted]&idToken=[redacted]&clientSecret=[redacted]&sessionId=[redacted]&authToken=[redacted]&privateKey=[redacted]&user_sid=[redacted]&req_sig=[redacted]&userId=42',
+      pathname: '/api/v1/camel',
+      sameOrigin: true,
+      status: 200,
+      ok: true,
+    });
+
+    expect(httpRequests[4]?.payload).toMatchObject({
+      pathname: '/api/v1/fail-null-proto',
+      status: 0,
+      ok: false,
+      error: 'Network request failed',
+    });
+
+    expect(httpRequests[5]?.payload).toMatchObject({
+      pathname: '/api/v1/fail-throwing-msg',
+      status: 0,
+      ok: false,
+      error: 'Network request failed',
+    });
+
+    const errorHandler = listeners.get('error')?.[0];
+    errorHandler?.({
+      message: 'ReferenceError: x is not defined',
+      filename: 'src/Orders.tsx',
+      lineno: 14,
+      colno: 3,
+    });
+    const rejectionHandler = listeners.get('unhandledrejection')?.[0];
+    rejectionHandler?.({ reason: new Error('Async boom') });
+
+    const runtimeErrors = postedMessages.filter((m) => m.type === 'runtime-error');
+    expect(runtimeErrors).toHaveLength(3);
+    expect(runtimeErrors[0]?.payload).toMatchObject({
+      kind: 'http-error',
+      status: 502,
+      url: 'https://api.example.com/v2/users?api_key=[redacted]&sort=asc',
+      route: '/orders?tab=active#summary',
+    });
+    expect(runtimeErrors[0]?.payload.timestamp).toBeGreaterThan(0);
+    expect(runtimeErrors[1]?.payload).toMatchObject({
+      kind: 'error',
+      message: 'ReferenceError: x is not defined',
+      filename: 'src/Orders.tsx',
+      lineno: 14,
+      colno: 3,
+      route: '/orders?tab=active#summary',
+    });
+    expect(runtimeErrors[1]?.payload.timestamp).toBeGreaterThan(0);
+    expect(runtimeErrors[2]?.payload).toMatchObject({
+      kind: 'unhandledrejection',
+      message: 'Async boom',
+      route: '/orders?tab=active#summary',
+    });
+    expect(runtimeErrors[2]?.payload.timestamp).toBeGreaterThan(0);
+  });
+
+  it('GET /api/app-studio/backend-logs handles missing file, ignores path override, filters/redacts safely, and rejects symlinks/directories', async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-app-studio-logs-'));
+    cleanups.push(async () => fs.rmSync(tempDir, { recursive: true, force: true }));
+
+    const logFilePath = path.join(tempDir, 'fastapi-dev.log');
+    const decoyFilePath = path.join(tempDir, 'decoy.log');
+    fs.writeFileSync(decoyFilePath, '2026-12-27T01:00:00Z ERROR decoy-secret-should-never-appear\n', 'utf8');
+
+    const startLogsServer = async (targetLogPath: string, withAuth = false) => {
+      const app = express();
+      const httpServer = http.createServer(app);
+      const tunnelAuthController = withAuth
+        ? createTunnelAuth({
+            authenticateHubBearer: hubBearerCheck(async () => null),
+          })
+        : null;
+      if (tunnelAuthController) {
+        tunnelAuthController.setActiveTunnel({
+          tunnelId: 'tun_logs_1',
+          publicUrl: 'https://logs.example.test',
+          mode: 'managed-remote',
+        });
+      }
+      const routeOptions = {
+        express,
+        backendLogPath: targetLogPath,
+        tunnelAuthController,
+        fdaDaemon: createFdaDaemonManager({
+          fdaBin: process.execPath,
+          fdaArgsPrefix: ['-e', 'process.exit(0)'],
+        }),
+      };
+      const studio = registerAppStudioRoutes(app, httpServer, routeOptions);
+      cleanups.push(async () => studio.dispose());
+      const running = await listenLoopback(httpServer);
+      cleanups.push(running.close);
+      return running;
+    };
+
+    const logsSchema = z.object({
+      exists: z.boolean(),
+      truncated: z.boolean(),
+      totalLines: z.number(),
+      entries: z.array(
+        z.object({
+          id: z.number(),
+          raw: z.string(),
+          level: z.enum(['error', 'warn', 'info', 'debug']),
+          timestamp: z.string().nullable(),
+        }),
+      ),
+    });
+
+    const missingServer = await startLogsServer(logFilePath);
+    const missingRes = await requestRaw(`${missingServer.baseUrl}/api/app-studio/backend-logs`);
+    expect(missingRes.status).toBe(200);
+    expect(logsSchema.parse(JSON.parse(missingRes.body.toString('utf8')))).toEqual({
+      exists: false,
+      truncated: false,
+      totalLines: 0,
+      entries: [],
+    });
+
+    const logLines = [
+      '2026-12-27T01:02:03Z INFO Authorization: Bearer secret-jwt-token-123 status=200',
+      '2026-12-27T01:02:04Z WARN Cookie: sid=secret-sid-456; theme=dark status=401',
+      '2026-12-27T01:02:05Z ERROR {"authorization": "Bearer json-secret-789", "cookie": "oc_ui_session=json-cookie-000", "status": 500}',
+      '2026-12-27T01:02:06Z DEBUG path=/warnings trace complete',
+      '2026-12-27T01:02:07Z INFO Authorization: Bearer "quoted-scheme-secret" status=201',
+      '2026-12-27T01:02:08Z WARN Authorization: "Bearer truncated-auth-secret',
+      '2026-12-27T01:02:09Z WARN Cookie: "sid=truncated-cookie-secret',
+      `2026-12-27T01:02:10Z ERROR Authorization: "${'\\'.repeat(200)}`,
+    ];
+    fs.writeFileSync(logFilePath, `${logLines.join('\n')}\n`, 'utf8');
+
+    const redactionStartedAt = performance.now();
+    const allRes = await requestRaw(
+      `${missingServer.baseUrl}/api/app-studio/backend-logs?path=${encodeURIComponent(decoyFilePath)}`,
+    );
+    expect(performance.now() - redactionStartedAt).toBeLessThan(200);
+    expect(allRes.status).toBe(200);
+    const allParsed = logsSchema.parse(JSON.parse(allRes.body.toString('utf8')));
+    expect(allParsed.exists).toBe(true);
+    expect(allParsed.truncated).toBe(false);
+    expect(allParsed.totalLines).toBe(8);
+    expect(allParsed.entries.map((entry) => entry.level)).toEqual([
+      'info',
+      'warn',
+      'error',
+      'debug',
+      'info',
+      'warn',
+      'warn',
+      'error',
+    ]);
+    expect(allParsed.entries[0]?.timestamp).toBe('2026-12-27T01:02:03Z');
+    expect(allParsed.entries[0]?.raw).toContain('Authorization: [redacted] status=200');
+    expect(allParsed.entries[0]?.raw).not.toContain('secret-jwt-token-123');
+    expect(allParsed.entries[1]?.raw).toContain('Cookie: [redacted] status=401');
+    expect(allParsed.entries[1]?.raw).not.toContain('secret-sid-456');
+    expect(allParsed.entries[2]?.raw).toContain('"authorization": "[redacted]"');
+    expect(allParsed.entries[2]?.raw).toContain('"cookie": "[redacted]"');
+    expect(allParsed.entries[2]?.raw).not.toContain('json-secret-789');
+    expect(allParsed.entries[2]?.raw).not.toContain('json-cookie-000');
+    expect(allParsed.entries[2]?.raw).toContain('"status": 500');
+    expect(allParsed.entries[4]?.raw).toContain('Authorization: "[redacted]" status=201');
+    expect(allParsed.entries[4]?.raw).not.toContain('quoted-scheme-secret');
+    expect(allParsed.entries[5]?.raw).toContain('Authorization: "[redacted]');
+    expect(allParsed.entries[5]?.raw).not.toContain('truncated-auth-secret');
+    expect(allParsed.entries[6]?.raw).toContain('Cookie: "[redacted]');
+    expect(allParsed.entries[6]?.raw).not.toContain('truncated-cookie-secret');
+    expect(allParsed.entries[7]?.raw).toContain('Authorization: "[redacted]');
+    expect(allParsed.entries.some((entry) => entry.raw.includes('decoy-secret'))).toBe(false);
+
+    const { redactBackendLogLine } = await import('./backend-logs.js');
+    const redosStartedAt = performance.now();
+    const redosOutput = redactBackendLogLine(`Authorization: "${'\\'.repeat(200)}`);
+    expect(performance.now() - redosStartedAt).toBeLessThan(50);
+    expect(redosOutput).toBe('Authorization: "[redacted]');
+
+    const errorOnlyRes = await requestRaw(`${missingServer.baseUrl}/api/app-studio/backend-logs?level=error`);
+    expect(errorOnlyRes.status).toBe(200);
+    const errorOnly = logsSchema.parse(JSON.parse(errorOnlyRes.body.toString('utf8')));
+    expect(errorOnly.entries).toHaveLength(2);
+    expect(errorOnly.entries.every((entry) => entry.level === 'error')).toBe(true);
+
+    const secretSearchRes = await requestRaw(
+      `${missingServer.baseUrl}/api/app-studio/backend-logs?search=secret-jwt-token-123`,
+    );
+    expect(secretSearchRes.status).toBe(200);
+    expect(logsSchema.parse(JSON.parse(secretSearchRes.body.toString('utf8'))).entries).toHaveLength(0);
+
+    const limitedRes = await requestRaw(`${missingServer.baseUrl}/api/app-studio/backend-logs?limit=2`);
+    expect(limitedRes.status).toBe(200);
+    const limited = logsSchema.parse(JSON.parse(limitedRes.body.toString('utf8')));
+    expect(limited.truncated).toBe(true);
+    expect(limited.entries).toHaveLength(2);
+    expect(limited.entries[1]?.level).toBe('error');
+
+    const badLimitRes = await requestRaw(`${missingServer.baseUrl}/api/app-studio/backend-logs?limit=501`);
+    expect(badLimitRes.status).toBe(400);
+    const badLevelRes = await requestRaw(`${missingServer.baseUrl}/api/app-studio/backend-logs?level=trace`);
+    expect(badLevelRes.status).toBe(400);
+
+    const largeLogPath = path.join(tempDir, 'large.log');
+    const fillerLine = `2026-12-27T01:05:00Z INFO ${'x'.repeat(200)}\n`;
+    const repeatCount = Math.ceil((280 * 1024) / fillerLine.length);
+    fs.writeFileSync(largeLogPath, `${fillerLine.repeat(repeatCount)}2026-12-27T01:06:00Z ERROR final-tail-marker\n`, 'utf8');
+    const largeServer = await startLogsServer(largeLogPath);
+    const largeRes = await requestRaw(`${largeServer.baseUrl}/api/app-studio/backend-logs?limit=10`);
+    expect(largeRes.status).toBe(200);
+    const largeParsed = logsSchema.parse(JSON.parse(largeRes.body.toString('utf8')));
+    expect(largeParsed.exists).toBe(true);
+    expect(largeParsed.truncated).toBe(true);
+    expect(largeParsed.entries.at(-1)?.raw).toContain('final-tail-marker');
+
+    const symlinkPath = path.join(tempDir, 'link.log');
+    fs.symlinkSync(logFilePath, symlinkPath);
+    const symlinkServer = await startLogsServer(symlinkPath);
+    const symlinkRes = await requestRaw(`${symlinkServer.baseUrl}/api/app-studio/backend-logs`);
+    expect(symlinkRes.status).toBe(422);
+    expect(JSON.parse(symlinkRes.body.toString('utf8'))).toMatchObject({
+      ok: false,
+      code: 'invalid_log_path',
+    });
+
+    const dirServer = await startLogsServer(tempDir);
+    const dirRes = await requestRaw(`${dirServer.baseUrl}/api/app-studio/backend-logs`);
+    expect(dirRes.status).toBe(422);
+    expect(JSON.parse(dirRes.body.toString('utf8'))).toMatchObject({
+      ok: false,
+      code: 'invalid_log_path',
+    });
+
+    const authServer = await startLogsServer(logFilePath, true);
+    const unauthLogs = await requestRaw(`${authServer.baseUrl}/api/app-studio/backend-logs`, {
+      headers: { host: 'logs.example.test' },
+    });
+    expect(unauthLogs.status).toBe(401);
+  });
+
+  it('POST /api/app-studio/preview/proxy-read forwards appAuthorization safely, blocks redirects, rejects unsafe paths/methods, and enforces auth', async () => {
+    let lastMethod = '';
+    let lastUrl = '';
+    let lastAuth: string | undefined;
+    let lastCookie: string | undefined;
+    let lastTenant: string | undefined;
+    let lastForwardedFor: string | undefined;
+    let lastSyncToken: string | undefined;
+
+    const upstreamServer = http.createServer((req, res) => {
+      lastMethod = req.method ?? '';
+      lastUrl = req.url ?? '';
+      lastAuth = isString(req.headers.authorization) ? req.headers.authorization : undefined;
+      lastCookie = isString(req.headers.cookie) ? req.headers.cookie : undefined;
+      lastTenant = isString(req.headers['x-tenant-id']) ? req.headers['x-tenant-id'] : undefined;
+      lastForwardedFor = isString(req.headers['x-forwarded-for']) ? req.headers['x-forwarded-for'] : undefined;
+      lastSyncToken = isString(req.headers['x-app-studio-sync-token']) ? req.headers['x-app-studio-sync-token'] : undefined;
+
+      if (req.url === '/api/v1/redirect') {
+        res.writeHead(302, {
+          location: 'https://evil.example/steal',
+          'content-type': 'text/plain',
+        });
+        res.end('redirecting');
+        return;
+      }
+      if (req.url === '/api/v1/not-modified') {
+        res.writeHead(304, {
+          etag: '"v1"',
+        });
+        res.end();
+        return;
+      }
+      if (req.url === '/api/v1/huge') {
+        res.writeHead(200, { 'content-type': 'text/plain' });
+        res.end('a'.repeat(270 * 1024));
+        return;
+      }
+      if (req.method === 'HEAD') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end();
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ items: [{ id: 1, email: 'alice@example.com' }] }));
+    });
+    const upstream = await listenLoopback(upstreamServer);
+    cleanups.push(upstream.close);
+
+    const tunnelOrigin = 'https://proxy-read.example.test';
+    const tunnelAuthController = createTunnelAuth({
+      authenticateHubBearer: hubBearerCheck(async () => null),
+    });
+    tunnelAuthController.setActiveTunnel({
+      tunnelId: 'tun_read_1',
+      publicUrl: tunnelOrigin,
+      mode: 'managed-remote',
+    });
+    const bootstrap = tunnelAuthController.issueBootstrapToken({ ttlMs: 60_000 });
+
+    const previewTargets = createPreviewTargetRegistry();
+    previewTargets.register('ws-read', { host: '127.0.0.1', port: upstream.port, protocol: 'http' });
+
+    const app = express();
+    app.get('/__test-exchange', (req, res) => {
+      const token = isString(req.query?.t) ? req.query.t : '';
+      res.json(tunnelAuthController.exchangeBootstrapToken({ req, res, token, sessionTtlMs: 60_000 }));
+    });
+    const httpServer = http.createServer(app);
+    const studio = registerAppStudioRoutes(app, httpServer, {
+      express,
+      previewTargets,
+      defaultPreviewTarget: { host: '127.0.0.1', port: upstream.port, protocol: 'http' },
+      tunnelAuthController,
+      fdaDaemon: createFdaDaemonManager({
+        fdaBin: process.execPath,
+        fdaArgsPrefix: ['-e', 'process.exit(0)'],
+      }),
+    });
+    cleanups.push(async () => studio.dispose());
+    const running = await listenLoopback(httpServer);
+    cleanups.push(running.close);
+
+    const proxyReadResultSchema = z.object({
+      status: z.number(),
+      ok: z.boolean(),
+      durationMs: z.number(),
+      contentType: z.string(),
+      bodyText: z.string(),
+      redirected: z.boolean(),
+      redirectLocation: z.string().nullable(),
+    });
+
+    const unauthRes = await requestRaw(`${running.baseUrl}/api/app-studio/preview/proxy-read`, {
+      method: 'POST',
+      headers: { host: 'proxy-read.example.test', 'content-type': 'application/json' },
+      body: JSON.stringify({ workspaceKey: 'ws-read', method: 'GET', path: '/api/v1/users/' }),
+    });
+    expect(unauthRes.status).toBe(401);
+
+    const unauthMalformedRes = await requestRaw(`${running.baseUrl}/api/app-studio/preview/proxy-read`, {
+      method: 'POST',
+      headers: { host: 'proxy-read.example.test', 'content-type': 'application/json' },
+      body: '{not-valid-json',
+    });
+    expect(unauthMalformedRes.status).toBe(401);
+
+    const exchangeRes = await requestRaw(
+      `${running.baseUrl}/__test-exchange?t=${encodeURIComponent(bootstrap.token)}`,
+      { headers: { host: 'proxy-read.example.test', 'x-forwarded-proto': 'https' } },
+    );
+    const setCookieHeader = exchangeRes.headers['set-cookie'];
+    const rawCookie = Array.isArray(setCookieHeader) ? (setCookieHeader[0] ?? '') : (setCookieHeader ?? '');
+    const tunnelCookie = rawCookie.split(';', 1)[0] ?? '';
+
+    const getRes = await requestRaw(`${running.baseUrl}/api/app-studio/preview/proxy-read`, {
+      method: 'POST',
+      headers: {
+        host: 'proxy-read.example.test',
+        'content-type': 'application/json',
+        authorization: 'Bearer host-openchamber-secret',
+        cookie: `${tunnelCookie}; oc_ui_session=host-ui-secret`,
+      },
+      body: JSON.stringify({
+        workspaceKey: 'ws-read',
+        method: 'GET',
+        path: '/api/v1/users/?skip=0&limit=50',
+        appAuthorization: 'Bearer app-admin-jwt',
+        appHeaders: {
+          'X-Tenant-Id': 'tenant-42',
+          Cookie: 'evil=1',
+          Authorization: 'Bearer override-attempt',
+          'X-Forwarded-For': '1.2.3.4',
+          'X-App-Studio-Sync-Token': 'sync-leak',
+        },
+      }),
+    });
+    expect(getRes.status).toBe(200);
+    const getBody = proxyReadResultSchema.parse(JSON.parse(getRes.body.toString('utf8')));
+    expect(getBody.status).toBe(200);
+    expect(getBody.ok).toBe(true);
+    expect(getBody.redirected).toBe(false);
+    expect(getBody.redirectLocation).toBeNull();
+    expect(getBody.contentType).toContain('application/json');
+    expect(JSON.parse(getBody.bodyText)).toEqual({ items: [{ id: 1, email: 'alice@example.com' }] });
+    expect(lastMethod).toBe('GET');
+    expect(lastUrl).toBe('/api/v1/users/?skip=0&limit=50');
+    expect(lastAuth).toBe('Bearer app-admin-jwt');
+    expect(lastCookie).toBeUndefined();
+    expect(lastTenant).toBe('tenant-42');
+    expect(lastForwardedFor).toBeUndefined();
+    expect(lastSyncToken).toBeUndefined();
+
+    const noAppAuthRes = await requestRaw(`${running.baseUrl}/api/app-studio/preview/proxy-read`, {
+      method: 'POST',
+      headers: {
+        host: 'proxy-read.example.test',
+        'content-type': 'application/json',
+        authorization: 'Bearer host-openchamber-secret',
+        cookie: `${tunnelCookie}; oc_ui_session=host-ui-secret`,
+      },
+      body: JSON.stringify({
+        workspaceKey: 'fallback-ws',
+        method: 'HEAD',
+        path: '/api/v1/users/',
+      }),
+    });
+    expect(noAppAuthRes.status).toBe(200);
+    const headBody = proxyReadResultSchema.parse(JSON.parse(noAppAuthRes.body.toString('utf8')));
+    expect(headBody.status).toBe(200);
+    expect(headBody.ok).toBe(true);
+    expect(headBody.bodyText).toBe('');
+    expect(lastMethod).toBe('HEAD');
+    expect(lastAuth).toBeUndefined();
+    expect(lastCookie).toBeUndefined();
+
+    const redirectRes = await requestRaw(`${running.baseUrl}/api/app-studio/preview/proxy-read`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        workspaceKey: 'ws-read',
+        method: 'GET',
+        path: '/api/v1/redirect',
+      }),
+    });
+    expect(redirectRes.status).toBe(200);
+    const redirectBody = proxyReadResultSchema.parse(JSON.parse(redirectRes.body.toString('utf8')));
+    expect(redirectBody).toMatchObject({
+      status: 302,
+      ok: false,
+      redirected: true,
+      redirectLocation: 'https://evil.example/steal',
+    });
+
+    const notModifiedRes = await requestRaw(`${running.baseUrl}/api/app-studio/preview/proxy-read`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        workspaceKey: 'ws-read',
+        method: 'GET',
+        path: '/api/v1/not-modified',
+        appHeaders: { 'If-None-Match': '"v1"' },
+      }),
+    });
+    expect(notModifiedRes.status).toBe(200);
+    const notModifiedBody = proxyReadResultSchema.parse(JSON.parse(notModifiedRes.body.toString('utf8')));
+    expect(notModifiedBody).toMatchObject({
+      status: 304,
+      ok: false,
+      bodyText: '',
+      redirected: false,
+      redirectLocation: null,
+    });
+
+    const hugeRes = await requestRaw(`${running.baseUrl}/api/app-studio/preview/proxy-read`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        workspaceKey: 'ws-read',
+        method: 'GET',
+        path: '/api/v1/huge',
+      }),
+    });
+    expect(hugeRes.status).toBe(502);
+    expect(JSON.parse(hugeRes.body.toString('utf8'))).toMatchObject({
+      ok: false,
+      code: 'preview_response_too_large',
+    });
+
+    const invalidPayloads = [
+      { workspaceKey: 'ws-read', method: 'POST', path: '/api/v1/users/' },
+      { workspaceKey: 'ws-read', method: 'GET', path: 'https://evil.example/x' },
+      { workspaceKey: 'ws-read', method: 'GET', path: '//evil.example/x' },
+      { workspaceKey: 'ws-read', method: 'GET', path: '/\\evil.example/x' },
+      { workspaceKey: 'ws-read', method: 'GET', path: '/api/v1/x\r\nX-Inject: 1' },
+      { workspaceKey: 'ws-read', method: 'GET', path: '/api/v1/x?next=https://evil.example' },
+      { workspaceKey: 'ws-read', method: 'GET', path: '/api/v1/users?q=alice smith' },
+      { workspaceKey: 'ws-read', method: 'GET', path: '/api/v1/users?q=张' },
+      {
+        workspaceKey: 'ws-read',
+        method: 'GET',
+        path: '/api/v1/users/',
+        appAuthorization: 'Bearer token-张',
+      },
+      {
+        workspaceKey: 'ws-read',
+        method: 'GET',
+        path: '/api/v1/users/',
+        appHeaders: { 'X-Tenant-Id': 'tenant-张' },
+      },
+    ];
+    for (const payload of invalidPayloads) {
+      const badRes = await requestRaw(`${running.baseUrl}/api/app-studio/preview/proxy-read`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      expect(badRes.status).toBe(400);
+      expect(JSON.parse(badRes.body.toString('utf8'))).toMatchObject({
+        ok: false,
+        code: 'invalid_preview_read_request',
+      });
+    }
+
+    const noDefaultApp = express();
+    const noDefaultServer = http.createServer(noDefaultApp);
+    const noDefaultStudio = registerAppStudioRoutes(noDefaultApp, noDefaultServer, {
+      express,
+      fdaDaemon: createFdaDaemonManager({
+        fdaBin: process.execPath,
+        fdaArgsPrefix: ['-e', 'process.exit(0)'],
+      }),
+    });
+    cleanups.push(async () => noDefaultStudio.dispose());
+    const noDefaultRunning = await listenLoopback(noDefaultServer);
+    cleanups.push(noDefaultRunning.close);
+
+    const unknownRes = await requestRaw(`${noDefaultRunning.baseUrl}/api/app-studio/preview/proxy-read`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ workspaceKey: 'missing-ws', method: 'GET', path: '/api/v1/users/' }),
+    });
+    expect(unknownRes.status).toBe(404);
+  });
   it('injects inline draft sandbox bridge into GET /api/fda/studio/prototype HTML while keeping CSP sandbox intact and handles pick + annotation snapshot in opaque origin', async () => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-app-studio-draft-bridge-'));
     cleanups.push(async () => fs.rmSync(tempDir, { recursive: true, force: true }));

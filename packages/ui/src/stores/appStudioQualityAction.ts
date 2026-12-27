@@ -8,6 +8,7 @@ import { explorationBriefSchema, isQualityDigest, type IssueDecision, type JsonV
 import { dispatchBoundStudioRepair } from '@/lib/app-studio/dispatchBoundStudioRepair';
 import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
 import {
+  currentDecisionScope,
   findProjectDirForTarget,
   resolvePreviewWorkspaceKey,
   reduceDeepAcceptanceEvent,
@@ -20,12 +21,20 @@ export type Review = { round: number; sliceId: string; targetDir: string; digest
   | { reason: string }
 );
 
+export class RepairDispatchUnconfirmedError extends Error {
+  constructor(cause: unknown) {
+    super('Repair dispatch unconfirmed', { cause });
+    this.name = 'RepairDispatchUnconfirmedError';
+  }
+}
+
 async function submitQualityReview(input: Review, onRepair: (round: number, afterOrder: number, projectDir: string, runtimeKey: string) => void) {
   const { sliceId, targetDir, digest } = input;
   const current = captureRuntimeInstance();
   const runtimeKey = getRuntimeKey();
-  const projectDir = findProjectDirForTarget(targetDir);
-  if (!projectDir) throw new Error('FDA project unavailable');
+  const scope = currentDecisionScope(targetDir, sliceId);
+  if (!scope || scope.archived) throw new Error('FDA project unavailable');
+  const { projectDir } = scope;
   if ('reason' in input) {
     const approval = await appStudioApi.approveReport(sliceId, targetDir, digest, input.reason);
     if (approval.report_sha256 !== digest) throw new Error('FDA approval mismatch');
@@ -43,17 +52,29 @@ async function submitQualityReview(input: Review, onRepair: (round: number, afte
       throw new Error('FDA authorization mismatch');
     }
     if (result.fix_now.length) {
-      if (!result.dispatch_id || !current()) throw new Error('FDA dispatch unavailable');
-      const before = await appStudioApi.getInsights(targetDir, sliceId);
-      if (!current() || before.slice_id !== sliceId) throw new Error('FDA slice mismatch');
-      await dispatchBoundStudioRepair({
-        projectDir,
-        targetDir,
-        sliceId,
-        runtimeKey,
-        dispatchId: 'quality/' + result.dispatch_id,
-        text: `Delegate implementation to the implementation Agent. Repair only FDA issues ${JSON.stringify(result.fix_now)} authorized for ${sliceId} in report ${digest}. Read their evidence and retest anchors from FDA. Use fda_role_prepare for implement, delegate once, submit fda_role_complete for that attempt with seal=True and stop. Studio runs Step 6 checks, preview smoke and deep acceptance. Do not verify, approve or finalize.`,
-      });
+      let before;
+      try {
+        if (!result.dispatch_id || !current()) throw new Error('FDA dispatch unavailable');
+        before = await appStudioApi.getInsights(targetDir, sliceId);
+        const summary = before.quality_report_summary;
+        if (
+          !current() || before.slice_id !== sliceId || summary?.round_number !== input.round ||
+          before.pending_action?.kind !== 'repair_selected_issues' ||
+          summary.report_sha256 !== digest || summary.closure_state !== 'repair_required' || summary.sealed
+        ) {
+          throw new Error('FDA repair scope changed');
+        }
+        await dispatchBoundStudioRepair({
+          projectDir,
+          targetDir,
+          sliceId,
+          runtimeKey,
+          dispatchId: 'quality/' + result.dispatch_id,
+          text: `Delegate implementation to the implementation Agent. Repair only FDA issues ${JSON.stringify(result.fix_now)} authorized for ${sliceId} in report ${digest}. Read their evidence and retest anchors from FDA. Use fda_role_prepare for implement, delegate once, submit fda_role_complete for that attempt with seal=True and stop. Studio runs Step 6 checks, preview smoke and deep acceptance. Do not verify, approve or finalize.`,
+        });
+      } catch (cause) {
+        throw new RepairDispatchUnconfirmedError(cause);
+      }
       if (current()) onRepair(before.implementation_round, before.attempts.at(-1)?.order ?? 0, projectDir, runtimeKey);
     }
   }

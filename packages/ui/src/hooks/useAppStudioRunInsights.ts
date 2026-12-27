@@ -7,6 +7,7 @@ import React from 'react';
 import { z } from 'zod';
 import { normalizeStudioDirectory } from '@/components/app-studio/sidebar/projectRequirementModel';
 import { appStudioApi } from '@/lib/app-studio/apiClient';
+import { retroFailure, type RetroDecisionError } from './appStudioRetroDecision';
 
 const stepOutputRefSchema = z.object({
   output_id: z.string(),
@@ -266,6 +267,11 @@ export type RunAttemptSummary = RawRunInsightsData['attempts'][number];
 export interface ParsedRunInsights {
   sliceId: string | null;
   lifecycle: string;
+  previewChecks: Record<string, string>;
+  baselineChecks: Record<string, string>;
+  implementationRound: number;
+  pendingKind: string | null;
+  hasExploreBrief: boolean;
   qualityProgress?: Record<string, string>;
   previewPort?: number | null;
   workflowSteps: WorkflowStepView[];
@@ -282,7 +288,7 @@ export interface ParsedRunInsights {
   retroHotspots: RetroHotspot[];
 }
 
-function parseRunInsightsPayload(raw: RawRunInsightsData): ParsedRunInsights {
+export function parseRunInsightsPayload(raw: RawRunInsightsData): ParsedRunInsights {
   const workflowSteps: WorkflowStepView[] = [];
   for (const item of raw.workflow_steps) {
     const parsed = workflowStepViewSchema.safeParse(item);
@@ -295,7 +301,7 @@ function parseRunInsightsPayload(raw: RawRunInsightsData): ParsedRunInsights {
   const attempts = [...raw.attempts].sort((left, right) => left.order - right.order);
 
   const evalParsed = raw.eval_summary ? evalSummarySchema.safeParse(raw.eval_summary) : null;
-  const evalSummary = evalParsed && evalParsed.success ? evalParsed.data : null;
+  const evalSummary = evalParsed?.success ? evalParsed.data : null;
 
   const qualityReport = raw.quality_report ?? null;
   const qualityReportSummary = raw.quality_report_summary ?? null;
@@ -310,15 +316,7 @@ function parseRunInsightsPayload(raw: RawRunInsightsData): ParsedRunInsights {
   }
 
   const ledgerParsed = retroLedgerSchema.safeParse(raw.retro_ledger);
-  const retroLedger: RetroLedger = ledgerParsed.success
-    ? ledgerParsed.data
-    : {
-        schema_version: '1',
-        candidates: [],
-        rejected_cooldowns: [],
-        verified_slice_ids: [],
-        latest_run_id: null,
-      };
+  const retroLedger = ledgerParsed.success ? ledgerParsed.data : retroLedgerSchema.parse({});
 
   const parsedItems: RetroCandidate[] = [];
   for (const item of raw.retro_items) {
@@ -372,6 +370,11 @@ function parseRunInsightsPayload(raw: RawRunInsightsData): ParsedRunInsights {
   return {
     sliceId: raw.slice_id,
     lifecycle: raw.lifecycle,
+    previewChecks: raw.preview_checks,
+    baselineChecks: raw.quality_baseline_progress,
+    implementationRound: raw.implementation_round,
+    pendingKind: raw.pending_action?.kind ?? null,
+    hasExploreBrief: raw.next_role_brief != null,
     qualityProgress: { ...raw.quality_baseline_progress, ...raw.preview_checks },
     previewPort: raw.preview_port ?? null,
     workflowSteps,
@@ -629,9 +632,7 @@ export function useAppStudioRunInsights(options: {
 
   const subscribe = React.useCallback(
     (onStoreChange: () => void) => {
-      if (!scopeKey || !normalizedTargetDir) {
-        return () => {};
-      }
+      if (!scopeKey || !normalizedTargetDir) return () => {};
       const entry = getOrCreateInsightsEntry(scopeKey, normalizedTargetDir, sliceId);
       const subId = subscriberIdRef.current!;
       const isFirstSubscriber = entry.listeners.size === 0;
@@ -656,9 +657,7 @@ export function useAppStudioRunInsights(options: {
 
   const getSnapshot = React.useCallback((): InsightsSnapshot => {
     if (!scopeKey) return IDLE_INSIGHTS_SNAPSHOT;
-    const entry = sharedInsightsRegistry.get(scopeKey);
-    if (entry) return entry.snapshot;
-    return IDLE_INSIGHTS_SNAPSHOT;
+    return sharedInsightsRegistry.get(scopeKey)?.snapshot ?? IDLE_INSIGHTS_SNAPSHOT;
   }, [scopeKey]);
 
   const snapshot = React.useSyncExternalStore(subscribe, getSnapshot, () => IDLE_INSIGHTS_SNAPSHOT);
@@ -689,7 +688,7 @@ export function useAppStudioRunInsights(options: {
   }, [followWorkflow, revision, scopeKey]);
 
   const [pendingById, setPendingById] = React.useState<Map<string, boolean>>(() => new Map());
-  const [decisionErrorById, setDecisionErrorById] = React.useState<Map<string, string>>(
+  const [decisionErrorById, setDecisionErrorById] = React.useState<Map<string, RetroDecisionError>>(
     () => new Map(),
   );
 
@@ -711,15 +710,22 @@ export function useAppStudioRunInsights(options: {
     setDecisionErrorById(new Map());
   }, [scopeKey]);
 
+  const archiveMismatch = [...decisionErrorById.values()].includes('archiveMismatch');
   const refresh = React.useCallback(() => {
     if (!scopeKey || !normalizedTargetDir) return;
     const entry = getOrCreateInsightsEntry(scopeKey, normalizedTargetDir, sliceId);
+    setDecisionErrorById((prev) => prev.size
+      ? new Map([...prev].filter(([, error]) => error !== 'denied' && error !== 'archiveMismatch')) : prev);
     triggerEntryFetch(entry, true);
   }, [normalizedTargetDir, scopeKey, sliceId]);
 
   const decideRetro = React.useCallback(
-    async (candidateId: string, action: 'apply' | 'reject', note?: string): Promise<boolean> => {
-      if (!normalizedTargetDir || !scopeKey) return false;
+    async (targetDir: string, candidateId: string, action: 'apply' | 'reject', note?: string): Promise<boolean> => {
+      if (!normalizedTargetDir || !scopeKey || !sliceId || !mountedRef.current) return false;
+      if (activeScopeKeyRef.current !== scopeKey || runtimeKey !== getRuntimeKey()) return false;
+      if (snapshot.status !== 'loaded' || sharedInsightsRegistry.get(scopeKey)?.snapshot !== snapshot) return false;
+      if (archiveMismatch || decisionErrorById.get(candidateId) === 'denied') return false;
+      if (snapshot.data?.sliceId !== sliceId) return false;
       const lockKey = `${scopeKey}::${candidateId}`;
       if (inFlightDecisionsRef.current.has(lockKey)) return false;
 
@@ -739,9 +745,9 @@ export function useAppStudioRunInsights(options: {
 
       try {
         await appStudioApi.decideRetro(candidateId, {
-          targetDir: normalizedTargetDir,
+          targetDir,
           action,
-          sliceId: sliceId ?? undefined,
+          sliceId,
           note: note?.trim() ? note.trim() : undefined,
           yes: action === 'apply',
         });
@@ -757,15 +763,7 @@ export function useAppStudioRunInsights(options: {
         if (!mountedRef.current || activeScopeKeyRef.current !== requestScopeKey) {
           return false;
         }
-        const message = formatCaughtError(
-          cause,
-          action === 'apply' ? '应用改进提案失败' : '忽略改进提案失败',
-        );
-        setDecisionErrorById((prev) => {
-          const next = new Map(prev);
-          next.set(candidateId, message);
-          return next;
-        });
+        setDecisionErrorById((prev) => new Map(prev).set(candidateId, retroFailure(cause)));
         return false;
       } finally {
         inFlightDecisionsRef.current.delete(lockKey);
@@ -779,7 +777,7 @@ export function useAppStudioRunInsights(options: {
         }
       }
     },
-    [normalizedTargetDir, scopeKey, sliceId],
+    [archiveMismatch, decisionErrorById, normalizedTargetDir, runtimeKey, scopeKey, sliceId, snapshot],
   );
 
   const scopedData = snapshot.scopeKey === scopeKey ? snapshot.data : null;
@@ -796,6 +794,7 @@ export function useAppStudioRunInsights(options: {
     data: scopedData,
     error: scopedError,
     pendingById,
+    archiveMismatch,
     decisionErrorById,
     refresh,
     decideRetro,
