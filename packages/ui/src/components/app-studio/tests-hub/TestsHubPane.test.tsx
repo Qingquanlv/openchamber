@@ -356,7 +356,7 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
     const sliceId = url.searchParams.get('sliceId');
     mockState.getCalls.push({ targetDir, sliceId });
     if (mockState.getTestsErrorMessage) {
-      return Response.json({ error: mockState.getTestsErrorMessage }, { status: 500 });
+      return Response.json({ ok: false, code: 'invalid_target_root', error: mockState.getTestsErrorMessage }, { status: 422 });
     }
     const isBilling = Boolean(targetDir?.includes('billing-ws') || sliceId === 'billing-ws');
     const items = isBilling ? mockState.billingItems : mockState.cartItems;
@@ -452,7 +452,8 @@ const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input, ini
 
 const { resolvePreviewWorkspaceKey } = await import('@/stores/appStudioStageHelpers');
 const { createRoot } = await import('react-dom/client');
-const { I18nProvider } = await import('@/lib/i18n');
+const { I18nProvider, useI18nStore } = await import('@/lib/i18n');
+const { appStudioApi, AppStudioApiError } = await import('@/lib/app-studio/apiClient');
 const { TooltipProvider } = await import('@/components/ui/tooltip');
 const { useProjectsStore } = await import('@/stores/useProjectsStore');
 const { useAppStudioStore } = await import('@/stores/useAppStudioStore');
@@ -581,7 +582,15 @@ function setupStudioContext(targetDir = '/workspace/.worktrees/shop-app/cart-cou
 }
 
 describe('TestsHubPane', () => {
-  beforeEach(() => {
+  const observeActions = () => ({
+    decide: spyOn(appStudioApi, 'decideIssues'),
+    stop: spyOn(appStudioApi, 'stopTestRun'),
+  });
+  let actions: ReturnType<typeof observeActions>;
+
+  beforeEach(async () => {
+    await useI18nStore.getState().applyProfileLocale('zh-CN');
+    actions = observeActions();
     resetMockState();
     useAppStudioStore.getState().resetStudioStateForTests();
     useAppStudioStageStore.getState().resetStageStateForTests();
@@ -601,6 +610,8 @@ describe('TestsHubPane', () => {
       });
       mountedRoot = null;
     }
+    actions.stop.mockRestore();
+    actions.decide.mockRestore();
     container?.remove();
     container = null;
   });
@@ -786,6 +797,14 @@ describe('TestsHubPane', () => {
       e2eTab?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
 
+    expect(container?.textContent).toContain('临时诊断');
+    expect(container?.textContent).toContain('不改变正式报告');
+    expect(container?.textContent).toContain('可能改动测试数据');
+    expect(container?.textContent).toContain('忽略搜索和结果筛选');
+    const query = container?.querySelector<HTMLInputElement>('[data-tests-search]');
+    if (!query) throw new Error('Missing search input');
+    setControlValue(query, 'no matching test');
+    expect(container?.querySelector('[data-test-row]')).toBeNull();
     const batchRunBtn = container?.querySelector('[data-tests-run-batch="true"]');
     expect(batchRunBtn?.textContent).toContain('运行');
     await act(async () => {
@@ -798,6 +817,7 @@ describe('TestsHubPane', () => {
       family: 'e2e',
     });
 
+    setControlValue(query, '');
     expect(container?.querySelector('[data-tests-stop-batch="true"]')?.textContent).toContain('停止');
 
     await act(async () => {
@@ -882,6 +902,7 @@ describe('TestsHubPane', () => {
         ?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
     const detailPanel = container?.querySelector('[data-tests-detail-panel="true"]');
+    expect(detailPanel?.textContent).toContain('run-live-1');
     expect(detailPanel?.textContent).toContain(DIGEST_AFTER_RUN);
     expect(detailPanel?.textContent).toContain('通过');
     expect(detailPanel?.querySelector('[data-tests-live-logs="true"]')?.textContent).toContain(
@@ -945,6 +966,9 @@ describe('TestsHubPane', () => {
           ?.querySelector('[data-test-row="e2e:checkout_coupon_flow:1"]')
           ?.getAttribute('data-test-outcome') === 'failed',
     );
+    expect(actions.decide.mock.calls).toHaveLength(0);
+    expect(container?.querySelector('[data-tests-run-banner]')?.textContent).toContain('run-single-2');
+    expect(container?.querySelector('[data-tests-run-banner]')?.textContent).toContain('已完成');
     expect(mockState.runCalls[1]).toMatchObject({
       target_dir: '/workspace/.worktrees/shop-app/cart-coupon',
       slice_id: 'cart-coupon',
@@ -1007,6 +1031,10 @@ describe('TestsHubPane', () => {
         mockState.getCalls.length > getsBeforeStop,
     );
 
+    expect(actions.stop.mock.calls).toHaveLength(1);
+    expect(container?.textContent).toContain('已停止');
+    expect(container?.textContent).toContain('run-stop-target-99');
+    expect(container?.querySelector('[data-test-family="fuzz"]')?.getAttribute('data-test-outcome')).toBe('unrecorded');
     expect(mockState.stopCalls).toEqual(['run-stop-target-99']);
     expect(mockState.latestStreamController?.aborted()).toBe(true);
     expect(
@@ -1047,13 +1075,145 @@ describe('TestsHubPane', () => {
     );
   });
 
+  async function clickAction(selector: string) {
+    await act(async () => {
+      container?.querySelector<HTMLButtonElement>(selector)?.click();
+    });
+  }
+
+  async function startDiagnostic() {
+    mockState.holdStreamUntilManualClose = true;
+    mount(<RunInsightsPane />);
+    await waitForCondition(() => Boolean(container?.querySelector('[data-test-row]')));
+    await clickAction('[data-tests-run-batch]');
+    await act(async () => {
+      mockState.latestStreamController?.emit('run_started', { run_id: 'run-current', total: 4 });
+      mockState.latestStreamController?.emit('case_finished', {
+        run_id: 'run-current', id: 'e2e:checkout_coupon_flow:1', outcome: 'passed',
+      });
+      mockState.latestStreamController?.emit('case_started', {
+        run_id: 'run-current', id: 'api:apply_coupon_happy:0',
+      });
+    });
+  }
+
+  test('closing details keeps the diagnostic active and a 404 leaves the stop unconfirmed', async () => {
+    await startDiagnostic();
+    await clickAction('[data-test-family="api"]');
+    await clickAction('[data-tests-detail-close]');
+    expect(actions.stop.mock.calls).toHaveLength(0);
+    expect(mockState.latestStreamController?.aborted()).toBe(false);
+    actions.stop.mockRejectedValueOnce(new AppStudioApiError('unknown run', 404, 'unknown_run'));
+    await clickAction('[data-tests-stop-batch]');
+    expect(actions.stop.mock.calls).toEqual([['run-current']]);
+    expect(container?.textContent).toContain('无法核实');
+    expect(container?.textContent).not.toContain('已停止');
+    expect(container?.querySelector('[data-test-family="e2e"]')?.getAttribute('data-test-outcome')).toBe('passed');
+    expect(container?.querySelector('[data-test-family="api"]')?.getAttribute('data-test-outcome')).toBe('passed');
+    expect(actions.decide.mock.calls).toHaveLength(0);
+
+    await clickAction('[data-tests-run-batch]');
+    await act(async () => {
+      mockState.latestStreamController?.emit('run_started', { run_id: 'run-next', total: 4 });
+      mockState.latestStreamController?.emit('case_started', {
+        run_id: 'run-next', id: 'e2e:checkout_coupon_flow:1',
+      });
+    });
+    actions.stop.mockRejectedValueOnce(new Error('offline'));
+    await clickAction('[data-tests-stop-batch]');
+    expect(container?.textContent).toContain('无法核实');
+    await clickAction('[data-test-family="e2e"]');
+    expect(container?.querySelector('[data-tests-detail-panel]')?.textContent).toContain('run-current');
+    expect(container?.querySelector('[data-test-family="e2e"]')?.getAttribute('data-test-outcome')).toBe('passed');
+  });
+
+  test('a diagnostic that finished before Stop drains delayed results without changing the formal list', async () => {
+    await startDiagnostic();
+    const reads = mockState.getCalls.length;
+    actions.stop.mockResolvedValueOnce({
+      ok: true, run_id: 'run-current', status: 'completed', lock_released: true, already_finished: true,
+    });
+    await clickAction('[data-tests-stop-batch]');
+    expect(mockState.latestStreamController?.aborted()).toBe(false);
+    expect(container?.textContent).not.toContain('已完成');
+    await act(async () => {
+      mockState.latestStreamController?.emit('case_finished', {
+        run_id: 'run-current', id: 'api:apply_coupon_happy:0', outcome: 'failed',
+        first_divergence: 'Late diagnostic failure', execution_digest: DIGEST_AFTER_RUN,
+      });
+      mockState.latestStreamController?.emit('run_finished', {
+        run_id: 'run-current', status: 'completed', passed: 1, failed: 1, total: 2,
+      });
+      mockState.latestStreamController?.close();
+    });
+    expect(mockState.cartItems[0].outcome).toBe('passed');
+    expect(mockState.getCalls.length).toBe(reads + 1);
+    expect(container?.textContent).toContain('已完成');
+    expect(container?.textContent).not.toContain('已停止');
+    expect(container?.querySelector('[data-test-family="api"]')?.getAttribute('data-test-outcome')).toBe('failed');
+    await clickAction('[data-test-family="api"]');
+    expect(container?.querySelector('[data-tests-detail-failure]')?.textContent).toBe('Late diagnostic failure');
+    expect(actions.decide.mock.calls).toHaveLength(0);
+  });
+
+  test('an already finished receipt cannot supply results lost to a broken stream', async () => {
+    await startDiagnostic();
+    actions.stop.mockImplementationOnce(async (runId) => {
+      mockState.latestStreamController?.close();
+      return { ok: true, run_id: runId, status: 'completed', lock_released: true, already_finished: true };
+    });
+    await clickAction('[data-tests-stop-batch]');
+    expect(container?.querySelector('[data-tests-run-banner]')?.textContent).toContain('未收到结果');
+    expect(container?.textContent).not.toContain('已完成');
+    expect(container?.querySelector('[data-test-family="e2e"]')?.getAttribute('data-test-outcome')).toBe('passed');
+  });
+
+  test('a different run cannot finish or confirm stopping the current diagnostic', async () => {
+    await startDiagnostic();
+    await act(async () => {
+      mockState.latestStreamController?.emit('run_finished', { run_id: 'run-old', status: 'stopped' });
+    });
+    expect(container?.querySelector('[data-tests-stop-batch]')).not.toBeNull();
+    let resolveStop!: (value: Awaited<ReturnType<typeof appStudioApi.stopTestRun>>) => void;
+    actions.stop.mockImplementationOnce(() => new Promise((resolve) => { resolveStop = resolve; }));
+    await clickAction('[data-tests-stop-batch]');
+    expect(container?.textContent).toContain('正在停止');
+    expect(container?.querySelector<HTMLButtonElement>('[data-tests-stop-batch]')?.disabled).toBe(true);
+    await act(async () => {
+      resolveStop({ ok: true, run_id: 'run-old', status: 'stopped', lock_released: true });
+    });
+    expect(container?.textContent).toContain('无法核实');
+    expect(container?.textContent).not.toContain('已停止');
+  });
+
+  test('a delayed stop after reopening the tests hub leaves the new diagnostic running', async () => {
+    await startDiagnostic();
+    let finishStop!: () => void;
+    actions.stop.mockImplementationOnce((runId) => new Promise((resolve) => {
+      finishStop = () => resolve({ ok: true, run_id: runId, status: 'stopped', lock_released: true });
+    }));
+    await clickAction('[data-tests-stop-batch]');
+    await clickAction('[data-run-insights-nav-item="workflow"]');
+    await clickAction('[data-run-insights-nav-item="tests"]');
+    await clickAction('[data-tests-run-batch]');
+    await act(async () => {
+      mockState.latestStreamController?.emit('run_started', { run_id: 'run-fresh', total: 4 });
+    });
+    const reads = mockState.getCalls.length;
+    await act(async () => { finishStop(); });
+    expect(container?.querySelector('[data-tests-run-banner]')?.textContent).toContain('run-fresh');
+    expect(container?.querySelector<HTMLButtonElement>('[data-tests-stop-batch]')?.disabled).toBe(false);
+    expect(mockState.getCalls.length).toBe(reads);
+  });
+
   test('renders workspace-empty guidance and API load error banners cleanly', async () => {
-    mockState.getTestsErrorMessage = 'Tests projection temporarily unavailable';
+    mockState.getTestsErrorMessage = 'Target directory does not exist: /private/worktree';
     mount(<RunInsightsPane />);
     await waitForCondition(() => Boolean(container?.querySelector('[data-tests-error-banner="true"]')));
     expect(container?.querySelector('[data-tests-error-banner="true"]')?.textContent).toContain(
-      'Tests projection temporarily unavailable',
+      '无法访问工作区',
     );
+    expect(container?.textContent).not.toContain('/private/worktree');
     expect(container?.querySelector('[data-tests-empty]')).toBeNull();
     expect(container?.querySelector('[data-tests-family-tab="all"]')?.textContent).toContain('—');
 
@@ -1173,7 +1333,7 @@ describe('TestsHubPane', () => {
           type: 'case_log',
           run_id: 'run-crash-1',
           level: 'error',
-          message: 'ModuleNotFoundError: No module named fastapi_dev_agent',
+          message: 'File "/private/worktree/worker.py": ModuleNotFoundError: No module named fastapi_dev_agent',
         },
       },
       {
@@ -1203,8 +1363,10 @@ describe('TestsHubPane', () => {
 
     await waitForCondition(() => Boolean(container?.querySelector('[data-tests-error-banner="true"]')));
     expect(container?.querySelector('[data-tests-error-banner="true"]')?.textContent).toContain(
-      'ModuleNotFoundError: No module named fastapi_dev_agent',
+      '退出码 1',
     );
+    expect(container?.textContent).not.toContain('/private/worktree');
+    expect(container?.textContent).not.toContain('ModuleNotFoundError');
     expect(container?.querySelector('[data-tests-run-batch="true"]')).not.toBeNull();
 
     mockState.autoSseEvents = [
@@ -1273,6 +1435,8 @@ describe('TestsHubPane', () => {
     await flushMicrotasks();
 
     expect(mockState.stopCalls).toEqual([]);
+    expect(container?.textContent).toContain('无法核实');
+    expect(container?.textContent).not.toContain('已停止');
     expect(mockState.getCalls.length).toBe(getsBeforeRun + 1);
     expect(container?.querySelector('[data-tests-error-banner="true"]')).toBeNull();
   });

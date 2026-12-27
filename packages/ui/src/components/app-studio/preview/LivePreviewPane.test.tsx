@@ -2272,6 +2272,15 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     expect(healthFailure.status).toBe('failed');
     expect(healthFailure.stages.find((entry) => entry.stage === 'smoke')?.detail).toBe('skipped');
 
+    const mixed = reduceBuildStreamEvent(undefined, {
+      event: 'build_started',
+      data: { quality_baseline_progress: { api: 'failed' }, preview_checks: { api: 'passed', smoke: 'skipped' } },
+    });
+    const skipped = reduceBuildStreamEvent(mixed, { event: 'stage_finished', data: { stage: 'smoke', status: 'skipped' } });
+    expect(skipped.stages.find((item) => item.stage === 'api')?.status).toBe('passed');
+    expect(skipped.stages.find((item) => item.stage === 'smoke')?.status).toBe('skipped');
+    expect(skipped.baselineChecks).toEqual({ api: 'failed' });
+
     const fastApiFailed = reduceBuildStreamEvent(buildState, {
       event: 'stage_finished',
       data: { stage: 'fast_api', passed: false, errors: ['Healthcheck 500'] },
