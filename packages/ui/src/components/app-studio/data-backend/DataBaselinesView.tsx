@@ -12,7 +12,7 @@ import { getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-sw
 import { cn } from '@/lib/utils';
 import { useAppStudioStageStore } from '@/stores/useAppStudioStageStore';
 import { normalizeStudioDirectory } from '../sidebar/projectRequirementModel';
-import { statusText, studioBadge } from '../studioStatus';
+import { statusFill, statusText, studioBadge } from '../studioStatus';
 
 export interface DataBaselinesViewProps {
   targetDirectory: string;
@@ -246,6 +246,24 @@ const DataBaselinesContent: React.FC<DataBaselinesViewProps> = ({
           >
             {t('studio.appMgmt.baselines.catalogVsLiveNote')}
           </p>
+
+          {error ? (
+            <div
+              role="alert"
+              data-baselines-refresh-error="true"
+              className={cn(
+                'mt-2.5 flex items-center gap-2 rounded-lg px-3 py-2 typography-meta',
+                statusFill.error,
+                statusText.error,
+              )}
+            >
+              <Icon name="error-warning" className="size-4 shrink-0" />
+              <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{error}</span>
+              <Button type="button" size="sm" variant="outline" onClick={handleRefresh} className="shrink-0">
+                {t('studio.appMgmt.permissions.retry')}
+              </Button>
+            </div>
+          ) : null}
 
           {restoreNotice ? (
             <p

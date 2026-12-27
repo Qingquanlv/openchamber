@@ -148,6 +148,7 @@ const rawUsersEnvelopeSchema = z.union([
     total_count: z.number().nullable().optional(),
     limit: z.number().int().positive().optional(),
     offset: z.number().int().nonnegative().optional(),
+    skip: z.number().int().nonnegative().optional(),
     has_more: z.boolean().optional(),
   }),
 ]);
@@ -190,7 +191,7 @@ export function parseStudioAppUsersBody(
     items,
     total,
     limit: parsed.data.limit ?? limit,
-    offset: parsed.data.offset ?? offset,
+    offset: parsed.data.offset ?? parsed.data.skip ?? offset,
     has_more: parsed.data.has_more,
     source_path: sourcePath,
   });

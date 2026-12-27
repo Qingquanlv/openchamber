@@ -292,7 +292,9 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
             </span>
           ) : null}
           {data && (
-            <span className="shrink-0 typography-meta text-muted-foreground tabular-nums">{filteredEndpoints.length} 个接口</span>
+            <span className="shrink-0 typography-meta text-muted-foreground tabular-nums">
+              {t('studio.api.endpointCount', { count: filteredEndpoints.length })}
+            </span>
           )}
         </div>
 
@@ -310,7 +312,7 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
                   : 'text-muted-foreground hover:text-foreground',
               )}
             >
-              全部接口
+              {t('studio.api.filterAll')}
             </button>
             <button
               type="button"
@@ -324,7 +326,7 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
                   : 'text-muted-foreground hover:text-foreground',
               )}
             >
-              仅看本次变更
+              {t('studio.api.filterChanged')}
             </button>
           </div>
 
@@ -336,8 +338,8 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
               type="text"
               value={searchQuery}
               onChange={(event) => setSearchQuery(event.target.value)}
-              placeholder="筛选路径或方法..."
-              aria-label="筛选接口"
+              placeholder={t('studio.api.searchPlaceholder')}
+              aria-label={t('studio.api.searchAria')}
               className="pe-7 ps-7"
             />
             {searchQuery && (

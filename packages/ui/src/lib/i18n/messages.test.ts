@@ -236,6 +236,11 @@ describe('i18n dictionaries', () => {
 
     const translatableKeys = [
       'studio.stage.data',
+      'studio.api.endpointCount',
+      'studio.api.filterAll',
+      'studio.api.filterChanged',
+      'studio.api.searchPlaceholder',
+      'studio.api.searchAria',
       'studio.appMgmt.dbEngine.unconfigured',
       'studio.appMgmt.dbEngine.unsupported',
       'studio.appMgmt.identity.guest',

@@ -104,7 +104,7 @@ const EnvSecretsContent: React.FC<EnvSecretsViewProps> = ({ targetDirectory }) =
 
   const handleSaveEnv = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (readOnly || !settings || settingsStatus !== 'loaded') return;
+    if (!settings || settingsStatus !== 'loaded') return;
     setEnvNotice(null);
 
     const trimmedNewKey = newEnvKey.trim();
@@ -187,7 +187,7 @@ const EnvSecretsContent: React.FC<EnvSecretsViewProps> = ({ targetDirectory }) =
   const missingBadge = studioBadge('warning');
   const protectedBadge = studioBadge('neutral');
   const isBusy = saving || storeSaving;
-  const inputsDisabled = readOnly || isBusy || settingsStatus !== 'loaded';
+  const inputsDisabled = isBusy || settingsStatus !== 'loaded';
 
   return (
     <div

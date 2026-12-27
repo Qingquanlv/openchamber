@@ -1950,6 +1950,13 @@ process.on('SIGTERM', () => process.exit(0));
         res.end('redirecting');
         return;
       }
+      if (req.url === '/api/v1/not-modified') {
+        res.writeHead(304, {
+          etag: '"v1"',
+        });
+        res.end();
+        return;
+      }
       if (req.url === '/api/v1/huge') {
         res.writeHead(200, { 'content-type': 'text/plain' });
         res.end('a'.repeat(270 * 1024));
@@ -2016,6 +2023,13 @@ process.on('SIGTERM', () => process.exit(0));
       body: JSON.stringify({ workspaceKey: 'ws-read', method: 'GET', path: '/api/v1/users/' }),
     });
     expect(unauthRes.status).toBe(401);
+
+    const unauthMalformedRes = await requestRaw(`${running.baseUrl}/api/app-studio/preview/proxy-read`, {
+      method: 'POST',
+      headers: { host: 'proxy-read.example.test', 'content-type': 'application/json' },
+      body: '{not-valid-json',
+    });
+    expect(unauthMalformedRes.status).toBe(401);
 
     const exchangeRes = await requestRaw(
       `${running.baseUrl}/__test-exchange?t=${encodeURIComponent(bootstrap.token)}`,
@@ -2102,6 +2116,26 @@ process.on('SIGTERM', () => process.exit(0));
       ok: false,
       redirected: true,
       redirectLocation: 'https://evil.example/steal',
+    });
+
+    const notModifiedRes = await requestRaw(`${running.baseUrl}/api/app-studio/preview/proxy-read`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        workspaceKey: 'ws-read',
+        method: 'GET',
+        path: '/api/v1/not-modified',
+        appHeaders: { 'If-None-Match': '"v1"' },
+      }),
+    });
+    expect(notModifiedRes.status).toBe(200);
+    const notModifiedBody = proxyReadResultSchema.parse(JSON.parse(notModifiedRes.body.toString('utf8')));
+    expect(notModifiedBody).toMatchObject({
+      status: 304,
+      ok: false,
+      bodyText: '',
+      redirected: false,
+      redirectLocation: null,
     });
 
     const hugeRes = await requestRaw(`${running.baseUrl}/api/app-studio/preview/proxy-read`, {

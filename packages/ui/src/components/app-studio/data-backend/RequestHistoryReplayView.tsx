@@ -100,7 +100,7 @@ const RequestHistoryReplayContent: React.FC<RequestHistoryReplayViewProps> = ({ 
       : null;
   const useStageAuth = stageAuthMatches !== null && stageAuthMatches !== refreshDismissedStageAuth;
   const activeAuth = useStageAuth ? stageAuthMatches : identitiesQuery.auth;
-  const identitiesFailed = Boolean(identitiesQuery.error && !activeAuth);
+  const identitiesFailed = Boolean(identitiesQuery.error && !useStageAuth);
   const identityLabel = identitiesFailed
     ? t('studio.appMgmt.identity.unavailable')
     : resolveIdentityLabel(activeAuth, t);

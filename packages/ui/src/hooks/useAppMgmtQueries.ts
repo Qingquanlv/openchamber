@@ -14,6 +14,7 @@ import {
 } from '@/lib/app-studio/appMgmtSchemas';
 import { formatCaughtError, isAbortCause } from '@/lib/app-studio/appStudioUtils';
 import { useI18n } from '@/lib/i18n';
+import { getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { everyDelay } from '@/lib/timing/everyDelay';
 import type { PreviewAuthData } from '@/stores/appStudioStageHelpers';
 import {
@@ -37,12 +38,25 @@ function normalizeTargetDir(targetDirectory: string | null): string | null {
 }
 
 function appendPaginationParams(rawPath: string, limit: number, offset: number): string {
-  const parsed = new URL(rawPath.startsWith('/') ? rawPath : `/${rawPath}`, 'http://127.0.0.1');
+  const candidate = rawPath.trim();
+  if (!candidate || candidate.startsWith('//') || candidate.includes('://') || candidate.includes('\\')) {
+    return '';
+  }
+  const normalized = candidate.startsWith('/') ? candidate : `/${candidate}`;
+  let parsed: URL;
+  try {
+    parsed = new URL(normalized, 'http://127.0.0.1');
+  } catch {
+    return '';
+  }
+  if (parsed.origin !== 'http://127.0.0.1' || !parsed.pathname.startsWith('/') || parsed.pathname.startsWith('//')) {
+    return '';
+  }
+  if (!parsed.searchParams.has('skip') && !parsed.searchParams.has('offset')) {
+    parsed.searchParams.set('skip', String(offset));
+  }
   if (!parsed.searchParams.has('limit')) {
     parsed.searchParams.set('limit', String(limit));
-  }
-  if (!parsed.searchParams.has('offset')) {
-    parsed.searchParams.set('offset', String(offset));
   }
   return `${parsed.pathname}${parsed.search}`;
 }
@@ -146,10 +160,15 @@ export function useStudioAdminPreviewAuth(options: {
 }
 
 export function useEnsureStudioHealth(enabled: boolean): void {
+  const runtimeKey = React.useSyncExternalStore(
+    subscribeRuntimeEndpointChanged,
+    getRuntimeKey,
+    getRuntimeKey,
+  );
   React.useEffect(() => {
     if (!enabled) return;
     void useAppStudioDiagnosticsStore.getState().loadStudioHealth();
-  }, [enabled]);
+  }, [enabled, runtimeKey]);
 }
 
 export function useClearDiagnosticsOnProjectChange(

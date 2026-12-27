@@ -298,12 +298,12 @@ export function createPreviewReadHandler({
         }
         const status = upstreamRes.statusCode ?? 502;
         const contentType = firstHeaderString(upstreamRes.headers['content-type']);
-        const redirected = status >= 300 && status < 400;
+        const redirected = status >= 300 && status < 400 && status !== 304;
         const rawLocation = firstHeaderString(upstreamRes.headers.location).trim();
         const redirectLocation = redirected && rawLocation ? rawLocation : null;
         const durationMs = Math.max(0, Math.round(performance.now() - startedAt));
 
-        if (method === 'HEAD' || redirected) {
+        if (method === 'HEAD' || redirected || status === 204 || status === 304) {
           upstreamRes.resume();
           const result: PreviewReadResult = {
             status,

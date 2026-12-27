@@ -101,6 +101,12 @@ function findPreviewActorForRole(
   return available.find((actor) => diagramRoleId(actor.role) === targetRoleId) ?? null;
 }
 
+function formatCompactSourceLabel(sourceFile: string, line: number): string {
+  const segments = sourceFile.split(/[/\\]+/).filter(Boolean);
+  const basename = segments[segments.length - 1] ?? sourceFile;
+  return line > 0 ? `${basename}:${line}` : basename;
+}
+
 function matchesSearch(route: StudioAuthorizationRouteV1, needle: string): boolean {
   if (!needle) return true;
   return (
@@ -306,13 +312,13 @@ const PermissionsMatrixContent: React.FC<PermissionsMatrixViewProps> = ({
               <table className="w-full border-collapse text-start text-xs">
                 <thead className="bg-muted/40 typography-micro text-muted-foreground">
                   <tr>
-                    <th className="border-b border-e border-edge-muted px-3 py-2 text-start font-medium">
+                    <th className="border-b border-e border-edge-muted px-2 py-2 text-start font-medium">
                       {t('studio.appMgmt.permissions.colRoute')}
                     </th>
-                    <th className="border-b border-e border-edge-muted px-3 py-2 text-start font-medium">
+                    <th className="border-b border-e border-edge-muted px-2 py-2 text-start font-medium">
                       {t('studio.appMgmt.permissions.colMode')}
                     </th>
-                    <th className="border-b border-e border-edge-muted px-3 py-2 text-start font-medium">
+                    <th className="border-b border-e border-edge-muted px-2 py-2 text-start font-medium">
                       {t('studio.appMgmt.permissions.colSource')}
                     </th>
                     {roles.map((role) => {
@@ -320,7 +326,7 @@ const PermissionsMatrixContent: React.FC<PermissionsMatrixViewProps> = ({
                       return (
                         <th
                           key={role.code}
-                          className="border-b border-e border-edge-muted px-3 py-2 text-start font-medium last:border-e-0"
+                          className="border-b border-e border-edge-muted px-2 py-2 text-start font-medium last:border-e-0"
                         >
                           {matchedActor ? (
                             <button
@@ -362,6 +368,7 @@ const PermissionsMatrixContent: React.FC<PermissionsMatrixViewProps> = ({
                   {filteredRoutes.map((route) => {
                     const sourceLabel =
                       route.line > 0 ? `${route.source_file}:${route.line}` : route.source_file;
+                    const compactSourceLabel = formatCompactSourceLabel(route.source_file, route.line);
                     const mBadge = studioBadge(methodTone(route.method));
                     return (
                       <tr
@@ -369,9 +376,9 @@ const PermissionsMatrixContent: React.FC<PermissionsMatrixViewProps> = ({
                         data-permission-route={route.route_id}
                         className="hover:bg-interactive-hover"
                       >
-                        <td className="border-e border-edge-muted px-3 py-2 align-top">
-                          <div className="flex flex-col gap-1">
-                            <div className="flex flex-nowrap items-center gap-1.5">
+                        <td className="max-w-44 border-e border-edge-muted px-2 py-2 align-top">
+                          <div className="flex min-w-0 flex-col gap-1">
+                            <div className="flex min-w-0 flex-nowrap items-center gap-1.5">
                               <span
                                 dir="ltr"
                                 className={cn(
@@ -381,25 +388,25 @@ const PermissionsMatrixContent: React.FC<PermissionsMatrixViewProps> = ({
                               >
                                 {route.method.toUpperCase()}
                               </span>
-                              <code dir="ltr" className="font-mono text-foreground">
+                              <code dir="ltr" title={route.path} className="min-w-0 truncate font-mono text-foreground">
                                 {route.path}
                               </code>
                             </div>
                             {route.module ? (
-                              <span className="typography-micro text-muted-foreground">
+                              <span className="truncate typography-micro text-muted-foreground">
                                 {route.module}
                               </span>
                             ) : null}
                           </div>
                         </td>
 
-                        <td className="border-e border-edge-muted px-3 py-2 align-top">
-                          <div className="flex flex-col items-start gap-1">
+                        <td className="max-w-32 border-e border-edge-muted px-2 py-2 align-top">
+                          <div className="flex min-w-0 flex-col items-start gap-1">
                             <span className="whitespace-nowrap rounded bg-muted px-1.5 py-0.5 typography-micro font-medium text-foreground">
                               {t(modeLabelKey(route.mode))}
                             </span>
                             {route.permission ? (
-                              <code dir="ltr" className="font-mono typography-micro text-muted-foreground">
+                              <code dir="ltr" className="max-w-full font-mono typography-micro text-muted-foreground [overflow-wrap:anywhere]">
                                 {route.permission}
                               </code>
                             ) : null}
@@ -409,14 +416,14 @@ const PermissionsMatrixContent: React.FC<PermissionsMatrixViewProps> = ({
                               </span>
                             ) : null}
                             {route.source_dependency ? (
-                              <code dir="ltr" className="font-mono typography-micro text-muted-foreground">
+                              <code dir="ltr" className="max-w-full font-mono typography-micro text-muted-foreground [overflow-wrap:anywhere]">
                                 {route.source_dependency}
                               </code>
                             ) : null}
                           </div>
                         </td>
 
-                        <td className="border-e border-edge-muted px-3 py-2 align-top">
+                        <td className="border-e border-edge-muted px-2 py-2 align-top">
                           <button
                             type="button"
                             dir="ltr"
@@ -425,10 +432,10 @@ const PermissionsMatrixContent: React.FC<PermissionsMatrixViewProps> = ({
                               source: sourceLabel,
                             })}
                             onClick={() => handleOpenSource(route.source_file)}
-                            className="inline-flex max-w-52 items-center gap-1 rounded font-mono typography-micro text-muted-foreground transition-colors hover:text-foreground hover:underline"
+                            className="inline-flex max-w-28 items-center gap-1 rounded font-mono typography-micro text-muted-foreground transition-colors hover:text-foreground hover:underline"
                           >
                             <Icon name="file-code" className="size-3 shrink-0" />
-                            <span className="truncate">{sourceLabel}</span>
+                            <span className="truncate">{compactSourceLabel}</span>
                           </button>
                         </td>
 
@@ -440,7 +447,7 @@ const PermissionsMatrixContent: React.FC<PermissionsMatrixViewProps> = ({
                             <td
                               key={role.code}
                               data-permission-cell={`${route.route_id}:${role.code}`}
-                              className="border-e border-edge-muted px-3 py-2 align-top last:border-e-0"
+                              className="border-e border-edge-muted px-2 py-2 align-top last:border-e-0"
                             >
                               <span
                                 className={cn(

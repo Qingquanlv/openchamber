@@ -202,13 +202,35 @@ export function registerAppStudioRoutes(
       authorizeRequest: httpAuthorizer,
     }),
   );
+  const requireHttpAuth: RequestHandler = (req, res, next) => {
+    if (!httpAuthorizer) {
+      next();
+      return;
+    }
+    const runAuth = async () => {
+      try {
+        const allowed = await httpAuthorizer(req, res);
+        if (allowed) next();
+      } catch (error) {
+        logger.warn?.(
+          '[app-studio] http authorization failed:',
+          error instanceof Error ? error.message : String(error),
+        );
+        if (!res.headersSent && !res.writableEnded) {
+          res.status(401).json({ ok: false, code: 'unauthorized', error: 'Authentication required' });
+        }
+      }
+    };
+    void runAuth();
+  };
+
   app.post(
     '/api/app-studio/preview/proxy-read',
+    requireHttpAuth,
     jsonParser,
     createPreviewReadHandler({
       previewTargets,
       resolvePreviewTarget: effectiveResolvePreviewTarget,
-      authorizeRequest: httpAuthorizer,
       logger,
     }),
   );

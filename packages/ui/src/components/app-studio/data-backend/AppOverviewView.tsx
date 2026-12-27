@@ -183,7 +183,11 @@ const AppOverviewContent: React.FC<AppOverviewViewProps> = ({
 
   const dbBadge = dbEngineLabel ? studioBadge(dbTone) : null;
   const healthBannerKind =
-    studioHealthStatus === 'error' ? 'error' : summary.readOnly ? 'readonly' : null;
+    studioHealthStatus === 'error'
+      ? 'error'
+      : studioHealthStatus === 'loaded' && summary.readOnly
+        ? 'readonly'
+        : null;
 
   return (
     <div

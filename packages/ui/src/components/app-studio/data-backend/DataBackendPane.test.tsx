@@ -1344,6 +1344,7 @@ const { ProjectActionsRunnerContext } = await import('@/components/layout/projec
 testProjectId = createProjectIdFromPath('/workspace/shop-app') ?? 'proj-shop';
 const { DataBackendPane } = await import('./DataBackendPane');
 const { DatabaseGridAndErdView } = await import('./DatabaseGridAndErdView');
+const { AppOverviewView } = await import('./AppOverviewView');
 const { DataBaselinesView } = await import('./DataBaselinesView');
 const { PermissionsMatrixView } = await import('./PermissionsMatrixView');
 const { AppUsersView } = await import('./AppUsersView');
@@ -1641,7 +1642,7 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
     mount(<DataBackendPane />);
     const selected = () => container?.querySelector('[data-openapi-endpoint][aria-current="true"]');
     await waitForCondition(() => Boolean(container?.querySelector('[data-openapi-endpoint]')));
-    const search = container?.querySelector<HTMLInputElement>('[aria-label="筛选接口"]');
+    const search = container?.querySelector<HTMLInputElement>('[aria-label="Filter endpoints"]');
     if (!search) throw new Error('Missing endpoint filter');
     act(() => container?.querySelector<HTMLButtonElement>('[data-openapi-endpoint="GET /api/v1/orders"]')?.click());
     setInputValue(search, 'post /api/v1/coupons/apply');
@@ -1663,7 +1664,7 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
     await waitForCondition(() => Boolean(container?.querySelector('[data-openapi-endpoint]')));
     act(() => container?.querySelector<HTMLButtonElement>('[data-openapi-try-toggle]')?.click());
     const body = () => container?.querySelector<HTMLTextAreaElement>('[data-openapi-try-body]');
-    const search = container?.querySelector<HTMLInputElement>('[aria-label="筛选接口"]');
+    const search = container?.querySelector<HTMLInputElement>('[aria-label="Filter endpoints"]');
     const input = body();
     if (!input || !search) throw new Error('Missing request body or endpoint filter');
     setInputValue(input, '{"code":"SAVE20"}');
@@ -3896,6 +3897,62 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
     expect(emptyText).not.toContain('下方');
   });
 
+  test('DataBaselinesView shows stale-data error banner with Retry when refresh fails after catalog loaded', async () => {
+    const cartDir = '/workspace/.worktrees/shop-app/cart-coupon';
+    mockState.baselinesOverride = {
+      schema_version: '1',
+      catalog_path: '.fda/baselines/catalog.json',
+      database_configured: true,
+      baselines: [
+        {
+          module: 'base',
+          baseline_id: 'seed0',
+          version: '1',
+          profile_path: '.fda/baselines/base/seed0/profile.json',
+          profile_sha256: 'aaa',
+          dump_path: '.fda/baselines/base/seed0/dump.sql',
+          dump_sha256: 'bbb',
+          dump_size_bytes: 128,
+          integrity_ok: true,
+          integrity_error: null,
+          application_id: 'shop',
+          schema_id: 'v1',
+          table_names: ['orders'],
+          guarantees: [],
+          forbidden_checks: [],
+        },
+      ],
+    };
+
+    mount(
+      React.createElement(DataBaselinesView, {
+        targetDirectory: cartDir,
+        sliceId: 'cart-coupon',
+        readOnly: true,
+      }),
+    );
+    await waitForCondition(() => Boolean(container?.querySelector('[data-baseline-entry="base/seed0@1"]')));
+    expect(container?.querySelector('[data-baselines-refresh-error="true"]') === null).toBe(true);
+
+    mockState.baselinesStatusOverride = () =>
+      Response.json({ error: 'catalog refresh failed' }, { status: 500 });
+    await act(async () => {
+      container?.querySelector<HTMLButtonElement>('[aria-label="刷新基线目录"]')?.click();
+    });
+    await waitForCondition(() => Boolean(container?.querySelector('[data-baselines-refresh-error="true"]')));
+    expect(container?.querySelector('[data-baseline-entry="base/seed0@1"]') !== null).toBe(true);
+    const alert = container?.querySelector('[data-baselines-refresh-error="true"]');
+    expect(alert?.getAttribute('role')).toBe('alert');
+    expect(alert?.textContent).toContain('catalog refresh failed');
+
+    mockState.baselinesStatusOverride = null;
+    await act(async () => {
+      alert?.querySelector('button')?.click();
+    });
+    await waitForCondition(() => container?.querySelector('[data-baselines-refresh-error="true"]') === null);
+    expect(container?.querySelector('[data-baseline-entry="base/seed0@1"]') !== null).toBe(true);
+  });
+
   test('permissions matrix loads preview actors directly, queues pendingPreviewActorId to preview, opens code drawer without line suffix, and keeps single-row toolbar', async () => {
     const cartDir = '/workspace/.worktrees/shop-app/cart-coupon';
     mockState.previewAuthOverride = () =>
@@ -4035,7 +4092,7 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
     };
 
     mockState.proxyReadOverride = (body) => {
-      if (body.path.includes('offset=20')) {
+      if (body.path.includes('skip=20')) {
         return Response.json({
           status: 200,
           ok: true,
@@ -4093,8 +4150,9 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
     expect(mockState.rowCalls).toHaveLength(0);
     expect(mockState.tryItCalls).toHaveLength(0);
     expect(mockState.proxyReadCalls[0]?.path).toContain('/api/v1/users/');
+    expect(mockState.proxyReadCalls[0]?.path).toContain('skip=0');
     expect(mockState.proxyReadCalls[0]?.path).toContain('limit=20');
-    expect(mockState.proxyReadCalls[0]?.path).toContain('offset=0');
+    expect(mockState.proxyReadCalls[0]?.path).not.toContain('offset=');
     expect(mockState.proxyReadCalls[0]?.appAuthorization).toBe('Bearer tok-admin-secret');
     expect(useAppStudioStageStore.getState().selectedActorIdByDir[cartDir]).toBe('demo_user');
 
@@ -4119,7 +4177,8 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
       nextBtn?.click();
     });
     await waitForCondition(() => Boolean(container?.textContent?.includes('page2@example.com')));
-    expect(mockState.proxyReadCalls.some((call) => call.path.includes('offset=20'))).toBe(true);
+    expect(mockState.proxyReadCalls.some((call) => call.path.includes('skip=20') && call.path.includes('limit=20'))).toBe(true);
+    expect(mockState.proxyReadCalls.every((call) => !call.path.includes('offset='))).toBe(true);
 
     mockState.proxyReadOverride = () =>
       Response.json({
@@ -4836,6 +4895,15 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
     await waitForCondition(() => Boolean(container?.querySelector('[data-requests-identity="true"]')?.textContent?.includes('Recovered Admin')));
     expect(container?.querySelector('[data-requests-identity-error="true"]') === null).toBe(true);
     expect(container?.querySelector<HTMLButtonElement>('[data-request-replay="req-auth-fail"]')?.disabled).toBe(false);
+
+    mockState.previewAuthOverride = () =>
+      Response.json({ error: 'identity refresh expired' }, { status: 503 });
+    await act(async () => {
+      container?.querySelector<HTMLButtonElement>('[aria-label="Refresh test identities"]')?.click();
+    });
+    await waitForCondition(() => Boolean(container?.querySelector('[data-requests-identity-error="true"]')));
+    expect(container?.querySelector('[data-requests-identity="true"]')?.textContent).toContain('Unavailable');
+    expect(container?.querySelector<HTMLButtonElement>('[data-request-replay="req-auth-fail"]')?.disabled).toBe(true);
   });
 
   test('runtime diagnostics RequestHistoryReplayView refresh button replaces cached stagePreviewAuth for the same actor', async () => {
@@ -4926,6 +4994,13 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
       }),
     );
     await waitForCondition(() => Boolean(container?.querySelector('[data-openapi-try-toggle="true"]')));
+    expect(container?.querySelector('[data-openapi-filter="all"]')?.textContent).toBe('All endpoints');
+    expect(container?.querySelector('[data-openapi-filter="only-changed"]')?.textContent).toBe('Changed only');
+    expect(container?.querySelector('input[aria-label="Filter endpoints"]')?.getAttribute('placeholder')).toBe('Filter path or method...');
+    expect(container?.textContent).toContain('2 endpoints');
+    expect(container?.textContent).not.toContain('个接口');
+    expect(container?.textContent).not.toContain('全部接口');
+    expect(container?.textContent).not.toContain('仅看本次变更');
     await act(async () => {
       container?.querySelector<HTMLButtonElement>('[data-openapi-try-toggle="true"]')?.click();
     });
@@ -5078,7 +5153,7 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
     dom.happyDOM.setURL(
       'https://12345678-1234-1234-1234-1234567890ab-studio.demoso.example.com/',
     );
-    mockState.healthReadOnly = false;
+    mockState.healthReadOnly = true;
     mockState.protectedEnvKeys = ['DATABASE_URL'];
     mockState.envVars = {
       ...mockState.envVars,
@@ -5092,7 +5167,13 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
       await waitForCondition(() =>
         Boolean(container?.querySelector('[data-env-input="DATABASE_URL"]')),
       );
+      await waitForCondition(() =>
+        Boolean(container?.querySelector('[data-env-readonly-hint="true"]')),
+      );
 
+      expect(container?.querySelector('[data-env-readonly-hint="true"]')?.textContent).toContain(
+        'remain editable',
+      );
       expect(container?.querySelector('[data-data-backend-nav-item="kb"]') !== null).toBe(true);
       expect(container?.querySelector('[data-data-backend-nav-item="env"]') !== null).toBe(true);
       expect(container?.querySelector('[data-data-backend-nav-item="settings"]') !== null).toBe(true);
@@ -5115,6 +5196,7 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
       const secretInput = container?.querySelector<HTMLInputElement>(
         '[data-env-input="OPENAI_API_KEY"]',
       );
+      expect(secretInput?.disabled).toBe(false);
       expect(secretInput?.type).toBe('password');
       await act(async () => {
         container
@@ -5122,6 +5204,17 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
           ?.click();
       });
       expect(secretInput?.type).toBe('text');
+
+      if (!secretInput) throw new Error('Missing OPENAI_API_KEY input');
+      setInputValue(secretInput, 'sk-updated-in-readonly');
+      await act(async () => {
+        container?.querySelector<HTMLButtonElement>('[data-settings-save-env="true"]')?.click();
+      });
+      await waitForCondition(() => mockState.settingsUpdates.length === 1);
+      expect(mockState.settingsUpdates[0]?.env_updates).toEqual({
+        OPENAI_API_KEY: 'sk-updated-in-readonly',
+      });
+      mockState.settingsUpdates = [];
 
       const newKeyInput = container?.querySelector<HTMLInputElement>('[data-env-new-key="true"]');
       const newValueInput = container?.querySelector<HTMLInputElement>('[data-env-new-value="true"]');
@@ -5169,7 +5262,7 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
           redirectLocation: null,
         });
       }
-      if (body.path.includes('offset=20')) {
+      if (body.path.includes('skip=20')) {
         return Response.json({
           status: 200,
           ok: true,
@@ -5384,6 +5477,29 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
     expect(container?.querySelector('[data-overview-card="database"] [role="alert"]') === null).toBe(true);
     expect(container?.querySelector('[data-overview-card="permissions"] [role="alert"]') === null).toBe(true);
     expect(container?.querySelector('[data-overview-card="baselines"] [role="alert"]') === null).toBe(true);
+  });
+
+  test('AppOverviewView hides readonly banner while studio health is loading and shows it only after loaded read_only=true', async () => {
+    useAppStudioDiagnosticsStore.setState({ studioHealthStatus: 'loading', studioReadOnly: null });
+    mount(
+      React.createElement(AppOverviewView, {
+        targetDirectory: '/workspace/shop-app',
+        sliceId: null,
+        onNavigate: () => {},
+      }),
+    );
+    await waitForCondition(() => Boolean(container?.querySelector('[data-app-overview-view="true"]')));
+    expect(container?.querySelector('[data-overview-health-banner="readonly"]') === null).toBe(true);
+
+    await act(async () => {
+      useAppStudioDiagnosticsStore.setState({ studioHealthStatus: 'loaded', studioReadOnly: true });
+    });
+    expect(container?.querySelector('[data-overview-health-banner="readonly"]') !== null).toBe(true);
+
+    await act(async () => {
+      useAppStudioDiagnosticsStore.setState({ studioHealthStatus: 'loaded', studioReadOnly: false });
+    });
+    expect(container?.querySelector('[data-overview-health-banner="readonly"]') === null).toBe(true);
   });
 
   test('clears previous project diagnostics when switching projects without clearing diagnostics on slice switches', async () => {

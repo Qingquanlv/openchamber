@@ -25,6 +25,7 @@ const {
   useAppStudioDiagnosticsStore,
 } = await import('@/stores/useAppStudioDiagnosticsStore');
 const {
+  useEnsureStudioHealth,
   useStudioAppUsers,
   useStudioBackendLogs,
   useStudioReadOnly,
@@ -547,13 +548,57 @@ describe('app management contracts, sanitizer, diagnostics store, and hooks', ()
     expect(recorded[49]?.pathname).toBe('/api/items/65');
   });
 
+  test('useEnsureStudioHealth re-fetches /api/fda/health when switching runtimes while mounted', async () => {
+    let healthCalls = 0;
+    handler = (url) => {
+      if (url.pathname === '/api/fda/health') {
+        healthCalls += 1;
+        return Response.json({
+          ok: true,
+          status: 'ok',
+          read_only: healthCalls === 1,
+        });
+      }
+      return Response.json({ ok: true });
+    };
+    const HealthProbe = () => {
+      useEnsureStudioHealth(true);
+      return null;
+    };
+    const mounted = mountWithI18n(() => React.createElement(HealthProbe));
+    try {
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(healthCalls).toBe(1);
+      expect(useAppStudioDiagnosticsStore.getState().studioReadOnly).toBe(true);
+
+      await act(async () => {
+        switchRuntimeEndpoint({ apiBaseUrl: 'https://second-runtime.test', runtimeKey: 'second' });
+      });
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(healthCalls).toBe(2);
+      expect(useAppStudioDiagnosticsStore.getState().studioHealthStatus).toBe('loaded');
+      expect(useAppStudioDiagnosticsStore.getState().studioReadOnly).toBe(false);
+    } finally {
+      mounted.unmount();
+      switchRuntimeEndpoint({ apiBaseUrl: 'https://local.test', runtimeKey: 'local' });
+    }
+  });
+
   test('useStudioAppUsers clears stale users when switching identity or page and on 403 error', async () => {
     let resolvePageB: ((res: Response) => void) | null = null;
+    const seenPaths: string[] = [];
     handler = (_url, init) => {
       const payload = JSON.parse(String(init?.body ?? '{}'));
       const path = String(payload.path ?? '');
+      seenPaths.push(path);
       const auth = String(payload.appAuthorization ?? '');
-      if (auth === 'Bearer admin-token' && path.includes('offset=0')) {
+      if (auth === 'Bearer admin-token' && path.includes('skip=0') && path.includes('limit=20')) {
         return Response.json({
           status: 200,
           ok: true,
@@ -564,7 +609,7 @@ describe('app management contracts, sanitizer, diagnostics store, and hooks', ()
           redirectLocation: null,
         });
       }
-      if (auth === 'Bearer admin-token' && path.includes('offset=20')) {
+      if (auth === 'Bearer admin-token' && path.includes('skip=20') && path.includes('limit=20')) {
         return new Promise<Response>((resolve) => {
           resolvePageB = resolve;
         });
@@ -660,6 +705,9 @@ describe('app management contracts, sanitizer, diagnostics store, and hooks', ()
       expect(users.current?.status).toBe('error');
       expect(users.current?.users).toEqual([]);
       expect(users.current?.error).toContain('403');
+      expect(seenPaths[0]).toBe('/api/users?skip=0&limit=20');
+      expect(seenPaths[1]).toBe('/api/users?skip=20&limit=20');
+      expect(seenPaths.every((entry) => !entry.includes('offset='))).toBe(true);
     } finally {
       act(() => {
         root.unmount();
