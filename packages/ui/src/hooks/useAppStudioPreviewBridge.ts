@@ -303,24 +303,42 @@ export function usePreviewIframeNavigation(options: {
   } = options;
   const storePreviewOrigin = useAppStudioStageStore((state) => state.previewOrigin);
   const previewOrigin = previewOriginOverride !== undefined ? previewOriginOverride : storePreviewOrigin;
+  const hasRegisteredTarget = useAppStudioStageStore((state) =>
+    state.previewTargets.some((entry) => entry.workspaceKey === workspaceKey),
+  );
+  const hasAnyRegisteredTargets = useAppStudioStageStore((state) => state.previewTargets.length > 0);
+  const hadRegisteredTargetRef = React.useRef(false);
+  if (hasRegisteredTarget) hadRegisteredTargetRef.current = true;
+  const workspaceQueryKey = previewOrigin
+    ? (hasRegisteredTarget
+        ? workspaceKey
+        : hasAnyRegisteredTargets || hadRegisteredTargetRef.current
+          ? 'default'
+          : undefined)
+    : undefined;
   const [navigation, setNavigation] = React.useState<{
     workspaceKey: string;
     previewReloadNonce: number;
     previewOrigin: string | null | undefined;
+    workspaceQueryKey: string | undefined;
     path: string;
     ticket?: string;
-  }>({ workspaceKey, previewReloadNonce, previewOrigin, path: previewPath });
-  const bootstrapKey = previewOrigin ? `${previewOrigin}\0${previewReloadNonce}` : null;
+  }>({ workspaceKey, previewReloadNonce, previewOrigin, workspaceQueryKey, path: previewPath });
+  const bootstrapKey = previewOrigin
+    ? `${previewOrigin}\0${workspaceQueryKey ?? ''}\0${previewReloadNonce}`
+    : null;
   const [bootstrappedKey, setBootstrappedKey] = React.useState<string | null>(null);
   const isCurrentNav =
     navigation.workspaceKey === workspaceKey &&
     navigation.previewReloadNonce === previewReloadNonce &&
-    navigation.previewOrigin === previewOrigin;
+    navigation.previewOrigin === previewOrigin &&
+    navigation.workspaceQueryKey === workspaceQueryKey;
   const effectivePath = isCurrentNav ? navigation.path : previewPath;
   const frameSrc = previewOrigin
     ? bootstrappedKey === bootstrapKey
       ? buildPreviewIframeSrc(workspaceKey, effectivePath, {
           previewOrigin,
+          workspaceQueryKey,
           ...(isCurrentNav && navigation.ticket ? { ticket: navigation.ticket } : {}),
         })
       : 'about:blank'
@@ -336,6 +354,7 @@ export function usePreviewIframeNavigation(options: {
   const prevReloadNonceRef = React.useRef(previewReloadNonce);
   const prevPreviewPathRef = React.useRef(previewPath);
   const prevPreviewOriginRef = React.useRef(previewOrigin);
+  const prevWorkspaceQueryKeyRef = React.useRef(workspaceQueryKey);
 
   // Clear any one-time gateway ticket once the preview is disabled/unmounted
   // (e.g. switching to a session without a live preview) so re-enabling uses
@@ -358,7 +377,7 @@ export function usePreviewIframeNavigation(options: {
     if (!appId) {
       completedBootstrapKeyRef.current = bootstrapKey;
       setBootstrappedKey(bootstrapKey);
-      setNavigation({ workspaceKey, previewReloadNonce, previewOrigin, path: previewPath });
+      setNavigation({ workspaceKey, previewReloadNonce, previewOrigin, workspaceQueryKey, path: previewPath });
       return;
     }
 
@@ -377,6 +396,7 @@ export function usePreviewIframeNavigation(options: {
           workspaceKey,
           previewReloadNonce,
           previewOrigin,
+          workspaceQueryKey,
           path: previewPath,
           ticket: res.ticket,
         });
@@ -386,7 +406,7 @@ export function usePreviewIframeNavigation(options: {
         completedBootstrapKeyRef.current = bootstrapKey;
         inFlightBootstrapKeyRef.current = null;
         setBootstrappedKey(bootstrapKey);
-        setNavigation({ workspaceKey, previewReloadNonce, previewOrigin, path: previewPath });
+        setNavigation({ workspaceKey, previewReloadNonce, previewOrigin, workspaceQueryKey, path: previewPath });
       });
 
     return () => {
@@ -395,7 +415,7 @@ export function usePreviewIframeNavigation(options: {
         inFlightBootstrapKeyRef.current = null;
       }
     };
-  }, [bootstrapKey, enabled, previewOrigin, previewPath, previewReloadNonce, studioAppIdOverride, workspaceKey]);
+  }, [bootstrapKey, enabled, previewOrigin, previewPath, previewReloadNonce, studioAppIdOverride, workspaceKey, workspaceQueryKey]);
 
   React.useEffect(() => {
     if (!enabled) return;
@@ -404,18 +424,20 @@ export function usePreviewIframeNavigation(options: {
     if (
       prevWorkspaceKeyRef.current !== workspaceKey ||
       prevReloadNonceRef.current !== previewReloadNonce ||
-      prevPreviewOriginRef.current !== previewOrigin
+      prevPreviewOriginRef.current !== previewOrigin ||
+      prevWorkspaceQueryKeyRef.current !== workspaceQueryKey
     ) {
       prevWorkspaceKeyRef.current = workspaceKey;
       prevReloadNonceRef.current = previewReloadNonce;
       prevPreviewOriginRef.current = previewOrigin;
+      prevWorkspaceQueryKeyRef.current = workspaceQueryKey;
       prevPreviewPathRef.current = previewPath;
       hasIframeLoadedRef.current = false;
       iframeReportedRouteRef.current = false;
       lastBridgeReportedPathRef.current = null;
       setRouteDraft(previewPath);
       if (!waitingForCrossOriginBootstrap) {
-        setNavigation({ workspaceKey, previewReloadNonce, previewOrigin, path: previewPath });
+        setNavigation({ workspaceKey, previewReloadNonce, previewOrigin, workspaceQueryKey, path: previewPath });
       }
       return;
     }
@@ -444,10 +466,10 @@ export function usePreviewIframeNavigation(options: {
           previewOrigin,
         );
       } else {
-        setNavigation({ workspaceKey, previewReloadNonce, previewOrigin, path: previewPath });
+        setNavigation({ workspaceKey, previewReloadNonce, previewOrigin, workspaceQueryKey, path: previewPath });
       }
     }
-  }, [bootstrapKey, enabled, iframeRef, previewOrigin, previewPath, previewReloadNonce, workspaceKey]);
+  }, [bootstrapKey, enabled, iframeRef, previewOrigin, previewPath, previewReloadNonce, workspaceKey, workspaceQueryKey]);
 
   const markIframeLoaded = React.useCallback(() => {
     hasIframeLoadedRef.current = true;
@@ -475,10 +497,10 @@ export function usePreviewIframeNavigation(options: {
         previewOrigin,
       );
       if (!posted) {
-        setNavigation({ workspaceKey, previewReloadNonce, previewOrigin, path: normalizedPath });
+        setNavigation({ workspaceKey, previewReloadNonce, previewOrigin, workspaceQueryKey, path: normalizedPath });
       }
     },
-    [iframeRef, previewOrigin, previewReloadNonce, workspaceKey],
+    [iframeRef, previewOrigin, previewReloadNonce, workspaceKey, workspaceQueryKey],
   );
 
   return {

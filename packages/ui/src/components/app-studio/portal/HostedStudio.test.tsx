@@ -611,4 +611,54 @@ describe('HostCapabilities & Hosted Studio', () => {
     dom.happyDOM.setURL('https://portal.example.com/');
     childStores.disposeAll();
   });
+
+  test('usePreviewIframeNavigation appends __oc_ws for registered worktree targets and resets to default when leaving', async () => {
+    const { useAppStudioStageStore } = await import('@/stores/useAppStudioStageStore');
+    const prevTargets = useAppStudioStageStore.getState().previewTargets;
+    const mintSpy = spyOn(studioHostApi, 'mintTicket').mockResolvedValue({
+      ticket: 'wt-ticket-1',
+      redirect_url: 'https://app-2-preview.example.com/api/v1/gateway/redeem?ticket=wt-ticket-1',
+    });
+    spies.push(mintSpy);
+
+    const Probe: React.FC<{ workspaceKey: string }> = ({ workspaceKey }) => {
+      const iframeRef = React.useRef<HTMLIFrameElement | null>(null);
+      const { frameSrc } = usePreviewIframeNavigation({
+        enabled: true,
+        workspaceKey,
+        previewReloadNonce: 0,
+        previewPath: '/admin',
+        iframeRef,
+        previewOrigin: 'https://app-2-preview.example.com',
+        studioAppId: 'app-2',
+      });
+      return <div data-frame-src={frameSrc} />;
+    };
+
+    try {
+      useAppStudioStageStore.setState({
+        previewTargets: [
+          { workspaceKey: 'slice-1-abc', host: '127.0.0.1', port: 41234, protocol: 'http' },
+        ],
+      });
+
+      await act(async () => {
+        root?.render(<Probe workspaceKey="slice-1-abc" />);
+      });
+      await flushUi();
+      expect(container?.querySelector('[data-frame-src]')?.getAttribute('data-frame-src')).toBe(
+        'https://app-2-preview.example.com/api/v1/gateway/redeem?ticket=wt-ticket-1&next=%2Fadmin%3F__oc_ws%3Dslice-1-abc',
+      );
+
+      await act(async () => {
+        root?.render(<Probe key="fresh-root" workspaceKey="root-app" />);
+      });
+      await flushUi();
+      expect(container?.querySelector('[data-frame-src]')?.getAttribute('data-frame-src')).toBe(
+        'https://app-2-preview.example.com/api/v1/gateway/redeem?ticket=wt-ticket-1&next=%2Fadmin%3F__oc_ws%3Ddefault',
+      );
+    } finally {
+      useAppStudioStageStore.setState({ previewTargets: prevTargets });
+    }
+  });
 });
