@@ -169,7 +169,7 @@ const AppUsersContent: React.FC<AppUsersViewProps> = ({
 
         <Button
           type="button"
-          size="icon"
+          size="sm"
           variant="ghost"
           aria-label={t('studio.appMgmt.users.refreshAria')}
           onClick={handleRefresh}
@@ -182,11 +182,7 @@ const AppUsersContent: React.FC<AppUsersViewProps> = ({
       {adminActor && adminAuth.authorization ? (
         <div
           data-app-users-admin-banner="true"
-          className={cn(
-            'mx-3 mt-2 flex shrink-0 items-center gap-2 rounded-lg px-3 py-1.5 typography-micro',
-            statusFill.info,
-            statusText.info,
-          )}
+          className="oc-tile-inset mx-3 mt-2 flex shrink-0 items-center gap-2 rounded-lg px-3 py-1.5 typography-micro text-muted-foreground"
         >
           <Icon name="shield-user" className="size-3.5 shrink-0" />
           <span className="min-w-0 [overflow-wrap:anywhere]">
@@ -348,7 +344,7 @@ const AppUsersContent: React.FC<AppUsersViewProps> = ({
                                 <span
                                   className={cn(
                                     'whitespace-nowrap rounded px-1.5 py-0.5 typography-micro font-medium',
-                                    studioBadge('info').className,
+                                    studioBadge('neutral').className,
                                   )}
                                 >
                                   {t('studio.appMgmt.users.superuserBadge')}
@@ -399,23 +395,25 @@ const AppUsersContent: React.FC<AppUsersViewProps> = ({
             <div className="flex shrink-0 flex-nowrap items-center gap-1.5">
               <Button
                 type="button"
-                size="icon"
+                size="sm"
                 variant="outline"
                 disabled={!canPrev || usersQuery.status === 'loading'}
                 aria-label={t('studio.appMgmt.users.prevPageAria')}
                 onClick={() => setOffset((prev) => Math.max(0, prev - APP_USERS_PAGE_SIZE))}
+                className="shrink-0 px-1.5"
               >
-                <Icon name="arrow-left-s" className="size-4" />
+                <Icon name="arrow-left-s" className="size-3.5" />
               </Button>
               <Button
                 type="button"
-                size="icon"
+                size="sm"
                 variant="outline"
                 disabled={!canNext || usersQuery.status === 'loading'}
                 aria-label={t('studio.appMgmt.users.nextPageAria')}
                 onClick={() => setOffset((prev) => prev + APP_USERS_PAGE_SIZE)}
+                className="shrink-0 px-1.5"
               >
-                <Icon name="arrow-right-s" className="size-4" />
+                <Icon name="arrow-right-s" className="size-3.5" />
               </Button>
             </div>
           </div>

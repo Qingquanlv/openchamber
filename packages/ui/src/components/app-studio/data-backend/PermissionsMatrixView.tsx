@@ -1,7 +1,6 @@
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import {
   Select,
   SelectContent,
@@ -23,7 +22,8 @@ import { resolvePreviewWorkspaceKey, useAppStudioStageStore } from '@/stores/use
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
 import { diagramRoleId } from '../diagramRoles';
 import { normalizeStudioDirectory } from '../sidebar/projectRequirementModel';
-import { studioBadge, type BadgeTone } from '../studioStatus';
+import { httpMethodBadgeTone, studioBadge, type BadgeTone } from '../studioStatus';
+import { CompactSearchInput } from './CompactSearchInput';
 import { StudioQueryBody } from './StudioQueryBody';
 
 type PreviewActor = PreviewAuthData['actors'][number];
@@ -40,22 +40,6 @@ const EMPTY_ROUTES: StudioAuthorizationRouteV1[] = [];
 export interface PermissionsMatrixViewProps {
   targetDirectory: string;
   sliceId: string | null;
-}
-
-function methodTone(method: string): BadgeTone {
-  switch (method.toUpperCase()) {
-    case 'GET':
-      return 'info';
-    case 'POST':
-      return 'success';
-    case 'PUT':
-    case 'PATCH':
-      return 'warning';
-    case 'DELETE':
-      return 'error';
-    default:
-      return 'neutral';
-  }
 }
 
 function modeLabelKey(mode: StudioAuthorizationMode): I18nKey {
@@ -235,37 +219,19 @@ const PermissionsMatrixContent: React.FC<PermissionsMatrixViewProps> = ({
             </Select>
           ) : null}
 
-          <div className="relative flex w-48 shrink-0 items-center">
-            <Icon
-              name="search"
-              className="pointer-events-none absolute inset-s-2 size-3.5 text-muted-foreground"
-            />
-            <Input
-              type="text"
-              value={searchQuery}
-              onChange={(event) => setSearchQuery(event.target.value)}
-              placeholder={t('studio.appMgmt.permissions.searchPlaceholder')}
-              aria-label={t('studio.appMgmt.permissions.searchAria')}
-              data-permissions-search="true"
-              className="pe-8 ps-7"
-            />
-            {searchQuery ? (
-              <Button
-                type="button"
-                size="icon"
-                variant="ghost"
-                aria-label={t('studio.appMgmt.permissions.clearSearchAria')}
-                onClick={() => setSearchQuery('')}
-                className="absolute inset-e-0 text-muted-foreground"
-              >
-                <Icon name="close" className="size-3.5" />
-              </Button>
-            ) : null}
-          </div>
+          <CompactSearchInput
+            value={searchQuery}
+            onChange={setSearchQuery}
+            placeholder={t('studio.appMgmt.permissions.searchPlaceholder')}
+            aria-label={t('studio.appMgmt.permissions.searchAria')}
+            clearAriaLabel={t('studio.appMgmt.permissions.clearSearchAria')}
+            data-permissions-search="true"
+            wrapperClassName="w-48 shrink-0"
+          />
 
           <Button
             type="button"
-            size="icon"
+            size="sm"
             variant="ghost"
             aria-label={t('studio.appMgmt.permissions.refreshAria')}
             onClick={authQuery.refresh}
@@ -369,7 +335,7 @@ const PermissionsMatrixContent: React.FC<PermissionsMatrixViewProps> = ({
                     const sourceLabel =
                       route.line > 0 ? `${route.source_file}:${route.line}` : route.source_file;
                     const compactSourceLabel = formatCompactSourceLabel(route.source_file, route.line);
-                    const mBadge = studioBadge(methodTone(route.method));
+                    const mBadge = studioBadge(httpMethodBadgeTone(route.method));
                     return (
                       <tr
                         key={route.route_id}

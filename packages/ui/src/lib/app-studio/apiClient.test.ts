@@ -26,12 +26,15 @@ const {
 } = await import('@/stores/useAppStudioDiagnosticsStore');
 const {
   useEnsureStudioHealth,
+  useEnsureStudioSettings,
+  useSafePreviewReplay,
   useStudioAppUsers,
   useStudioBackendLogs,
   useStudioReadOnly,
   useStudioTablesList,
   useStudioTestIdentities,
 } = await import('@/hooks/useAppMgmtQueries');
+const { useAppStudioStageStore } = await import('@/stores/useAppStudioStageStore');
 
 type FetchHandler = (url: URL, init?: RequestInit) => Promise<Response> | Response;
 let handler: FetchHandler = () => Response.json({ ok: true });
@@ -968,6 +971,12 @@ describe('app management contracts, sanitizer, diagnostics store, and hooks', ()
     expect(
       normalizePreviewSourcePath('/@fs/Users/dev/my-app/src/main.tsx', '/Users/dev/my-app'),
     ).toBe('src/main.tsx');
+    expect(
+      normalizePreviewSourcePath(
+        '/@fs/workspace/.worktrees/shop-app/cart-coupon/frontend/src/Orders.tsx?t=1',
+        '/workspace/.worktrees/shop-app/cart-coupon',
+      ),
+    ).toBe('frontend/src/Orders.tsx');
 
     let labels: string[] = [];
     const Probe = () => {
@@ -990,6 +999,145 @@ describe('app management contracts, sanitizer, diagnostics store, and hooks', ()
       expect(labels[4]).not.toBe('unsupported');
     } finally {
       mounted.unmount();
+    }
+  });
+
+  test('useEnsureStudioSettings refetches on runtime switch, useStudioAppUsers clears stale 404 before network failure, and useSafePreviewReplay ignores cross-runtime responses', async () => {
+    let settingsCalls = 0;
+    let usersPhase: 'not-found' | 'network-error' = 'not-found';
+    let resolveReplay: ((res: Response) => void) | null = null;
+    let replayAborted = false;
+
+    handler = (url, init) => {
+      if (url.pathname === '/api/fda/studio/settings') {
+        settingsCalls += 1;
+        return Response.json({
+          schema_version: '1',
+          env_path: '.env',
+          env_vars: {},
+          env_entries: [],
+          missing_env_keys: settingsCalls === 1 ? ['FIRST_KEY'] : ['SECOND_KEY'],
+          protected_env_keys: [],
+          design_md_path: 'DESIGN.md',
+          tokens_css_path: 'tokens.css',
+          theme_preset: 'editorial',
+          theme_tokens: {},
+          design_md: '',
+          tokens_css: '',
+          available_presets: [],
+          outbounds: [],
+          mock_sandbox: {},
+          webhook_deliveries: [],
+        });
+      }
+      if (url.pathname === '/api/app-studio/preview/proxy-read') {
+        const payload = JSON.parse(String(init?.body ?? '{}'));
+        if (String(payload.path ?? '').includes('/users')) {
+          if (usersPhase === 'not-found') {
+            return Response.json({
+              status: 404,
+              ok: false,
+              durationMs: 3,
+              contentType: 'application/json',
+              bodyText: '{"detail":"Not Found"}',
+              redirected: false,
+              redirectLocation: null,
+            });
+          }
+          return Response.json({ error: 'bad gateway' }, { status: 502 });
+        }
+        return new Promise<Response>((resolve) => {
+          resolveReplay = resolve;
+          init?.signal?.addEventListener('abort', () => {
+            replayAborted = true;
+          });
+        });
+      }
+      return Response.json({ ok: true });
+    };
+
+    const latestUsersRef = React.createRef<ReturnType<typeof useStudioAppUsers>>();
+    const latestReplayRef = React.createRef<ReturnType<typeof useSafePreviewReplay>>();
+
+    const Probe = () => {
+      useEnsureStudioSettings(true, '/repo/app');
+      latestUsersRef.current = useStudioAppUsers({
+        enabled: true,
+        workspaceKey: 'ws-1',
+        path: '/api/v1/users/',
+        limit: 20,
+        offset: 0,
+        appAuthorization: 'Bearer tok',
+      });
+      latestReplayRef.current = useSafePreviewReplay('/repo/app::s1');
+      return null;
+    };
+
+    useAppStudioStageStore.getState().resetStageStateForTests();
+    const mounted = mountWithI18n(() => React.createElement(Probe));
+    try {
+      await act(async () => {
+        for (let i = 0; i < 6; i += 1) await Promise.resolve();
+      });
+      expect(settingsCalls).toBe(1);
+      expect(useAppStudioStageStore.getState().settingsByDir['/repo/app']?.missing_env_keys).toEqual([
+        'FIRST_KEY',
+      ]);
+      expect(latestUsersRef.current?.notFound).toBe(true);
+      expect(latestUsersRef.current?.httpStatus).toBe(404);
+
+      usersPhase = 'network-error';
+      await act(async () => {
+        latestUsersRef.current?.refresh();
+        for (let i = 0; i < 6; i += 1) await Promise.resolve();
+      });
+      expect(latestUsersRef.current?.status).toBe('error');
+      expect(latestUsersRef.current?.notFound).toBe(false);
+      expect(latestUsersRef.current?.httpStatus).toBeNull();
+
+      await act(async () => {
+        latestReplayRef.current?.startReplay({
+          requestId: 'req-rt-1',
+          workspaceKey: 'ws-1',
+          method: 'GET',
+          path: '/api/v1/orders',
+          errorFallback: 'Replay failed',
+        });
+        for (let i = 0; i < 4; i += 1) await Promise.resolve();
+      });
+      expect(latestReplayRef.current?.activeReplay?.status).toBe('loading');
+      expect(Boolean(resolveReplay)).toBe(true);
+
+      await act(async () => {
+        switchRuntimeEndpoint({ apiBaseUrl: 'https://second-runtime.test', runtimeKey: 'rt-2' });
+        for (let i = 0; i < 6; i += 1) await Promise.resolve();
+      });
+      expect(replayAborted).toBe(true);
+      expect(latestReplayRef.current?.activeReplay).toBeNull();
+      expect(settingsCalls).toBe(2);
+      expect(useAppStudioStageStore.getState().settingsByDir['/repo/app']?.missing_env_keys).toEqual([
+        'SECOND_KEY',
+      ]);
+
+      await act(async () => {
+        resolveReplay?.(
+          Response.json({
+            status: 200,
+            ok: true,
+            durationMs: 5,
+            contentType: 'application/json',
+            bodyText: '{"leaked":true}',
+            redirected: false,
+            redirectLocation: null,
+          }),
+        );
+        for (let i = 0; i < 4; i += 1) await Promise.resolve();
+      });
+      expect(latestReplayRef.current?.activeReplay).toBeNull();
+    } finally {
+      mounted.unmount();
+      switchRuntimeEndpoint({ apiBaseUrl: 'https://local.test', runtimeKey: 'local' });
+      useAppStudioStageStore.getState().resetStageStateForTests();
     }
   });
 });

@@ -257,6 +257,7 @@ const DataBackendPaneContent: React.FC<DataBackendPaneContentProps> = ({
           <AppOverviewView
             targetDirectory={targetDirectory}
             sliceId={sliceId}
+            showUsersLink={!usersMissingLive}
             onNavigate={onSelectSection}
           />
         );
@@ -349,7 +350,7 @@ const DataBackendPaneContent: React.FC<DataBackendPaneContentProps> = ({
 };
 
 export const DataBackendPane: React.FC<DataBackendPaneProps> = ({
-  initialSection = 'openapi',
+  initialSection = 'overview',
 }) => {
   const [activeSection, setActiveSection] = React.useState<DataBackendSectionId>(initialSection);
   const { activeProjectPath, effectiveTargetDirectory, effectiveSliceId } =

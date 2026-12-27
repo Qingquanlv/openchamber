@@ -1,5 +1,5 @@
 import type { I18nKey } from '@/lib/i18n';
-import type { StudioDatabaseEngine } from './appMgmtSchemas';
+import type { StudioDatabaseEngine, StudioDatabaseStatusV1 } from './appMgmtSchemas';
 
 const SENSITIVE_PARAM_RE =
   /^(?:token|access_token|refresh_token|id_token|api_key|apikey|key|secret|client_secret|password|passwd|pwd|authorization|auth|code|session|session_id|sessionid|sid|cookie|jwt|bearer|credential|signature|sig)$|(?:^|[_-])(?:token|secret|password|passwd|pwd|auth|authorization|apikey|key|session|session_id|sessionid|sid|cookie|jwt|bearer|credential|signature|sig)$/i;
@@ -186,4 +186,12 @@ export function formatDbEngineLabel(
   t: (key: I18nKey) => string,
 ): string {
   return t(getDbEngineLabelKey(engine));
+}
+
+export function resolveDbStatusTone(
+  dbStatus: StudioDatabaseStatusV1 | null | undefined,
+): 'success' | 'warning' | 'error' | 'neutral' {
+  if (!dbStatus) return 'neutral';
+  if (!dbStatus.configured || dbStatus.engine === 'unsupported') return 'warning';
+  return dbStatus.reachable ? 'success' : 'error';
 }

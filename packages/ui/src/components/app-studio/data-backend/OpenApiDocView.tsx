@@ -13,7 +13,8 @@ import {
   useAppStudioStageStore,
 } from '@/stores/useAppStudioStageStore';
 import { normalizeStudioDirectory } from '../sidebar/projectRequirementModel';
-import { studioBadge, statusText, type BadgeTone } from '../studioStatus';
+import { httpMethodBadgeTone, studioBadge, statusText } from '../studioStatus';
+import { CompactSearchInput } from './CompactSearchInput';
 import { StudioQueryBody } from './StudioQueryBody';
 import { attachContextToChat, buildOpenApiDraftPayload } from './chatContextBridge';
 import {
@@ -31,21 +32,11 @@ interface OpenApiDocViewProps {
   sliceId: string | null;
 }
 
-const METHOD_TONES = {
-  GET: 'success',
-  POST: 'info',
-  PUT: 'warning',
-  PATCH: 'warning',
-  DELETE: 'error',
-  OPTIONS: 'neutral',
-  HEAD: 'neutral',
-} satisfies Record<ParsedOpenApiEndpoint['method'], BadgeTone>;
-
 function MethodBadge({ method, onTint }: Pick<ParsedOpenApiEndpoint, 'method'> & { onTint?: boolean }) {
   return (
     <span className={cn(
       'inline-flex w-[4.5em] shrink-0 justify-center rounded-md py-0.5 font-mono typography-micro font-semibold',
-      onTint ? 'bg-background text-inherit' : studioBadge(METHOD_TONES[method]).className,
+      onTint ? 'bg-background text-inherit' : studioBadge(httpMethodBadgeTone(method)).className,
     )}>
       {method}
     </span>
@@ -330,39 +321,24 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
             </button>
           </div>
 
-          <div className="relative flex min-w-0 flex-1 items-center">
-            <Icon name="search" className="pointer-events-none absolute inset-s-2 size-3.5 text-muted-foreground" />
-            <Input
-              ref={searchRef}
-              inputSize="compact"
-              type="text"
-              value={searchQuery}
-              onChange={(event) => setSearchQuery(event.target.value)}
-              placeholder={t('studio.api.searchPlaceholder')}
-              aria-label={t('studio.api.searchAria')}
-              className="pe-7 ps-7"
-            />
-            {searchQuery && (
-              <Button
-                type="button"
-                size="icon"
-                variant="ghost"
-                aria-label={t('sessions.sidebar.header.search.clear')}
-                className="absolute inset-e-0 size-7 text-muted-foreground"
-                onClick={clearSearch}
-              >
-                <Icon name="close" className="size-3.5" />
-              </Button>
-            )}
-          </div>
+          <CompactSearchInput
+            inputRef={searchRef}
+            value={searchQuery}
+            onChange={setSearchQuery}
+            onClear={clearSearch}
+            placeholder={t('studio.api.searchPlaceholder')}
+            aria-label={t('studio.api.searchAria')}
+            clearAriaLabel={t('sessions.sidebar.header.search.clear')}
+            wrapperClassName="min-w-0 flex-1"
+          />
 
           <Button
             type="button"
-            size="icon"
+            size="sm"
             variant="ghost"
-            aria-label="刷新 OpenAPI"
+            aria-label={t('studio.api.refreshAria')}
             onClick={refresh}
-            className="oc-quiet-icon size-7 shrink-0 rounded-lg"
+            className="oc-quiet-icon shrink-0"
           >
             <Icon name={status === 'loading' ? 'loader-4' : 'refresh'} className={cn('size-3.5', status === 'loading' && 'animate-spin')} />
           </Button>
@@ -403,7 +379,7 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
                         onClick={() => setSelectedEndpointId(ep.id)}
                         className={cn(
                           'relative flex min-w-0 items-start gap-2 rounded-lg p-2 text-start transition-colors pointer-coarse:min-h-11',
-                          statusText[METHOD_TONES[ep.method]],
+                          statusText[httpMethodBadgeTone(ep.method)],
                           selected
                             ? 'bg-[color-mix(in_srgb,currentColor_21%,var(--background))] focus-visible:bg-[color-mix(in_srgb,currentColor_29%,var(--background))] before:absolute before:inset-s-0 before:inset-y-1.5 before:w-[3px] before:rounded-full before:bg-current'
                             : 'bg-[color-mix(in_srgb,currentColor_8%,var(--background))] hover:bg-[color-mix(in_srgb,currentColor_14%,var(--background))] focus-visible:bg-[color-mix(in_srgb,currentColor_14%,var(--background))]',

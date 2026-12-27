@@ -6,7 +6,11 @@ import { useEnsureStudioSettings, useStudioReadOnly } from '@/hooks/useAppMgmtQu
 import { appStudioApi, AppStudioApiError } from '@/lib/app-studio/apiClient';
 import { formatCaughtError } from '@/lib/app-studio/appStudioUtils';
 import { useI18n } from '@/lib/i18n';
-import { captureRuntimeInstance } from '@/lib/runtime-switch';
+import {
+  captureRuntimeInstance,
+  getRuntimeKey,
+  subscribeRuntimeEndpointChanged,
+} from '@/lib/runtime-switch';
 import { cn } from '@/lib/utils';
 import { useAppStudioStageStore } from '@/stores/useAppStudioStageStore';
 import { normalizeStudioDirectory } from '../sidebar/projectRequirementModel';
@@ -386,6 +390,16 @@ const EnvSecretsContent: React.FC<EnvSecretsViewProps> = ({ targetDirectory }) =
 };
 
 export const EnvSecretsView: React.FC<EnvSecretsViewProps> = ({ targetDirectory }) => {
+  const runtimeKey = React.useSyncExternalStore(
+    subscribeRuntimeEndpointChanged,
+    getRuntimeKey,
+    getRuntimeKey,
+  );
   const normalizedTargetDirectory = normalizeStudioDirectory(targetDirectory) || targetDirectory;
-  return <EnvSecretsContent key={normalizedTargetDirectory} targetDirectory={normalizedTargetDirectory} />;
+  return (
+    <EnvSecretsContent
+      key={`${runtimeKey}::${normalizedTargetDirectory}`}
+      targetDirectory={normalizedTargetDirectory}
+    />
+  );
 };

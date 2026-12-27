@@ -1,31 +1,107 @@
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
+import type { IconName } from '@/components/icon/icons';
 import { Button } from '@/components/ui/button';
 import {
+  useEnsureStudioSettings,
   useStudioOverviewSummary,
   useStudioTestIdentities,
 } from '@/hooks/useAppMgmtQueries';
-import { formatDbEngineLabel } from '@/lib/app-studio/urlSanitizer';
+import { formatDbEngineLabel, resolveDbStatusTone } from '@/lib/app-studio/urlSanitizer';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { useAppStudioDiagnosticsStore } from '@/stores/useAppStudioDiagnosticsStore';
+import { useAppStudioStageStore } from '@/stores/useAppStudioStageStore';
+import { useAppStudioStore } from '@/stores/useAppStudioStore';
 import { normalizeStudioDirectory } from '../sidebar/projectRequirementModel';
 import { statusFill, statusText, studioBadge, type BadgeTone } from '../studioStatus';
 import type { DataBackendSectionId } from './dataBackendTypes';
 
+const EMPTY_MISSING_ENV_KEYS: string[] = [];
+
 export interface AppOverviewViewProps {
   targetDirectory: string;
   sliceId: string | null;
+  showUsersLink?: boolean;
   onNavigate: (section: DataBackendSectionId) => void;
 }
+
+const OverviewCardLoading: React.FC<{ label: string }> = ({ label }) => (
+  <div role="status" className="flex items-center gap-2 typography-meta text-muted-foreground">
+    <Icon name="loader-4" className="size-3.5 animate-spin" />
+    <span>{label}</span>
+  </div>
+);
+
+const OverviewCardError: React.FC<{
+  message: string;
+  retryLabel: string;
+  onRetry: () => void;
+  identitiesError?: boolean;
+}> = ({ message, retryLabel, onRetry, identitiesError }) => (
+  <div
+    role="alert"
+    data-overview-identities-error={identitiesError ? 'true' : undefined}
+    className={cn('flex items-start justify-between gap-2 typography-meta', statusText.error)}
+  >
+    <div className="flex min-w-0 items-start gap-2">
+      <Icon name="error-warning" className="mt-0.5 size-3.5 shrink-0" />
+      <span className="min-w-0 [overflow-wrap:anywhere]">{message}</span>
+    </div>
+    <Button type="button" size="sm" variant="outline" onClick={onRetry} className="shrink-0">
+      {retryLabel}
+    </Button>
+  </div>
+);
+
+const OverviewCard: React.FC<{
+  cardId: string;
+  title: string;
+  icon: IconName;
+  onOpen: () => void;
+  trailing?: React.ReactNode;
+  colSpanTwo?: boolean;
+  children: React.ReactNode;
+}> = ({ cardId, title, icon, onOpen, trailing, colSpanTwo, children }) => (
+  <div
+    data-overview-card={cardId}
+    className={cn(
+      'oc-tile oc-tile-hover flex min-w-0 flex-col gap-2 rounded-xl p-4 text-start',
+      colSpanTwo && 'md:col-span-2',
+    )}
+  >
+    <button
+      type="button"
+      onClick={onOpen}
+      className="flex w-full min-w-0 items-center justify-between gap-2 text-start"
+    >
+      <span className="flex min-w-0 items-center gap-2 typography-ui-label font-semibold text-foreground">
+        <Icon name={icon} className="size-4 shrink-0 text-muted-foreground" />
+        <span className="truncate">{title}</span>
+      </span>
+      {trailing ?? <Icon name="arrow-right" className="size-3.5 shrink-0 text-muted-foreground" />}
+    </button>
+    {children}
+  </div>
+);
 
 const AppOverviewContent: React.FC<AppOverviewViewProps> = ({
   targetDirectory,
   sliceId,
+  showUsersLink = true,
   onNavigate,
 }) => {
   const { t } = useI18n();
   const studioHealthStatus = useAppStudioDiagnosticsStore((state) => state.studioHealthStatus);
+  const setActiveInsightsSection = useAppStudioStore((state) => state.setActiveInsightsSection);
+  const settingsStatus = useAppStudioStageStore(
+    (state) => state.settingsStatusByDir[targetDirectory] ?? 'idle',
+  );
+  const missingEnvKeys = useAppStudioStageStore(
+    (state) => state.settingsByDir[targetDirectory]?.missing_env_keys ?? EMPTY_MISSING_ENV_KEYS,
+  );
+  useEnsureStudioSettings(true, targetDirectory);
+
   const summary = useStudioOverviewSummary({
     enabled: true,
     targetDirectory,
@@ -39,59 +115,53 @@ const AppOverviewContent: React.FC<AppOverviewViewProps> = ({
   const handleRefresh = () => {
     summary.refreshAll();
     identitiesQuery.refresh();
+    void useAppStudioStageStore.getState().loadSettings(targetDirectory, { force: true });
   };
 
-  const { databaseStatus, tablesList, baselines, authorization } = summary;
+  const { databaseStatus, tablesList, baselines, authorization, verification } = summary;
   const dbEngineLabel = databaseStatus.data
     ? formatDbEngineLabel(databaseStatus.data.engine, t)
     : null;
+  const loadingLabel = t('common.loading');
+  const retryLabel = t('studio.appMgmt.permissions.retry');
 
   const isBusy =
     databaseStatus.status === 'loading' ||
     tablesList.status === 'loading' ||
     baselines.status === 'loading' ||
     authorization.status === 'loading' ||
+    verification.status === 'loading' ||
+    settingsStatus === 'loading' ||
     identitiesQuery.status === 'loading';
 
   const dbTone: BadgeTone =
     databaseStatus.status === 'error' || tablesList.status === 'error'
       ? 'error'
-      : databaseStatus.status !== 'loaded' || !databaseStatus.data
+      : databaseStatus.status !== 'loaded'
         ? 'neutral'
-        : !databaseStatus.data.configured || databaseStatus.data.engine === 'unsupported'
-          ? 'warning'
-          : !databaseStatus.data.reachable
-            ? 'error'
-            : 'success';
+        : resolveDbStatusTone(databaseStatus.data);
 
   const renderDatabaseBody = () => {
     if (databaseStatus.status === 'error') {
       return (
-        <div role="alert" className={cn('flex items-start gap-2 typography-meta', statusText.error)}>
-          <Icon name="error-warning" className="mt-0.5 size-3.5 shrink-0" />
-          <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-            {databaseStatus.error ?? t('studio.appMgmt.error.databaseStatus')}
-          </span>
-        </div>
+        <OverviewCardError
+          message={databaseStatus.error ?? t('studio.appMgmt.error.databaseStatus')}
+          retryLabel={retryLabel}
+          onRetry={databaseStatus.refresh}
+        />
       );
     }
     if (tablesList.status === 'error') {
       return (
-        <div role="alert" className={cn('flex items-start gap-2 typography-meta', statusText.error)}>
-          <Icon name="error-warning" className="mt-0.5 size-3.5 shrink-0" />
-          <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-            {tablesList.error ?? t('studio.appMgmt.error.tables')}
-          </span>
-        </div>
+        <OverviewCardError
+          message={tablesList.error ?? t('studio.appMgmt.error.tables')}
+          retryLabel={retryLabel}
+          onRetry={tablesList.refresh}
+        />
       );
     }
     if (databaseStatus.status !== 'loaded' || !databaseStatus.data) {
-      return (
-        <div role="status" className="flex items-center gap-2 typography-meta text-muted-foreground">
-          <Icon name="loader-4" className="size-3.5 animate-spin" />
-          <span>{t('common.loading')}</span>
-        </div>
-      );
+      return <OverviewCardLoading label={loadingLabel} />;
     }
     if (!databaseStatus.data.configured) {
       return (
@@ -110,18 +180,18 @@ const AppOverviewContent: React.FC<AppOverviewViewProps> = ({
     if (!databaseStatus.data.reachable) {
       const base = t('studio.appMgmt.overview.dbUnreachable', { engine: dbEngineLabel ?? '' });
       return (
-        <p role="alert" className={cn('typography-meta [overflow-wrap:anywhere]', statusText.error)}>
-          {databaseStatus.data.error ? `${base} ${databaseStatus.data.error}` : base}
-        </p>
+        <div role="alert" className={cn('flex flex-col gap-1 typography-meta [overflow-wrap:anywhere]', statusText.error)}>
+          <p>{base}</p>
+          {databaseStatus.data.error ? (
+            <code dir="ltr" className="font-mono typography-micro">
+              {databaseStatus.data.error}
+            </code>
+          ) : null}
+        </div>
       );
     }
     if (tablesList.status !== 'loaded') {
-      return (
-        <div role="status" className="flex items-center gap-2 typography-meta text-muted-foreground">
-          <Icon name="loader-4" className="size-3.5 animate-spin" />
-          <span>{t('common.loading')}</span>
-        </div>
-      );
+      return <OverviewCardLoading label={loadingLabel} />;
     }
     const tableCount = tablesList.tables.length;
     return (
@@ -136,36 +206,16 @@ const AppOverviewContent: React.FC<AppOverviewViewProps> = ({
   const renderIdentitiesBody = () => {
     if (identitiesQuery.status === 'error') {
       return (
-        <div
-          role="alert"
-          data-overview-identities-error="true"
-          className={cn('flex items-start justify-between gap-2 typography-meta', statusText.error)}
-        >
-          <div className="flex min-w-0 items-start gap-2">
-            <Icon name="error-warning" className="mt-0.5 size-3.5 shrink-0" />
-            <span className="min-w-0 [overflow-wrap:anywhere]">
-              {identitiesQuery.error ?? t('studio.appMgmt.error.identities')}
-            </span>
-          </div>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={() => identitiesQuery.refresh()}
-            className="shrink-0"
-          >
-            {t('studio.appMgmt.permissions.retry')}
-          </Button>
-        </div>
+        <OverviewCardError
+          message={identitiesQuery.error ?? t('studio.appMgmt.error.identities')}
+          retryLabel={retryLabel}
+          onRetry={identitiesQuery.refresh}
+          identitiesError
+        />
       );
     }
     if (identitiesQuery.status !== 'loaded') {
-      return (
-        <div role="status" className="flex items-center gap-2 typography-meta text-muted-foreground">
-          <Icon name="loader-4" className="size-3.5 animate-spin" />
-          <span>{t('common.loading')}</span>
-        </div>
-      );
+      return <OverviewCardLoading label={loadingLabel} />;
     }
     if (identitiesQuery.actors.length === 0) {
       return (
@@ -204,7 +254,7 @@ const AppOverviewContent: React.FC<AppOverviewViewProps> = ({
 
         <Button
           type="button"
-          size="icon"
+          size="sm"
           variant="ghost"
           aria-label={t('studio.appMgmt.overview.refreshAria')}
           onClick={handleRefresh}
@@ -235,20 +285,13 @@ const AppOverviewContent: React.FC<AppOverviewViewProps> = ({
         ) : null}
 
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-          <div
-            data-overview-card="database"
-            className="oc-tile oc-tile-hover flex min-w-0 flex-col gap-2 rounded-xl p-4 text-start"
-          >
-            <button
-              type="button"
-              onClick={() => onNavigate('database')}
-              className="flex w-full min-w-0 items-center justify-between gap-2 text-start"
-            >
-              <span className="flex min-w-0 items-center gap-2 typography-ui-label font-semibold text-foreground">
-                <Icon name="database-2" className="size-4 shrink-0 text-muted-foreground" />
-                <span className="truncate">{t('studio.appMgmt.overview.databaseTitle')}</span>
-              </span>
-              {dbEngineLabel && dbBadge ? (
+          <OverviewCard
+            cardId="database"
+            title={t('studio.appMgmt.overview.databaseTitle')}
+            icon="database-2"
+            onOpen={() => onNavigate('database')}
+            trailing={
+              dbEngineLabel && dbBadge ? (
                 <span
                   className={cn(
                     'inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-0.5 typography-micro font-medium',
@@ -258,127 +301,167 @@ const AppOverviewContent: React.FC<AppOverviewViewProps> = ({
                   <span className={cn('size-1.5 shrink-0 rounded-full', dbBadge.dotClassName)} />
                   <span>{dbEngineLabel}</span>
                 </span>
-              ) : null}
-            </button>
+              ) : null
+            }
+          >
             {renderDatabaseBody()}
-          </div>
+          </OverviewCard>
 
-          <div
-            data-overview-card="identities"
-            className="oc-tile oc-tile-hover flex min-w-0 flex-col gap-2 rounded-xl p-4 text-start"
+          <OverviewCard
+            cardId="identities"
+            title={t('studio.appMgmt.overview.identitiesTitle')}
+            icon="key"
+            onOpen={() => onNavigate('identities')}
           >
-            <button
-              type="button"
-              onClick={() => onNavigate('identities')}
-              className="flex w-full min-w-0 items-center justify-between gap-2 text-start"
-            >
-              <span className="flex min-w-0 items-center gap-2 typography-ui-label font-semibold text-foreground">
-                <Icon name="key" className="size-4 shrink-0 text-muted-foreground" />
-                <span className="truncate">{t('studio.appMgmt.overview.identitiesTitle')}</span>
-              </span>
-              <Icon name="arrow-right" className="size-3.5 shrink-0 text-muted-foreground" />
-            </button>
             {renderIdentitiesBody()}
-            <div className="flex flex-wrap items-center gap-2 pt-1">
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                onClick={() => onNavigate('users')}
-              >
-                <Icon name="group" className="size-3.5" />
-                <span>{t('studio.appMgmt.overview.openUsers')}</span>
-              </Button>
-            </div>
-          </div>
-
-          <div
-            data-overview-card="permissions"
-            className="oc-tile oc-tile-hover flex min-w-0 flex-col gap-2 rounded-xl p-4 text-start"
-          >
-            <button
-              type="button"
-              onClick={() => onNavigate('permissions')}
-              className="flex w-full min-w-0 items-center justify-between gap-2 text-start"
-            >
-              <span className="flex min-w-0 items-center gap-2 typography-ui-label font-semibold text-foreground">
-                <Icon name="shield-keyhole" className="size-4 shrink-0 text-muted-foreground" />
-                <span className="truncate">{t('studio.appMgmt.overview.permissionsTitle')}</span>
-              </span>
-              <Icon name="arrow-right" className="size-3.5 shrink-0 text-muted-foreground" />
-            </button>
-            {authorization.status === 'error' ? (
-              <div role="alert" className={cn('flex items-start justify-between gap-2 typography-meta', statusText.error)}>
-                <span className="min-w-0 [overflow-wrap:anywhere]">
-                  {authorization.error ?? t('studio.appMgmt.error.authorization')}
-                </span>
-                <Button type="button" size="sm" variant="outline" onClick={() => authorization.refresh()} className="shrink-0">
-                  {t('studio.appMgmt.permissions.retry')}
+            {showUsersLink ? (
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  data-overview-open-users="true"
+                  onClick={() => onNavigate('users')}
+                >
+                  <Icon name="group" className="size-3.5" />
+                  <span>{t('studio.appMgmt.overview.openUsers')}</span>
                 </Button>
               </div>
+            ) : null}
+          </OverviewCard>
+
+          <OverviewCard
+            cardId="permissions"
+            title={t('studio.appMgmt.overview.permissionsTitle')}
+            icon="shield-keyhole"
+            onOpen={() => onNavigate('permissions')}
+          >
+            {authorization.status === 'error' ? (
+              <OverviewCardError
+                message={authorization.error ?? t('studio.appMgmt.error.authorization')}
+                retryLabel={retryLabel}
+                onRetry={authorization.refresh}
+              />
             ) : authorization.status !== 'loaded' ? (
-              <div role="status" className="flex items-center gap-2 typography-meta text-muted-foreground">
-                <Icon name="loader-4" className="size-3.5 animate-spin" />
-                <span>{t('common.loading')}</span>
-              </div>
+              <OverviewCardLoading label={loadingLabel} />
             ) : (
               <p className="typography-meta text-muted-foreground tabular-nums">
                 {t('studio.appMgmt.permissions.routeCount', { count: authorization.data?.routes.length ?? 0 })}
               </p>
             )}
-          </div>
+          </OverviewCard>
 
-          <div
-            data-overview-card="baselines"
-            className="oc-tile oc-tile-hover flex min-w-0 flex-col gap-2 rounded-xl p-4 text-start"
+          <OverviewCard
+            cardId="baselines"
+            title={t('studio.appMgmt.overview.baselinesTitle')}
+            icon="archive-stack"
+            onOpen={() => onNavigate('baselines')}
           >
-            <button
-              type="button"
-              onClick={() => onNavigate('baselines')}
-              className="flex w-full min-w-0 items-center justify-between gap-2 text-start"
-            >
-              <span className="flex min-w-0 items-center gap-2 typography-ui-label font-semibold text-foreground">
-                <Icon name="archive-stack" className="size-4 shrink-0 text-muted-foreground" />
-                <span className="truncate">{t('studio.appMgmt.overview.baselinesTitle')}</span>
-              </span>
-              <Icon name="arrow-right" className="size-3.5 shrink-0 text-muted-foreground" />
-            </button>
             {baselines.status === 'error' ? (
-              <div role="alert" className={cn('flex items-start justify-between gap-2 typography-meta', statusText.error)}>
-                <span className="min-w-0 [overflow-wrap:anywhere]">
-                  {baselines.error ?? t('studio.appMgmt.error.baselines')}
-                </span>
-                <Button type="button" size="sm" variant="outline" onClick={() => baselines.refresh()} className="shrink-0">
-                  {t('studio.appMgmt.permissions.retry')}
-                </Button>
-              </div>
+              <OverviewCardError
+                message={baselines.error ?? t('studio.appMgmt.error.baselines')}
+                retryLabel={retryLabel}
+                onRetry={baselines.refresh}
+              />
             ) : baselines.status !== 'loaded' ? (
-              <div role="status" className="flex items-center gap-2 typography-meta text-muted-foreground">
-                <Icon name="loader-4" className="size-3.5 animate-spin" />
-                <span>{t('common.loading')}</span>
-              </div>
+              <OverviewCardLoading label={loadingLabel} />
             ) : (
               <p className="typography-meta text-muted-foreground tabular-nums">
                 {t('studio.appMgmt.overview.baselinesCount', { count: baselines.data?.baselines.length ?? 0 })}
               </p>
             )}
-          </div>
+          </OverviewCard>
 
-          <div
-            data-overview-card="diagnostics"
-            className="oc-tile oc-tile-hover flex min-w-0 flex-col gap-2 rounded-xl p-4 text-start md:col-span-2"
+          <OverviewCard
+            cardId="missing-config"
+            title={t('studio.appMgmt.overview.missingConfigTitle')}
+            icon="lock"
+            onOpen={() => onNavigate('env')}
           >
-            <button
-              type="button"
-              onClick={() => onNavigate('errors')}
-              className="flex w-full min-w-0 items-center justify-between gap-2 text-start"
-            >
-              <span className="flex min-w-0 items-center gap-2 typography-ui-label font-semibold text-foreground">
-                <Icon name="bug" className="size-4 shrink-0 text-muted-foreground" />
-                <span className="truncate">{t('studio.appMgmt.overview.diagnosticsTitle')}</span>
-              </span>
-              <Icon name="arrow-right" className="size-3.5 shrink-0 text-muted-foreground" />
-            </button>
+            {settingsStatus === 'error' ? (
+              <OverviewCardError
+                message={t('studio.appMgmt.error.settings')}
+                retryLabel={retryLabel}
+                onRetry={() =>
+                  void useAppStudioStageStore.getState().loadSettings(targetDirectory, { force: true })
+                }
+              />
+            ) : settingsStatus !== 'loaded' ? (
+              <OverviewCardLoading label={loadingLabel} />
+            ) : missingEnvKeys.length === 0 ? (
+              <p className="typography-meta text-muted-foreground">
+                {t('studio.appMgmt.overview.missingConfigAllSet')}
+              </p>
+            ) : (
+              <div className="flex flex-col gap-1.5">
+                <p className={cn('typography-meta tabular-nums', statusText.warning)}>
+                  {missingEnvKeys.length === 1
+                    ? t('studio.appMgmt.overview.missingConfigCountSingle')
+                    : t('studio.appMgmt.overview.missingConfigCount', { count: missingEnvKeys.length })}
+                </p>
+                <div className="flex flex-wrap items-center gap-1">
+                  {missingEnvKeys.slice(0, 4).map((key) => (
+                    <code
+                      key={key}
+                      dir="ltr"
+                      className="oc-tile-inset rounded px-1.5 py-0.5 font-mono typography-micro text-foreground"
+                    >
+                      {key}
+                    </code>
+                  ))}
+                </div>
+              </div>
+            )}
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <Button type="button" size="sm" variant="ghost" onClick={() => onNavigate('env')}>
+                <Icon name="settings-3" className="size-3.5" />
+                <span>{t('studio.appMgmt.overview.openEnv')}</span>
+              </Button>
+            </div>
+          </OverviewCard>
+
+          <OverviewCard
+            cardId="verification"
+            title={t('studio.appMgmt.overview.verificationTitle')}
+            icon="shield-check"
+            onOpen={() => setActiveInsightsSection('tests')}
+          >
+            {verification.status === 'error' ? (
+              <OverviewCardError
+                message={verification.error ?? t('studio.appMgmt.error.verification')}
+                retryLabel={retryLabel}
+                onRetry={verification.refresh}
+              />
+            ) : verification.status !== 'loaded' ? (
+              <OverviewCardLoading label={loadingLabel} />
+            ) : (verification.data?.total_count ?? 0) === 0 ? (
+              <p className="typography-meta text-muted-foreground">
+                {t('studio.appMgmt.overview.verificationEmpty')}
+              </p>
+            ) : (
+              <p className="typography-meta text-muted-foreground tabular-nums">
+                {t('studio.appMgmt.overview.verificationSummary', {
+                  passed: verification.data?.counts_by_outcome.passed ?? 0,
+                  failed: verification.data?.counts_by_outcome.failed ?? 0,
+                  total: verification.data?.total_count ?? 0,
+                })}
+              </p>
+            )}
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <Button type="button" size="sm" variant="ghost" onClick={() => setActiveInsightsSection('tests')}>
+                <Icon name="check" className="size-3.5" />
+                <span>{t('studio.appMgmt.overview.openVerification')}</span>
+              </Button>
+            </div>
+          </OverviewCard>
+
+          <OverviewCard
+            cardId="diagnostics"
+            title={t('studio.appMgmt.overview.diagnosticsTitle')}
+            icon="bug"
+            onOpen={() => onNavigate('errors')}
+            colSpanTwo
+          >
             <p className="typography-meta text-muted-foreground tabular-nums">
               {t('studio.appMgmt.overview.diagnosticsSummary', {
                 errors: summary.runtimeErrorCount,
@@ -391,7 +474,7 @@ const AppOverviewContent: React.FC<AppOverviewViewProps> = ({
                 <span>{t('studio.appMgmt.overview.openRequests')}</span>
               </Button>
             </div>
-          </div>
+          </OverviewCard>
         </div>
       </div>
     </div>
@@ -401,6 +484,7 @@ const AppOverviewContent: React.FC<AppOverviewViewProps> = ({
 export const AppOverviewView: React.FC<AppOverviewViewProps> = ({
   targetDirectory,
   sliceId,
+  showUsersLink,
   onNavigate,
 }) => {
   const normalizedTargetDirectory = normalizeStudioDirectory(targetDirectory) || targetDirectory;
@@ -409,6 +493,7 @@ export const AppOverviewView: React.FC<AppOverviewViewProps> = ({
       key={`${normalizedTargetDirectory}::${sliceId ?? ''}`}
       targetDirectory={normalizedTargetDirectory}
       sliceId={sliceId}
+      showUsersLink={showUsersLink}
       onNavigate={onNavigate}
     />
   );

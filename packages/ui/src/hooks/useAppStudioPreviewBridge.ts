@@ -620,16 +620,29 @@ export function usePreviewPostMessageBridge(options: {
         return;
       }
 
+      const resolveDiagnosticsContext = (dir: string | null) => {
+        const allowedOrigin = resolvePreviewPeerOrigin(previewOriginRef.current);
+        const allowedOrigins = allowedOrigin === '*' ? [window.location.origin] : [allowedOrigin];
+        if (!dir) return { allowedOrigins, scopeKey: '' };
+        const activeStudio = useAppStudioStore.getState();
+        const resolvedSlice =
+          sliceIdRef.current !== undefined
+            ? sliceIdRef.current
+            : normalizeStudioDirectory(dir) === normalizeStudioDirectory(activeStudio.activeTargetDirectory)
+              ? activeStudio.activeSliceId
+              : null;
+        return { allowedOrigins, scopeKey: buildDiagnosticsScopeKey(dir, resolvedSlice) };
+      };
+
       if (type === 'runtime-error') {
         const parsed = runtimeErrorPayloadSchema.safeParse(payload);
         if (!parsed.success) return;
-        const allowedOrigin = resolvePreviewPeerOrigin(previewOriginRef.current);
-        const allowedOrigins = allowedOrigin === '*' ? [window.location.origin] : [allowedOrigin];
+        const { allowedOrigins, scopeKey } = resolveDiagnosticsContext(targetDirRef.current);
         const sanitizedUrl = parsed.data.url
           ? sanitizeRecordedUrl(parsed.data.url, allowedOrigins)?.url ?? undefined
           : undefined;
         const normalizedFilename = parsed.data.filename
-          ? normalizePreviewSourcePath(parsed.data.filename)
+          ? normalizePreviewSourcePath(parsed.data.filename, targetDirRef.current)
           : undefined;
         const occurredAt = parsed.data.timestamp && parsed.data.timestamp > 0 ? parsed.data.timestamp : Date.now();
         const errState: PreviewRuntimeErrorState = {
@@ -645,16 +658,7 @@ export function usePreviewPostMessageBridge(options: {
           occurredAt,
         };
         useAppStudioStageStore.getState().setPreviewRuntimeError(errState);
-        const dir = targetDirRef.current;
-        if (dir) {
-          const activeStudio = useAppStudioStore.getState();
-          const resolvedSlice =
-            sliceIdRef.current !== undefined
-              ? sliceIdRef.current
-              : normalizeStudioDirectory(dir) === normalizeStudioDirectory(activeStudio.activeTargetDirectory)
-                ? activeStudio.activeSliceId
-                : null;
-          const scopeKey = buildDiagnosticsScopeKey(dir, resolvedSlice);
+        if (scopeKey) {
           useAppStudioDiagnosticsStore.getState().recordRuntimeError(scopeKey, {
             kind: errState.kind,
             message: errState.message,
@@ -675,20 +679,10 @@ export function usePreviewPostMessageBridge(options: {
       if (type === 'http-request') {
         const parsed = httpRequestBridgePayloadSchema.safeParse(payload);
         if (!parsed.success) return;
-        const dir = targetDirRef.current;
-        if (!dir) return;
-        const allowedOrigin = resolvePreviewPeerOrigin(previewOriginRef.current);
-        const allowedOrigins = allowedOrigin === '*' ? [window.location.origin] : [allowedOrigin];
+        const { allowedOrigins, scopeKey } = resolveDiagnosticsContext(targetDirRef.current);
+        if (!scopeKey) return;
         const sanitized = sanitizeRecordedUrl(parsed.data.url, allowedOrigins);
         if (!sanitized || sanitized.internal) return;
-        const activeStudio = useAppStudioStore.getState();
-        const resolvedSlice =
-          sliceIdRef.current !== undefined
-            ? sliceIdRef.current
-            : normalizeStudioDirectory(dir) === normalizeStudioDirectory(activeStudio.activeTargetDirectory)
-              ? activeStudio.activeSliceId
-              : null;
-        const scopeKey = buildDiagnosticsScopeKey(dir, resolvedSlice);
         useAppStudioDiagnosticsStore.getState().recordHttpRequest(scopeKey, {
           method: parsed.data.method.toUpperCase(),
           url: sanitized.url,

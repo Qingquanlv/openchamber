@@ -8,6 +8,7 @@ import {
   useStudioTestIdentities,
 } from '@/hooks/useAppMgmtQueries';
 import { useI18n, type I18nKey } from '@/lib/i18n';
+import { getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { cn } from '@/lib/utils';
 import type { PreviewAuthData } from '@/stores/appStudioStageHelpers';
 import {
@@ -19,7 +20,7 @@ import {
 import { resolvePreviewWorkspaceKey, useAppStudioStageStore } from '@/stores/useAppStudioStageStore';
 import { diagramRoleId } from '../diagramRoles';
 import { normalizeStudioDirectory } from '../sidebar/projectRequirementModel';
-import { statusFill, statusText, studioBadge, type BadgeTone } from '../studioStatus';
+import { httpMethodBadgeTone, statusFill, statusText, studioBadge } from '../studioStatus';
 
 const MAX_REPLAY_PREVIEW_CHARS = 8000;
 
@@ -28,19 +29,16 @@ export interface RequestHistoryReplayViewProps {
   sliceId: string | null;
 }
 
-function methodTone(method: string): BadgeTone {
-  switch (method.toUpperCase()) {
-    case 'GET': case 'HEAD': return 'info';
-    case 'POST': return 'success';
-    case 'PUT': case 'PATCH': return 'warning';
-    case 'DELETE': return 'error';
-    default: return 'neutral';
-  }
-}
-
 function isSafeRelativeReplayPath(rawPath: string): boolean {
   if (!rawPath.startsWith('/') || rawPath.startsWith('//')) return false;
   return !rawPath.includes('://') && !rawPath.includes('\\') && !rawPath.includes('#');
+}
+
+function hasRedactedQueryParam(rawPath: string): boolean {
+  const queryStart = rawPath.indexOf('?');
+  if (queryStart < 0) return false;
+  const query = rawPath.slice(queryStart + 1).toLowerCase();
+  return query.includes('[redacted]') || query.includes('%5bredacted%5d');
 }
 
 function getReplayDisabledReason(
@@ -53,6 +51,7 @@ function getReplayDisabledReason(
   }
   if (!req.sameOrigin) return t('studio.appMgmt.requests.disabledExternal');
   if (!isSafeRelativeReplayPath(req.url)) return t('studio.appMgmt.requests.disabledInvalidPath');
+  if (hasRedactedQueryParam(req.url)) return t('studio.appMgmt.requests.disabledRedacted');
   return null;
 }
 
@@ -91,7 +90,12 @@ const RequestHistoryReplayContent: React.FC<RequestHistoryReplayViewProps> = ({ 
   const clearRecordedRequests = useAppStudioDiagnosticsStore((state) => state.clearRecordedRequests);
   const stagePreviewAuth = useAppStudioStageStore((state) => state.previewAuthByDir[targetDirectory] ?? null);
   const storedSelectedActorId = useAppStudioStageStore((state) => state.selectedActorIdByDir[targetDirectory] ?? null);
-  const identitiesQuery = useStudioTestIdentities({ enabled: true, targetDirectory });
+  const requestedActorId = storedSelectedActorId ?? stagePreviewAuth?.selected_actor_id ?? null;
+  const identitiesQuery = useStudioTestIdentities({
+    enabled: true,
+    targetDirectory,
+    actorId: requestedActorId,
+  });
   const replay = useSafePreviewReplay(scopeKey);
 
   const stageAuthMatches =
@@ -100,10 +104,15 @@ const RequestHistoryReplayContent: React.FC<RequestHistoryReplayViewProps> = ({ 
       : null;
   const useStageAuth = stageAuthMatches !== null && stageAuthMatches !== refreshDismissedStageAuth;
   const activeAuth = useStageAuth ? stageAuthMatches : identitiesQuery.auth;
+  const identitiesLoading =
+    !useStageAuth && (identitiesQuery.status === 'idle' || identitiesQuery.status === 'loading');
   const identitiesFailed = Boolean(identitiesQuery.error && !useStageAuth);
+  const replayBlockedByIdentity = identitiesFailed || identitiesLoading;
   const identityLabel = identitiesFailed
     ? t('studio.appMgmt.identity.unavailable')
-    : resolveIdentityLabel(activeAuth, t);
+    : identitiesLoading
+      ? t('common.loading')
+      : resolveIdentityLabel(activeAuth, t);
   const orderedRequests = [...requests].sort((left, right) => right.timestamp - left.timestamp);
 
   const handleRefreshIdentities = () => {
@@ -112,7 +121,7 @@ const RequestHistoryReplayContent: React.FC<RequestHistoryReplayViewProps> = ({ 
   };
 
   const handleConfirmReplay = (req: RecordedHttpRequest) => {
-    if (identitiesFailed) return;
+    if (replayBlockedByIdentity || hasRedactedQueryParam(req.url)) return;
     setConfirmingId(null);
     replay.startReplay({
       requestId: req.id,
@@ -155,7 +164,7 @@ const RequestHistoryReplayContent: React.FC<RequestHistoryReplayViewProps> = ({ 
         <div className="flex shrink-0 flex-nowrap items-center gap-1.5">
           <Button
             type="button"
-            size="icon"
+            size="sm"
             variant="ghost"
             aria-label={t('studio.appMgmt.requests.refreshAria')}
             onClick={handleRefreshIdentities}
@@ -206,7 +215,7 @@ const RequestHistoryReplayContent: React.FC<RequestHistoryReplayViewProps> = ({ 
             return (
               <article key={req.id} data-request-row={req.id} className="oc-tile flex flex-col gap-2 rounded-xl p-3">
                 <div className="flex flex-nowrap items-center gap-2 overflow-x-auto">
-                  <span dir="ltr" className={cn('shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 font-mono typography-micro font-semibold', studioBadge(methodTone(req.method)).className)}>
+                  <span dir="ltr" className={cn('shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 font-mono typography-micro font-semibold', studioBadge(httpMethodBadgeTone(req.method)).className)}>
                     {req.method.toUpperCase()}
                   </span>
                   <span dir="ltr" className={cn('shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 font-mono typography-micro font-semibold tabular-nums', studioBadge(req.ok ? 'success' : 'error').className)}>
@@ -218,7 +227,7 @@ const RequestHistoryReplayContent: React.FC<RequestHistoryReplayViewProps> = ({ 
                     type="button"
                     size="sm"
                     variant="outline"
-                    disabled={disabledReason !== null || identitiesFailed}
+                    disabled={disabledReason !== null || replayBlockedByIdentity}
                     data-request-replay={req.id}
                     onClick={() => setConfirmingId(confirmingId === req.id ? null : req.id)}
                     className="shrink-0"
@@ -232,7 +241,7 @@ const RequestHistoryReplayContent: React.FC<RequestHistoryReplayViewProps> = ({ 
                   <p data-request-disabled-reason={req.id} className="typography-micro text-muted-foreground">{disabledReason}</p>
                 ) : null}
 
-                {confirmingId === req.id && disabledReason === null && !identitiesFailed ? (
+                {confirmingId === req.id && disabledReason === null && !replayBlockedByIdentity ? (
                   <div
                     data-replay-confirm={req.id}
                     className={cn('flex flex-nowrap items-center justify-between gap-2 overflow-x-auto rounded-lg px-3 py-2 typography-micro', statusFill.warning, statusText.warning)}
@@ -254,7 +263,7 @@ const RequestHistoryReplayContent: React.FC<RequestHistoryReplayViewProps> = ({ 
 
                 {active ? (
                   <div data-replay-comparison={req.id} className="grid grid-cols-1 gap-2 @[560px]/requests:grid-cols-2">
-                    <div className="flex min-w-0 flex-col gap-1.5 rounded-lg bg-muted/40 p-2.5">
+                    <div className="oc-tile-inset flex min-w-0 flex-col gap-1.5 rounded-lg p-2.5">
                       <span className="typography-micro font-semibold text-foreground">{t('studio.appMgmt.requests.originalLabel')}</span>
                       <div className="flex items-center gap-2 font-mono typography-micro text-muted-foreground">
                         <span dir="ltr">{req.status > 0 ? `HTTP ${req.status}` : 'ERR'}</span>
@@ -264,7 +273,7 @@ const RequestHistoryReplayContent: React.FC<RequestHistoryReplayViewProps> = ({ 
                       {req.error ? <span className={cn('typography-micro', statusText.error)}>{req.error}</span> : null}
                     </div>
 
-                    <div className="flex min-w-0 flex-col gap-1.5 rounded-lg bg-muted/40 p-2.5">
+                    <div className="oc-tile-inset flex min-w-0 flex-col gap-1.5 rounded-lg p-2.5">
                       <div className="flex items-center justify-between gap-2">
                         <span className="typography-micro font-semibold text-foreground">{t('studio.appMgmt.requests.replayLabel')}</span>
                         {active.status === 'loading' ? (
@@ -320,6 +329,17 @@ const RequestHistoryReplayContent: React.FC<RequestHistoryReplayViewProps> = ({ 
 };
 
 export const RequestHistoryReplayView: React.FC<RequestHistoryReplayViewProps> = ({ targetDirectory, sliceId }) => {
+  const runtimeKey = React.useSyncExternalStore(
+    subscribeRuntimeEndpointChanged,
+    getRuntimeKey,
+    getRuntimeKey,
+  );
   const dir = normalizeStudioDirectory(targetDirectory) || targetDirectory;
-  return <RequestHistoryReplayContent key={`${dir}::${sliceId ?? ''}`} targetDirectory={dir} sliceId={sliceId} />;
+  return (
+    <RequestHistoryReplayContent
+      key={`${runtimeKey}::${dir}::${sliceId ?? ''}`}
+      targetDirectory={dir}
+      sliceId={sliceId}
+    />
+  );
 };

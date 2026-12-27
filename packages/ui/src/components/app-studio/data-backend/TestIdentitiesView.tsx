@@ -73,7 +73,7 @@ const TestIdentitiesContent: React.FC<TestIdentitiesViewProps> = ({
 
         <Button
           type="button"
-          size="icon"
+          size="sm"
           variant="ghost"
           aria-label={t('studio.appMgmt.identities.refreshAria')}
           onClick={identitiesQuery.refresh}
@@ -129,7 +129,6 @@ const TestIdentitiesContent: React.FC<TestIdentitiesViewProps> = ({
                 const roleId = diagramRoleId(actor.role);
                 const authBadge = studioBadge(actor.authenticated ? 'success' : 'neutral');
                 const unavailableBadge = studioBadge('warning');
-                const currentBadge = studioBadge('info');
                 const envVarNames: string[] = [];
                 if (actor.email_env) envVarNames.push(actor.email_env);
                 if (actor.password_env) envVarNames.push(actor.password_env);
@@ -154,7 +153,7 @@ const TestIdentitiesContent: React.FC<TestIdentitiesViewProps> = ({
                         </code>
                         <span
                           dir="ltr"
-                          className="shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono typography-micro text-muted-foreground"
+                          className="oc-tile-inset shrink-0 rounded px-1.5 py-0.5 font-mono typography-micro text-muted-foreground"
                         >
                           {roleId}
                         </span>
@@ -182,10 +181,7 @@ const TestIdentitiesContent: React.FC<TestIdentitiesViewProps> = ({
                         ) : null}
                         {isCurrent ? (
                           <span
-                            className={cn(
-                              'shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 typography-micro font-medium',
-                              currentBadge.className,
-                            )}
+                            className="shrink-0 whitespace-nowrap rounded bg-interactive-selection px-1.5 py-0.5 typography-micro font-medium text-interactive-selection-foreground"
                           >
                             {t('studio.appMgmt.identities.currentBadge')}
                           </span>

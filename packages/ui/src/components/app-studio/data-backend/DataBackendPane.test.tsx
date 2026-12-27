@@ -155,19 +155,23 @@ interface MockDataBackendState {
   envVars: { [key: string]: string };
   missingEnvKeys: string[];
   protectedEnvKeys: string[];
+  settingsGetOverride: (() => Response) | null;
   settingsPostOverride:
     | ((body: {
         target_dir: string;
         env_updates?: { [key: string]: string };
       }) => Response | null)
     | null;
+  testsOverride: (() => Response) | null;
   databaseStatusOverride: (() => Response) | null;
   mockSandbox: { [key: string]: TestJsonValue };
   externalRequests: string[];
   authorizationCalls: number;
   authorizationOverride: (() => Response) | null;
   previewAuthCalls: Array<{ target_dir: string; actor_id?: string }>;
-  previewAuthOverride: ((body: { target_dir: string; actor_id?: string }) => Response) | null;
+  previewAuthOverride:
+    | ((body: { target_dir: string; actor_id?: string }) => Response | Promise<Response>)
+    | null;
   proxyReadCalls: Array<{
     workspaceKey: string;
     method: string;
@@ -233,7 +237,9 @@ const mockState: MockDataBackendState = {
   },
   missingEnvKeys: ['STRIPE_WEBHOOK_SECRET'],
   protectedEnvKeys: [],
+  settingsGetOverride: null,
   settingsPostOverride: null,
+  testsOverride: null,
   databaseStatusOverride: null,
   mockSandbox: { enabled: true, default_status: 200 },
   externalRequests: [],
@@ -280,7 +286,9 @@ function resetMockState(): void {
   };
   mockState.missingEnvKeys = ['STRIPE_WEBHOOK_SECRET'];
   mockState.protectedEnvKeys = [];
+  mockState.settingsGetOverride = null;
   mockState.settingsPostOverride = null;
+  mockState.testsOverride = null;
   mockState.databaseStatusOverride = null;
   mockState.mockSandbox = { enabled: true, default_status: 200 };
   mockState.externalRequests = [];
@@ -1084,6 +1092,9 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
 
   if (url.pathname === '/api/fda/studio/settings') {
     const queryTargetDir = url.searchParams.get('targetDir');
+    if (method === 'GET' && mockState.settingsGetOverride) {
+      return mockState.settingsGetOverride();
+    }
     let deliveries: Array<{ attempt: number; target_url: string; status_code: number; body: string }> = [];
     if (method === 'POST') {
       const parsed = settingsPostReqSchema.parse(JSON.parse(String(init?.body ?? '{}')));
@@ -1301,6 +1312,20 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
     });
   }
 
+  if (url.pathname === '/api/fda/studio/tests') {
+    if (mockState.testsOverride) {
+      return mockState.testsOverride();
+    }
+    return Response.json({
+      schema_version: '1',
+      slice_id: url.searchParams.get('sliceId'),
+      counts_by_family: { api: 2, e2e: 1, fuzz: 0, exploratory: 0 },
+      counts_by_outcome: { passed: 2, failed: 1, unrecorded: 0 },
+      total_count: 3,
+      items: [],
+    });
+  }
+
   if (url.pathname === '/api/fda/studio/components') {
     const targetDir = url.searchParams.get('targetDir');
     const sliceId = url.searchParams.get('sliceId');
@@ -1330,6 +1355,7 @@ const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input, ini
 });
 
 const { resolvePreviewWorkspaceKey } = await import('@/stores/appStudioStageHelpers');
+const { switchRuntimeEndpoint } = await import('@/lib/runtime-switch');
 const { createRoot } = await import('react-dom/client');
 const { I18nProvider } = await import('@/lib/i18n');
 const { TooltipProvider } = await import('@/components/ui/tooltip');
@@ -1516,7 +1542,7 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
 
   test('failed API queries keep refresh available without presenting an empty contract', async () => {
     mockState.unavailable = true;
-    mount(<DataBackendPane />);
+    mount(<DataBackendPane initialSection="openapi" />);
     const api = () => container?.querySelector('[data-openapi-doc-view]');
     await waitForCondition(() => Boolean(api()?.querySelector('[role="alert"]')));
     expect(api()?.textContent).not.toContain('0 个接口');
@@ -1524,7 +1550,7 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
     expect(api()?.querySelector('aside')).toBeNull();
 
     mockState.unavailable = false;
-    await act(async () => api()?.querySelector<HTMLButtonElement>('[aria-label="刷新 OpenAPI"]')?.click());
+    await act(async () => api()?.querySelector<HTMLButtonElement>('[aria-label="Refresh OpenAPI"]')?.click());
     await waitForCondition(() => Boolean(api()?.querySelector('[data-openapi-endpoint]')));
     expect(api()?.querySelector('[role="alert"]')).toBeNull();
   });
@@ -1639,7 +1665,7 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
   });
 
   test('search accepts an HTTP signature and recovers the selected endpoint after no matches', async () => {
-    mount(<DataBackendPane />);
+    mount(<DataBackendPane initialSection="openapi" />);
     const selected = () => container?.querySelector('[data-openapi-endpoint][aria-current="true"]');
     await waitForCondition(() => Boolean(container?.querySelector('[data-openapi-endpoint]')));
     const search = container?.querySelector<HTMLInputElement>('[aria-label="Filter endpoints"]');
@@ -1660,7 +1686,7 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
   });
 
   test('filtering to another endpoint hides the previous response and keeps the request draft', async () => {
-    mount(<DataBackendPane />);
+    mount(<DataBackendPane initialSection="openapi" />);
     await waitForCondition(() => Boolean(container?.querySelector('[data-openapi-endpoint]')));
     act(() => container?.querySelector<HTMLButtonElement>('[data-openapi-try-toggle]')?.click());
     const body = () => container?.querySelector<HTMLTextAreaElement>('[data-openapi-try-body]');
@@ -1678,7 +1704,7 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
   });
 
   test('an invalid Bearer token stays masked and leaves the request ready to retry', async () => {
-    mount(<DataBackendPane />);
+    mount(<DataBackendPane initialSection="openapi" />);
     await waitForCondition(() => Boolean(container?.querySelector('[data-openapi-endpoint]')));
     act(() => container?.querySelector<HTMLButtonElement>('[data-openapi-try-toggle]')?.click());
     const token = container?.querySelector<HTMLInputElement>('[data-openapi-try-token]');
@@ -1705,7 +1731,7 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
       try {
         dom.happyDOM.setURL(`https://${host}/`);
         mockState.openApiRoute = { source, path };
-        mount(<DataBackendPane />);
+        mount(<DataBackendPane initialSection="openapi" />);
         await waitForCondition(() => Boolean(container?.querySelector('[data-openapi-endpoint]')));
         act(() => container?.querySelector<HTMLButtonElement>('[data-openapi-try-toggle]')?.click());
         const base = container?.querySelector<HTMLInputElement>('[data-openapi-try-base]');
@@ -1725,7 +1751,7 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
   }
 
   test('Row 1 OpenApiDocView renders offline spec, toggles changed filter, and executes Try-It request', async () => {
-    mount(<DataBackendPane />);
+    mount(<DataBackendPane initialSection="openapi" />);
     await flushMicrotasks();
 
     await waitForCondition(() => Boolean(container?.querySelector('[data-openapi-endpoint]')));
@@ -1806,7 +1832,7 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
       });
     }
     await waitForCondition(() => Boolean(container?.querySelector('[data-db-cell-error="true"]')));
-    expect(container?.querySelector('[data-db-cell-error="true"]')?.textContent).toContain('无效的数值格式');
+    expect(container?.querySelector('[data-db-cell-error="true"]')?.textContent).toContain('Invalid numeric value');
 
     await act(async () => {
       container
@@ -2171,7 +2197,7 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
       submitBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
     await waitForCondition(() => Boolean(container?.querySelector('[data-baselines-init-notice="true"]')));
-    expect(container?.querySelector('[data-baselines-init-notice="true"]')?.textContent).toContain('已封存基线');
+    expect(container?.querySelector('[data-baselines-init-notice="true"]')?.textContent).toContain('Sealed baseline');
   });
 
   test('Row 4 KnowledgeBaseView renders KB summary, domains, file drawer links, and sync action', async () => {
@@ -2313,7 +2339,7 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
 
   test('OpenAPI Try-It blocks empty effectiveBaseUrl with inline error and structured C4 diagram renders and drills into flow', async () => {
     mockState.emptyPreviewTargets = true;
-    mount(<DataBackendPane />);
+    mount(<DataBackendPane initialSection="openapi" />);
     await flushMicrotasks();
 
     await waitForCondition(() => Boolean(container?.querySelector('[data-openapi-try-toggle="true"]')));
@@ -2354,7 +2380,7 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
 
     await waitForCondition(() => Boolean(container?.querySelector('[data-db-cell="1:status"]')));
     const nextPageBtn = Array.from(container?.querySelectorAll('button') ?? []).find((btn) =>
-      btn.textContent?.includes('下一页'),
+      btn.textContent?.includes('Next'),
     );
     expect(nextPageBtn instanceof HTMLButtonElement).toBe(true);
     await act(async () => {
@@ -2391,7 +2417,7 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
       });
     }
     await waitForCondition(() => Boolean(container?.querySelector('[data-db-cell-error="true"]')));
-    expect(container?.querySelector('[data-db-cell-error="true"]')?.textContent).toContain('无效的数值格式');
+    expect(container?.querySelector('[data-db-cell-error="true"]')?.textContent).toContain('Invalid numeric value');
 
     await act(async () => {
       container
@@ -3393,7 +3419,7 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
     const cartDir = '/workspace/.worktrees/shop-app/cart-coupon';
     useInputStore.getState().setPendingInputText('keep-my-draft-text');
 
-    mount(<DataBackendPane />);
+    mount(<DataBackendPane initialSection="openapi" />);
     await waitForCondition(() =>
       Boolean(container?.querySelector('[data-openapi-endpoint="POST /api/v1/coupons/apply"]')),
     );
@@ -3706,7 +3732,7 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
     expect(container?.querySelector('[data-db-reset-seed0="true"]') === null).toBe(true);
     expect(container?.querySelector('[data-db-baseline-select="true"]') === null).toBe(true);
     expect(container?.querySelector('[data-db-engine-badge="postgresql"]')?.textContent).toContain('PostgreSQL');
-    expect(container?.textContent).not.toContain('双击单元格可直接编辑');
+    expect(container?.textContent).not.toContain('Double-click a cell to edit');
 
     await act(async () => {
       container
@@ -3761,7 +3787,7 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
     await waitForCondition(() => mockState.rowCalls.at(-1)?.limit === 50);
 
     const nextPageBtn = Array.from(container?.querySelectorAll('button') ?? []).find((btn) =>
-      btn.textContent?.includes('下一页'),
+      btn.textContent?.includes('Next'),
     );
     await act(async () => {
       nextPageBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
@@ -3937,7 +3963,7 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
     mockState.baselinesStatusOverride = () =>
       Response.json({ error: 'catalog refresh failed' }, { status: 500 });
     await act(async () => {
-      container?.querySelector<HTMLButtonElement>('[aria-label="刷新基线目录"]')?.click();
+      container?.querySelector<HTMLButtonElement>('[aria-label="Refresh baselines catalog"]')?.click();
     });
     await waitForCondition(() => Boolean(container?.querySelector('[data-baselines-refresh-error="true"]')));
     expect(container?.querySelector('[data-baseline-entry="base/seed0@1"]') !== null).toBe(true);
@@ -4003,9 +4029,8 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
     expect(toolbar?.className.includes('flex-wrap')).toBe(false);
 
     const searchInput = container?.querySelector<HTMLInputElement>('[data-permissions-search="true"]');
-    expect(searchInput?.className.includes('h-8')).toBe(true);
-    expect(searchInput?.className.includes('pe-8')).toBe(true);
-    expect(searchInput?.className.includes('pe-7')).toBe(false);
+    expect(searchInput?.className.includes('h-7')).toBe(true);
+    expect(searchInput?.className.includes('pe-2.5')).toBe(true);
 
     const auditorHeader = container?.querySelector('[data-permission-role-header="auditor"]');
     expect(auditorHeader instanceof HTMLButtonElement).toBe(false);
@@ -4425,8 +4450,8 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
     expect(toolbar?.className.includes('flex-wrap')).toBe(false);
 
     const routeInput = container?.querySelector<HTMLInputElement>('[data-errors-route-search="true"]');
-    expect(routeInput?.className.includes('h-8')).toBe(true);
-    expect(routeInput?.className.includes('pe-8')).toBe(true);
+    expect(routeInput?.className.includes('h-7')).toBe(true);
+    expect(routeInput?.className.includes('pe-2.5')).toBe(true);
 
     expect(container?.querySelectorAll('[data-error-row]').length).toBe(4);
     expect(container?.textContent).not.toContain('Unrelated workspace error');
@@ -4523,8 +4548,8 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
     expect(toolbar?.className.includes('flex-wrap')).toBe(false);
 
     const searchInput = container?.querySelector<HTMLInputElement>('[data-logs-search="true"]');
-    expect(searchInput?.className.includes('h-8')).toBe(true);
-    expect(searchInput?.className.includes('pe-8')).toBe(true);
+    expect(searchInput?.className.includes('h-7')).toBe(true);
+    expect(searchInput?.className.includes('pe-2.5')).toBe(true);
 
     const levelTrigger = container?.querySelector<HTMLButtonElement>('[data-logs-level-select="true"]');
     await pressElement(levelTrigger);
@@ -4638,7 +4663,9 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
         sliceId: 'cart-coupon',
       }),
     );
-    await waitForCondition(() => Boolean(container?.querySelector('[data-requests-identity="true"]')));
+    await waitForCondition(() =>
+      Boolean(container?.querySelector('[data-requests-identity="true"]')?.textContent?.includes('Guest')),
+    );
 
     const toolbar = container?.querySelector('[data-requests-toolbar="true"]');
     expect(toolbar?.className.includes('flex-nowrap')).toBe(true);
@@ -4767,7 +4794,11 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
         sliceId: 'cart-coupon',
       }),
     );
-    await waitForCondition(() => Boolean(container?.querySelector('[data-request-replay="req-slow"]')));
+    await waitForCondition(
+      () =>
+        container?.querySelector<HTMLButtonElement>('[data-request-replay="req-slow"]')?.disabled ===
+        false,
+    );
     await act(async () => {
       container?.querySelector<HTMLButtonElement>('[data-request-replay="req-slow"]')?.click();
     });
@@ -5559,5 +5590,336 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
       envShortcut?.click();
     });
     await waitForCondition(() => Boolean(container?.querySelector('[data-env-secrets-view="true"]')));
+  });
+
+  test('DataBackendPane defaults to overview and renders missing-config, verification, and isolated dir=ltr database error', async () => {
+    mockState.missingEnvKeys = ['STRIPE_WEBHOOK_SECRET', 'SMTP_PASSWORD'];
+    mockState.databaseStatusOverride = () =>
+      Response.json({
+        schema_version: '1',
+        configured: true,
+        reachable: false,
+        engine: 'postgresql',
+        read_only_override: false,
+        code: 'connection_failed',
+        error: 'ECONNREFUSED 127.0.0.1:5432',
+      });
+    mockState.testsOverride = () =>
+      Response.json({
+        schema_version: '1',
+        slice_id: 'cart-coupon',
+        counts_by_family: { api: 3, e2e: 2, fuzz: 0, exploratory: 0 },
+        counts_by_outcome: { passed: 4, failed: 1, unrecorded: 0 },
+        total_count: 5,
+        items: [],
+      });
+
+    mount(<DataBackendPane />);
+    await waitForCondition(() => Boolean(container?.querySelector('[data-app-overview-view="true"]')));
+    expect(
+      container?.querySelector('[data-data-backend-nav-item="overview"]')?.getAttribute('aria-selected'),
+    ).toBe('true');
+
+    await waitForCondition(() =>
+      Boolean(
+        container?.querySelector('[data-overview-card="missing-config"]')?.textContent?.includes('STRIPE_WEBHOOK_SECRET') &&
+          container?.querySelector('[data-overview-card="verification"]')?.textContent?.includes('4 passed') &&
+          container?.querySelector('[data-overview-card="database"] code[dir="ltr"]')?.textContent?.includes('ECONNREFUSED'),
+      ),
+    );
+    expect(container?.querySelector('[data-overview-card="missing-config"]')?.textContent).toContain('SMTP_PASSWORD');
+    expect(container?.querySelector('[data-overview-card="verification"]')?.textContent).toContain('1 failed');
+    expect(container?.querySelector('[data-overview-card="verification"]')?.textContent).toContain('5 total');
+
+    await act(async () => {
+      container?.querySelector<HTMLButtonElement>('[data-overview-card="verification"] button')?.click();
+    });
+    expect(useAppStudioStore.getState().activeStageTab).toBe('insights');
+    expect(useAppStudioStore.getState().activeInsightsSection).toBe('tests');
+
+    mockState.settingsGetOverride = () => Response.json({ error: 'settings down' }, { status: 500 });
+    mockState.testsOverride = () => Response.json({ error: 'tests unavailable' }, { status: 500 });
+    await act(async () => {
+      container
+        ?.querySelector<HTMLButtonElement>('[data-app-overview-view="true"] button[aria-label="Refresh overview"]')
+        ?.click();
+    });
+    await waitForCondition(() =>
+      Boolean(
+        container?.querySelector('[data-overview-card="missing-config"] [role="alert"]') &&
+          container?.querySelector('[data-overview-card="verification"] [role="alert"]'),
+      ),
+    );
+    expect(container?.querySelector('[data-overview-card="verification"] [role="alert"]')?.textContent).toContain(
+      'tests unavailable',
+    );
+  });
+
+  test('RequestHistoryReplayView blocks replay while identities are loading and blocks URLs with redacted query params', async () => {
+    const cartDir = '/workspace/.worktrees/shop-app/cart-coupon';
+    const scopeKey = `${cartDir}::cart-coupon`;
+    const diag = useAppStudioDiagnosticsStore.getState();
+    diag.recordHttpRequest(scopeKey, {
+      id: 'req-clean',
+      method: 'GET',
+      url: '/api/v1/orders?status=open',
+      pathname: '/api/v1/orders',
+      sameOrigin: true,
+      status: 200,
+      ok: true,
+      durationMs: 11,
+      timestamp: Date.now() - 1000,
+      route: '/orders',
+    });
+    diag.recordHttpRequest(scopeKey, {
+      id: 'req-redacted',
+      method: 'GET',
+      url: '/api/v1/orders?token=[redacted]&status=open',
+      pathname: '/api/v1/orders',
+      sameOrigin: true,
+      status: 200,
+      ok: true,
+      durationMs: 12,
+      timestamp: Date.now() - 2000,
+      route: '/orders',
+    });
+
+    let resolveAuth: ((res: Response) => void) | null = null;
+    mockState.previewAuthOverride = () =>
+      new Promise<Response>((resolve) => {
+        resolveAuth = resolve;
+      });
+
+    mount(
+      React.createElement(RequestHistoryReplayView, {
+        targetDirectory: cartDir,
+        sliceId: 'cart-coupon',
+      }),
+    );
+    await waitForCondition(() => Boolean(resolveAuth));
+
+    expect(container?.querySelector('[data-requests-identity="true"]')?.textContent).toContain('Loading');
+    expect(container?.querySelector('[data-requests-identity="true"]')?.textContent).not.toContain('Guest');
+    expect(container?.querySelector<HTMLButtonElement>('[data-request-replay="req-clean"]')?.disabled).toBe(true);
+    expect(container?.querySelector<HTMLButtonElement>('[data-request-replay="req-redacted"]')?.disabled).toBe(true);
+    expect(mockState.proxyReadCalls).toHaveLength(0);
+
+    await act(async () => {
+      resolveAuth?.(
+        Response.json({
+          schema_version: '1',
+          preview_port: 5173,
+          actors: [{ actor_id: 'admin_1', label: 'Loaded Admin', role: 'superuser', available: true, authenticated: true }],
+          selected_actor_id: 'admin_1',
+          authenticated: true,
+          access_token: 'tok-loaded',
+          token_type: 'bearer',
+          headers: { Authorization: 'Bearer tok-loaded' },
+          storage_state: {},
+        }),
+      );
+      await Promise.resolve();
+    });
+    await waitForCondition(() =>
+      Boolean(container?.querySelector('[data-requests-identity="true"]')?.textContent?.includes('Loaded Admin')),
+    );
+
+    expect(container?.querySelector<HTMLButtonElement>('[data-request-replay="req-clean"]')?.disabled).toBe(false);
+    expect(container?.querySelector<HTMLButtonElement>('[data-request-replay="req-redacted"]')?.disabled).toBe(true);
+    expect(container?.querySelector('[data-request-disabled-reason="req-redacted"]')?.textContent).toContain(
+      'redacted query parameters',
+    );
+  });
+
+  test('RequestHistoryReplayView preserves active actorId on Refresh when FDA returns Guest without actor_id', async () => {
+    const cartDir = '/workspace/.worktrees/shop-app/cart-coupon';
+    const scopeKey = `${cartDir}::cart-coupon`;
+    useAppStudioDiagnosticsStore.getState().recordHttpRequest(scopeKey, {
+      id: 'req-preserve-actor',
+      method: 'GET',
+      url: '/api/v1/orders',
+      pathname: '/api/v1/orders',
+      sameOrigin: true,
+      status: 200,
+      ok: true,
+      durationMs: 6,
+      timestamp: Date.now(),
+      route: '/orders',
+    });
+    useAppStudioStageStore.setState({
+      selectedActorIdByDir: { [cartDir]: 'admin_1' },
+      previewAuthByDir: {
+        [cartDir]: {
+          schema_version: '1',
+          preview_port: 5173,
+          actors: [{ actor_id: 'admin_1', label: 'Cached Admin', role: 'superuser', available: true, authenticated: true }],
+          selected_actor_id: 'admin_1',
+          authenticated: true,
+          access_token: 'tok-cached',
+          token_type: 'bearer',
+          headers: { Authorization: 'Bearer tok-cached' },
+          storage_state: {},
+        },
+      },
+    });
+    mockState.previewAuthOverride = (body) => {
+      if (!body.actor_id) {
+        return Response.json({
+          schema_version: '1',
+          preview_port: 5173,
+          actors: [{ actor_id: 'admin_1', label: 'Admin', role: 'superuser', available: true, authenticated: true }],
+          selected_actor_id: null,
+          authenticated: false,
+          access_token: null,
+          token_type: 'bearer',
+          headers: {},
+          storage_state: {},
+        });
+      }
+      return Response.json({
+        schema_version: '1',
+        preview_port: 5173,
+        actors: [{ actor_id: 'admin_1', label: 'Refreshed Admin', role: 'superuser', available: true, authenticated: true }],
+        selected_actor_id: body.actor_id,
+        authenticated: true,
+        access_token: 'tok-refreshed-admin',
+        token_type: 'bearer',
+        headers: { Authorization: 'Bearer tok-refreshed-admin' },
+        storage_state: {},
+      });
+    };
+
+    mount(
+      React.createElement(RequestHistoryReplayView, {
+        targetDirectory: cartDir,
+        sliceId: 'cart-coupon',
+      }),
+    );
+    await waitForCondition(() => Boolean(container?.querySelector('[data-requests-identity="true"]')));
+
+    await act(async () => {
+      container?.querySelector<HTMLButtonElement>('[aria-label="Refresh test identities"]')?.click();
+    });
+    await waitForCondition(() =>
+      Boolean(container?.querySelector('[data-requests-identity="true"]')?.textContent?.includes('Refreshed Admin')),
+    );
+    expect(mockState.previewAuthCalls.at(-1)?.actor_id).toBe('admin_1');
+
+    await act(async () => {
+      container?.querySelector<HTMLButtonElement>('[data-request-replay="req-preserve-actor"]')?.click();
+    });
+    await act(async () => {
+      container?.querySelector<HTMLButtonElement>('[data-replay-confirm-send="req-preserve-actor"]')?.click();
+    });
+    await waitForCondition(() => mockState.proxyReadCalls.length === 1);
+    expect(mockState.proxyReadCalls[0]?.appAuthorization).toBe('Bearer tok-refreshed-admin');
+  });
+
+  test('AppOverviewView hides Open app users after 404 and supports per-card Retry on database errors', async () => {
+    mockState.proxyReadOverride = () =>
+      Response.json({
+        status: 404,
+        ok: false,
+        durationMs: 2,
+        contentType: 'application/json',
+        bodyText: '{"detail":"Not Found"}',
+        redirected: false,
+        redirectLocation: null,
+      });
+    mockState.databaseStatusOverride = () =>
+      Response.json({ error: 'database probe timed out' }, { status: 503 });
+
+    mount(<DataBackendPane initialSection="users" />);
+    await waitForCondition(() => Boolean(container?.querySelector('[data-app-overview-view="true"]')));
+    expect(container?.querySelector('[data-overview-open-users="true"]') === null).toBe(true);
+
+    await waitForCondition(() =>
+      Boolean(container?.querySelector('[data-overview-card="database"] [role="alert"] button')),
+    );
+    expect(container?.querySelector('[data-overview-card="database"]')?.textContent).toContain(
+      'database probe timed out',
+    );
+
+    mockState.databaseStatusOverride = null;
+    await act(async () => {
+      container?.querySelector<HTMLButtonElement>('[data-overview-card="database"] [role="alert"] button')?.click();
+    });
+    await waitForCondition(
+      () => container?.querySelector('[data-overview-card="database"] [role="alert"]') === null,
+    );
+    expect(container?.querySelector('[data-overview-card="database"]')?.textContent).toContain(
+      'PostgreSQL',
+    );
+  });
+
+  test('AppStudioStage clears previous-project diagnostics when switching projects on Preview tab, and EnvSecretsView resets drafts on runtime switch', async () => {
+    const projectADir = '/workspace/shop-app';
+    const projectBDir = '/workspace/other-app';
+    const projectBId = createProjectIdFromPath(projectBDir) ?? 'proj-other';
+    useProjectsStore.setState({
+      projects: [
+        { id: testProjectId, path: projectADir, label: 'shop-app' },
+        { id: projectBId, path: projectBDir, label: 'other-app' },
+      ],
+      activeProjectId: testProjectId,
+    });
+    useAppStudioDiagnosticsStore.getState().recordRuntimeError(`${projectADir}::root`, {
+      id: 'err-preview-a',
+      kind: 'error',
+      message: 'Preview tab error A',
+      previewPath: '/',
+      occurredAt: 100,
+    });
+    useAppStudioStore.setState({
+      activeStageTab: 'preview',
+      activeProjectId: testProjectId,
+      activeTargetDirectory: projectADir,
+      activeSliceId: null,
+    });
+
+    mount(<AppStudioStage />);
+    await flushMicrotasks();
+    expect(
+      useAppStudioDiagnosticsStore.getState().runtimeErrorsByScope[`${projectADir}::root`],
+    ).toHaveLength(1);
+
+    await act(async () => {
+      useAppStudioStore.setState({
+        activeProjectId: projectBId,
+        activeTargetDirectory: projectBDir,
+        activeSliceId: null,
+      });
+    });
+    await flushMicrotasks();
+    expect(
+      useAppStudioDiagnosticsStore.getState().runtimeErrorsByScope[`${projectADir}::root`],
+    ).toBeUndefined();
+
+    try {
+      mount(<DataBackendPane initialSection="env" />);
+      await waitForCondition(() => Boolean(container?.querySelector('[data-env-input="OPENAI_API_KEY"]')));
+      const secretInput = container?.querySelector<HTMLInputElement>('[data-env-input="OPENAI_API_KEY"]');
+      if (!secretInput) throw new Error('Missing secret input');
+      setInputValue(secretInput, 'sk-unsaved-draft');
+      expect(secretInput.value).toBe('sk-unsaved-draft');
+
+      await act(async () => {
+        switchRuntimeEndpoint({ apiBaseUrl: 'https://other-runtime.test', runtimeKey: 'rt-env-2' });
+      });
+      await waitForCondition(() =>
+        container?.querySelector<HTMLInputElement>('[data-env-input="OPENAI_API_KEY"]')?.value ===
+        'sk-test-secret-1234',
+      );
+      expect(
+        container?.querySelector<HTMLInputElement>('[data-env-input="OPENAI_API_KEY"]')?.value,
+      ).toBe('sk-test-secret-1234');
+    } finally {
+      await act(async () => {
+        mountedRoot?.unmount();
+        mountedRoot = null;
+      });
+      switchRuntimeEndpoint({ apiBaseUrl: 'https://local.test', runtimeKey: 'local' });
+      await flushMicrotasks();
+    }
   });
 });

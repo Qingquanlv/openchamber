@@ -14,7 +14,11 @@ import {
 } from '@/lib/app-studio/appMgmtSchemas';
 import { formatCaughtError, isAbortCause } from '@/lib/app-studio/appStudioUtils';
 import { useI18n } from '@/lib/i18n';
-import { getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
+import {
+  captureRuntimeInstance,
+  getRuntimeKey,
+  subscribeRuntimeEndpointChanged,
+} from '@/lib/runtime-switch';
 import { everyDelay } from '@/lib/timing/everyDelay';
 import type { PreviewAuthData } from '@/stores/appStudioStageHelpers';
 import {
@@ -26,6 +30,7 @@ import {
 import { useAppStudioStageStore } from '@/stores/useAppStudioStageStore';
 
 type StudioTableSchema = Awaited<ReturnType<typeof appStudioApi.listTables>>['tables'][number];
+type StudioTestsProjection = Awaited<ReturnType<typeof appStudioApi.getTests>>;
 type PreviewActor = PreviewAuthData['actors'][number];
 
 const EMPTY_TABLES: StudioTableSchema[] = [];
@@ -198,10 +203,15 @@ export function useClearDiagnosticsOnProjectChange(
 
 export function useEnsureStudioSettings(enabled: boolean, targetDirectory: string | null): void {
   const normalizedTargetDir = normalizeTargetDir(targetDirectory);
+  const runtimeKey = React.useSyncExternalStore(
+    subscribeRuntimeEndpointChanged,
+    getRuntimeKey,
+    getRuntimeKey,
+  );
   React.useEffect(() => {
     if (!enabled || !normalizedTargetDir) return;
     void useAppStudioStageStore.getState().loadSettings(normalizedTargetDir, { force: true });
-  }, [enabled, normalizedTargetDir]);
+  }, [enabled, normalizedTargetDir, runtimeKey]);
 }
 
 export function useStudioReadOnly(): boolean {
@@ -323,6 +333,34 @@ export function useStudioAuthorization(options: {
   };
 }
 
+function useStudioRecentVerification(options: {
+  enabled: boolean;
+  targetDirectory: string | null;
+  sliceId: string | null;
+}) {
+  const { t } = useI18n();
+  const { enabled, targetDirectory, sliceId } = options;
+  const normalizedTargetDir = normalizeTargetDir(targetDirectory);
+  const scopeKey =
+    enabled && normalizedTargetDir ? buildDiagnosticsScopeKey(normalizedTargetDir, sliceId) : '';
+
+  const query = useScopedStudioQuery<StudioTestsProjection>({
+    enabled: Boolean(enabled && normalizedTargetDir),
+    scopeKey,
+    errorFallback: t('studio.appMgmt.error.verification'),
+    resetDataOnError: false,
+    fetcher: (signal) =>
+      appStudioApi.getTests(normalizedTargetDir ?? '', sliceId ?? undefined, signal),
+  });
+
+  return {
+    status: query.status,
+    data: query.data,
+    error: query.error,
+    refresh: query.refresh,
+  };
+}
+
 export function useStudioOverviewSummary(options: {
   enabled: boolean;
   targetDirectory: string | null;
@@ -337,6 +375,7 @@ export function useStudioOverviewSummary(options: {
   const tablesList = useStudioTablesList({ enabled, targetDirectory });
   const baselines = useStudioBaselines({ enabled, targetDirectory, sliceId });
   const authorization = useStudioAuthorization({ enabled, targetDirectory, sliceId });
+  const verification = useStudioRecentVerification({ enabled, targetDirectory, sliceId });
   const runtimeErrors = useAppStudioDiagnosticsStore((state) =>
     scopeKey ? (state.runtimeErrorsByScope[scopeKey] ?? EMPTY_RUNTIME_ERRORS) : EMPTY_RUNTIME_ERRORS,
   );
@@ -346,12 +385,25 @@ export function useStudioOverviewSummary(options: {
       : EMPTY_RECORDED_REQUESTS,
   );
 
+  const refreshDbStatus = databaseStatus.refresh;
+  const refreshTables = tablesList.refresh;
+  const refreshBaselines = baselines.refresh;
+  const refreshAuthorization = authorization.refresh;
+  const refreshVerification = verification.refresh;
+
   const refreshAll = React.useCallback(() => {
-    databaseStatus.refresh();
-    tablesList.refresh();
-    baselines.refresh();
-    authorization.refresh();
-  }, [authorization, baselines, databaseStatus, tablesList]);
+    refreshDbStatus();
+    refreshTables();
+    refreshBaselines();
+    refreshAuthorization();
+    refreshVerification();
+  }, [
+    refreshAuthorization,
+    refreshBaselines,
+    refreshDbStatus,
+    refreshTables,
+    refreshVerification,
+  ]);
 
   return {
     scopeKey,
@@ -360,6 +412,7 @@ export function useStudioOverviewSummary(options: {
     tablesList,
     baselines,
     authorization,
+    verification,
     runtimeErrorCount: runtimeErrors.length,
     recordedRequestCount: recordedRequests.length,
     refreshAll,
@@ -378,18 +431,26 @@ export interface StudioTestIdentitiesResult {
 export function useStudioTestIdentities(options: {
   enabled: boolean;
   targetDirectory: string | null;
+  actorId?: string | null;
 }): StudioTestIdentitiesResult {
   const { t } = useI18n();
-  const { enabled, targetDirectory } = options;
+  const { enabled, targetDirectory, actorId } = options;
   const normalizedTargetDir = normalizeTargetDir(targetDirectory);
+  const normalizedActorId = actorId?.trim() || null;
   const scopeKey = enabled && normalizedTargetDir ? normalizedTargetDir : '';
+  const requestKey = scopeKey ? `${scopeKey}::${normalizedActorId ?? ''}` : '';
 
   const query = useScopedStudioQuery<PreviewAuthData>({
     enabled: Boolean(enabled && normalizedTargetDir),
     scopeKey,
+    requestKey,
     errorFallback: t('studio.appMgmt.error.identities'),
     resetDataOnError: false,
-    fetcher: () => appStudioApi.mintPreviewAuth({ targetDir: normalizedTargetDir ?? '' }),
+    fetcher: () =>
+      appStudioApi.mintPreviewAuth({
+        targetDir: normalizedTargetDir ?? '',
+        actorId: normalizedActorId ?? undefined,
+      }),
   });
 
   return {
@@ -505,6 +566,9 @@ export function useStudioAppUsers(options: {
     errorFallback,
     resetDataOnError: true,
     fetcher: async (signal) => {
+      if (!signal.aborted) {
+        setHttpError(null);
+      }
       const result = await appStudioApi.previewRead(
         {
           workspaceKey: trimmedKey,
@@ -568,6 +632,7 @@ export function useStudioAppUsers(options: {
 }
 
 export interface SafePreviewReplayState {
+  runtimeKey: string;
   scopeKey: string;
   requestId: string;
   status: 'loading' | 'loaded' | 'error';
@@ -576,9 +641,16 @@ export interface SafePreviewReplayState {
 }
 
 export function useSafePreviewReplay(scopeKey: string) {
+  const runtimeKey = React.useSyncExternalStore(
+    subscribeRuntimeEndpointChanged,
+    getRuntimeKey,
+    getRuntimeKey,
+  );
   const abortRef = React.useRef<AbortController | null>(null);
   const scopeRef = React.useRef(scopeKey);
   scopeRef.current = scopeKey;
+  const runtimeKeyRef = React.useRef(runtimeKey);
+  runtimeKeyRef.current = runtimeKey;
   const [replayState, setReplayState] = React.useState<SafePreviewReplayState | null>(null);
 
   React.useEffect(() => {
@@ -586,7 +658,7 @@ export function useSafePreviewReplay(scopeKey: string) {
       abortRef.current?.abort();
       abortRef.current = null;
     };
-  }, [scopeKey]);
+  }, [scopeKey, runtimeKey]);
 
   const cancelReplay = React.useCallback(() => {
     abortRef.current?.abort();
@@ -608,8 +680,11 @@ export function useSafePreviewReplay(scopeKey: string) {
       const controller = new AbortController();
       abortRef.current = controller;
       const capturedScope = scopeRef.current;
+      const capturedRuntimeKey = runtimeKeyRef.current;
+      const isCurrentRuntime = captureRuntimeInstance();
 
       setReplayState({
+        runtimeKey: capturedRuntimeKey,
         scopeKey: capturedScope,
         requestId: input.requestId,
         status: 'loading',
@@ -632,12 +707,15 @@ export function useSafePreviewReplay(scopeKey: string) {
           if (
             controller.signal.aborted ||
             abortRef.current !== controller ||
-            scopeRef.current !== capturedScope
+            scopeRef.current !== capturedScope ||
+            runtimeKeyRef.current !== capturedRuntimeKey ||
+            !isCurrentRuntime()
           ) {
             return;
           }
           abortRef.current = null;
           setReplayState({
+            runtimeKey: capturedRuntimeKey,
             scopeKey: capturedScope,
             requestId: input.requestId,
             status: 'loaded',
@@ -650,12 +728,15 @@ export function useSafePreviewReplay(scopeKey: string) {
             controller.signal.aborted ||
             isAbortCause(cause) ||
             abortRef.current !== controller ||
-            scopeRef.current !== capturedScope
+            scopeRef.current !== capturedScope ||
+            runtimeKeyRef.current !== capturedRuntimeKey ||
+            !isCurrentRuntime()
           ) {
             return;
           }
           abortRef.current = null;
           setReplayState({
+            runtimeKey: capturedRuntimeKey,
             scopeKey: capturedScope,
             requestId: input.requestId,
             status: 'error',
@@ -668,7 +749,10 @@ export function useSafePreviewReplay(scopeKey: string) {
   );
 
   return {
-    activeReplay: replayState && replayState.scopeKey === scopeKey ? replayState : null,
+    activeReplay:
+      replayState && replayState.scopeKey === scopeKey && replayState.runtimeKey === runtimeKey
+        ? replayState
+        : null,
     startReplay,
     cancelReplay,
   };

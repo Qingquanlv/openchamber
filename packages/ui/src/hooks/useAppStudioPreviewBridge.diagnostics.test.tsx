@@ -212,6 +212,34 @@ describe('usePreviewPostMessageBridge diagnostics recording', () => {
     }
   });
 
+  test('normalizes /@fs/workspace worktree paths against targetDirectory', () => {
+    const worktreeDir = '/workspace/.worktrees/shop-app/s1';
+    const bridge = mountBridge({
+      targetDirectory: worktreeDir,
+      sliceId: 's1',
+      previewOrigin: null,
+      previewPath: '/orders',
+    });
+    const scopeKey = buildDiagnosticsScopeKey(worktreeDir, 's1');
+    try {
+      bridge.dispatch('https://studio.test', 'runtime-error', {
+        kind: 'error',
+        message: 'Worktree fs path error',
+        filename: '/@fs/workspace/.worktrees/shop-app/s1/frontend/src/Orders.tsx?t=456',
+        lineno: 12,
+        route: '/orders',
+        timestamp: 1500,
+      });
+      const errors =
+        useAppStudioDiagnosticsStore.getState().runtimeErrorsByScope[scopeKey] ??
+        EMPTY_RUNTIME_ERRORS;
+      expect(errors).toHaveLength(1);
+      expect(errors[0]?.filename).toBe('frontend/src/Orders.tsx');
+    } finally {
+      bridge.unmount();
+    }
+  });
+
   test('respects explicit sliceId null and falls back to activeSliceId only when targetDirectory matches', () => {
     const bridge = mountBridge({
       targetDirectory: '/repo/app',

@@ -1,7 +1,6 @@
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { normalizePreviewSourcePath } from '@/lib/app-studio/urlSanitizer';
 import { useI18n, type I18nKey } from '@/lib/i18n';
@@ -15,6 +14,7 @@ import {
 import { useAppStudioStageStore } from '@/stores/useAppStudioStageStore';
 import { normalizeStudioDirectory } from '../sidebar/projectRequirementModel';
 import { studioBadge } from '../studioStatus';
+import { CompactSearchInput } from './CompactSearchInput';
 
 type TimeWindowId = 'all' | '5m' | '15m' | '1h';
 type ErrorKindFilter = 'all' | 'error' | 'unhandledrejection' | 'http-error' | 'compile-error';
@@ -118,6 +118,23 @@ const FrontendErrorsContent: React.FC<FrontendErrorsViewProps> = ({ targetDirect
         </div>
 
         <div className="flex shrink-0 flex-nowrap items-center gap-1.5">
+          <div data-errors-kind-strip="true" className="flex shrink-0 flex-nowrap items-center gap-1">
+            {ERROR_KIND_OPTIONS.map((option) => (
+              <Button
+                key={option.id}
+                type="button"
+                size="sm"
+                variant="chip"
+                aria-pressed={kindFilter === option.id}
+                data-errors-kind-chip={option.id}
+                onClick={() => setKindFilter(option.id)}
+                className="shrink-0"
+              >
+                {t(option.labelKey)}
+              </Button>
+            ))}
+          </div>
+
           <Select value={timeWindow} onValueChange={(next) => { if (isTimeWindowId(next)) setTimeWindow(next); }}>
             <SelectTrigger aria-label={t('studio.appMgmt.errors.timeFilterAria')} data-errors-time-filter="true" className="shrink-0">
               <SelectValue>{t(selectedWindow.labelKey)}</SelectValue>
@@ -129,30 +146,15 @@ const FrontendErrorsContent: React.FC<FrontendErrorsViewProps> = ({ targetDirect
             </SelectContent>
           </Select>
 
-          <div className="relative flex w-44 shrink-0 items-center">
-            <Icon name="search" className="pointer-events-none absolute inset-s-2 size-3.5 text-muted-foreground" />
-            <Input
-              type="text"
-              value={routeSearch}
-              onChange={(event) => setRouteSearch(event.target.value)}
-              placeholder={t('studio.appMgmt.errors.routeSearchPlaceholder')}
-              aria-label={t('studio.appMgmt.errors.routeSearchAria')}
-              data-errors-route-search="true"
-              className="pe-8 ps-7"
-            />
-            {routeSearch ? (
-              <Button
-                type="button"
-                size="icon"
-                variant="ghost"
-                aria-label={t('studio.appMgmt.errors.clearSearchAria')}
-                onClick={() => setRouteSearch('')}
-                className="absolute inset-e-0 text-muted-foreground"
-              >
-                <Icon name="close" className="size-3.5" />
-              </Button>
-            ) : null}
-          </div>
+          <CompactSearchInput
+            value={routeSearch}
+            onChange={setRouteSearch}
+            placeholder={t('studio.appMgmt.errors.routeSearchPlaceholder')}
+            aria-label={t('studio.appMgmt.errors.routeSearchAria')}
+            clearAriaLabel={t('studio.appMgmt.errors.clearSearchAria')}
+            data-errors-route-search="true"
+            wrapperClassName="w-44 shrink-0"
+          />
 
           <Button
             type="button"
@@ -167,26 +169,6 @@ const FrontendErrorsContent: React.FC<FrontendErrorsViewProps> = ({ targetDirect
             <span>{t('studio.appMgmt.errors.clearAll')}</span>
           </Button>
         </div>
-      </div>
-
-      <div
-        data-errors-kind-strip="true"
-        className="flex shrink-0 flex-nowrap items-center gap-1.5 overflow-x-auto border-b border-edge-muted px-3 py-1.5"
-      >
-        {ERROR_KIND_OPTIONS.map((option) => (
-          <Button
-            key={option.id}
-            type="button"
-            size="xs"
-            variant="chip"
-            aria-pressed={kindFilter === option.id}
-            data-errors-kind-chip={option.id}
-            onClick={() => setKindFilter(option.id)}
-            className="shrink-0"
-          >
-            {t(option.labelKey)}
-          </Button>
-        ))}
       </div>
 
       {errors.length === 0 ? (

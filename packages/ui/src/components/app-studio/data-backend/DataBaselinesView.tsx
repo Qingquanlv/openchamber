@@ -12,13 +12,42 @@ import { getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-sw
 import { cn } from '@/lib/utils';
 import { useAppStudioStageStore } from '@/stores/useAppStudioStageStore';
 import { normalizeStudioDirectory } from '../sidebar/projectRequirementModel';
-import { statusFill, statusText, studioBadge } from '../studioStatus';
+import { type BadgeTone, statusFill, statusText, studioBadge } from '../studioStatus';
 
 export interface DataBaselinesViewProps {
   targetDirectory: string;
   sliceId: string | null;
   readOnly?: boolean;
 }
+
+type BaselineCheckItem = StudioBaselineEntryV1['forbidden_checks'][number];
+
+const BaselineCheckList: React.FC<{
+  checks: readonly BaselineCheckItem[];
+  toneForCheck: (check: BaselineCheckItem) => BadgeTone;
+  t: ReturnType<typeof useI18n>['t'];
+}> = ({ checks, toneForCheck, t }) => (
+  <ul className="space-y-1">
+    {checks.map((check, checkIndex) => {
+      const badge = studioBadge(toneForCheck(check));
+      const checkId = `${check.table}.${check.column}=${check.value}:${check.expect}:${checkIndex}`;
+      return (
+        <li key={checkId} className="flex flex-wrap items-center gap-1.5">
+          <code dir="ltr" className="font-mono text-foreground">
+            {check.table}.{check.column} = {check.value}
+          </code>
+          <span className={cn('rounded px-1.5 py-0.5 font-medium', badge.className)}>
+            {t(
+              check.expect === 'absent'
+                ? 'studio.appMgmt.baselines.checkAbsent'
+                : 'studio.appMgmt.baselines.checkPresent',
+            )}
+          </span>
+        </li>
+      );
+    })}
+  </ul>
+);
 
 const formatBytes = (bytes: number): string => {
   if (bytes < 1024) return `${bytes} B`;
@@ -84,11 +113,11 @@ const DataBaselinesContent: React.FC<DataBaselinesViewProps> = ({
     const bid = baselineIdInput.trim();
     const ver = versionInput.trim();
     if (!mod || !bid || !ver) {
-      setCreateNotice({ ok: false, text: 'module、baseline_id 和 version 均不能为空。' });
+      setCreateNotice({ ok: false, text: t('studio.appMgmt.baselines.missingFieldsError') });
       return;
     }
     if (sourceMode === 'sql' && !dumpSqlInput.trim()) {
-      setCreateNotice({ ok: false, text: '请填写可重定位 SQL 内容，或切换为从当前数据库导出。' });
+      setCreateNotice({ ok: false, text: t('studio.appMgmt.baselines.missingSqlError') });
       return;
     }
 
@@ -107,9 +136,12 @@ const DataBaselinesContent: React.FC<DataBaselinesViewProps> = ({
       setSealedCatalog(res.catalog);
       setCreateNotice({
         ok: true,
-        text: `已封存基线 ${res.module}/${res.baseline_id}@v${res.version}（${
-          res.exported_live_db ? '实时库导出' : 'SQL 导入'
-        }）`,
+        text: t(
+          res.exported_live_db
+            ? 'studio.appMgmt.baselines.sealedLiveDb'
+            : 'studio.appMgmt.baselines.sealedSqlImport',
+          { label: `${res.module}/${res.baseline_id}@v${res.version}` },
+        ),
       });
       if (sourceMode === 'sql') {
         setDumpSqlInput('');
@@ -117,7 +149,7 @@ const DataBaselinesContent: React.FC<DataBaselinesViewProps> = ({
     } catch (err) {
       setCreateNotice({
         ok: false,
-        text: err instanceof Error ? err.message : '准备基线失败',
+        text: err instanceof Error ? err.message : t('studio.appMgmt.baselines.prepareFailed'),
       });
     } finally {
       setCreating(false);
@@ -138,13 +170,21 @@ const DataBaselinesContent: React.FC<DataBaselinesViewProps> = ({
       setRestoreNotice({
         ok: res.ok,
         text: res.ok
-          ? `已恢复基线 ${entry.module}/${entry.baseline_id}@v${entry.version}（${res.mode} · 通过 ${res.checks_passed} 项校验）`
-          : res.errors.join('；') || `恢复基线 ${entry.baseline_id} 失败`,
+          ? t('studio.appMgmt.baselines.restoreSuccess', {
+              label: `${entry.module}/${entry.baseline_id}@v${entry.version}`,
+              mode: res.mode,
+              passed: res.checks_passed,
+            })
+          : res.errors.join('; ') ||
+            t('studio.appMgmt.baselines.restoreFailed', { id: entry.baseline_id }),
       });
     } catch (err) {
       setRestoreNotice({
         ok: false,
-        text: err instanceof Error ? err.message : `恢复基线 ${entry.baseline_id} 失败`,
+        text:
+          err instanceof Error
+            ? err.message
+            : t('studio.appMgmt.baselines.restoreFailed', { id: entry.baseline_id }),
       });
     } finally {
       setRestoringKey(null);
@@ -158,7 +198,7 @@ const DataBaselinesContent: React.FC<DataBaselinesViewProps> = ({
         className="flex h-full items-center justify-center gap-2 p-6 text-xs text-muted-foreground"
       >
         <Icon name="loader-4" className="size-4 animate-spin" />
-        <span>正在加载数据基线目录...</span>
+        <span>{t('studio.appMgmt.baselines.loadingCatalog')}</span>
       </div>
     );
   }
@@ -172,16 +212,13 @@ const DataBaselinesContent: React.FC<DataBaselinesViewProps> = ({
         <Icon name="error-warning" className={cn('size-6', statusText.error)} />
         <p className={statusText.error}>{error}</p>
         <Button type="button" size="sm" variant="outline" onClick={handleRefresh}>
-          重试
+          {t('studio.appMgmt.permissions.retry')}
         </Button>
       </div>
     );
   }
 
   const baselines = catalog?.baselines ?? [];
-  const presentBadge = studioBadge('neutral');
-  const absentBadge = studioBadge('warning');
-  const forbiddenBadge = studioBadge('error');
 
   return (
     <div
@@ -194,9 +231,9 @@ const DataBaselinesContent: React.FC<DataBaselinesViewProps> = ({
             <div className="flex min-w-0 flex-nowrap items-center gap-2">
               <Icon name="archive-stack" className="size-3.5 shrink-0 text-muted-foreground" />
               <h3 className="truncate typography-ui-label font-semibold text-foreground">
-                已准备基线目录 ({baselines.length})
+                {t('studio.appMgmt.baselines.catalogTitle', { count: baselines.length })}
               </h3>
-              <span className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-muted/60 px-2 py-0.5 typography-micro font-medium text-foreground">
+              <span className="oc-tile-inset inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-0.5 typography-micro font-medium text-foreground">
                 <span
                   className={cn(
                     'size-1.5 shrink-0 rounded-full',
@@ -206,7 +243,11 @@ const DataBaselinesContent: React.FC<DataBaselinesViewProps> = ({
                   )}
                 />
                 <span className="whitespace-nowrap">
-                  {catalog?.database_configured ? '已配置数据库' : '未检测到数据库'}
+                  {t(
+                    catalog?.database_configured
+                      ? 'studio.appMgmt.baselines.dbConfigured'
+                      : 'studio.appMgmt.baselines.dbNotDetected',
+                  )}
                 </span>
               </span>
             </div>
@@ -226,11 +267,11 @@ const DataBaselinesContent: React.FC<DataBaselinesViewProps> = ({
               ) : null}
               <Button
                 type="button"
-                size="icon"
+                size="sm"
                 variant="ghost"
-                aria-label="刷新基线目录"
+                aria-label={t('studio.appMgmt.baselines.refreshAria')}
                 onClick={handleRefresh}
-                className="shrink-0"
+                className="oc-quiet-icon shrink-0"
               >
                 <Icon
                   name={loading ? 'loader-4' : 'refresh'}
@@ -287,10 +328,8 @@ const DataBaselinesContent: React.FC<DataBaselinesViewProps> = ({
                 <p>{t('studio.appMgmt.baselines.readOnlyEmpty')}</p>
               ) : (
                 <>
-                  <p>当前项目尚未在 `.fda/baselines/` 准备固定数据基线。</p>
-                  <p className="mt-1">
-                    按 AA 流程，请在下方提前准备并封存一组或多组基线（如 `base/seed0`），测试执行前按需恢复。
-                  </p>
+                  <p>{t('studio.appMgmt.baselines.writableEmptyLine1')}</p>
+                  <p className="mt-1">{t('studio.appMgmt.baselines.writableEmptyLine2')}</p>
                 </>
               )}
             </div>
@@ -310,12 +349,12 @@ const DataBaselinesContent: React.FC<DataBaselinesViewProps> = ({
                         <span className="truncate font-mono typography-ui-label font-semibold text-foreground" dir="ltr">
                           {entry.module}/{entry.baseline_id}
                         </span>
-                        <span className="shrink-0 rounded bg-muted/60 px-1.5 py-0.5 font-mono typography-micro text-muted-foreground" dir="ltr">
+                        <span className="oc-tile-inset shrink-0 rounded px-1.5 py-0.5 font-mono typography-micro text-muted-foreground" dir="ltr">
                           v{entry.version}
                         </span>
                         <span
                           data-baseline-integrity={entry.integrity_ok ? 'ok' : 'error'}
-                          className="inline-flex shrink-0 items-center gap-1 rounded bg-muted/60 px-1.5 py-0.5 typography-micro font-medium text-foreground"
+                          className="oc-tile-inset inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 typography-micro font-medium text-foreground"
                         >
                           <span
                             className={cn(
@@ -325,12 +364,18 @@ const DataBaselinesContent: React.FC<DataBaselinesViewProps> = ({
                                 : 'bg-[var(--status-error)]',
                             )}
                           />
-                          <span>{entry.integrity_ok ? 'SHA-256 完整' : '摘要异常'}</span>
+                          <span>
+                            {t(
+                              entry.integrity_ok
+                                ? 'studio.appMgmt.baselines.integrityOk'
+                                : 'studio.appMgmt.baselines.integrityError',
+                            )}
+                          </span>
                         </span>
                         <span
                           data-baseline-stored-badge={key}
                           title={t('studio.appMgmt.baselines.catalogVsLiveNote')}
-                          className="shrink-0 rounded bg-muted/60 px-1.5 py-0.5 typography-micro text-muted-foreground"
+                          className="oc-tile-inset shrink-0 rounded px-1.5 py-0.5 typography-micro text-muted-foreground"
                         >
                           {t('studio.appMgmt.baselines.storedSnapshotBadge')}
                         </span>
@@ -353,7 +398,7 @@ const DataBaselinesContent: React.FC<DataBaselinesViewProps> = ({
                               isRestoring && 'animate-spin',
                             )}
                           />
-                          <span>恢复此基线</span>
+                          <span>{t('studio.appMgmt.baselines.restoreAction')}</span>
                         </Button>
                       ) : null}
                     </div>
@@ -365,13 +410,26 @@ const DataBaselinesContent: React.FC<DataBaselinesViewProps> = ({
                     ) : null}
 
                     <div className="flex flex-wrap items-center gap-2 font-mono typography-micro text-muted-foreground tabular-nums">
-                      <span title={entry.dump_sha256} dir="ltr">
-                        dump: {entry.dump_sha256.slice(0, 12)} ({formatBytes(entry.dump_size_bytes)})
+                      <span title={entry.dump_sha256}>
+                        {t('studio.appMgmt.baselines.metaDump', {
+                          hash: entry.dump_sha256.slice(0, 12),
+                          size: formatBytes(entry.dump_size_bytes),
+                        })}
                       </span>
-                      <span dir="ltr">schema: {entry.schema_id}</span>
-                      <span>guarantees: {entry.guarantees.length}</span>
+                      <span>
+                        {t('studio.appMgmt.baselines.metaSchema', { id: entry.schema_id })}
+                      </span>
+                      <span>
+                        {t('studio.appMgmt.baselines.metaGuarantees', {
+                          count: entry.guarantees.length,
+                        })}
+                      </span>
                       {entry.forbidden_checks.length > 0 ? (
-                        <span>forbidden: {entry.forbidden_checks.length}</span>
+                        <span>
+                          {t('studio.appMgmt.baselines.metaForbidden', {
+                            count: entry.forbidden_checks.length,
+                          })}
+                        </span>
                       ) : null}
                     </div>
 
@@ -387,7 +445,7 @@ const DataBaselinesContent: React.FC<DataBaselinesViewProps> = ({
                             <span
                               key={tableName}
                               dir="ltr"
-                              className="rounded-md bg-muted/50 px-2 py-0.5 font-mono text-foreground"
+                              className="oc-tile-inset rounded-md px-2 py-0.5 font-mono text-foreground"
                             >
                               {tableName}
                             </span>
@@ -401,7 +459,7 @@ const DataBaselinesContent: React.FC<DataBaselinesViewProps> = ({
                         {entry.guarantees.map((guarantee) => (
                           <div
                             key={guarantee.name}
-                            className="space-y-1 rounded-md bg-muted/40 px-2.5 py-2"
+                            className="oc-tile-inset space-y-1 rounded-md px-2.5 py-2"
                           >
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span dir="ltr" className="font-mono font-semibold text-foreground">
@@ -413,7 +471,7 @@ const DataBaselinesContent: React.FC<DataBaselinesViewProps> = ({
                               {guarantee.auth_login_path ? (
                                 <span
                                   dir="ltr"
-                                  className="rounded bg-muted/60 px-1.5 py-0.5 font-mono text-muted-foreground"
+                                  className="oc-tile-inset rounded px-1.5 py-0.5 font-mono text-muted-foreground"
                                 >
                                   {guarantee.auth_login_path}
                                 </span>
@@ -429,35 +487,13 @@ const DataBaselinesContent: React.FC<DataBaselinesViewProps> = ({
                                     count: guarantee.checks.length,
                                   })}
                                 </p>
-                                <ul className="space-y-1">
-                                  {guarantee.checks.map((check, checkIndex) => {
-                                    const badge =
-                                      check.expect === 'absent' ? absentBadge : presentBadge;
-                                    const checkId = `${check.table}.${check.column}=${check.value}:${check.expect}:${checkIndex}`;
-                                    return (
-                                      <li
-                                        key={checkId}
-                                        className="flex flex-wrap items-center gap-1.5"
-                                      >
-                                        <code dir="ltr" className="font-mono text-foreground">
-                                          {check.table}.{check.column} = {check.value}
-                                        </code>
-                                        <span
-                                          className={cn(
-                                            'rounded px-1.5 py-0.5 font-medium',
-                                            badge.className,
-                                          )}
-                                        >
-                                          {t(
-                                            check.expect === 'absent'
-                                              ? 'studio.appMgmt.baselines.checkAbsent'
-                                              : 'studio.appMgmt.baselines.checkPresent',
-                                          )}
-                                        </span>
-                                      </li>
-                                    );
-                                  })}
-                                </ul>
+                                <BaselineCheckList
+                                  checks={guarantee.checks}
+                                  toneForCheck={(check) =>
+                                    check.expect === 'absent' ? 'warning' : 'neutral'
+                                  }
+                                  t={t}
+                                />
                               </div>
                             ) : null}
                           </div>
@@ -472,30 +508,11 @@ const DataBaselinesContent: React.FC<DataBaselinesViewProps> = ({
                             count: entry.forbidden_checks.length,
                           })}
                         </p>
-                        <ul className="space-y-1">
-                          {entry.forbidden_checks.map((check, checkIndex) => {
-                            const checkId = `${check.table}.${check.column}=${check.value}:${check.expect}:${checkIndex}`;
-                            return (
-                              <li key={checkId} className="flex flex-wrap items-center gap-1.5">
-                                <code dir="ltr" className="font-mono text-foreground">
-                                  {check.table}.{check.column} = {check.value}
-                                </code>
-                                <span
-                                  className={cn(
-                                    'rounded px-1.5 py-0.5 font-medium',
-                                    forbiddenBadge.className,
-                                  )}
-                                >
-                                  {t(
-                                    check.expect === 'absent'
-                                      ? 'studio.appMgmt.baselines.checkAbsent'
-                                      : 'studio.appMgmt.baselines.checkPresent',
-                                  )}
-                                </span>
-                              </li>
-                            );
-                          })}
-                        </ul>
+                        <BaselineCheckList
+                          checks={entry.forbidden_checks}
+                          toneForCheck={() => 'error'}
+                          t={t}
+                        />
                       </div>
                     ) : null}
 
@@ -534,7 +551,9 @@ const DataBaselinesContent: React.FC<DataBaselinesViewProps> = ({
           <section data-baselines-init-section="true" className="oc-tile rounded-xl p-4">
             <div className="flex items-center gap-2 border-b border-edge-muted pb-2.5">
               <Icon name="add" className="size-3.5 shrink-0 text-muted-foreground" />
-              <h3 className="typography-ui-label font-semibold text-foreground">前置准备新基线</h3>
+              <h3 className="typography-ui-label font-semibold text-foreground">
+                {t('studio.appMgmt.baselines.createTitle')}
+              </h3>
             </div>
 
             <form
@@ -544,7 +563,9 @@ const DataBaselinesContent: React.FC<DataBaselinesViewProps> = ({
             >
               <div className="flex flex-wrap items-end gap-2.5">
                 <label className="flex min-w-0 flex-[1_1_8rem] flex-col gap-1">
-                  <span className="typography-micro text-muted-foreground">模块 (module)</span>
+                  <span className="typography-micro text-muted-foreground">
+                    {t('studio.appMgmt.baselines.moduleField')}
+                  </span>
                   <input
                     type="text"
                     data-baseline-init-module="true"
@@ -555,7 +576,9 @@ const DataBaselinesContent: React.FC<DataBaselinesViewProps> = ({
                   />
                 </label>
                 <label className="flex min-w-0 flex-[1_1_9rem] flex-col gap-1">
-                  <span className="typography-micro text-muted-foreground">基线名 (baseline_id)</span>
+                  <span className="typography-micro text-muted-foreground">
+                    {t('studio.appMgmt.baselines.idField')}
+                  </span>
                   <input
                     type="text"
                     data-baseline-init-id="true"
@@ -566,7 +589,9 @@ const DataBaselinesContent: React.FC<DataBaselinesViewProps> = ({
                   />
                 </label>
                 <label className="flex w-24 shrink-0 flex-col gap-1">
-                  <span className="typography-micro text-muted-foreground">版本</span>
+                  <span className="typography-micro text-muted-foreground">
+                    {t('studio.appMgmt.baselines.versionField')}
+                  </span>
                   <input
                     type="text"
                     data-baseline-init-version="true"
@@ -592,7 +617,7 @@ const DataBaselinesContent: React.FC<DataBaselinesViewProps> = ({
                         : 'text-muted-foreground hover:text-foreground',
                     )}
                   >
-                    从当前数据库导出快照
+                    {t('studio.appMgmt.baselines.exportLiveDb')}
                   </button>
                   <button
                     type="button"
@@ -606,7 +631,7 @@ const DataBaselinesContent: React.FC<DataBaselinesViewProps> = ({
                         : 'text-muted-foreground hover:text-foreground',
                     )}
                   >
-                    导入可重定位 SQL
+                    {t('studio.appMgmt.baselines.importSql')}
                   </button>
                 </div>
               </div>
@@ -614,7 +639,7 @@ const DataBaselinesContent: React.FC<DataBaselinesViewProps> = ({
               {sourceMode === 'sql' ? (
                 <label className="flex flex-col gap-1">
                   <span className="typography-micro text-muted-foreground">
-                    可重定位 SQL 内容（禁止 CREATE/DROP DATABASE 与 \connect）
+                    {t('studio.appMgmt.baselines.sqlLabel')}
                   </span>
                   <textarea
                     rows={4}
@@ -639,7 +664,7 @@ const DataBaselinesContent: React.FC<DataBaselinesViewProps> = ({
                     name={creating ? 'loader-4' : 'check'}
                     className={cn('size-3.5', creating && 'animate-spin')}
                   />
-                  <span>准备并封存基线</span>
+                  <span>{t('studio.appMgmt.baselines.createAction')}</span>
                 </Button>
               </div>
 

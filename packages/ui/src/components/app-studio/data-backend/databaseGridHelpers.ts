@@ -25,6 +25,7 @@ export interface EditingCellState {
 export interface DbStatusNotice {
   tone: 'warning' | 'error';
   message: string;
+  detail?: string;
 }
 
 export function formatBaselineKey(
@@ -50,7 +51,7 @@ export function resolveDbStatusNotice(
   }
   if (!dbStatus.reachable) {
     const base = t('studio.appMgmt.overview.dbUnreachable', { engine: dbEngineLabel });
-    return { tone: 'error', message: dbStatus.error ? `${base} ${dbStatus.error}` : base };
+    return { tone: 'error', message: base, detail: dbStatus.error ?? undefined };
   }
   return null;
 }
@@ -75,7 +76,17 @@ export function formatCellValue(value: JsonValue | undefined): string {
   return JSON.stringify(value);
 }
 
-export function parseEditedCellValue(draft: string, isNull: boolean, columnType: string): JsonValue {
+export type CellValidationTranslator = (
+  key: 'studio.appMgmt.db.invalidInteger' | 'studio.appMgmt.db.invalidNumeric' | 'studio.appMgmt.db.invalidFloat',
+  params: { columnType: string; value: string },
+) => string;
+
+export function parseEditedCellValue(
+  draft: string,
+  isNull: boolean,
+  columnType: string,
+  t: CellValidationTranslator,
+): JsonValue {
   if (isNull) return null;
   const trimmed = draft.trim();
   const normalizedType = columnType.trim().toLowerCase();
@@ -89,7 +100,7 @@ export function parseEditedCellValue(draft: string, isNull: boolean, columnType:
       const parsed = Number(trimmed);
       return Number.isSafeInteger(parsed) ? parsed : trimmed;
     }
-    throw new Error(`无效的整数格式（${columnType}）：${draft}`);
+    throw new Error(t('studio.appMgmt.db.invalidInteger', { columnType, value: draft }));
   }
   if (normalizedType.startsWith('bool')) {
     if (trimmed.toLowerCase() === 'true') return true;
@@ -102,7 +113,7 @@ export function parseEditedCellValue(draft: string, isNull: boolean, columnType:
         return normalized;
       }
     }
-    throw new Error(`无效的数值格式（${columnType}）：${draft}`);
+    throw new Error(t('studio.appMgmt.db.invalidNumeric', { columnType, value: draft }));
   }
   if (
     normalizedType.startsWith('float') ||
@@ -115,7 +126,7 @@ export function parseEditedCellValue(draft: string, isNull: boolean, columnType:
         return parsed;
       }
     }
-    throw new Error(`无效的浮点数值（${columnType}）：${draft}`);
+    throw new Error(t('studio.appMgmt.db.invalidFloat', { columnType, value: draft }));
   }
   return draft;
 }

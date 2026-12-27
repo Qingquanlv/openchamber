@@ -13,11 +13,11 @@ import { useStudioErd, useStudioTablesAndRows, type StudioTablePage } from '@/ho
 import { appStudioApi, AppStudioApiError } from '@/lib/app-studio/apiClient';
 import type { JsonValue } from '@/lib/app-studio/apiSchemas';
 import type { StudioDatabaseStatusV1 } from '@/lib/app-studio/appMgmtSchemas';
-import { formatDbEngineLabel } from '@/lib/app-studio/urlSanitizer';
+import { formatDbEngineLabel, resolveDbStatusTone } from '@/lib/app-studio/urlSanitizer';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { normalizeStudioDirectory } from '../sidebar/projectRequirementModel';
-import { statusFill, statusText } from '../studioStatus';
+import { statusFill, statusText, studioBadge } from '../studioStatus';
 import { attachContextToChat, buildTableDraftPayload } from './chatContextBridge';
 import { DatabaseErdCanvas } from './DatabaseErdCanvas';
 import {
@@ -181,6 +181,7 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
         editingCell.draftValue,
         editingCell.isNull,
         editingCell.columnType,
+        t,
       );
       const updated = await appStudioApi.updateTableCell({
         targetDir: targetDirectory,
@@ -197,7 +198,7 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
           ? err.message
           : err instanceof Error
             ? err.message
-            : '单元格更新失败，已回滚';
+            : t('studio.appMgmt.db.cellUpdateFailed');
       setCellError(message);
       setEditingCell(null);
     } finally {
@@ -232,15 +233,15 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
       setResetBanner({
         ok: res.ok,
         message: res.ok
-          ? `已重置 ${label} 基线（${res.mode} · 通过 ${res.checks_passed} 项校验）`
-          : res.errors.join('；') || `重置 ${label} 基线失败`,
+          ? t('studio.appMgmt.db.resetSuccess', { label, mode: res.mode, passed: res.checks_passed })
+          : res.errors.join('; ') || t('studio.appMgmt.db.resetFailed', { label }),
       });
       reloadTables();
       reloadRows();
     } catch (err) {
       setResetBanner({
         ok: false,
-        message: err instanceof Error ? err.message : `重置 ${label} 基线失败`,
+        message: err instanceof Error ? err.message : t('studio.appMgmt.db.resetFailed', { label }),
       });
     } finally {
       setResettingSeed(false);
@@ -270,18 +271,13 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
     }
   };
 
-  const dbStatusDotClass =
-    dbStatus && dbStatus.configured && dbStatus.reachable && dbStatus.engine !== 'unsupported'
-      ? 'bg-[var(--status-success)]'
-      : !dbStatus?.configured || dbStatus?.engine === 'unsupported'
-        ? 'bg-[var(--status-warning)]'
-        : 'bg-[var(--status-error)]';
+  const dbBadge = dbStatus ? studioBadge(resolveDbStatusTone(dbStatus)) : null;
 
   const getCellTitle = (isPrimaryKey: boolean): string | undefined => {
     if (effectiveReadOnly || !page) return undefined;
-    if (page.primary_keys.length === 0) return '该表缺少主键，不支持在线编辑';
-    if (isPrimaryKey) return '主键列不支持在线编辑';
-    return '双击编辑单元格';
+    if (page.primary_keys.length === 0) return t('studio.appMgmt.db.noPrimaryKeyTitle');
+    if (isPrimaryKey) return t('studio.appMgmt.db.primaryKeyReadOnlyTitle');
+    return t('studio.appMgmt.db.doubleClickEditTitle');
   };
 
   return (
@@ -290,9 +286,11 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
         <div className="flex min-w-0 flex-nowrap items-center gap-2">
           {viewMode === 'grid' ? (
             <label className="flex min-w-0 shrink items-center gap-1.5 text-xs">
-              <span className="shrink-0 font-medium text-muted-foreground">数据表</span>
+              <span className="shrink-0 font-medium text-muted-foreground">
+                {t('studio.appMgmt.db.tableSelectLabel')}
+              </span>
               <select
-                aria-label="选择数据表"
+                aria-label={t('studio.appMgmt.db.tableSelectAria')}
                 data-db-table-select="true"
                 value={effectiveTable ?? ''}
                 onChange={(event) => handleSelectTable(event.target.value)}
@@ -300,7 +298,7 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
                 className="h-7 min-w-0 max-w-52 rounded-md border border-edge-muted bg-background px-2 font-mono text-xs text-foreground"
               >
                 {tables.length === 0 ? (
-                  <option value="">{tablesStatus === 'loaded' ? '暂无数据表' : '—'}</option>
+                  <option value="">{tablesStatus === 'loaded' ? t('studio.appMgmt.db.noTablesOption') : '-'}</option>
                 ) : (
                   tables.map((tbl) => (
                     <option key={tbl.table_name} value={tbl.table_name}>
@@ -313,23 +311,26 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
             </label>
           ) : (
             <span className="truncate typography-ui-label font-semibold text-foreground">
-              字段级 Foreign-Key ER 图
+              {t('studio.appMgmt.db.erdHeading')}
             </span>
           )}
 
-          {dbStatus && dbEngineLabel ? (
+          {dbStatus && dbEngineLabel && dbBadge ? (
             <span
               data-db-engine-badge={dbStatus.engine}
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-muted/60 px-2 py-0.5 typography-micro font-medium text-foreground"
+              className={cn(
+                'inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-0.5 typography-micro font-medium',
+                dbBadge.className,
+              )}
             >
-              <span className={cn('size-1.5 shrink-0 rounded-full', dbStatusDotClass)} />
+              <span className={cn('size-1.5 shrink-0 rounded-full', dbBadge.dotClassName)} />
               <span className="whitespace-nowrap">{dbEngineLabel}</span>
             </span>
           ) : null}
 
           {!effectiveReadOnly && availableBaselines.length > 1 ? (
             <select
-              aria-label="选择要恢复的数据基线"
+              aria-label={t('studio.appMgmt.db.baselineSelectAria')}
               data-db-baseline-select="true"
               value={effectiveBaseline ? formatBaselineKey(effectiveBaseline) : ''}
               onChange={(event) => setSelectedBaselineKey(event.target.value)}
@@ -360,7 +361,9 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
                 name={resettingSeed ? 'loader-4' : 'restart'}
                 className={cn('size-3.5 shrink-0 text-muted-foreground', resettingSeed && 'animate-spin')}
               />
-              <span>{effectiveBaseline ? `重置 ${effectiveBaseline.baseline_id}` : '重置 seed0'}</span>
+              <span>
+                {t('studio.appMgmt.db.resetAction', { id: effectiveBaseline?.baseline_id ?? 'seed0' })}
+              </span>
             </Button>
           ) : null}
 
@@ -374,7 +377,7 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
               className="shrink-0"
             >
               <Icon name="chat-forward" className="size-3.5 shrink-0 text-muted-foreground" />
-              <span>引用到对话</span>
+              <span>{t('studio.appMgmt.db.attachToChat')}</span>
             </Button>
           ) : null}
         </div>
@@ -403,7 +406,7 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
                   : 'text-muted-foreground hover:text-foreground',
               )}
             >
-              表格数据
+              {t('studio.appMgmt.db.viewModeGrid')}
             </button>
             <button
               type="button"
@@ -417,11 +420,11 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
                   : 'text-muted-foreground hover:text-foreground',
               )}
             >
-              字段 ERD
+              {t('studio.appMgmt.db.viewModeErd')}
             </button>
           </div>
 
-          <Button type="button" size="icon" variant="ghost" aria-label="刷新数据视图" onClick={handleRefresh} className="shrink-0">
+          <Button type="button" size="sm" variant="ghost" aria-label={t('studio.appMgmt.db.refreshAria')} onClick={handleRefresh} className="oc-quiet-icon shrink-0">
             <Icon name="refresh" className="size-3.5" />
           </Button>
         </div>
@@ -431,10 +434,17 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
         <div
           role={dbStatusNotice.tone === 'error' ? 'alert' : 'status'}
           data-db-status-notice="true"
-          className={cn('mx-3 mt-2 flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs', statusFill[dbStatusNotice.tone], statusText[dbStatusNotice.tone])}
+          className={cn('mx-3 mt-2 flex items-start gap-1.5 rounded-md px-3 py-1.5 text-xs', statusFill[dbStatusNotice.tone], statusText[dbStatusNotice.tone])}
         >
-          <Icon name="error-warning" className="size-3.5 shrink-0" />
-          <span className="min-w-0 [overflow-wrap:anywhere]">{dbStatusNotice.message}</span>
+          <Icon name="error-warning" className="mt-0.5 size-3.5 shrink-0" />
+          <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 [overflow-wrap:anywhere]">
+            <span>{dbStatusNotice.message}</span>
+            {dbStatusNotice.detail ? (
+              <code dir="ltr" className="font-mono typography-micro">
+                {dbStatusNotice.detail}
+              </code>
+            ) : null}
+          </div>
         </div>
       ) : null}
 
@@ -447,7 +457,7 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
             {resetBanner.ok ? <span className="size-1.5 shrink-0 rounded-full bg-[var(--status-success)]" /> : null}
             <span>{resetBanner.message}</span>
           </span>
-          <button type="button" aria-label="关闭基线提示" onClick={() => setResetBanner(null)} className="rounded p-0.5 hover:bg-background/50">
+          <button type="button" aria-label={t('studio.appMgmt.db.dismissBannerAria')} onClick={() => setResetBanner(null)} className="rounded p-0.5 hover:bg-background/50">
             <Icon name="close" className="size-3" />
           </button>
         </div>
@@ -463,7 +473,7 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
             <Icon name="error-warning" className="size-3.5 shrink-0" />
             <span>{cellError}</span>
           </div>
-          <button type="button" aria-label="关闭单元格错误" onClick={() => setCellError(null)} className="rounded p-0.5 hover:bg-background/50">
+          <button type="button" aria-label={t('studio.appMgmt.db.dismissErrorAria')} onClick={() => setCellError(null)} className="rounded p-0.5 hover:bg-background/50">
             <Icon name="close" className="size-3" />
           </button>
         </div>
@@ -474,16 +484,16 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
           {tablesStatus === 'loading' && tables.length === 0 ? (
             <div className="flex flex-1 items-center justify-center gap-2 text-xs text-muted-foreground">
               <Icon name="loader-4" className="size-4 animate-spin" />
-              <span>正在读取项目数据库定义...</span>
+              <span>{t('studio.appMgmt.db.loadingSchema')}</span>
             </div>
           ) : tables.length === 0 ? (
             <div className="flex flex-1 items-center justify-center p-6 text-xs text-muted-foreground">
-              当前工作区暂未检测到 SQLAlchemy / SQLModel / SQL DDL 数据表定义。
+              {t('studio.appMgmt.db.noSchemaFound')}
             </div>
           ) : rowsStatus === 'loading' && !page ? (
             <div className="flex flex-1 items-center justify-center gap-2 text-xs text-muted-foreground">
               <Icon name="loader-4" className="size-4 animate-spin" />
-              <span>正在查询 {effectiveTable} 数据行...</span>
+              <span>{t('studio.appMgmt.db.loadingRows', { table: effectiveTable ?? '' })}</span>
             </div>
           ) : page ? (
             <>
@@ -502,7 +512,7 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
                                 type="button"
                                 data-table-column-attach={col.name}
                                 onClick={() => handleAttachColumn(page.table_name, col)}
-                                title={`引用列 ${page.table_name}.${col.name} 到左侧对话`}
+                                title={t('studio.appMgmt.db.attachColumnTitle', { table: page.table_name, column: col.name })}
                                 className="inline-flex items-center gap-1 rounded font-mono font-semibold text-foreground transition-colors hover:text-primary hover:underline"
                               >
                                 <span>{col.name}</span>
@@ -536,7 +546,7 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
                             colSpan={Math.max(page.columns.length, 1)}
                             className="px-3 py-8 text-center text-xs text-muted-foreground"
                           >
-                            表 {page.table_name} 当前暂无数据行。
+                            {t('studio.appMgmt.db.tableEmpty', { table: page.table_name })}
                           </td>
                         </tr>
                       ) : (
@@ -620,12 +630,12 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
                                         ) : null}
                                         <button
                                           type="button"
-                                          aria-label="保存单元格"
+                                          aria-label={t('studio.appMgmt.db.saveCellAria')}
                                           disabled={savingCell}
                                           onClick={() => void handleCommitCellEdit()}
                                           className="rounded border border-border/70 bg-interactive-selection px-1.5 py-0.5 typography-micro font-medium text-foreground hover:bg-interactive-hover"
                                         >
-                                          存
+                                          {t('studio.appMgmt.db.saveCellShort')}
                                         </button>
                                       </div>
                                     ) : (
@@ -647,7 +657,7 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
                 <span className="min-w-0 truncate tabular-nums">
                   {effectiveReadOnly
                     ? t('studio.appMgmt.db.readOnlySummary', { count: page.total_count })
-                    : `共 ${page.total_count} 行 · 双击单元格可直接编辑（校验失败自动回滚）`}
+                    : t('studio.appMgmt.db.writableSummary', { count: page.total_count })}
                 </span>
                 <div className="flex shrink-0 flex-nowrap items-center gap-1.5">
                   <Select value={String(limit)} onValueChange={handlePageSizeChange}>
@@ -666,15 +676,15 @@ const DatabaseGridAndErdContent: React.FC<DatabaseGridAndErdViewProps> = ({
                       ))}
                     </SelectContent>
                   </Select>
-                  <Button type="button" size="xs" variant="outline" disabled={!canPrev} onClick={() => setOffset((prev) => Math.max(0, prev - limit))} className="shrink-0">
+                  <Button type="button" size="sm" variant="outline" disabled={!canPrev} onClick={() => setOffset((prev) => Math.max(0, prev - limit))} className="shrink-0">
                     <Icon name="arrow-left-s" className="size-3.5" />
-                    <span>上一页</span>
+                    <span>{t('studio.appMgmt.db.prevPage')}</span>
                   </Button>
                   <span className="shrink-0 whitespace-nowrap px-1 font-mono tabular-nums">
                     {page.total_count === 0 ? 0 : offset + 1}-{Math.min(offset + page.rows.length, page.total_count)} / {page.total_count}
                   </span>
-                  <Button type="button" size="xs" variant="outline" disabled={!canNext} onClick={() => setOffset((prev) => prev + limit)} className="shrink-0">
-                    <span>下一页</span>
+                  <Button type="button" size="sm" variant="outline" disabled={!canNext} onClick={() => setOffset((prev) => prev + limit)} className="shrink-0">
+                    <span>{t('studio.appMgmt.db.nextPage')}</span>
                     <Icon name="arrow-right-s" className="size-3.5" />
                   </Button>
                 </div>

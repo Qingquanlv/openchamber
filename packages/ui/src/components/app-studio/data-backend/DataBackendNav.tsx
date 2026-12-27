@@ -2,15 +2,15 @@ import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import type { IconName } from '@/components/icon/icons';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { ScrollShadow, ScrollShadowBands } from '@/components/ui/ScrollShadow';
 import { scrollTabsWithWheel } from '@/components/ui/tab-strip-wheel';
 import { useActiveStageTabRef } from '@/hooks/useAppStudioWorkspaceHooks';
 import type { StudioDatabaseStatusV1 } from '@/lib/app-studio/appMgmtSchemas';
-import { formatDbEngineLabel } from '@/lib/app-studio/urlSanitizer';
+import { formatDbEngineLabel, resolveDbStatusTone } from '@/lib/app-studio/urlSanitizer';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
-import { studioBadge, type BadgeTone } from '../studioStatus';
+import { studioBadge } from '../studioStatus';
+import { CompactSearchInput } from './CompactSearchInput';
 import type { DataBackendSectionId } from './dataBackendTypes';
 
 export interface DataBackendNavTableEntry {
@@ -61,11 +61,6 @@ interface DataBackendNavProps {
   dbStatus: StudioDatabaseStatusV1 | null;
   onSelect: (id: DataBackendSectionId) => void;
   onSelectTable: (tableName: string) => void;
-}
-
-function resolveDbBadgeTone(dbStatus: StudioDatabaseStatusV1): BadgeTone {
-  if (!dbStatus.configured || dbStatus.engine === 'unsupported') return 'warning';
-  return dbStatus.reachable ? 'success' : 'error';
 }
 
 export const DataBackendNav: React.FC<DataBackendNavProps> = ({
@@ -138,7 +133,7 @@ export const DataBackendNav: React.FC<DataBackendNavProps> = ({
   const showTableTree = isSearching ? matchingTables.length > 0 : tablesExpanded;
   const hasAnyMatches = filteredOverview || filteredGroups.length > 0;
   const dbEngineLabel = dbStatus ? formatDbEngineLabel(dbStatus.engine, t) : null;
-  const dbBadge = dbStatus ? studioBadge(resolveDbBadgeTone(dbStatus)) : null;
+  const dbBadge = dbStatus ? studioBadge(resolveDbStatusTone(dbStatus)) : null;
 
   const renderNavItem = (item: DataBackendNavItemDef) => {
     const active = item.id === activeId;
@@ -258,33 +253,16 @@ export const DataBackendNav: React.FC<DataBackendNavProps> = ({
       )}
     >
       <div className={cn('shrink-0', vertical ? 'px-2 pt-2 pb-1' : 'px-2 pt-1.5 pb-1')}>
-        <div className="relative">
-          <Icon
-            name="search"
-            className="pointer-events-none absolute inset-s-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
-          />
-          <Input
-            type="text"
-            value={searchQuery}
-            data-data-backend-nav-search="true"
-            onChange={(event) => onSearchChange(event.target.value)}
-            placeholder={t('studio.appMgmt.nav.searchPlaceholder')}
-            aria-label={t('studio.appMgmt.nav.searchAria')}
-            className={cn('ps-8', searchQuery ? 'pe-8' : 'pe-2.5')}
-          />
-          {searchQuery ? (
-            <Button
-              type="button"
-              size="icon"
-              variant="ghost"
-              aria-label={t('studio.appMgmt.nav.clearSearchAria')}
-              onClick={() => onSearchChange('')}
-              className="absolute inset-e-0 top-0 text-muted-foreground hover:text-foreground"
-            >
-              <Icon name="close" className="size-3.5" />
-            </Button>
-          ) : null}
-        </div>
+        <CompactSearchInput
+          value={searchQuery}
+          onChange={onSearchChange}
+          placeholder={t('studio.appMgmt.nav.searchPlaceholder')}
+          aria-label={t('studio.appMgmt.nav.searchAria')}
+          clearAriaLabel={t('studio.appMgmt.nav.clearSearchAria')}
+          data-data-backend-nav-search="true"
+          iconClassName="inset-s-2.5"
+          leadingPaddingClassName="ps-8"
+        />
       </div>
 
       <div className={cn('relative', vertical ? 'min-h-0 flex-1' : 'min-w-0')}>

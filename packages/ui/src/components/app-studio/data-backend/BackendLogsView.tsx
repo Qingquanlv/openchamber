@@ -1,7 +1,6 @@
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import {
   Select,
   SelectContent,
@@ -15,6 +14,7 @@ import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { normalizeStudioDirectory } from '../sidebar/projectRequirementModel';
 import { statusFill, statusText, studioBadge, type BadgeTone } from '../studioStatus';
+import { CompactSearchInput } from './CompactSearchInput';
 
 type LogLevelFilter = 'all' | StudioBackendLogLevel;
 
@@ -43,7 +43,6 @@ function logLevelTone(level: StudioBackendLogLevel): BadgeTone {
     case 'warn':
       return 'warning';
     case 'info':
-      return 'info';
     case 'debug':
       return 'neutral';
   }
@@ -130,33 +129,15 @@ const BackendLogsContent: React.FC<BackendLogsViewProps> = ({
             </SelectContent>
           </Select>
 
-          <div className="relative flex w-48 shrink-0 items-center">
-            <Icon
-              name="search"
-              className="pointer-events-none absolute inset-s-2 size-3.5 text-muted-foreground"
-            />
-            <Input
-              type="text"
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder={t('studio.appMgmt.logs.searchPlaceholder')}
-              aria-label={t('studio.appMgmt.logs.searchAria')}
-              data-logs-search="true"
-              className="pe-8 ps-7"
-            />
-            {search ? (
-              <Button
-                type="button"
-                size="icon"
-                variant="ghost"
-                aria-label={t('studio.appMgmt.logs.clearSearchAria')}
-                onClick={() => setSearch('')}
-                className="absolute inset-e-0 text-muted-foreground"
-              >
-                <Icon name="close" className="size-3.5" />
-              </Button>
-            ) : null}
-          </div>
+          <CompactSearchInput
+            value={search}
+            onChange={setSearch}
+            placeholder={t('studio.appMgmt.logs.searchPlaceholder')}
+            aria-label={t('studio.appMgmt.logs.searchAria')}
+            clearAriaLabel={t('studio.appMgmt.logs.clearSearchAria')}
+            data-logs-search="true"
+            wrapperClassName="w-48 shrink-0"
+          />
 
           <Button
             type="button"
@@ -173,7 +154,7 @@ const BackendLogsContent: React.FC<BackendLogsViewProps> = ({
 
           <Button
             type="button"
-            size="icon"
+            size="sm"
             variant="ghost"
             aria-label={t('studio.appMgmt.logs.refreshAria')}
             onClick={logsQuery.refresh}
