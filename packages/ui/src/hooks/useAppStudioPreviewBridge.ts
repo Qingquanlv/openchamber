@@ -6,12 +6,19 @@ import {
   isPathWithinRoot,
 } from '@/components/views/files/view/fileViewPaths';
 import { getHostCapabilities } from '@/lib/app-studio/hostCapabilities';
+import { httpRequestBridgePayloadSchema } from '@/lib/app-studio/appMgmtSchemas';
+import { normalizePreviewSourcePath, sanitizeRecordedUrl } from '@/lib/app-studio/urlSanitizer';
 import { studioHostApi } from '@/lib/app-studio/studioHostApi';
 import { captureRuntimeInstance, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { fetchDevServers, type DevServerDiscovery } from '@/lib/browser/devServers';
 import { afterDelay } from '@/lib/timing/afterDelay';
 import { isLoopbackHttpUrl } from '@/lib/url';
+import { normalizeStudioDirectory } from '@/components/app-studio/sidebar/projectRequirementModel';
 import { resolvePreviewWorkspaceKey, type PreviewTargetEntry } from '@/stores/appStudioStageHelpers';
+import {
+  buildDiagnosticsScopeKey,
+  useAppStudioDiagnosticsStore,
+} from '@/stores/useAppStudioDiagnosticsStore';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
 import {
   buildPreviewIframeSrc,
@@ -109,6 +116,8 @@ const runtimeErrorPayloadSchema = z.object({
   stack: z.string().optional(),
   status: z.number().optional(),
   url: z.string().optional(),
+  route: z.string().optional(),
+  timestamp: z.number().optional(),
 });
 
 const previewBridgeEnvelopeSchema = z.object({
@@ -119,6 +128,7 @@ const previewBridgeEnvelopeSchema = z.object({
     'route-changed',
     'routes-discovered',
     'runtime-error',
+    'http-request',
   ]),
   payload: z.unknown(),
 });
@@ -484,6 +494,7 @@ export function usePreviewPostMessageBridge(options: {
   enabled: boolean;
   iframeRef: React.RefObject<HTMLIFrameElement | null>;
   targetDirectory: string | null;
+  sliceId?: string | null;
   sessionId: string | null;
   previewPath: string;
   previewOrigin?: string | null;
@@ -496,6 +507,7 @@ export function usePreviewPostMessageBridge(options: {
     enabled,
     iframeRef,
     targetDirectory,
+    sliceId,
     sessionId,
     previewPath,
     previewOrigin: previewOriginOverride,
@@ -512,6 +524,8 @@ export function usePreviewPostMessageBridge(options: {
   previewPathRef.current = previewPath;
   const targetDirRef = React.useRef(targetDirectory);
   targetDirRef.current = targetDirectory;
+  const sliceIdRef = React.useRef(sliceId);
+  sliceIdRef.current = sliceId;
   const sessionIdRef = React.useRef(sessionId);
   sessionIdRef.current = sessionId;
   const onRouteSyncRef = React.useRef(onRouteSync);
@@ -606,22 +620,81 @@ export function usePreviewPostMessageBridge(options: {
         return;
       }
 
+      const resolveDiagnosticsContext = (dir: string | null) => {
+        const allowedOrigin = resolvePreviewPeerOrigin(previewOriginRef.current);
+        const allowedOrigins = allowedOrigin === '*' ? [window.location.origin] : [allowedOrigin];
+        if (!dir) return { allowedOrigins, scopeKey: '' };
+        const activeStudio = useAppStudioStore.getState();
+        const resolvedSlice =
+          sliceIdRef.current !== undefined
+            ? sliceIdRef.current
+            : normalizeStudioDirectory(dir) === normalizeStudioDirectory(activeStudio.activeTargetDirectory)
+              ? activeStudio.activeSliceId
+              : null;
+        return { allowedOrigins, scopeKey: buildDiagnosticsScopeKey(dir, resolvedSlice) };
+      };
+
       if (type === 'runtime-error') {
         const parsed = runtimeErrorPayloadSchema.safeParse(payload);
         if (!parsed.success) return;
+        const { allowedOrigins, scopeKey } = resolveDiagnosticsContext(targetDirRef.current);
+        const sanitizedUrl = parsed.data.url
+          ? sanitizeRecordedUrl(parsed.data.url, allowedOrigins)?.url ?? undefined
+          : undefined;
+        const normalizedFilename = parsed.data.filename
+          ? normalizePreviewSourcePath(parsed.data.filename, targetDirRef.current)
+          : undefined;
+        const occurredAt = parsed.data.timestamp && parsed.data.timestamp > 0 ? parsed.data.timestamp : Date.now();
         const errState: PreviewRuntimeErrorState = {
           kind: parsed.data.kind,
           message: parsed.data.message,
-          filename: parsed.data.filename,
+          filename: normalizedFilename,
           lineno: parsed.data.lineno,
           colno: parsed.data.colno,
           stack: parsed.data.stack,
           status: parsed.data.status,
-          url: parsed.data.url,
+          url: sanitizedUrl,
           previewPath: previewPathRef.current,
-          occurredAt: Date.now(),
+          occurredAt,
         };
         useAppStudioStageStore.getState().setPreviewRuntimeError(errState);
+        if (scopeKey) {
+          useAppStudioDiagnosticsStore.getState().recordRuntimeError(scopeKey, {
+            kind: errState.kind,
+            message: errState.message,
+            filename: errState.filename,
+            lineno: errState.lineno,
+            colno: errState.colno,
+            stack: errState.stack,
+            status: errState.status,
+            url: errState.url,
+            route: parsed.data.route ?? errState.previewPath,
+            previewPath: errState.previewPath,
+            occurredAt: errState.occurredAt,
+          });
+        }
+        return;
+      }
+
+      if (type === 'http-request') {
+        const parsed = httpRequestBridgePayloadSchema.safeParse(payload);
+        if (!parsed.success) return;
+        const { allowedOrigins, scopeKey } = resolveDiagnosticsContext(targetDirRef.current);
+        if (!scopeKey) return;
+        const sanitized = sanitizeRecordedUrl(parsed.data.url, allowedOrigins);
+        if (!sanitized || sanitized.internal) return;
+        useAppStudioDiagnosticsStore.getState().recordHttpRequest(scopeKey, {
+          method: parsed.data.method.toUpperCase(),
+          url: sanitized.url,
+          pathname: sanitized.pathname,
+          sameOrigin: sanitized.sameOrigin,
+          status: parsed.data.status,
+          ok: parsed.data.ok,
+          durationMs: parsed.data.durationMs,
+          timestamp: parsed.data.timestamp > 0 ? parsed.data.timestamp : Date.now(),
+          route: parsed.data.route || previewPathRef.current,
+          error: parsed.data.error,
+        });
       }
     };
 

@@ -5,7 +5,6 @@ import { Input } from '@/components/ui/input';
 import { useOpenApiDocument } from '@/hooks/useAppStudioDataBackend';
 import { useHostCapabilities } from '@/lib/app-studio/hostCapabilities';
 import { useI18n } from '@/lib/i18n';
-import { runtimeFetch } from '@/lib/runtime-fetch';
 import { afterDelay } from '@/lib/timing/afterDelay';
 import { cn } from '@/lib/utils';
 import {
@@ -14,7 +13,8 @@ import {
   useAppStudioStageStore,
 } from '@/stores/useAppStudioStageStore';
 import { normalizeStudioDirectory } from '../sidebar/projectRequirementModel';
-import { studioBadge, statusText, type BadgeTone } from '../studioStatus';
+import { httpMethodBadgeTone, studioBadge, statusText } from '../studioStatus';
+import { CompactSearchInput } from './CompactSearchInput';
 import { StudioQueryBody } from './StudioQueryBody';
 import { attachContextToChat, buildOpenApiDraftPayload } from './chatContextBridge';
 import {
@@ -25,27 +25,18 @@ import {
   type OpenApiSchemaNode,
   type ParsedOpenApiEndpoint,
 } from './openApiSpecParser';
+import { executeTryItRequest, type TryItResponseState } from './openApiTryItHelpers';
 
 interface OpenApiDocViewProps {
   targetDirectory: string;
   sliceId: string | null;
 }
 
-const METHOD_TONES = {
-  GET: 'success',
-  POST: 'info',
-  PUT: 'warning',
-  PATCH: 'warning',
-  DELETE: 'error',
-  OPTIONS: 'neutral',
-  HEAD: 'neutral',
-} satisfies Record<ParsedOpenApiEndpoint['method'], BadgeTone>;
-
 function MethodBadge({ method, onTint }: Pick<ParsedOpenApiEndpoint, 'method'> & { onTint?: boolean }) {
   return (
     <span className={cn(
       'inline-flex w-[4.5em] shrink-0 justify-center rounded-md py-0.5 font-mono typography-micro font-semibold',
-      onTint ? 'bg-background text-inherit' : studioBadge(METHOD_TONES[method]).className,
+      onTint ? 'bg-background text-inherit' : studioBadge(httpMethodBadgeTone(method)).className,
     )}>
       {method}
     </span>
@@ -138,36 +129,6 @@ function renderSchemaFields(
   );
 }
 
-function buildTryItRequestUrl(
-  baseUrl: string,
-  endpoint: ParsedOpenApiEndpoint,
-  paramDrafts: { [key: string]: string },
-): string {
-  let pathPart = endpoint.path;
-  const queryEntries: Array<[string, string]> = [];
-
-  for (const param of endpoint.parameters) {
-    const val = (paramDrafts[param.name] ?? '').trim();
-    if (param.in === 'path') {
-      pathPart = pathPart.replace(`{${param.name}}`, encodeURIComponent(val || param.name));
-    } else if (param.in === 'query' && val) {
-      queryEntries.push([param.name, val]);
-    }
-  }
-
-  pathPart = pathPart.replace(/\{([^}]+)\}/g, (_, rawName: string) => {
-    const val = (paramDrafts[rawName] ?? '').trim();
-    return encodeURIComponent(val || rawName);
-  });
-
-  const cleanBase = baseUrl.trim().replace(/\/+$/, '');
-  const cleanPath = pathPart.startsWith('/') ? pathPart : `/${pathPart}`;
-  const fullPath = `${cleanBase}${cleanPath}`;
-  if (queryEntries.length === 0) return fullPath;
-  const qs = new URLSearchParams(queryEntries).toString();
-  return fullPath.includes('?') ? `${fullPath}&${qs}` : `${fullPath}?${qs}`;
-}
-
 const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sliceId }) => {
   const { t } = useI18n();
   const detailRef = React.useRef<HTMLDivElement>(null);
@@ -185,16 +146,11 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
   const [pendingEndpoint, setPendingEndpoint] = React.useState<string | null>(null);
   const [tryError, setTryError] = React.useState<{ endpoint: string; message: string } | null>(null);
   const [lastPinnedHint, setLastPinnedHint] = React.useState<string | null>(null);
-  const [tryResponse, setTryResponse] = React.useState<{
-    endpoint: string;
-    status: number;
-    durationMs: number;
-    url: string;
-    bodyText: string;
-  } | null>(null);
+  const [tryResponse, setTryResponse] = React.useState<TryItResponseState | null>(null);
 
   const previewTargets = useAppStudioStageStore((state) => state.previewTargets);
   const defaultPreviewTarget = useAppStudioStageStore((state) => state.defaultPreviewTarget);
+  const previewOrigin = useAppStudioStageStore((state) => state.previewOrigin);
   const previewAuth = useAppStudioStageStore((state) => state.previewAuthByDir[targetDirectory]);
 
   const workspaceKey = resolvePreviewWorkspaceKey(sliceId, targetDirectory);
@@ -281,58 +237,29 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
     if (!activeEndpoint || pendingEndpoint) return;
     const endpoint = activeEndpoint.id;
     setTryResponse(null);
-    if (!cleanBaseUrl) {
-      setTryError({
-        endpoint,
-        message: isHostedStudio
-          ? '尚未就绪 Preview 服务地址，请在上方填写目标服务 Base URL 后再发送请求。'
-          : '请先在“应用设置”中绑定 Preview 端口，或在上方填写目标服务 Base URL 后再发送请求。',
-      });
-      return;
-    }
-    const headers = new Headers({ Accept: 'application/json' });
-    if (bearerToken.trim()) {
-      try {
-        headers.set('Authorization', `Bearer ${bearerToken.trim()}`);
-      } catch {
-        setTryError({ endpoint, message: t('studio.api.invalidToken') });
-        return;
-      }
-    }
-    const hasBodyMethod = activeEndpoint.method !== 'GET' && activeEndpoint.method !== 'HEAD';
-    const requestInit: RequestInit = {
-      method: activeEndpoint.method,
-      headers,
-    };
-    if (hasBodyMethod && activeBodyDraft.trim()) {
-      headers.set('Content-Type', 'application/json');
-      requestInit.body = activeBodyDraft;
-    }
-
     setPendingEndpoint(endpoint);
     setTryError(null);
-    const startedAt = performance.now();
     try {
-      const requestUrl = buildTryItRequestUrl(cleanBaseUrl, activeEndpoint, activeParamDrafts);
-      const response = await runtimeFetch(requestUrl, requestInit);
-      const rawText = await response.text();
-      let formattedBody = rawText;
-      if (rawText.trim()) {
-        try {
-          formattedBody = JSON.stringify(JSON.parse(rawText), null, 2);
-        } catch {
-          formattedBody = rawText;
-        }
-      }
-      setTryResponse({
-        endpoint,
-        status: response.status,
-        durationMs: Math.round(performance.now() - startedAt),
-        url: requestUrl,
-        bodyText: formattedBody,
+      const outcome = await executeTryItRequest({
+        targetDirectory,
+        sliceId,
+        cleanBaseUrl,
+        endpoint: activeEndpoint,
+        paramDrafts: activeParamDrafts,
+        bearerToken,
+        bodyDraft: activeBodyDraft,
+        previewOrigin,
+        missingBaseMessage: t(
+          isHostedStudio ? 'studio.api.missingBaseHosted' : 'studio.api.missingBaseLocal',
+        ),
+        invalidTokenMessage: t('studio.api.invalidToken'),
+        requestFailedMessage: t('studio.api.requestFailed'),
       });
-    } catch (err) {
-      setTryError({ endpoint, message: err instanceof Error ? err.message : '请求执行失败' });
+      if ('error' in outcome) {
+        setTryError({ endpoint, message: outcome.error });
+      } else {
+        setTryResponse(outcome.response);
+      }
     } finally {
       setPendingEndpoint(null);
     }
@@ -356,7 +283,9 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
             </span>
           ) : null}
           {data && (
-            <span className="shrink-0 typography-meta text-muted-foreground tabular-nums">{filteredEndpoints.length} 个接口</span>
+            <span className="shrink-0 typography-meta text-muted-foreground tabular-nums">
+              {t('studio.api.endpointCount', { count: filteredEndpoints.length })}
+            </span>
           )}
         </div>
 
@@ -374,7 +303,7 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
                   : 'text-muted-foreground hover:text-foreground',
               )}
             >
-              全部接口
+              {t('studio.api.filterAll')}
             </button>
             <button
               type="button"
@@ -388,43 +317,28 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
                   : 'text-muted-foreground hover:text-foreground',
               )}
             >
-              仅看本次变更
+              {t('studio.api.filterChanged')}
             </button>
           </div>
 
-          <div className="relative flex min-w-0 flex-1 items-center">
-            <Icon name="search" className="pointer-events-none absolute inset-s-2 size-3.5 text-muted-foreground" />
-            <Input
-              ref={searchRef}
-              inputSize="compact"
-              type="text"
-              value={searchQuery}
-              onChange={(event) => setSearchQuery(event.target.value)}
-              placeholder="筛选路径或方法..."
-              aria-label="筛选接口"
-              className="pe-7 ps-7"
-            />
-            {searchQuery && (
-              <Button
-                type="button"
-                size="icon"
-                variant="ghost"
-                aria-label={t('sessions.sidebar.header.search.clear')}
-                className="absolute inset-e-0 size-7 text-muted-foreground"
-                onClick={clearSearch}
-              >
-                <Icon name="close" className="size-3.5" />
-              </Button>
-            )}
-          </div>
+          <CompactSearchInput
+            inputRef={searchRef}
+            value={searchQuery}
+            onChange={setSearchQuery}
+            onClear={clearSearch}
+            placeholder={t('studio.api.searchPlaceholder')}
+            aria-label={t('studio.api.searchAria')}
+            clearAriaLabel={t('sessions.sidebar.header.search.clear')}
+            wrapperClassName="min-w-0 flex-1"
+          />
 
           <Button
             type="button"
-            size="icon"
+            size="sm"
             variant="ghost"
-            aria-label="刷新 OpenAPI"
+            aria-label={t('studio.api.refreshAria')}
             onClick={refresh}
-            className="oc-quiet-icon size-7 shrink-0 rounded-lg"
+            className="oc-quiet-icon shrink-0"
           >
             <Icon name={status === 'loading' ? 'loader-4' : 'refresh'} className={cn('size-3.5', status === 'loading' && 'animate-spin')} />
           </Button>
@@ -465,7 +379,7 @@ const OpenApiDocContent: React.FC<OpenApiDocViewProps> = ({ targetDirectory, sli
                         onClick={() => setSelectedEndpointId(ep.id)}
                         className={cn(
                           'relative flex min-w-0 items-start gap-2 rounded-lg p-2 text-start transition-colors pointer-coarse:min-h-11',
-                          statusText[METHOD_TONES[ep.method]],
+                          statusText[httpMethodBadgeTone(ep.method)],
                           selected
                             ? 'bg-[color-mix(in_srgb,currentColor_21%,var(--background))] focus-visible:bg-[color-mix(in_srgb,currentColor_29%,var(--background))] before:absolute before:inset-s-0 before:inset-y-1.5 before:w-[3px] before:rounded-full before:bg-current'
                             : 'bg-[color-mix(in_srgb,currentColor_8%,var(--background))] hover:bg-[color-mix(in_srgb,currentColor_14%,var(--background))] focus-visible:bg-[color-mix(in_srgb,currentColor_14%,var(--background))]',
