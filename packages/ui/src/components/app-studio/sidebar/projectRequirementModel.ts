@@ -90,6 +90,7 @@ export type FdaTreesLookup =
 
 const EXTERNAL_WORKTREE_PATTERN = /(?:^|\/)\.worktrees\/([^/]+)\/([^/]+)(?:\/|$)/;
 const OPENCHAMBER_WORKTREE_PATTERN = /(?:^|\/)\.openchamber\/worktrees\/([^/]+)(?:\/|$)/;
+const FDA_WORKTREE_PATTERN = /(?:^|\/)fda\/worktrees\/([^/]+)\/([^/]+)(?:\/|$)/;
 
 const FDA_SPECIALIST_AGENT_PREFIXES = ['fda-v1-', 'fda-task-runner'] as const;
 const SPECIALIST_METADATA_KEYS = [
@@ -136,7 +137,11 @@ export function isExternalWorktreePath(
       }
     }
   }
-  return EXTERNAL_WORKTREE_PATTERN.test(normalized) || OPENCHAMBER_WORKTREE_PATTERN.test(normalized);
+  return (
+    EXTERNAL_WORKTREE_PATTERN.test(normalized) ||
+    OPENCHAMBER_WORKTREE_PATTERN.test(normalized) ||
+    FDA_WORKTREE_PATTERN.test(normalized)
+  );
 }
 
 export function isHiddenChildOrSpecialistSession(session: RequirementSessionInput): boolean {

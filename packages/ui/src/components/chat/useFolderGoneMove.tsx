@@ -2,6 +2,8 @@ import React from 'react';
 
 import { MoveSessionDialog } from '@/components/session/MoveSessionDialog';
 import { collectSessionMoveDescendants } from '@/components/session/sidebar/sessions/sessionSubtreeActions';
+import { useHostCapabilities } from '@/lib/app-studio/hostCapabilities';
+import { resolveHostedStudioProjectRoot } from '@/lib/app-studio/hostedStudioSessionRecovery';
 import { useI18n } from '@/lib/i18n';
 import { nodeIdOfLocation } from '@/lib/locations/location';
 import { machineProjectOfSession, useNodeMark } from '@/lib/locations/nodes-store';
@@ -31,12 +33,20 @@ const useMachineCheckout = (sessionId: string | null, directory: string): string
 
 export const useFolderGoneMove = (sessionId: string | null, directory: string) => {
     const { t } = useI18n();
+    const { isHostedStudio } = useHostCapabilities();
     const [dialogOpen, setDialogOpen] = React.useState(false);
     const moving = useIsSessionWorktreeMovePending(sessionId ?? '');
     const nodeId = nodeIdOfLocation(directory);
     const machineCheckout = useMachineCheckout(sessionId, directory);
-    const moveToMachineCheckout = () => {
-        if (!machineCheckout || !sessionId) return;
+    const projects = useProjectsStore((state) => state.projects);
+    const activeProjectId = useProjectsStore((state) => state.activeProjectId);
+    const hostedProjectRoot = React.useMemo(() => {
+        if (!isHostedStudio) return null;
+        const resolved = resolveHostedStudioProjectRoot(projects, activeProjectId);
+        return resolved && resolved !== normalizePath(directory) ? resolved : null;
+    }, [activeProjectId, directory, isHostedStudio, projects]);
+    const moveToTarget = (projectDirectory: string) => {
+        if (!sessionId) return;
         const root = useGlobalSessionsStore.getState().entityById.get(sessionId);
         if (!root) return;
         requestSessionTreeMove({
@@ -44,11 +54,17 @@ export const useFolderGoneMove = (sessionId: string | null, directory: string) =
             root,
             descendants: collectSessionMoveDescendants(root, []),
             sourceDirectory: directory,
-            projectDirectory: machineCheckout,
+            projectDirectory,
             messages: buildSessionTreeMoveMessages(t, { success: 'sessions.moveSession.success', failure: 'sessions.moveSession.failed' }),
         });
     };
-    const run = !sessionId ? null : nodeId ? (machineCheckout ? moveToMachineCheckout : null) : () => setDialogOpen(true);
+    const run = !sessionId
+        ? null
+        : nodeId
+            ? (machineCheckout ? () => moveToTarget(machineCheckout) : null)
+            : hostedProjectRoot
+                ? () => moveToTarget(hostedProjectRoot)
+                : () => setDialogOpen(true);
     return {
         run,
         moving,
