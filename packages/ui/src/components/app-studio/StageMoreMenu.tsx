@@ -8,7 +8,9 @@ import {
 import { useHostCapabilities } from '@/lib/app-studio/hostCapabilities';
 import { getAppDownloadUrl } from '@/lib/app-studio/studioHostApi';
 import { useI18n } from '@/lib/i18n';
+import { cn } from '@/lib/utils';
 import { useAppStudioStageStore } from '@/stores/useAppStudioStageStore';
+import { useAppStudioStore } from '@/stores/useAppStudioStore';
 
 interface StageMoreMenuProps {
   targetDirectory?: string | null;
@@ -17,17 +19,25 @@ interface StageMoreMenuProps {
 export function StageMoreMenu({ targetDirectory }: StageMoreMenuProps) {
   const { t } = useI18n();
   const { studioAppId } = useHostCapabilities();
+  const activeStageTab = useAppStudioStore((state) => state.activeStageTab);
+  const setActiveStageTab = useAppStudioStore((state) => state.setActiveStageTab);
   const openCodeDrawer = useAppStudioStageStore((state) => state.openCodeDrawer);
   const label = t('documentToolbar.moreActions');
+  const viewingCode = activeStageTab === 'code';
   if (targetDirectory === undefined && !studioAppId) return null;
 
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
         data-preview-more-trigger="true"
+        data-stage-more-active={viewingCode ? 'true' : undefined}
         aria-label={label}
+        aria-description={viewingCode ? t('studio.stage.code') : undefined}
         title={label}
-        className="inline-flex size-7 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground transition-colors hover:bg-interactive-hover hover:text-foreground focus-visible:bg-interactive-hover data-[popup-open]:bg-interactive-selection data-[popup-open]:text-foreground"
+        className={cn(
+          'inline-flex size-7 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground transition-colors hover:bg-interactive-hover hover:text-foreground focus-visible:bg-interactive-hover data-[popup-open]:bg-interactive-selection data-[popup-open]:text-foreground',
+          viewingCode && 'bg-interactive-selection text-foreground',
+        )}
       >
         <Icon name="more" className="size-4" />
       </DropdownMenuTrigger>
@@ -36,6 +46,17 @@ export function StageMoreMenu({ targetDirectory }: StageMoreMenuProps) {
         data-preview-more-menu="true"
         className="w-48"
       >
+        {targetDirectory !== undefined && (
+          <DropdownMenuItem
+            data-stage-view-code="true"
+            aria-current={viewingCode ? 'page' : undefined}
+            onSelect={() => setActiveStageTab('code')}
+          >
+            <Icon name="code" />
+            {t('studio.preview.viewCode')}
+            {viewingCode ? <Icon name="check" className="ms-auto size-3.5 text-muted-foreground" /> : null}
+          </DropdownMenuItem>
+        )}
         {targetDirectory !== undefined && (
           <DropdownMenuItem
             data-stage-code-drawer-trigger="true"

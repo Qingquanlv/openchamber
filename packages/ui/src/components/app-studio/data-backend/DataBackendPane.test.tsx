@@ -2145,7 +2145,8 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
         container?.querySelector<HTMLButtonElement>('[data-case-open-source]')?.click();
       });
 
-      expect(container?.querySelector('[data-stage-tab="code"]')?.getAttribute('aria-selected')).toBe('true');
+      expect(container?.querySelector('[data-code-workspace-pane="true"]')).not.toBeNull();
+      expect(container?.querySelector('[data-preview-more-trigger]')?.getAttribute('data-stage-more-active')).toBe('true');
       expect(container?.querySelector('[data-code-subview="files"]')?.getAttribute('aria-selected')).toBe('true');
       expect(container?.querySelector(`[data-code-open-tabs] button[title="${source}"]`)?.textContent).toContain('expired-coupon.case.yaml');
       expect(useFilesViewTabsStore.getState().byRoot[root]?.selectedPath).toBe(source);

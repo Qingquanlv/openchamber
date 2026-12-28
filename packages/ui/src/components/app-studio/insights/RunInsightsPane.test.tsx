@@ -1919,10 +1919,16 @@ describe('RunInsightsPane', () => {
       expect(container?.querySelector('[data-run-insights-nav-item="tests"][aria-selected="true"]')).not.toBeNull();
       expect(container?.querySelector('[data-tests-hub-pane]')).not.toBeNull();
       expect(container?.querySelector('[data-run-insights-refresh]')).toBeNull();
+      const moreTrigger = container?.querySelector<HTMLButtonElement>('[data-preview-more-trigger]');
       await act(async () => {
-        container?.querySelector<HTMLButtonElement>('[data-stage-tab="code"]')?.click();
+        moreTrigger?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+        moreTrigger?.click();
+      });
+      await act(async () => {
+        document.querySelector<HTMLElement>('[data-stage-view-code]')?.click();
       });
       expect(container?.querySelector('[data-tests-hub-pane]')).toBeNull();
+      expect(container?.querySelector('[data-code-workspace-pane="true"]')).not.toBeNull();
       await act(async () => {
         container?.querySelector<HTMLButtonElement>('[data-stage-tab="insights"]')?.click();
       });

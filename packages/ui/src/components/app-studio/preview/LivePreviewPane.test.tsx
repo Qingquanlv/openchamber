@@ -1136,7 +1136,7 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     await flushMicrotasks();
     const header = container?.querySelector('[data-stage-topbar]');
     const tabs = header?.querySelectorAll('[role="tab"]');
-    expect(tabs).toHaveLength(5);
+    expect(tabs).toHaveLength(4);
     for (const tab of tabs ?? []) {
       expect(tab.textContent?.trim()).toBeTruthy();
       expect(Boolean(tab.querySelector('.sr-only'))).toBe(false);
@@ -1148,19 +1148,21 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     expect(toolbar?.querySelectorAll('[data-preview-viewport]')).toHaveLength(3);
     expect(header?.querySelector('[data-preview-port-trigger], [data-stage-code-drawer-trigger]')).toBeNull();
     const menu = await openMoreMenu();
-    expect(menu.querySelectorAll('[role="menuitem"]')).toHaveLength(1);
+    expect(menu.querySelectorAll('[role="menuitem"]')).toHaveLength(2);
+    expect(menu.querySelector('[data-stage-view-code]')).not.toBeNull();
     expect(menu.querySelector('[data-stage-code-drawer-trigger]')).not.toBeNull();
     expect(menu.querySelector('[data-stage-download-zip]')).toBeNull();
   });
 
-  test('hosted More offers only view changes and download code', async () => {
+  test('hosted More offers view code, view changes, and download code', async () => {
     const originalUrl = dom.location.href;
     try {
       dom.happyDOM.setURL('https://aba1-studio.localhost/');
       mount(<LivePreviewPane drawerTarget="/workspace/shop-app" />);
       await flushMicrotasks();
       const menu = await openMoreMenu();
-      expect(menu.querySelectorAll('[role="menuitem"]')).toHaveLength(2);
+      expect(menu.querySelectorAll('[role="menuitem"]')).toHaveLength(3);
+      expect(menu.querySelector('[data-stage-view-code]')).not.toBeNull();
       expect(menu.querySelector('[data-stage-code-drawer-trigger]')).not.toBeNull();
       expect(menu.querySelector('[data-stage-download-zip]')).not.toBeNull();
     } finally {
@@ -1276,7 +1278,7 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     }
   });
 
-  test('AppStudioStage renders a responsive five-tab topbar with merged preview toolbar, dynamic CTA transitions, and opens CodeWalkthroughDrawer', async () => {
+  test('AppStudioStage renders a responsive four-tab topbar with merged preview toolbar, dynamic CTA transitions, and opens CodeWalkthroughDrawer', async () => {
     mount(
       <AppStudioMainSplit>
         <div data-mock-chat="true">Chat Pane</div>
@@ -1293,13 +1295,12 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     expect(topbar?.querySelector('[data-preview-toolbar="true"]')).not.toBeNull();
 
     const tabs = Array.from(container?.querySelectorAll('[role="tab"]') ?? []);
-    expect(tabs.length).toBe(5);
+    expect(tabs.length).toBe(4);
     expect(tabs.map((tab) => tab.textContent?.trim())).toEqual([
       'Page preview',
       'Architecture',
       'Build & evaluation',
       'App management',
-      'Code',
     ]);
     const { useI18nStore } = await import('@/lib/i18n/store');
     await act(async () => {
@@ -1317,13 +1318,17 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
       expect(tab.className).toContain('shrink-0');
     }
 
-    const codeTab = queryButton(container, '[data-stage-tab="code"]');
+    expect(queryButton(container, '[data-stage-tab="code"]')).toBeNull();
+    const previewMoreMenu = await openMoreMenu();
+    const viewCodeItem = previewMoreMenu.querySelector<HTMLElement>('[data-stage-view-code]');
+    expect(viewCodeItem).not.toBeNull();
     await act(async () => {
-      codeTab?.click();
+      viewCodeItem?.click();
     });
     expect(container?.querySelector('[data-code-workspace-pane="true"]')).not.toBeNull();
     expect(topbar?.querySelector('[data-preview-toolbar="true"]')).toBeNull();
     const codeActions = await openMoreMenu();
+    expect(codeActions.querySelector('[data-stage-view-code]')).not.toBeNull();
     expect(codeActions.querySelector('[data-stage-code-drawer-trigger]')).not.toBeNull();
     expect(codeActions.querySelector('[data-preview-port-trigger]')).toBeNull();
     await act(async () => {
@@ -2445,9 +2450,11 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     expect(useAppStudioStore.getState().previewPath).toBe('/cart');
     expect(posted.some((m) => m.type === 'navigate' && m.payload?.path === '/cart')).toBe(true);
 
-    const codeTab = queryButton(container, '[data-stage-tab="code"]');
+    const moreMenu = await openMoreMenu();
+    const viewCodeItem = moreMenu.querySelector<HTMLElement>('[data-stage-view-code]');
+    expect(viewCodeItem).not.toBeNull();
     await act(async () => {
-      codeTab?.click();
+      viewCodeItem?.click();
     });
     await flushMicrotasks();
 

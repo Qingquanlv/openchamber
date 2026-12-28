@@ -36,7 +36,6 @@ const STAGE_TABS: ReadonlyArray<{ id: ActiveStageTab; labelKey: I18nKey }> = [
   { id: 'spec', labelKey: 'studio.stage.spec' },
   { id: 'insights', labelKey: 'studio.stage.insights' },
   { id: 'data-backend', labelKey: 'studio.stage.data' },
-  { id: 'code', labelKey: 'studio.stage.code' },
 ];
 
 export const AppStudioStage: React.FC = () => {
