@@ -18,8 +18,13 @@ FDA supplies role declarations, account bindings, database metadata, and case ev
 - `DataBackendPane` opens on `overview` by default and lifts `activeSection` above its keyed content subtree (`${normalizedTarget || '__none__'}::${effectiveSliceId || ''}`), so switching `sliceId` in the same directory keeps the user on the current section while resetting search, table selection, `usersMissingLive`, and `AppUsersView` pagination.
 - Hosted Studio keeps `kb`, `env`, and `settings` visible. `EnvSecretsView` keys state by runtime and workspace, locks `protected_env_keys`, omits them from submitted updates, blocks adding protected names client-side, and maps HTTP 403 `protected_env_key` responses directly without hiding the error behind the stage store.
 - `AppOverviewView` keeps identity, database, baseline, authorization, configuration, and verification load failures distinct from empty or unconfigured states, offers per-card retries on all async cards, and hides the App Users shortcut when `/api/v1/users/` 404 disabled live users.
+- Hosted Studio (`isHostedStudio`) automatically relocates an idle saved session whose merged FDA worktree directory is server-confirmed missing (along with its active descendants in that directory) back to the app project root via `hostedStudioSessionRecovery.ts`, heals a missing persisted `lastDirectory` back to the project root, and directs any fallback missing-folder move button straight to the project root instead of a folder chooser. Non-hosted surfaces keep missing-worktree moves manual.
 
 ## Decisions
+
+### Why Hosted Studio relocates missing-worktree sessions to the project root
+
+FDA slice merges delete the temporary slice worktree while preserving the conversation in OpenCode. In Hosted Studio (`allowMultiProject: false`, `allowDirectoryControls: false`), the container owns a single app root and exposes no sidebar or folder picker, so leaving a session on a deleted worktree either failed admission into a blank chat pane on fresh loads or locked the composer read-only. Relocating strictly in Hosted Studio after server-confirmed `'missing'` availability preserves full history and keeps the conversation writable while leaving multi-project local surfaces untouched.
 
 ### Why defer login until the preview opens
 

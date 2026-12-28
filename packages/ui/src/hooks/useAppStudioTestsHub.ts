@@ -415,11 +415,13 @@ export function useUnifiedTestsHub(options: {
 
       const workspaceKey = resolvePreviewWorkspaceKey(sliceId, normalizedTargetDir);
       const stageState = useAppStudioStageStore.getState();
-      const matchedTarget = resolveEffectivePreviewTarget(
-        stageState.previewTargets,
-        stageState.defaultPreviewTarget,
-        workspaceKey,
-      );
+      const matchedTarget = sliceId
+        ? (stageState.previewTargets.find((item) => item.workspaceKey === workspaceKey) ?? null)
+        : resolveEffectivePreviewTarget(
+            stageState.previewTargets,
+            stageState.defaultPreviewTarget,
+            workspaceKey,
+          );
       const frontendBaseUrl = matchedTarget
         ? formatPreviewTargetOrigin(matchedTarget)
         : undefined;

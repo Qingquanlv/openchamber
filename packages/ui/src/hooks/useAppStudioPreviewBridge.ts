@@ -14,7 +14,11 @@ import { fetchDevServers, type DevServerDiscovery } from '@/lib/browser/devServe
 import { afterDelay } from '@/lib/timing/afterDelay';
 import { isLoopbackHttpUrl } from '@/lib/url';
 import { normalizeStudioDirectory } from '@/components/app-studio/sidebar/projectRequirementModel';
-import { resolvePreviewWorkspaceKey, type PreviewTargetEntry } from '@/stores/appStudioStageHelpers';
+import {
+  findProjectDirForTarget,
+  resolvePreviewWorkspaceKey,
+  type PreviewTargetEntry,
+} from '@/stores/appStudioStageHelpers';
 import {
   buildDiagnosticsScopeKey,
   useAppStudioDiagnosticsStore,
@@ -96,6 +100,11 @@ const routeChangedPayloadSchema = z.object({
   path: z.string(),
 });
 
+const actorChangedPayloadSchema = z.object({
+  actorId: z.string().optional(),
+  role: z.string().optional(),
+});
+
 const routesDiscoveredPayloadSchema = z.object({
   routes: z
     .array(
@@ -127,6 +136,7 @@ const previewBridgeEnvelopeSchema = z.object({
     'element-text-edited',
     'route-changed',
     'routes-discovered',
+    'actor-changed',
     'runtime-error',
     'http-request',
   ]),
@@ -171,6 +181,11 @@ export type HostToPreviewMessage =
       source: 'oc-app-preview-host';
       type: 'set-preview-route';
       payload: { path: string };
+    }
+  | {
+      source: 'oc-app-preview-host';
+      type: 'capture-annotation-snapshot';
+      payload: { requestId: string; points: Array<[number, number]>; width: number; height: number };
     };
 
 function normalizePreviewRoutePath(path: string): string {
@@ -302,24 +317,42 @@ export function usePreviewIframeNavigation(options: {
   } = options;
   const storePreviewOrigin = useAppStudioStageStore((state) => state.previewOrigin);
   const previewOrigin = previewOriginOverride !== undefined ? previewOriginOverride : storePreviewOrigin;
+  const hasRegisteredTarget = useAppStudioStageStore((state) =>
+    state.previewTargets.some((entry) => entry.workspaceKey === workspaceKey),
+  );
+  const hasAnyRegisteredTargets = useAppStudioStageStore((state) => state.previewTargets.length > 0);
+  const hadRegisteredTargetRef = React.useRef(false);
+  if (hasRegisteredTarget) hadRegisteredTargetRef.current = true;
+  const workspaceQueryKey = previewOrigin
+    ? (hasRegisteredTarget
+        ? workspaceKey
+        : hasAnyRegisteredTargets || hadRegisteredTargetRef.current
+          ? 'default'
+          : undefined)
+    : undefined;
   const [navigation, setNavigation] = React.useState<{
     workspaceKey: string;
     previewReloadNonce: number;
     previewOrigin: string | null | undefined;
+    workspaceQueryKey: string | undefined;
     path: string;
     ticket?: string;
-  }>({ workspaceKey, previewReloadNonce, previewOrigin, path: previewPath });
-  const bootstrapKey = previewOrigin ? `${previewOrigin}\0${previewReloadNonce}` : null;
+  }>({ workspaceKey, previewReloadNonce, previewOrigin, workspaceQueryKey, path: previewPath });
+  const bootstrapKey = previewOrigin
+    ? `${previewOrigin}\0${workspaceQueryKey ?? ''}\0${previewReloadNonce}`
+    : null;
   const [bootstrappedKey, setBootstrappedKey] = React.useState<string | null>(null);
   const isCurrentNav =
     navigation.workspaceKey === workspaceKey &&
     navigation.previewReloadNonce === previewReloadNonce &&
-    navigation.previewOrigin === previewOrigin;
+    navigation.previewOrigin === previewOrigin &&
+    navigation.workspaceQueryKey === workspaceQueryKey;
   const effectivePath = isCurrentNav ? navigation.path : previewPath;
   const frameSrc = previewOrigin
     ? bootstrappedKey === bootstrapKey
       ? buildPreviewIframeSrc(workspaceKey, effectivePath, {
           previewOrigin,
+          workspaceQueryKey,
           ...(isCurrentNav && navigation.ticket ? { ticket: navigation.ticket } : {}),
         })
       : 'about:blank'
@@ -335,6 +368,7 @@ export function usePreviewIframeNavigation(options: {
   const prevReloadNonceRef = React.useRef(previewReloadNonce);
   const prevPreviewPathRef = React.useRef(previewPath);
   const prevPreviewOriginRef = React.useRef(previewOrigin);
+  const prevWorkspaceQueryKeyRef = React.useRef(workspaceQueryKey);
 
   // Clear any one-time gateway ticket once the preview is disabled/unmounted
   // (e.g. switching to a session without a live preview) so re-enabling uses
@@ -357,7 +391,7 @@ export function usePreviewIframeNavigation(options: {
     if (!appId) {
       completedBootstrapKeyRef.current = bootstrapKey;
       setBootstrappedKey(bootstrapKey);
-      setNavigation({ workspaceKey, previewReloadNonce, previewOrigin, path: previewPath });
+      setNavigation({ workspaceKey, previewReloadNonce, previewOrigin, workspaceQueryKey, path: previewPath });
       return;
     }
 
@@ -376,6 +410,7 @@ export function usePreviewIframeNavigation(options: {
           workspaceKey,
           previewReloadNonce,
           previewOrigin,
+          workspaceQueryKey,
           path: previewPath,
           ticket: res.ticket,
         });
@@ -385,7 +420,7 @@ export function usePreviewIframeNavigation(options: {
         completedBootstrapKeyRef.current = bootstrapKey;
         inFlightBootstrapKeyRef.current = null;
         setBootstrappedKey(bootstrapKey);
-        setNavigation({ workspaceKey, previewReloadNonce, previewOrigin, path: previewPath });
+        setNavigation({ workspaceKey, previewReloadNonce, previewOrigin, workspaceQueryKey, path: previewPath });
       });
 
     return () => {
@@ -394,7 +429,7 @@ export function usePreviewIframeNavigation(options: {
         inFlightBootstrapKeyRef.current = null;
       }
     };
-  }, [bootstrapKey, enabled, previewOrigin, previewPath, previewReloadNonce, studioAppIdOverride, workspaceKey]);
+  }, [bootstrapKey, enabled, previewOrigin, previewPath, previewReloadNonce, studioAppIdOverride, workspaceKey, workspaceQueryKey]);
 
   React.useEffect(() => {
     if (!enabled) return;
@@ -403,18 +438,20 @@ export function usePreviewIframeNavigation(options: {
     if (
       prevWorkspaceKeyRef.current !== workspaceKey ||
       prevReloadNonceRef.current !== previewReloadNonce ||
-      prevPreviewOriginRef.current !== previewOrigin
+      prevPreviewOriginRef.current !== previewOrigin ||
+      prevWorkspaceQueryKeyRef.current !== workspaceQueryKey
     ) {
       prevWorkspaceKeyRef.current = workspaceKey;
       prevReloadNonceRef.current = previewReloadNonce;
       prevPreviewOriginRef.current = previewOrigin;
+      prevWorkspaceQueryKeyRef.current = workspaceQueryKey;
       prevPreviewPathRef.current = previewPath;
       hasIframeLoadedRef.current = false;
       iframeReportedRouteRef.current = false;
       lastBridgeReportedPathRef.current = null;
       setRouteDraft(previewPath);
       if (!waitingForCrossOriginBootstrap) {
-        setNavigation({ workspaceKey, previewReloadNonce, previewOrigin, path: previewPath });
+        setNavigation({ workspaceKey, previewReloadNonce, previewOrigin, workspaceQueryKey, path: previewPath });
       }
       return;
     }
@@ -443,10 +480,10 @@ export function usePreviewIframeNavigation(options: {
           previewOrigin,
         );
       } else {
-        setNavigation({ workspaceKey, previewReloadNonce, previewOrigin, path: previewPath });
+        setNavigation({ workspaceKey, previewReloadNonce, previewOrigin, workspaceQueryKey, path: previewPath });
       }
     }
-  }, [bootstrapKey, enabled, iframeRef, previewOrigin, previewPath, previewReloadNonce, workspaceKey]);
+  }, [bootstrapKey, enabled, iframeRef, previewOrigin, previewPath, previewReloadNonce, workspaceKey, workspaceQueryKey]);
 
   const markIframeLoaded = React.useCallback(() => {
     hasIframeLoadedRef.current = true;
@@ -474,10 +511,10 @@ export function usePreviewIframeNavigation(options: {
         previewOrigin,
       );
       if (!posted) {
-        setNavigation({ workspaceKey, previewReloadNonce, previewOrigin, path: normalizedPath });
+        setNavigation({ workspaceKey, previewReloadNonce, previewOrigin, workspaceQueryKey, path: normalizedPath });
       }
     },
-    [iframeRef, previewOrigin, previewReloadNonce, workspaceKey],
+    [iframeRef, previewOrigin, previewReloadNonce, workspaceKey, workspaceQueryKey],
   );
 
   return {
@@ -492,6 +529,7 @@ export function usePreviewIframeNavigation(options: {
 
 export function usePreviewPostMessageBridge(options: {
   enabled: boolean;
+  draftMode?: boolean;
   iframeRef: React.RefObject<HTMLIFrameElement | null>;
   targetDirectory: string | null;
   sliceId?: string | null;
@@ -499,12 +537,14 @@ export function usePreviewPostMessageBridge(options: {
   previewPath: string;
   previewOrigin?: string | null;
   onRouteSync?: (path: string) => void;
+  onActorSync?: (actorId: string) => void;
   onRoutesDiscovered?: (routes: ReadonlyArray<{ path: string; label?: string }>) => void;
   onElementPicked?: (inspection: PreviewPickedElementInspection) => void;
   onElementTextEdited?: (edit: PreviewElementTextEdited) => void;
 }): void {
   const {
     enabled,
+    draftMode = false,
     iframeRef,
     targetDirectory,
     sliceId,
@@ -512,6 +552,7 @@ export function usePreviewPostMessageBridge(options: {
     previewPath,
     previewOrigin: previewOriginOverride,
     onRouteSync,
+    onActorSync,
     onRoutesDiscovered,
     onElementPicked,
     onElementTextEdited,
@@ -530,6 +571,8 @@ export function usePreviewPostMessageBridge(options: {
   sessionIdRef.current = sessionId;
   const onRouteSyncRef = React.useRef(onRouteSync);
   onRouteSyncRef.current = onRouteSync;
+  const onActorSyncRef = React.useRef(onActorSync);
+  onActorSyncRef.current = onActorSync;
   const onRoutesDiscoveredRef = React.useRef(onRoutesDiscovered);
   onRoutesDiscoveredRef.current = onRoutesDiscovered;
   const onElementPickedRef = React.useRef(onElementPicked);
@@ -541,7 +584,10 @@ export function usePreviewPostMessageBridge(options: {
     if (!enabled) return;
 
     const handleMessage = (event: MessageEvent) => {
-      if (event.origin !== resolvePreviewPeerOrigin(previewOriginRef.current)) return;
+      const originMatches = draftMode
+        ? event.origin === 'null' || event.origin === window.location.origin
+        : event.origin === resolvePreviewPeerOrigin(previewOriginRef.current);
+      if (!originMatches) return;
       const frameWindow = iframeRef.current?.contentWindow;
       if (!frameWindow || event.source !== frameWindow) return;
 
@@ -617,6 +663,14 @@ export function usePreviewPostMessageBridge(options: {
         const parsed = routesDiscoveredPayloadSchema.safeParse(payload);
         if (!parsed.success) return;
         onRoutesDiscoveredRef.current?.(parsed.data.routes);
+        return;
+      }
+
+      if (type === 'actor-changed') {
+        const parsed = actorChangedPayloadSchema.safeParse(payload);
+        if (!parsed.success) return;
+        const nextActor = parsed.data.actorId?.trim() || parsed.data.role?.trim();
+        if (nextActor) onActorSyncRef.current?.(nextActor);
         return;
       }
 
@@ -702,7 +756,7 @@ export function usePreviewPostMessageBridge(options: {
     return () => {
       window.removeEventListener('message', handleMessage);
     };
-  }, [enabled, iframeRef]);
+  }, [draftMode, enabled, iframeRef]);
 }
 
 function ownsPreviewPort(result: DevServerDiscovery, directory: string, port: number) {
@@ -743,6 +797,44 @@ export function useVerifiedStudioPreview(sliceId: string, directory: string, por
   const boundPort = useAppStudioStageStore((state) =>
     state.previewTargets.find((target) => target.workspaceKey === workspaceKey)?.port,
   );
+  const [runtimeEpoch, setRuntimeEpoch] = React.useState(0);
+  const syncedReqKeyRef = React.useRef<string | null>(null);
+
+  React.useEffect(() => {
+    return subscribeRuntimeEndpointChanged(() => {
+      syncedReqKeyRef.current = null;
+      setRuntimeEpoch((value) => value + 1);
+    });
+  }, []);
+
+  React.useEffect(() => {
+    if (!port || !isAbsolutePath(directory)) {
+      syncedReqKeyRef.current = null;
+      return;
+    }
+    const syncKey = `${runtimeEpoch}:${workspaceKey}:${port}`;
+    if (syncedReqKeyRef.current === syncKey) return;
+    const projectDir = findProjectDirForTarget(directory);
+    if (!projectDir) return;
+    const tree = useAppStudioStore.getState().requirementsByProject[projectDir];
+    const req = [...(tree?.active ?? []), ...(tree?.archived ?? [])].find((item) => item.slice_id === sliceId);
+    if (req?.preview_ready && !req.preview_dirty) {
+      syncedReqKeyRef.current = syncKey;
+      return;
+    }
+    const current = captureRuntimeInstance();
+    let cancelled = false;
+    void useAppStudioStore
+      .getState()
+      .loadProjectRequirements(projectDir, { force: true })
+      .then((loadedTree) => {
+        if (cancelled || !current() || !loadedTree) return;
+        syncedReqKeyRef.current = syncKey;
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [boundPort, directory, port, runtimeEpoch, sliceId, workspaceKey]);
 
   React.useEffect(() => {
     if (!loaded || !port || port === boundPort || !isAbsolutePath(directory)) return;
@@ -756,7 +848,13 @@ export function useVerifiedStudioPreview(sliceId: string, directory: string, por
       if (studio.previewTargetRegistration ||
         studio.previewTargets.find((target) => target.workspaceKey === workspaceKey)?.port !== boundPort) return;
       if (boundPort && ownsPreviewPort(result, directory, boundPort)) return;
-      if (ownsPreviewPort(result, directory, port)) void studio.registerPreviewTarget({ workspaceKey, port });
+      if (ownsPreviewPort(result, directory, port)) {
+        void studio.registerPreviewTarget({ workspaceKey, port }).then((ok) => {
+          if (ok && current()) {
+            void useAppStudioStageStore.getState().loadPreviewActors(directory);
+          }
+        });
+      }
     });
     return () => controller.abort();
   }, [boundPort, directory, loaded, port, workspaceKey]);

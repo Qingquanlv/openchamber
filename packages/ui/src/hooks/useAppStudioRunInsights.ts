@@ -668,7 +668,9 @@ export function useAppStudioRunInsights(options: {
     if (!entry) return;
     const subId = subscriberIdRef.current!;
     const prevMeta = entry.subscribers.get(subId);
+    const wasBusy = hasBusySubscriber(entry);
     entry.subscribers.set(subId, { followWorkflow });
+    const nowBusy = hasBusySubscriber(entry);
     syncVisibilityBinding(entry);
     const prevRev = lastRevisionRef.current;
     const revisionChanged = prevRev.scopeKey === scopeKey && prevRev.revision !== revision;
@@ -676,8 +678,10 @@ export function useAppStudioRunInsights(options: {
     if (revisionChanged) {
       triggerEntryFetch(entry, true);
     } else if (prevMeta && prevMeta.followWorkflow !== followWorkflow) {
-      if (followWorkflow === 'busy') {
+      if (nowBusy && !wasBusy) {
         triggerEntryFetch(entry, false);
+      } else if (wasBusy && !nowBusy) {
+        triggerEntryFetch(entry, true);
       }
       scheduleEntryPoll(entry);
     }

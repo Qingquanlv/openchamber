@@ -6,11 +6,21 @@ import {
   type ProjectRequirementGroup,
 } from '@/components/app-studio/sidebar/projectRequirementModel';
 import type { ProjectEntry } from '@/lib/api/types';
+import { useHostCapabilities } from '@/lib/app-studio/hostCapabilities';
+import {
+  recoverHostedStudioMissingDirectory,
+  relocateHostedStudioSessionIfDirectoryMissing,
+} from '@/lib/app-studio/hostedStudioSessionRecovery';
+import { isChatDirectoryPath } from '@/lib/chatDirectories';
+import { probeFolder, useFolderGone } from '@/lib/locations/folderPresence';
+import { normalizePath } from '@/lib/pathNormalization';
+import { getRuntimeKey } from '@/lib/runtime-switch';
 import { scopeKeyFor } from '@/stores/appStudioScope';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
-import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
+import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
+import { useGlobalSessionStatusStore } from '@/sync/global-session-status';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 
 function useResolvedActiveProject(): ProjectEntry | null {
@@ -88,6 +98,7 @@ export const AppStudioSyncHostContext = React.createContext(false);
 export function useAppStudioSync(options?: { enabled?: boolean; hostManaged?: boolean }): void {
   const managedByHost = React.useContext(AppStudioSyncHostContext);
   const enabled = (options?.enabled ?? true) && (options?.hostManaged === true || !managedByHost);
+  const { isHostedStudio } = useHostCapabilities();
   const projects = useProjectsStore((state) => state.projects);
   const activeProject = useResolvedActiveProject();
   const { isAppStudioMode } = useActiveProjectLayoutMode();
@@ -100,10 +111,20 @@ export function useAppStudioSync(options?: { enabled?: boolean; hostManaged?: bo
   const newSessionDraftOpen = useSessionUIStore((state) => Boolean(state.newSessionDraft?.open));
   const newSessionDraftDir = useSessionUIStore((state) => state.newSessionDraft?.directoryOverride ?? null);
   const currentDirectory = useDirectoryStore((state) => state.currentDirectory);
-  const currentSessionDir = useGlobalSessionsStore((state) => {
-    if (!currentSessionId) return null;
-    return state.entityById.get(currentSessionId)?.directory ?? null;
-  });
+  const currentSessionRecord = useGlobalSessionsStore((state) => (
+    currentSessionId ? state.entityById.get(currentSessionId) ?? null : null
+  ));
+  const currentSessionDir = currentSessionRecord ? resolveGlobalSessionDirectory(currentSessionRecord) : null;
+  const currentSessionOwnDir = currentSessionDir ?? currentSessionDirectory;
+  const currentSessionFolderGone = useFolderGone(
+    isHostedStudio && currentSessionId ? currentSessionOwnDir : null,
+  );
+  const currentSessionBusy = useGlobalSessionStatusStore((state) =>
+    Boolean(currentSessionId && state.activeSessionIds.has(currentSessionId)),
+  );
+  const activeSessionStatusCount = useGlobalSessionStatusStore((state) => state.activeSessionIds.size);
+  const wasCurrentSessionBusyRef = React.useRef(false);
+  const failedHostedRelocationsRef = React.useRef<Set<string>>(new Set());
 
   const projectEntries = React.useMemo(() => {
     const seen = new Set<string>();
@@ -138,6 +159,85 @@ export function useAppStudioSync(options?: { enabled?: boolean; hostManaged?: bo
     if (isExternalWorktreePath(activeProjectDir)) return;
     void warmupProjectSilent(activeProjectDir);
   }, [activeProjectDir, enabled, isAppStudioMode, warmupProjectSilent]);
+
+  React.useEffect(() => {
+    if (!enabled || !isHostedStudio || !activeProjectDir || !currentDirectory) return;
+    const normalizedCurrent = normalizePath(currentDirectory);
+    if (!normalizedCurrent || normalizedCurrent === activeProjectDir || isChatDirectoryPath(normalizedCurrent)) return;
+    void recoverHostedStudioMissingDirectory(normalizedCurrent, activeProjectDir);
+  }, [
+    activeProjectDir,
+    currentDirectory,
+    enabled,
+    isHostedStudio,
+  ]);
+
+  const activeProjectRequirements = useAppStudioStore((state) => (
+    activeProjectDir ? state.requirementsByProject[activeProjectDir] ?? null : null
+  ));
+
+  React.useEffect(() => {
+    const wasBusy = wasCurrentSessionBusyRef.current;
+    wasCurrentSessionBusyRef.current = currentSessionBusy;
+    if (!enabled || !isHostedStudio || !activeProjectDir || !currentSessionId || !currentSessionOwnDir) return;
+    if (currentSessionBusy) return;
+    const normalizedOwnDir = normalizePath(currentSessionOwnDir);
+    if (!normalizedOwnDir || normalizedOwnDir === activeProjectDir || isChatDirectoryPath(normalizedOwnDir)) return;
+    const listedActive = activeProjectRequirements?.active.some(
+      (item) => normalizePath(item.worktree_dir) === normalizedOwnDir,
+    ) ?? false;
+    if (wasBusy || (activeProjectRequirements !== null && !listedActive)) {
+      void probeFolder(normalizedOwnDir);
+    }
+  }, [
+    activeProjectDir,
+    activeProjectRequirements,
+    currentSessionBusy,
+    currentSessionId,
+    currentSessionOwnDir,
+    enabled,
+    isHostedStudio,
+  ]);
+
+  React.useEffect(() => {
+    if (
+      !enabled ||
+      !isHostedStudio ||
+      !activeProjectDir ||
+      !currentSessionId ||
+      !currentSessionRecord ||
+      currentSessionRecord.parentID ||
+      !currentSessionOwnDir ||
+      !currentSessionFolderGone ||
+      currentSessionBusy
+    ) {
+      return;
+    }
+    const normalizedOwnDir = normalizePath(currentSessionOwnDir);
+    if (!normalizedOwnDir || normalizedOwnDir === activeProjectDir) return;
+    const attemptKey = `${getRuntimeKey()}:${currentSessionId}:${normalizedOwnDir}`;
+    if (failedHostedRelocationsRef.current.has(attemptKey)) return;
+    let cancelled = false;
+    void relocateHostedStudioSessionIfDirectoryMissing(currentSessionRecord, activeProjectDir).then((result) => {
+      if (cancelled) return;
+      if (result.outcome === 'failed') {
+        failedHostedRelocationsRef.current.add(attemptKey);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    activeProjectDir,
+    activeSessionStatusCount,
+    currentSessionBusy,
+    currentSessionFolderGone,
+    currentSessionId,
+    currentSessionOwnDir,
+    currentSessionRecord,
+    enabled,
+    isHostedStudio,
+  ]);
 
   React.useEffect(() => {
     if (!enabled || !isAppStudioMode) return;

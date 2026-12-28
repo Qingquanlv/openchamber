@@ -3,6 +3,7 @@ import { directoryEnvironment } from './test-support/directoryEnvironment';
 import { buildProjectRequirementTree } from '@/components/app-studio/sidebar/projectRequirementModel';
 import { useProjectsStore } from './useProjectsStore';
 import { useDirectoryStore } from './useDirectoryStore';
+import { useInputStore } from '@/sync/input-store';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useAppStudioStore } from './useAppStudioStore';
 
@@ -199,6 +200,11 @@ describe('useAppStudioStore', () => {
     expect(useSessionUIStore.getState().newSessionDraft.directoryOverride).toBe(
       '/workspace/.worktrees/shop-app/wishlist',
     );
+    expect(useInputStore.getState().pendingInputText).toBeNull();
+    expect(useInputStore.getState().pendingDraftSubmit).toEqual({
+      draftId: useSessionUIStore.getState().newSessionDraft.draftId,
+      text: '增加商品收藏夹',
+    });
     let bound = false;
     env.respond(async (url) => {
       if (url.pathname === '/api/git/toplevel') return Response.json({ root: '/workspace/shop-app', prefix: '' });

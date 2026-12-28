@@ -1,6 +1,14 @@
 import React from 'react';
 import { useHostCapabilities } from '@/lib/app-studio/hostCapabilities';
+import {
+    relocateHostedStudioSessionIfDirectoryMissing,
+    resolveHostedStudioProjectRoot,
+} from '@/lib/app-studio/hostedStudioSessionRecovery';
+import { probeFolder } from '@/lib/locations/folderPresence';
+import { afterDelay } from '@/lib/timing/afterDelay';
 import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
+import { useProjectsStore } from '@/stores/useProjectsStore';
+import { isSessionDirectoryAdmitted } from '@/sync/session-admission-rule';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import type { Message } from '@/lib/opencode/model';
 import { useSessionMessagesSelector, useSessionRenderable } from '@/sync/sync-context';
@@ -89,26 +97,100 @@ export const useAutoOpenDraft = ({
     const openNewSessionDraft = useSessionUIStore((s) => s.openNewSessionDraft);
     const hasLoadedSessions = useGlobalSessionsStore((s) => s.hasLoaded);
     const activeSessions = useGlobalSessionsStore((s) => s.activeSessions);
+    const projects = useProjectsStore((s) => s.projects);
+    const activeProjectId = useProjectsStore((s) => s.activeProjectId);
+    const projectsReady = useProjectsStore(
+        (s) => s.projects.length > 0 || s.hasServerSnapshot || s.serverSnapshotFailed,
+    );
+    const hostedProjectRoot = React.useMemo(
+        () => (isHostedStudio ? resolveHostedStudioProjectRoot(projects, activeProjectId) : null),
+        [activeProjectId, isHostedStudio, projects],
+    );
 
     React.useEffect(() => {
         if (!isHostedStudio || !autoOpenDraft || liveSessionId) return;
-        if (!hasLoadedSessions) return;
+        if (!hasLoadedSessions || !projectsReady) return;
         const live = useSessionUIStore.getState();
-        if (live.currentSessionId) return;
+        if (live.currentSessionId || live.newSessionDraft.open) return;
         const primarySession =
             activeSessions.find((session) => !session.parentID) ?? activeSessions[0] ?? null;
-        if (primarySession) {
+        if (!primarySession) {
+            openNewSessionDraft({ automatic: true });
+            return;
+        }
+        const primaryDirectory = resolveGlobalSessionDirectory(primarySession);
+        const primaryAdmittedAsLiveFolder = primaryDirectory
+            ? isSessionDirectoryAdmitted(
+                primaryDirectory,
+                useProjectsStore.getState().projects,
+                live.availableWorktreesByProject,
+            )
+            : false;
+        if (!primaryDirectory || primaryAdmittedAsLiveFolder || !hostedProjectRoot) {
             void live.setCurrentSession(
                 primarySession.id,
-                resolveGlobalSessionDirectory(primarySession) ?? undefined,
+                primaryDirectory ?? undefined,
                 { keepSingleProject: true },
             );
             return;
         }
-        if (!live.newSessionDraft.open) {
-            openNewSessionDraft({ automatic: true });
-        }
-    }, [isHostedStudio, autoOpenDraft, liveSessionId, hasLoadedSessions, activeSessions, openNewSessionDraft]);
+        let cancelled = false;
+        let cancelRetry: (() => void) | null = null;
+        const retryDelaysMs = [1_000, 2_000, 4_000];
+        const attemptOpen = async (attemptIndex: number): Promise<void> => {
+            const result = await relocateHostedStudioSessionIfDirectoryMissing(
+                primarySession,
+                hostedProjectRoot,
+            );
+            if (cancelled) return;
+            const current = useSessionUIStore.getState();
+            if (current.currentSessionId || current.newSessionDraft.open) return;
+            if (result.outcome === 'moved') {
+                void current.setCurrentSession(primarySession.id, result.directory, {
+                    keepSingleProject: true,
+                    confirmedDirectory: true,
+                });
+                return;
+            }
+            if (result.outcome === 'unknown') {
+                const delay = retryDelaysMs[attemptIndex];
+                if (delay !== undefined) {
+                    cancelRetry = afterDelay(delay, () => {
+                        cancelRetry = null;
+                        if (!cancelled) void attemptOpen(attemptIndex + 1);
+                    });
+                    return;
+                }
+            }
+            if (result.outcome === 'failed' || result.outcome === 'busy' || result.outcome === 'unknown') {
+                await probeFolder(primaryDirectory);
+                if (cancelled) return;
+                const afterProbe = useSessionUIStore.getState();
+                if (afterProbe.currentSessionId || afterProbe.newSessionDraft.open) return;
+                void afterProbe.setCurrentSession(primarySession.id, primaryDirectory, {
+                    keepSingleProject: true,
+                });
+                return;
+            }
+            void current.setCurrentSession(primarySession.id, primaryDirectory, {
+                keepSingleProject: true,
+            });
+        };
+        void attemptOpen(0);
+        return () => {
+            cancelled = true;
+            cancelRetry?.();
+        };
+    }, [
+        isHostedStudio,
+        autoOpenDraft,
+        liveSessionId,
+        hasLoadedSessions,
+        projectsReady,
+        hostedProjectRoot,
+        activeSessions,
+        openNewSessionDraft,
+    ]);
 
     React.useEffect(() => {
         if (isHostedStudio || !autoOpenDraft || liveSessionId || draftOpen) return;

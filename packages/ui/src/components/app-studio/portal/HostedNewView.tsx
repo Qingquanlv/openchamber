@@ -15,8 +15,8 @@ import {
 } from '@/lib/app-studio/studioHostApi';
 import { cn } from '@/lib/utils';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
-import { useConfigStore } from '@/stores/useConfigStore';
 import { useUIStore } from '@/stores/useUIStore';
+import { useInputStore } from '@/sync/input-store';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useHostedNewViewStore } from './hostedNewViewState';
 
@@ -158,30 +158,13 @@ export const HostedNewView: React.FC<HostedNewViewProps> = ({
       }
 
       if (!handledByRequirement) {
-        const config = useConfigStore.getState();
         const sessionUi = useSessionUIStore.getState();
-        const providerId = config.currentProviderId;
-        const modelId = config.currentModelId;
-        if (providerId && modelId) {
-          sessionUi.openNewSessionDraft({
-            directoryOverride: activeProject?.path ?? null,
-          });
-          void sessionUi.sendMessage(
-            trimmed,
-            providerId,
-            modelId,
-            config.currentAgentName || undefined,
-            undefined,
-            undefined,
-            undefined,
-            config.currentVariant || undefined,
-          );
-        } else {
-          sessionUi.openNewSessionDraft({
-            directoryOverride: activeProject?.path ?? null,
-            initialPrompt: trimmed,
-          });
-        }
+        sessionUi.openNewSessionDraft({
+          directoryOverride: activeProject?.path ?? null,
+        });
+        const draftId = useSessionUIStore.getState().newSessionDraft.draftId;
+        useInputStore.getState().setPendingInputText(null);
+        useInputStore.getState().requestDraftSubmit(draftId, trimmed);
       }
       setPrompt('');
     } catch (error) {

@@ -47,8 +47,9 @@ export function usePreviewDiscoveredRoutes(options: {
   targetDirectory: string | null;
   previewPath: string;
   filesApi: FilesAPI | undefined;
+  extraRoutes?: readonly PreviewRouteOption[];
 }) {
-  const { enabled, workspaceKey, previewReloadNonce, targetDirectory, previewPath, filesApi } = options;
+  const { enabled, workspaceKey, previewReloadNonce, targetDirectory, previewPath, filesApi, extraRoutes } = options;
   const [detectedRoutes, setDetectedRoutes] = React.useState<PreviewRouteOption[]>([]);
   const [liveRoutes, setLiveRoutes] = React.useState<PreviewRouteOption[]>([]);
   const [visitedRoutes, setVisitedRoutes] = React.useState<string[]>([]);
@@ -103,12 +104,12 @@ export function usePreviewDiscoveredRoutes(options: {
   const routeOptions = React.useMemo(
     () =>
       mergePreviewRouteOptions({
-        detected: detectedRoutes,
+        detected: extraRoutes?.length ? [...extraRoutes, ...detectedRoutes] : detectedRoutes,
         live: liveRoutes,
         visited: visitedRoutes,
         currentPath: previewPath,
       }),
-    [detectedRoutes, liveRoutes, previewPath, visitedRoutes],
+    [detectedRoutes, extraRoutes, liveRoutes, previewPath, visitedRoutes],
   );
 
   return { routeOptions, handleRoutesDiscovered };

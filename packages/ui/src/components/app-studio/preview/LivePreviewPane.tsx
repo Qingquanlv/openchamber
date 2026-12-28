@@ -39,6 +39,12 @@ import { normalizeRoutePath } from './previewRoutes';
 import { PreviewToolbar } from './PreviewToolbar';
 import { PreviewVisualInspector } from './PreviewVisualInspector';
 import {
+  resolveDraftActorForRoute,
+  resolveDraftLandingPath,
+  useDraftPrototypeMeta,
+  type DraftPrototypeActor,
+} from '@/hooks/useDraftPrototypeMeta';
+import {
   buildDraftFromPreset,
   renderUnifiedThemeCss,
   type ThemeColorMode,
@@ -159,36 +165,33 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
     iframeRef,
   });
   const isDraftPrototype = !enabled && Boolean(draftPrototypeUrl);
+  const frameTargetOrigin = isDraftPrototype ? '*' : undefined;
   const activeSettings = effectiveTargetDir ? settingsByDir[effectiveTargetDir] : undefined;
+  const { draftActors, draftRoutes, reportedActorId, setReportedActorId } = useDraftPrototypeMeta({
+    enabled: isDraftPrototype, targetDirectory: effectiveTargetDir, sliceId: activeSliceId, previewReloadNonce, draftPrototypeUrl,
+  });
   const draftIframeSrc = React.useMemo(() => {
     if (!draftPrototypeUrl) return 'about:blank';
     if (!selectedActorId) return draftPrototypeUrl;
-    const separator = draftPrototypeUrl.includes('?') ? '&' : '?';
-    return `${draftPrototypeUrl}${separator}role=${encodeURIComponent(selectedActorId)}`;
+    return `${draftPrototypeUrl}${draftPrototypeUrl.includes('?') ? '&' : '?'}role=${encodeURIComponent(selectedActorId)}`;
   }, [draftPrototypeUrl, selectedActorId]);
   const iframeSrc = enabled ? frameSrc : draftIframeSrc;
-
   const { routeOptions, handleRoutesDiscovered } = usePreviewDiscoveredRoutes({
-    enabled,
-    workspaceKey,
-    previewReloadNonce,
-    targetDirectory: effectiveTargetDir,
-    previewPath,
-    filesApi: runtimeApis?.files,
+    enabled, workspaceKey, previewReloadNonce, targetDirectory: effectiveTargetDir, previewPath, filesApi: runtimeApis?.files,
+    extraRoutes: isDraftPrototype ? draftRoutes : undefined,
   });
-
   const availablePresets = activeSettings?.available_presets ?? [];
-  const findPreset = (id: string | null | undefined) =>
-    id ? availablePresets.find((item) => item.id === id) : undefined;
+  const findPreset = (id: string | null | undefined) => (id ? availablePresets.find((item) => item.id === id) : undefined);
   const selectedThemeId = activeSettings?.theme_preset ?? null;
-  const effectiveThemeDraft: ThemeCustomizerDraft =
-    themeDraftOverride ?? buildDraftFromPreset(findPreset(selectedThemeId));
-  const toolbarActors = React.useMemo(() => {
-    const actors = activeAuth?.actors ?? [
-      { actor_id: 'guest', label: '游客（未登录）', role: 'anonymous', available: true, authenticated: false },
-    ];
+  const effectiveThemeDraft: ThemeCustomizerDraft = themeDraftOverride ?? buildDraftFromPreset(findPreset(selectedThemeId));
+  const toolbarActors = React.useMemo<DraftPrototypeActor[]>(() => {
+    if (isDraftPrototype && draftActors.length > 0) return draftActors;
+    const actors = activeAuth?.actors ?? [{ actor_id: 'guest', label: '游客（未登录）', role: 'anonymous', available: true, authenticated: false }];
     return isDraftPrototype ? actors.map((actor) => ({ ...actor, available: true })) : actors;
-  }, [activeAuth?.actors, isDraftPrototype]);
+  }, [activeAuth?.actors, draftActors, isDraftPrototype]);
+  const toolbarSelectedActorId = isDraftPrototype
+    ? (reportedActorId ?? selectedActorId ?? (draftActors.length > 0 ? (draftActors.find((item) => !item.authenticated)?.actor_id ?? draftActors[0]?.actor_id ?? null) : null))
+    : selectedActorId;
 
   const handleElementPicked = React.useCallback((inspection: PreviewPickedElementInspection) => {
     setActiveInspection(inspection);
@@ -227,37 +230,28 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
     previewMode: isDraftPrototype ? 'draft' : 'live',
   });
   usePreviewPostMessageBridge({
-    enabled,
-    iframeRef,
-    targetDirectory: effectiveTargetDir,
-    sessionId: currentSessionId,
-    previewPath,
-    onRouteSync: markRouteChangedFromIframe,
-    onRoutesDiscovered: handleRoutesDiscovered,
-    onElementPicked: handleElementPicked,
-    onElementTextEdited: handleElementTextEdited,
+    enabled: enabled || isDraftPrototype, draftMode: isDraftPrototype, iframeRef,
+    targetDirectory: effectiveTargetDir, sessionId: currentSessionId, previewPath,
+    onRouteSync: markRouteChangedFromIframe, onRoutesDiscovered: handleRoutesDiscovered,
+    onActorSync: (incoming) => {
+      const matched = toolbarActors.find((item) => item.actor_id.toLowerCase() === incoming.toLowerCase() || item.role.toLowerCase() === incoming.toLowerCase());
+      if (matched) setReportedActorId(matched.actor_id);
+    },
+    onElementPicked: handleElementPicked, onElementTextEdited: handleElementTextEdited,
   });
 
   const handleTogglePickMode = () => {
     const next = !previewPickMode;
     if (next) setDrawMode(false);
     setPreviewPickMode(next);
-    postMessageToPreviewFrame(iframeRef.current, {
-      source: 'oc-app-preview-host',
-      type: 'set-pick-mode',
-      payload: { enabled: next },
-    });
+    postMessageToPreviewFrame(iframeRef.current, { source: 'oc-app-preview-host', type: 'set-pick-mode', payload: { enabled: next } }, frameTargetOrigin);
   };
 
   const handleToggleDrawMode = () => {
     const next = !drawMode;
     if (next && previewPickMode) {
       setPreviewPickMode(false);
-      postMessageToPreviewFrame(iframeRef.current, {
-        source: 'oc-app-preview-host',
-        type: 'set-pick-mode',
-        payload: { enabled: false },
-      });
+      postMessageToPreviewFrame(iframeRef.current, { source: 'oc-app-preview-host', type: 'set-pick-mode', payload: { enabled: false } }, frameTargetOrigin);
     }
     setDrawMode(next);
   };
@@ -273,17 +267,11 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
 
   const handleIframeLoad = () => {
     if (isDraftPrototype) {
-      const currentActor = toolbarActors.find((item) => item.actor_id === selectedActorId);
+      const currentActor = toolbarActors.find((item) => item.actor_id === toolbarSelectedActorId);
       if (currentActor) sendDraftActor(iframeRef.current, currentActor);
-      postMessageToPreviewFrame(
-        iframeRef.current,
-        {
-          source: 'oc-app-preview-host',
-          type: 'set-preview-route',
-          payload: { path: normalizeRoutePath(previewPath) },
-        },
-        '*',
-      );
+      postMessageToPreviewFrame(iframeRef.current, { source: 'oc-app-preview-host', type: 'set-preview-route', payload: { path: normalizeRoutePath(previewPath) } }, '*');
+      if (previewPickMode) postMessageToPreviewFrame(iframeRef.current, { source: 'oc-app-preview-host', type: 'set-pick-mode', payload: { enabled: true } }, '*');
+      if (themeDraftOverride) pushThemeDraftToIframe(themeDraftOverride);
       return;
     }
     if (!enabled) return;
@@ -309,17 +297,14 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
     commitManualRouteNavigation(normalized);
     setPreviewPath(normalized);
     writePreviewPathQueryParam(normalized);
-    if (isDraftPrototype) {
-      postMessageToPreviewFrame(
-        iframeRef.current,
-        {
-          source: 'oc-app-preview-host',
-          type: 'set-preview-route',
-          payload: { path: normalized },
-        },
-        '*',
-      );
+    if (!isDraftPrototype) return;
+    const nextActor = resolveDraftActorForRoute(routeOptions.find((item) => item.path === normalized), toolbarActors, toolbarSelectedActorId);
+    if (nextActor) {
+      setReportedActorId(null);
+      if (effectiveTargetDir) setDraftPreviewActor(effectiveTargetDir, nextActor.actor_id);
+      sendDraftActor(iframeRef.current, nextActor);
     }
+    postMessageToPreviewFrame(iframeRef.current, { source: 'oc-app-preview-host', type: 'set-preview-route', payload: { path: normalized } }, '*');
   };
 
   const handleRouteSubmit = (event: React.FormEvent<HTMLFormElement>) => {
@@ -335,16 +320,18 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
     const frame = iframeRef.current;
     const actor = toolbarActors.find((item) => item.actor_id === actorId);
     if (isDraftPrototype) {
-      if (!actor) {
-        setActorError(true);
-        return;
-      }
+      if (!actor) { setActorError(true); return; }
       setActorError(false);
-      if (effectiveTargetDir) {
-        setDraftPreviewActor(effectiveTargetDir, actor.actor_id);
-        stage.setDiagramRole(workspaceKey, undefined);
-      }
+      setReportedActorId(null);
+      if (effectiveTargetDir) { setDraftPreviewActor(effectiveTargetDir, actor.actor_id); stage.setDiagramRole(workspaceKey, undefined); }
       sendDraftActor(frame, actor);
+      const landing = resolveDraftLandingPath(actor, previewPath);
+      if (landing) {
+        commitManualRouteNavigation(landing);
+        setPreviewPath(landing);
+        writePreviewPathQueryParam(landing);
+        postMessageToPreviewFrame(frame, { source: 'oc-app-preview-host', type: 'set-preview-route', payload: { path: landing } }, '*');
+      }
       return;
     }
     if (!effectiveTargetDir || !enabled || !frame || (!diagramRole && !actor?.available)) {
@@ -373,11 +360,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
   const pushThemeDraftToIframe = (nextDraft: ThemeCustomizerDraft) => {
     const preset = findPreset(nextDraft.presetId);
     const cssText = renderUnifiedThemeCss(nextDraft, preset);
-    postMessageToPreviewFrame(iframeRef.current, {
-      source: 'oc-app-preview-host',
-      type: 'apply-theme-css',
-      payload: { cssText, colorMode: nextDraft.mode },
-    });
+    postMessageToPreviewFrame(iframeRef.current, { source: 'oc-app-preview-host', type: 'apply-theme-css', payload: { cssText, colorMode: nextDraft.mode } }, frameTargetOrigin);
   };
 
   const handleSelectTheme = async (presetId: string) => {
@@ -393,11 +376,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
       const updated = await applyThemePreset(effectiveTargetDir, presetId);
       if (themeRequestGenRef.current !== requestGen) return;
       if (updated?.tokens_css) {
-        postMessageToPreviewFrame(iframeRef.current, {
-          source: 'oc-app-preview-host',
-          type: 'apply-theme-css',
-          payload: { cssText: updated.tokens_css, colorMode: nextDraft.mode },
-        });
+        postMessageToPreviewFrame(iframeRef.current, { source: 'oc-app-preview-host', type: 'apply-theme-css', payload: { cssText: updated.tokens_css, colorMode: nextDraft.mode } }, frameTargetOrigin);
       }
       if (updated) {
         setThemeSaveStatus({
@@ -458,11 +437,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
     themeRequestGenRef.current += 1;
     setThemeDraftOverride(null);
     setThemeSaveStatus(null);
-    postMessageToPreviewFrame(iframeRef.current, {
-      source: 'oc-app-preview-host',
-      type: 'apply-theme-css',
-      payload: { cssText: '', colorMode: null },
-    });
+    postMessageToPreviewFrame(iframeRef.current, { source: 'oc-app-preview-host', type: 'apply-theme-css', payload: { cssText: '', colorMode: null } }, frameTargetOrigin);
   };
 
   const stagedEditsList = Object.values(stagedEditsBySelector).filter(hasStagedChanges);
@@ -517,7 +492,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
           ? { [patch.styleKey]: patch.styleValue }
           : undefined,
       },
-    });
+    }, frameTargetOrigin);
   };
 
   const handleApplyDirectToSource = async () => {
@@ -536,11 +511,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
       }
       setStagedEditsBySelector(nextRecord);
       for (const [selector, committedText] of Object.entries(result.appliedTextBySelector)) {
-        postMessageToPreviewFrame(iframeRef.current, {
-          source: 'oc-app-preview-host',
-          type: 'commit-element-text-baseline',
-          payload: { selector, text: committedText },
-        });
+        postMessageToPreviewFrame(iframeRef.current, { source: 'oc-app-preview-host', type: 'commit-element-text-baseline', payload: { selector, text: committedText } }, frameTargetOrigin);
       }
       setActiveInspection((prev) =>
         prev && result.appliedTextBySelector[prev.selector] !== undefined
@@ -580,11 +551,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
   const handleResetAllVisualEdits = () => {
     setStagedEditsBySelector({});
     setInspectorStatus(null);
-    postMessageToPreviewFrame(iframeRef.current, {
-      source: 'oc-app-preview-host',
-      type: 'reset-all-preview-edits',
-      payload: { clear: true },
-    });
+    postMessageToPreviewFrame(iframeRef.current, { source: 'oc-app-preview-host', type: 'reset-all-preview-edits', payload: { clear: true } }, frameTargetOrigin);
   };
 
   const handleAttachAnnotation = async (payload: { file: File | null; promptText: string }) => {
@@ -615,7 +582,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
       routeDraft={routeDraft}
       routeOptions={routeOptions}
       actors={toolbarActors}
-      selectedActorId={selectedActorId}
+      selectedActorId={toolbarSelectedActorId}
       themePresets={availablePresets}
       themeDraft={effectiveThemeDraft}
       themeSaving={themeSaving}
@@ -678,18 +645,10 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
             <span
               key={chip.id}
               onMouseEnter={() => {
-                postMessageToPreviewFrame(iframeRef.current, {
-                  source: 'oc-app-preview-host',
-                  type: 'highlight-selector',
-                  payload: { selector: chip.selector },
-                });
+                postMessageToPreviewFrame(iframeRef.current, { source: 'oc-app-preview-host', type: 'highlight-selector', payload: { selector: chip.selector } }, frameTargetOrigin);
               }}
               onMouseLeave={() => {
-                postMessageToPreviewFrame(iframeRef.current, {
-                  source: 'oc-app-preview-host',
-                  type: 'clear-highlight',
-                  payload: { clear: true },
-                });
+                postMessageToPreviewFrame(iframeRef.current, { source: 'oc-app-preview-host', type: 'clear-highlight', payload: { clear: true } }, frameTargetOrigin);
               }}
               className="oc-tile inline-flex min-w-0 max-w-[min(18rem,100%)] items-center gap-1 rounded-lg ps-2 pe-1 py-0.5 typography-micro text-foreground"
             >
@@ -764,6 +723,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
             <PreviewDrawOverlay
               iframeRef={iframeRef}
               previewPath={previewPath}
+              targetOrigin={frameTargetOrigin}
               onAttachCapture={handleAttachAnnotation}
               onClose={() => setDrawMode(false)}
             />
@@ -780,18 +740,10 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
             applyingDirect={applyingDirectEdits}
             statusMessage={inspectorStatus}
             onSelectAncestor={(selector) => {
-              postMessageToPreviewFrame(iframeRef.current, {
-                source: 'oc-app-preview-host',
-                type: 'select-element-by-selector',
-                payload: { selector },
-              });
+              postMessageToPreviewFrame(iframeRef.current, { source: 'oc-app-preview-host', type: 'select-element-by-selector', payload: { selector } }, frameTargetOrigin);
             }}
             onStartInlineTextEdit={(selector) => {
-              postMessageToPreviewFrame(iframeRef.current, {
-                source: 'oc-app-preview-host',
-                type: 'start-inline-text-edit',
-                payload: { selector },
-              });
+              postMessageToPreviewFrame(iframeRef.current, { source: 'oc-app-preview-host', type: 'start-inline-text-edit', payload: { selector } }, frameTargetOrigin);
             }}
             onChangeText={(nextText) => updateActiveElementEdit({ text: nextText })}
             onChangeStyle={(styleKey, styleValue) =>

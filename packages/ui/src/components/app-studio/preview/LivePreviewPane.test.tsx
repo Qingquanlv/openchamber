@@ -91,6 +91,9 @@ const postedHostMessageSchema = z.object({
       selector: z.string().optional(),
       text: z.string().optional(),
       styles: z.record(z.string(), z.string()).optional(),
+      points: z.array(z.tuple([z.number(), z.number()])).optional(),
+      width: z.number().optional(),
+      height: z.number().optional(),
     })
     .optional(),
 });
@@ -1133,7 +1136,7 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     await flushMicrotasks();
     const header = container?.querySelector('[data-stage-topbar]');
     const tabs = header?.querySelectorAll('[role="tab"]');
-    expect(tabs).toHaveLength(5);
+    expect(tabs).toHaveLength(4);
     for (const tab of tabs ?? []) {
       expect(tab.textContent?.trim()).toBeTruthy();
       expect(Boolean(tab.querySelector('.sr-only'))).toBe(false);
@@ -1145,19 +1148,21 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     expect(toolbar?.querySelectorAll('[data-preview-viewport]')).toHaveLength(3);
     expect(header?.querySelector('[data-preview-port-trigger], [data-stage-code-drawer-trigger]')).toBeNull();
     const menu = await openMoreMenu();
-    expect(menu.querySelectorAll('[role="menuitem"]')).toHaveLength(1);
+    expect(menu.querySelectorAll('[role="menuitem"]')).toHaveLength(2);
+    expect(menu.querySelector('[data-stage-view-code]')).not.toBeNull();
     expect(menu.querySelector('[data-stage-code-drawer-trigger]')).not.toBeNull();
     expect(menu.querySelector('[data-stage-download-zip]')).toBeNull();
   });
 
-  test('hosted More offers only view changes and download code', async () => {
+  test('hosted More offers view code, view changes, and download code', async () => {
     const originalUrl = dom.location.href;
     try {
       dom.happyDOM.setURL('https://aba1-studio.localhost/');
       mount(<LivePreviewPane drawerTarget="/workspace/shop-app" />);
       await flushMicrotasks();
       const menu = await openMoreMenu();
-      expect(menu.querySelectorAll('[role="menuitem"]')).toHaveLength(2);
+      expect(menu.querySelectorAll('[role="menuitem"]')).toHaveLength(3);
+      expect(menu.querySelector('[data-stage-view-code]')).not.toBeNull();
       expect(menu.querySelector('[data-stage-code-drawer-trigger]')).not.toBeNull();
       expect(menu.querySelector('[data-stage-download-zip]')).not.toBeNull();
     } finally {
@@ -1273,7 +1278,7 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     }
   });
 
-  test('AppStudioStage renders a responsive five-tab topbar with merged preview toolbar, dynamic CTA transitions, and opens CodeWalkthroughDrawer', async () => {
+  test('AppStudioStage renders a responsive four-tab topbar with merged preview toolbar, dynamic CTA transitions, and opens CodeWalkthroughDrawer', async () => {
     mount(
       <AppStudioMainSplit>
         <div data-mock-chat="true">Chat Pane</div>
@@ -1290,13 +1295,12 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     expect(topbar?.querySelector('[data-preview-toolbar="true"]')).not.toBeNull();
 
     const tabs = Array.from(container?.querySelectorAll('[role="tab"]') ?? []);
-    expect(tabs.length).toBe(5);
+    expect(tabs.length).toBe(4);
     expect(tabs.map((tab) => tab.textContent?.trim())).toEqual([
       'Page preview',
       'Architecture',
       'Build & evaluation',
       'App management',
-      'Code',
     ]);
     const { useI18nStore } = await import('@/lib/i18n/store');
     await act(async () => {
@@ -1314,13 +1318,17 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
       expect(tab.className).toContain('shrink-0');
     }
 
-    const codeTab = queryButton(container, '[data-stage-tab="code"]');
+    expect(queryButton(container, '[data-stage-tab="code"]')).toBeNull();
+    const previewMoreMenu = await openMoreMenu();
+    const viewCodeItem = previewMoreMenu.querySelector<HTMLElement>('[data-stage-view-code]');
+    expect(viewCodeItem).not.toBeNull();
     await act(async () => {
-      codeTab?.click();
+      viewCodeItem?.click();
     });
     expect(container?.querySelector('[data-code-workspace-pane="true"]')).not.toBeNull();
     expect(topbar?.querySelector('[data-preview-toolbar="true"]')).toBeNull();
     const codeActions = await openMoreMenu();
+    expect(codeActions.querySelector('[data-stage-view-code]')).not.toBeNull();
     expect(codeActions.querySelector('[data-stage-code-drawer-trigger]')).not.toBeNull();
     expect(codeActions.querySelector('[data-preview-port-trigger]')).toBeNull();
     await act(async () => {
@@ -2442,9 +2450,11 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     expect(useAppStudioStore.getState().previewPath).toBe('/cart');
     expect(posted.some((m) => m.type === 'navigate' && m.payload?.path === '/cart')).toBe(true);
 
-    const codeTab = queryButton(container, '[data-stage-tab="code"]');
+    const moreMenu = await openMoreMenu();
+    const viewCodeItem = moreMenu.querySelector<HTMLElement>('[data-stage-view-code]');
+    expect(viewCodeItem).not.toBeNull();
     await act(async () => {
-      codeTab?.click();
+      viewCodeItem?.click();
     });
     await flushMicrotasks();
 
@@ -2935,6 +2945,96 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     expect(posted.some((m) => m.type === 'set-preview-route' && m.payload?.path === '/orders')).toBe(true);
   });
 
+  test('loads draft prototype routes and roles from prototype-meta and syncs role switching with role-gated pages', async () => {
+    const { appStudioApi } = await import('@/lib/app-studio/apiClient');
+    const targetDir = '/workspace/.worktrees/shop-app/cart-coupon';
+    useAppStudioStore.setState({
+      activeSliceId: 'cart-coupon',
+      activeTargetDirectory: targetDir,
+      previewPath: '/',
+    });
+    useAppStudioStageStore.setState({
+      draftActorIdByDir: {},
+      selectedActorIdByDir: {},
+    });
+    const metaSpy = spyOn(appStudioApi, 'getPrototypeMeta').mockResolvedValue({
+      schema_version: '1',
+      slice_id: 'cart-coupon',
+      roles: [
+        { actor_id: 'guest', label: '游客', role: 'guest', authenticated: false, available: true, landing_path: '/' },
+        { actor_id: 'buyer', label: '普通买家', role: 'buyer', authenticated: true, available: true, landing_path: '/' },
+        { actor_id: 'merchant', label: '商家', role: 'merchant', authenticated: true, available: true, landing_path: '/merchant' },
+        { actor_id: 'admin', label: '管理员', role: 'admin', authenticated: true, available: true, landing_path: '/admin' },
+      ],
+      routes: [
+        { path: '/', label: '首页', roles: [] },
+        { path: '/phones', label: '全部手机', roles: [] },
+        { path: '/merchant', label: '商家工作台', roles: ['merchant'] },
+        { path: '/admin', label: '平台总览', roles: ['admin'] },
+      ],
+    });
+
+    try {
+      mount(
+        <LivePreviewPane
+          enabled={false}
+          draftPrototypeUrl="/api/fda/studio/prototype?targetDir=%2Fworkspace%2Fshop-app&sliceId=cart-coupon"
+        />,
+      );
+      await waitForCondition(() =>
+        Boolean(queryButton(container, '[data-preview-role-trigger="true"]')?.textContent?.includes('游客')),
+      );
+
+      const iframe = queryIframe(container, 'iframe[data-app-preview-iframe="true"]');
+      expect(iframe).not.toBeNull();
+      const posted: PostedHostMessage[] = [];
+      Object.defineProperty(iframe, 'contentWindow', {
+        configurable: true,
+        value: {
+          postMessage(message: PostedHostMessage, targetOrigin: string) {
+            const parsed = postedHostMessageSchema.safeParse(message);
+            if (targetOrigin === '*' && parsed.success) posted.push(parsed.data);
+          },
+        },
+      });
+
+      const routeTrigger = queryButton(container, '[data-preview-route-dropdown-trigger="true"]');
+      await act(async () => {
+        routeTrigger?.click();
+      });
+      await flushMicrotasks();
+
+      const merchantRoute = queryButton(container, '[data-preview-route-option="/merchant"]');
+      expect(merchantRoute?.textContent).toContain('商家工作台');
+      expect(merchantRoute?.textContent).toContain('商家');
+      expect(queryButton(container, '[data-preview-route-option="/phones"]')).not.toBeNull();
+
+      await act(async () => {
+        merchantRoute?.click();
+      });
+      await flushMicrotasks();
+
+      expect(useAppStudioStore.getState().previewPath).toBe('/merchant');
+      expect(useAppStudioStageStore.getState().draftActorIdByDir[targetDir]).toBe('merchant');
+      expect(posted.some((m) => m.type === 'set-preview-actor' && m.payload?.actorId === 'merchant')).toBe(true);
+      expect(posted.some((m) => m.type === 'set-preview-route' && m.payload?.path === '/merchant')).toBe(true);
+
+      useAppStudioStore.setState({ previewPath: '/' });
+      await openPreviewSetting('role');
+      const adminOption = document.querySelector<HTMLElement>('[data-preview-role-option="admin"]');
+      expect(adminOption?.textContent).toContain('管理员');
+      await act(async () => {
+        adminOption?.click();
+      });
+      await flushMicrotasks();
+
+      expect(useAppStudioStageStore.getState().draftActorIdByDir[targetDir]).toBe('admin');
+      expect(useAppStudioStore.getState().previewPath).toBe('/admin');
+    } finally {
+      metaSpy.mockRestore();
+    }
+  });
+
   test('dispatchBoundStudioRepair clears sending lock after sendMessage failure so retry succeeds with normalized worktree path', async () => {
     const { dispatchBoundStudioRepair } = await import('@/lib/app-studio/dispatchBoundStudioRepair');
     const { opencodeClient } = await import('@/lib/opencode/client');
@@ -3219,5 +3319,294 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     });
     await flushMicrotasks();
     expect(useAppStudioStageStore.getState().selectedActorIdByDir['/workspace/shop-app']).toBe('admin');
+  });
+
+  test('supports element picking and red-box annotation capture over opaque origin postMessage in draft HTML prototype mode', async () => {
+    mount(
+      <LivePreviewPane
+        enabled={false}
+        draftPrototypeUrl="/api/fda/studio/prototype?target_dir=%2Fworkspace%2Fshop-app&slice_id=cart-coupon"
+      />,
+    );
+    await flushMicrotasks();
+
+    const iframe = queryIframe(container, 'iframe[data-app-preview-iframe="true"]');
+    expect(iframe).not.toBeNull();
+    if (!iframe) return;
+
+    const frameDom = new Window({ url: 'https://local.test/' });
+    extraWindows.push(frameDom);
+    const posted: Array<{ message: PostedHostMessage; targetOrigin: string }> = [];
+    const origPost = frameDom.window.postMessage.bind(frameDom.window);
+    spyOn(frameDom.window, 'postMessage').mockImplementation(
+      (message: Parameters<typeof origPost>[0], targetOrigin?: string) => {
+        const parsed = postedHostMessageSchema.safeParse(message);
+        if (parsed.success) {
+          posted.push({ message: parsed.data, targetOrigin: targetOrigin ?? '' });
+          if (parsed.data.type === 'capture-annotation-snapshot' && parsed.data.payload?.requestId) {
+            const reqId = parsed.data.payload.requestId;
+            queueMicrotask(() => {
+              dispatchBridgeMessage('null', frameDom.window, {
+                source: 'oc-app-preview',
+                type: 'annotation-snapshot-result',
+                payload: {
+                  requestId: reqId,
+                  bodyBg: '#ffffff',
+                  boxes: [
+                    {
+                      left: 20,
+                      top: 20,
+                      width: 160,
+                      height: 40,
+                      bg: '#111827',
+                      color: '#ffffff',
+                      fontSize: 14,
+                      tag: 'BUTTON',
+                      label: '立即选购',
+                    },
+                  ],
+                  touchedElements: [{ selector: '#hero-cta', tag: 'button', text: '立即选购' }],
+                },
+              });
+            });
+          }
+        }
+      },
+    );
+    Object.defineProperty(iframe, 'contentWindow', { configurable: true, value: frameDom.window });
+    Object.defineProperty(iframe, 'contentDocument', { configurable: true, get: () => null });
+
+    const pickToggle = queryButton(container, '[data-preview-pick-toggle="true"]');
+    expect(pickToggle).not.toBeNull();
+    await act(async () => {
+      pickToggle?.click();
+    });
+    expect(
+      posted.some(
+        (entry) =>
+          entry.message.type === 'set-pick-mode' &&
+          entry.message.payload?.enabled === true &&
+          entry.targetOrigin === '*',
+      ),
+    ).toBe(true);
+
+    await act(async () => {
+      dispatchBridgeMessage('null', frameDom.window, {
+        source: 'oc-app-preview',
+        type: 'element-picked',
+        payload: {
+          selector: '#hero-cta',
+          tag: 'button',
+          classes: 'btn-primary',
+          text: '立即选购',
+          outerHTML: '<button id="hero-cta">立即选购</button>',
+          styles: { color: 'rgb(255, 255, 255)' },
+          editableText: true,
+          attachToChat: true,
+        },
+      });
+    });
+    await flushMicrotasks();
+
+    expect(container?.querySelector('[data-preview-picked-strip="true"]')?.textContent).toContain('#hero-cta');
+    expect(container?.querySelector('[data-preview-visual-inspector="true"]')).not.toBeNull();
+
+    const drawToggle = queryButton(container, '[data-preview-draw-toggle="true"]');
+    expect(drawToggle).not.toBeNull();
+    await act(async () => {
+      drawToggle?.click();
+    });
+
+    const canvas = container?.querySelector<HTMLCanvasElement>('[data-preview-draw-canvas="true"]');
+    expect(canvas).not.toBeNull();
+    if (!canvas) return;
+    canvas.getBoundingClientRect = () => ({
+      left: 0,
+      top: 0,
+      right: 600,
+      bottom: 400,
+      width: 600,
+      height: 400,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    await act(async () => {
+      canvas.dispatchEvent(new PointerEvent('pointerdown', { button: 0, pointerId: 1, clientX: 20, clientY: 20, bubbles: true }));
+      canvas.dispatchEvent(new PointerEvent('pointermove', { button: 0, pointerId: 1, clientX: 180, clientY: 60, bubbles: true }));
+      canvas.dispatchEvent(new PointerEvent('pointerup', { button: 0, pointerId: 1, clientX: 180, clientY: 60, bubbles: true }));
+    });
+
+    const attachBtn = queryButton(container, '[data-draw-attach-btn="true"]');
+    expect(attachBtn).not.toBeNull();
+    expect(attachBtn?.disabled).toBe(false);
+    await act(async () => {
+      attachBtn?.click();
+      await flushMicrotasks();
+      await flushMicrotasks();
+    });
+
+    expect(
+      posted.some((entry) => entry.message.type === 'capture-annotation-snapshot' && entry.targetOrigin === '*'),
+    ).toBe(true);
+    const pendingText = useInputStore.getState().pendingInputText ?? '';
+    expect(pendingText).toContain('标注命中的页面元素：');
+    expect(pendingText).toContain('#hero-cta');
+    expect(pendingText).toContain('立即选购');
+  });
+
+  test('confirmAndStartBuild dispatches bound main session on awaiting_agent_stage using config fallback model', async () => {
+    const { appStudioApi } = await import('@/lib/app-studio/apiClient');
+    const { opencodeClient } = await import('@/lib/opencode/client');
+    const { useSelectionStore } = await import('@/sync/selection-store');
+    const { useConfigStore } = await import('@/stores/useConfigStore');
+    const prevConfig = {
+      currentProviderId: useConfigStore.getState().currentProviderId,
+      currentModelId: useConfigStore.getState().currentModelId,
+    };
+    useSelectionStore.setState({ sessionModelSelections: new Map(), lastUsedProvider: null });
+    useConfigStore.setState({ currentProviderId: 'litellm', currentModelId: 'deepseek-chat' });
+
+    const sent: Array<{ id: string; directory?: string | null; text: string; providerID?: string }> = [];
+    const sendSpy = spyOn(opencodeClient, 'sendMessage').mockImplementation(async (params) => {
+      sent.push({ id: params.id, directory: params.directory, text: params.text, providerID: params.providerID });
+      return 'ok';
+    });
+    const streamSpy = spyOn(appStudioApi, 'buildSliceStream').mockImplementation(async (_slice, _input, emit) => {
+      emit({ event: 'stage_finished', data: { stage: 'clarify', valid: true, sealed: true } });
+      emit({
+        event: 'build_finished',
+        data: {
+          status: 'awaiting_agent_stage',
+          passed: true,
+          blocking_step: 'ignite',
+          pending_action: {
+            kind: 'awaiting_agent_stage',
+            target_role: 'spec-author',
+            tool_or_endpoint: 'fda_role_prepare',
+            reason: "Awaiting host stage 'skeleton'",
+          },
+        },
+      });
+    });
+
+    try {
+      await useAppStudioStageStore.getState().confirmAndStartBuild(
+        'cart-coupon',
+        '/workspace/.worktrees/shop-app/cart-coupon',
+        '/workspace/shop-app',
+      );
+      expect(sent).toHaveLength(1);
+      expect(sent[0]?.id).toBe('ses-cart-main');
+      expect(sent[0]?.providerID).toBe('litellm');
+      expect(sent[0]?.text).toContain('fda_ignite(slice_id="cart-coupon", auto_prepare=True)');
+      expect(sent[0]?.text).toContain('spec-author');
+    } finally {
+      sendSpy.mockRestore();
+      streamSpy.mockRestore();
+      useConfigStore.setState(prevConfig);
+    }
+  });
+
+  test('confirmAndStartBuild dispatches spec-seal and implement prompt when stage_progress shows spec waiting after spec-review passed', async () => {
+    const { appStudioApi } = await import('@/lib/app-studio/apiClient');
+    const { opencodeClient } = await import('@/lib/opencode/client');
+    const { useSelectionStore } = await import('@/sync/selection-store');
+    const { useConfigStore } = await import('@/stores/useConfigStore');
+    const prevConfig = {
+      currentProviderId: useConfigStore.getState().currentProviderId,
+      currentModelId: useConfigStore.getState().currentModelId,
+    };
+    useSelectionStore.setState({ sessionModelSelections: new Map(), lastUsedProvider: null });
+    useConfigStore.setState({ currentProviderId: 'litellm', currentModelId: 'deepseek-chat' });
+
+    const sent: Array<{ id: string; text: string }> = [];
+    const sendSpy = spyOn(opencodeClient, 'sendMessage').mockImplementation(async (params) => {
+      sent.push({ id: params.id, text: params.text });
+      return 'ok';
+    });
+    let streamMode: 'lock-spec' | 'review-pending' = 'lock-spec';
+    const streamSpy = spyOn(appStudioApi, 'buildSliceStream').mockImplementation(async (_slice, _input, emit) => {
+      if (streamMode === 'lock-spec') {
+        emit({
+          event: 'stage_progress',
+          data: {
+            blocking_step: 'spec',
+            steps: [
+              { stage: 'clarify', status: 'passed' },
+              { stage: 'spec', status: 'waiting' },
+              { stage: 'spec-review', status: 'passed' },
+              { stage: 'implement', status: 'pending' },
+            ],
+          },
+        });
+        emit({
+          event: 'build_finished',
+          data: {
+            status: 'awaiting_agent_stage',
+            passed: true,
+            blocking_step: 'spec',
+            pending_action: {
+              kind: 'awaiting_agent_stage',
+              target_role: 'spec-author',
+              reason: "Awaiting host stage 'spec'",
+            },
+          },
+        });
+        return;
+      }
+      emit({
+        event: 'stage_progress',
+        data: {
+          blocking_step: 'spec-review',
+          steps: [
+            { stage: 'clarify', status: 'passed' },
+            { stage: 'spec', status: 'passed' },
+            { stage: 'spec-review', status: 'pending' },
+          ],
+        },
+      });
+      emit({
+        event: 'build_finished',
+        data: {
+          status: 'awaiting_agent_stage',
+          passed: true,
+          blocking_step: 'spec-review',
+          pending_action: {
+            kind: 'awaiting_agent_stage',
+            target_role: 'reviewer',
+            reason: "Awaiting host stage 'spec-review'",
+          },
+        },
+      });
+    });
+
+    try {
+      await useAppStudioStageStore.getState().confirmAndStartBuild(
+        'cart-coupon',
+        '/workspace/.worktrees/shop-app/cart-coupon',
+        '/workspace/shop-app',
+      );
+      expect(sent).toHaveLength(1);
+      expect(sent[0]?.text).toContain('fda_check(slice_id="cart-coupon", stage="spec", seal=True, red_check=True)');
+      expect(sent[0]?.text).toContain('fda_ignite(slice_id="cart-coupon", before_implementation=True)');
+      expect(sent[0]?.text).toContain('implement');
+      expect(sent[0]?.text).not.toContain('spec-author');
+
+      streamMode = 'review-pending';
+      await useAppStudioStageStore.getState().confirmAndStartBuild(
+        'cart-coupon',
+        '/workspace/.worktrees/shop-app/cart-coupon',
+        '/workspace/shop-app',
+      );
+      expect(sent).toHaveLength(2);
+      expect(sent[1]?.text).toContain('reviewer');
+      expect(sent[1]?.text).toContain('spec-review');
+    } finally {
+      sendSpy.mockRestore();
+      streamSpy.mockRestore();
+      useConfigStore.setState(prevConfig);
+    }
   });
 });

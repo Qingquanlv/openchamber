@@ -10,7 +10,7 @@ import {
   readSseString,
   stripSourceLineSuffix,
 } from './appStudioUtils';
-import { deriveStudioPrimaryCta } from './studioPrimaryCta';
+import { deriveStudioPrimaryCta, isStudioPreviewVerified } from './studioPrimaryCta';
 import type { RequirementRowNode } from '@/components/app-studio/sidebar/projectRequirementModel';
 
 const dom = new Window({ url: 'http://localhost:3000/' });
@@ -152,6 +152,30 @@ describe('Task C2 decoupling utilities, CTA derivation, and deduplicated insight
         isDeepAcceptanceRunning: false,
       }),
     ).toEqual({ kind: 'generate-architecture' });
+
+    // Once agent completes fast_api preview after an awaiting_agent_stage handoff, preview is verified
+    // and primary CTA switches from generate-architecture to deep-acceptance.
+    const previewReadyReq = makeReq({
+      status: 'preview_ready',
+      lifecycle: 'spec_sealed',
+      previewReady: true,
+      previewDirty: false,
+      prototypeReady: true,
+    });
+    expect(isStudioPreviewVerified(previewReadyReq, 'awaiting_agent_stage')).toBe(true);
+    expect(isStudioPreviewVerified(previewReadyReq, 'building')).toBe(false);
+    expect(
+      deriveStudioPrimaryCta({
+        activeChatScopeKind: 'requirement',
+        activeSliceId: 'slice-1',
+        activeTargetDir: '/workspace/.worktrees/app/slice-1',
+        activeRequirementStatus: 'preview_ready',
+        activeReq: previewReadyReq,
+        activeStageTab: 'preview',
+        buildStatus: 'awaiting_agent_stage',
+        isDeepAcceptanceRunning: false,
+      }),
+    ).toEqual({ kind: 'deep-acceptance' });
   });
 
   test('useAppStudioRunInsights deduplicates concurrent subscribers for the same (targetDir, sliceId)', async () => {
@@ -202,6 +226,63 @@ describe('Task C2 decoupling utilities, CTA derivation, and deduplicated insight
       expect(container?.querySelector('[data-consumer="pane"]')?.textContent).toBe(
         'loaded:slice-dedup',
       );
+    } finally {
+      getInsightsSpy.mockRestore();
+    }
+  });
+
+  test('useAppStudioRunInsights refetches immediately when followWorkflow finishes from busy to idle', async () => {
+    let callCount = 0;
+    const getInsightsSpy = spyOn(appStudioApi, 'getInsights').mockImplementation(async () => {
+      callCount += 1;
+      return runInsightsSchema.parse({
+        schema_version: '1',
+        slice_id: 'slice-turn-end',
+        lifecycle: 'spec_sealed',
+        preview_port: callCount >= 2 ? 42659 : null,
+        workflow_steps: [],
+        attempts: [],
+        eval_summary: null,
+        quality_report: null,
+        quality_report_summary: null,
+        retro_ledger: {},
+        retro_items: [],
+        retro_counts_by_layer: {},
+      });
+    });
+
+    const Consumer: React.FC<{ followWorkflow: 'busy' | 'idle' }> = ({ followWorkflow }) => {
+      const { status, data } = useAppStudioRunInsights({
+        enabled: true,
+        targetDirectory: '/workspace/.worktrees/app/slice-turn-end',
+        sliceId: 'slice-turn-end',
+        followWorkflow,
+      });
+      return <div data-port-view="true">{`${status}:${data?.previewPort ?? 'none'}`}</div>;
+    };
+
+    try {
+      await act(async () => {
+        root?.render(<Consumer followWorkflow="busy" />);
+      });
+      await act(async () => {
+        for (let i = 0; i < 15; i += 1) {
+          await Promise.resolve();
+        }
+      });
+      expect(getInsightsSpy).toHaveBeenCalledTimes(1);
+      expect(container?.querySelector('[data-port-view="true"]')?.textContent).toBe('loaded:none');
+
+      await act(async () => {
+        root?.render(<Consumer followWorkflow="idle" />);
+      });
+      await act(async () => {
+        for (let i = 0; i < 15; i += 1) {
+          await Promise.resolve();
+        }
+      });
+      expect(getInsightsSpy).toHaveBeenCalledTimes(2);
+      expect(container?.querySelector('[data-port-view="true"]')?.textContent).toBe('loaded:42659');
     } finally {
       getInsightsSpy.mockRestore();
     }

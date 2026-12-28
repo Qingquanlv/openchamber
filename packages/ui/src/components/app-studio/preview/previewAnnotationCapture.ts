@@ -1,3 +1,8 @@
+import { z } from 'zod';
+import { postMessageToPreviewFrame, resolvePreviewPeerOrigin } from '@/hooks/useAppStudioPreviewBridge';
+import { afterDelay } from '@/lib/timing/afterDelay';
+import { generateUuid } from '@/lib/uuid';
+
 export type DrawTool = 'rect' | 'arrow' | 'pen';
 
 export type AnnotationStroke =
@@ -281,6 +286,134 @@ export function buildAnnotationPromptText(options: {
   return lines.join('\n');
 }
 
+const annotationSnapshotResultSchema = z.object({
+  source: z.literal('oc-app-preview'),
+  type: z.literal('annotation-snapshot-result'),
+  payload: z.object({
+    requestId: z.string(),
+    bodyBg: z.string().default('#ffffff'),
+    boxes: z
+      .array(
+        z.object({
+          left: z.number(),
+          top: z.number(),
+          width: z.number(),
+          height: z.number(),
+          bg: z.string().default(''),
+          color: z.string().default('#0f172a'),
+          fontSize: z.number().default(13),
+          tag: z.string().default('DIV'),
+          label: z.string().default(''),
+        }),
+      )
+      .default([]),
+    touchedElements: z
+      .array(
+        z.object({
+          selector: z.string(),
+          tag: z.string(),
+          text: z.string(),
+        }),
+      )
+      .default([]),
+  }),
+});
+
+type RemoteAnnotationSnapshot = z.infer<typeof annotationSnapshotResultSchema>['payload'];
+
+function samplePointsForStrokes(strokes: readonly AnnotationStroke[]): Array<[number, number]> {
+  const points: Array<[number, number]> = [];
+  for (const stroke of strokes) {
+    const box = strokeBounds(stroke);
+    if (stroke.kind === 'arrow') {
+      points.push([stroke.x2, stroke.y2], [stroke.x1, stroke.y1]);
+    } else {
+      points.push(
+        [box.x + box.width / 2, box.y + box.height / 2],
+        [box.x + 4, box.y + 4],
+        [box.x + box.width - 4, box.y + box.height - 4],
+      );
+    }
+  }
+  return points;
+}
+
+function requestIframeAnnotationSnapshot(
+  iframe: HTMLIFrameElement | null,
+  strokes: readonly AnnotationStroke[],
+  width: number,
+  height: number,
+  targetOrigin?: string | null,
+): Promise<RemoteAnnotationSnapshot | null> {
+  const peer = iframe?.contentWindow;
+  if (!peer) return Promise.resolve(null);
+  const requestId = generateUuid();
+  const points = samplePointsForStrokes(strokes);
+  return new Promise<RemoteAnnotationSnapshot | null>((resolve) => {
+    const finish = (result: RemoteAnnotationSnapshot | null) => {
+      cancelTimeout();
+      window.removeEventListener('message', onMessage);
+      resolve(result);
+    };
+    const onMessage = (event: MessageEvent) => {
+      if (event.source !== peer) return;
+      const originMatches =
+        targetOrigin === '*'
+          ? event.origin === 'null' || event.origin === window.location.origin
+          : event.origin === resolvePreviewPeerOrigin(targetOrigin);
+      if (!originMatches) return;
+      const parsed = annotationSnapshotResultSchema.safeParse(event.data);
+      if (!parsed.success || parsed.data.payload.requestId !== requestId) return;
+      finish(parsed.data.payload);
+    };
+    const cancelTimeout = afterDelay(1500, () => finish(null));
+    window.addEventListener('message', onMessage);
+    const posted = postMessageToPreviewFrame(
+      iframe,
+      {
+        source: 'oc-app-preview-host',
+        type: 'capture-annotation-snapshot',
+        payload: { requestId, points, width, height },
+      },
+      targetOrigin,
+    );
+    if (!posted) finish(null);
+  });
+}
+
+function renderRemoteWireframeBackdrop(
+  ctx: CanvasRenderingContext2D,
+  snapshot: RemoteAnnotationSnapshot,
+  width: number,
+  height: number,
+  previewPath: string,
+): void {
+  const bodyBg = snapshot.bodyBg || '#f8fafc';
+  ctx.fillStyle = bodyBg === 'rgba(0, 0, 0, 0)' ? '#ffffff' : bodyBg;
+  ctx.fillRect(0, 0, width, height);
+
+  for (const box of snapshot.boxes) {
+    if (box.bg && box.bg !== 'rgba(0, 0, 0, 0)' && box.bg !== 'transparent') {
+      ctx.fillStyle = box.bg;
+      ctx.fillRect(box.left, box.top, box.width, box.height);
+    }
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(box.left, box.top, box.width, box.height);
+    if (box.label && ['H1', 'H2', 'H3', 'BUTTON', 'A'].includes(box.tag)) {
+      ctx.fillStyle = box.color || '#0f172a';
+      ctx.font = `${Math.min(18, Math.max(11, box.fontSize))}px sans-serif`;
+      ctx.fillText(box.label, box.left + 6, box.top + Math.min(box.height - 4, 18), Math.max(20, box.width - 12));
+    }
+  }
+
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
+  ctx.fillRect(8, height - 28, Math.min(width - 16, 280), 20);
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = '11px ui-monospace, monospace';
+  ctx.fillText(`Preview ${previewPath || '/'} (${Math.round(width)}x${Math.round(height)})`, 14, height - 14);
+}
+
 export async function captureAnnotatedPreview(options: {
   iframe: HTMLIFrameElement | null;
   strokes: readonly AnnotationStroke[];
@@ -288,12 +421,13 @@ export async function captureAnnotatedPreview(options: {
   height: number;
   previewPath: string;
   note: string;
+  targetOrigin?: string | null;
 }): Promise<{
   file: File | null;
   touchedElements: TouchedPreviewElement[];
   promptText: string;
 }> {
-  const { iframe, strokes, width, height, previewPath, note } = options;
+  const { iframe, strokes, width, height, previewPath, note, targetOrigin } = options;
   const safeW = Math.max(320, Math.round(width || 800));
   const safeH = Math.max(240, Math.round(height || 600));
 
@@ -304,7 +438,14 @@ export async function captureAnnotatedPreview(options: {
     iframeDoc = null;
   }
 
-  const touchedElements = collectElementsUnderAnnotations(iframeDoc, strokes);
+  let remoteSnapshot: RemoteAnnotationSnapshot | null = null;
+  let touchedElements = collectElementsUnderAnnotations(iframeDoc, strokes);
+  if (!iframeDoc) {
+    remoteSnapshot = await requestIframeAnnotationSnapshot(iframe, strokes, safeW, safeH, targetOrigin);
+    if (remoteSnapshot) {
+      touchedElements = remoteSnapshot.touchedElements;
+    }
+  }
   const promptText = buildAnnotationPromptText({
     previewPath,
     viewportWidth: safeW,
@@ -326,7 +467,11 @@ export async function captureAnnotatedPreview(options: {
         renderedLive = await tryRenderForeignObjectBackdrop(ctx, iframeDoc, safeW, safeH);
       }
       if (!renderedLive) {
-        renderWireframeBackdrop(ctx, iframeDoc, safeW, safeH, previewPath);
+        if (remoteSnapshot) {
+          renderRemoteWireframeBackdrop(ctx, remoteSnapshot, safeW, safeH, previewPath);
+        } else {
+          renderWireframeBackdrop(ctx, iframeDoc, safeW, safeH, previewPath);
+        }
       }
       drawAnnotationStrokes(ctx, strokes);
 

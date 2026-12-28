@@ -7,9 +7,11 @@ import type { DevServerPageProbe, DevServerPageProber } from './page-probe.js';
 import { createDevServerPageProber } from './page-probe.js';
 
 import {
+  isIgnoredDevPort,
   parseLsofCwds,
   parseLsofListeners,
   parseNetstatListeners,
+  parseProcNetTcpInodes,
   parseProcNetTcpListeners,
   selectDevServerCandidates,
 } from './parse.js';
@@ -31,6 +33,8 @@ export interface DevServerScannerOptions {
   spawn: typeof nodeSpawn;
   platform: NodeJS.Platform;
   readFile?: (path: string, encoding: 'utf8') => Promise<string>;
+  readdir?: (path: string) => Promise<string[]>;
+  readlink?: (path: string) => Promise<string>;
 }
 
 export interface DevServerScanner {
@@ -79,12 +83,22 @@ const runCommand = (spawn: typeof nodeSpawn, command: string, args: string[], ti
   child.on('close', (code) => finish(code === 0 || stdout ? stdout : null));
 });
 
-const readProcListeners = async (readFile: NonNullable<DevServerScannerOptions['readFile']>) => {
+const SERVER_COMMAND_PATTERN = /(?:^|[\s/])(?:(?:openchamber|opencode)\s+(?:serve|web)\b|(?:@openchamber\/web|openchamber\/packages\/web)\/(?:build\/)?bin\/cli\.js\s+serve\b|opencode-server\/serve\.mjs\b)/i;
+
+const readProcTables = async (readFile: NonNullable<DevServerScannerOptions['readFile']>) => {
   const tables = await Promise.all(['/proc/net/tcp', '/proc/net/tcp6'].map(
     (path) => readFile(path, 'utf8').catch(() => null),
   ));
   if (tables.every((table) => table === null)) return null;
-  return tables.flatMap((table) => (table === null ? [] : parseProcNetTcpListeners(table)));
+  const listeners = tables.flatMap((table) => (table === null ? [] : parseProcNetTcpListeners(table)));
+  const inodesByPort = new Map<number, string>();
+  for (const table of tables) {
+    if (table === null) continue;
+    for (const [port, inode] of parseProcNetTcpInodes(table)) {
+      if (!inodesByPort.has(port)) inodesByPort.set(port, inode);
+    }
+  }
+  return { listeners, inodesByPort };
 };
 
 const mergeListenersByPort = (listeners: DevServerListener[]) => {
@@ -93,6 +107,115 @@ const mergeListenersByPort = (listeners: DevServerListener[]) => {
     if (!byPort.has(entry.port)) byPort.set(entry.port, entry);
   }
   return [...byPort.values()].sort((left, right) => left.port - right.port);
+};
+
+interface ProcProcessInfo {
+  pid: number;
+  command: string;
+  directory?: string;
+  isOwnServer: boolean;
+}
+
+const resolveProcSocketOwners = async (
+  listeners: DevServerListener[],
+  inodesByPort: Map<number, string>,
+  {
+    readFile,
+    readdir,
+    readlink,
+  }: {
+    readFile: NonNullable<DevServerScannerOptions['readFile']>;
+    readdir: NonNullable<DevServerScannerOptions['readdir']>;
+    readlink: NonNullable<DevServerScannerOptions['readlink']>;
+  },
+): Promise<DevServerListener[]> => {
+  const unresolvedInodes = new Set<string>();
+  for (const entry of listeners) {
+    if (entry.pid !== null || isIgnoredDevPort(entry.port)) continue;
+    const inode = inodesByPort.get(entry.port);
+    if (inode) unresolvedInodes.add(inode);
+  }
+  if (unresolvedInodes.size === 0) return listeners;
+
+  let procEntries: string[];
+  try {
+    procEntries = await readdir('/proc');
+  } catch {
+    return listeners;
+  }
+
+  const pidByInode = new Map<string, number>();
+  const pidEntries = procEntries.filter((name) => /^\d+$/.test(name));
+  for (const pidName of pidEntries) {
+    if (pidByInode.size >= unresolvedInodes.size) break;
+    let fdNames: string[];
+    try {
+      fdNames = await readdir(`/proc/${pidName}/fd`);
+    } catch {
+      continue;
+    }
+    const pid = Number.parseInt(pidName, 10);
+    await Promise.all(
+      fdNames.map(async (fdName) => {
+        if (pidByInode.size >= unresolvedInodes.size) return;
+        let target: string;
+        try {
+          target = await readlink(`/proc/${pidName}/fd/${fdName}`);
+        } catch {
+          return;
+        }
+        const inode = /^socket:\[(\d+)\]$/.exec(target)?.[1];
+        if (inode && unresolvedInodes.has(inode) && !pidByInode.has(inode)) {
+          pidByInode.set(inode, pid);
+        }
+      }),
+    );
+  }
+
+  if (pidByInode.size === 0) return listeners;
+
+  const infoByPid = new Map<number, ProcProcessInfo>();
+  await Promise.all(
+    [...new Set(pidByInode.values())].map(async (pid) => {
+      const [comm, cmdline, cwd] = await Promise.all([
+        readFile(`/proc/${pid}/comm`, 'utf8').catch(() => ''),
+        readFile(`/proc/${pid}/cmdline`, 'utf8').catch(() => ''),
+        readlink(`/proc/${pid}/cwd`).catch(() => ''),
+      ]);
+      const args = cmdline.replaceAll('\0', ' ').trim();
+      const info: ProcProcessInfo = {
+        pid,
+        command: comm.trim(),
+        isOwnServer: Boolean(args) && SERVER_COMMAND_PATTERN.test(args),
+      };
+      if (cwd.startsWith('/')) info.directory = cwd;
+      infoByPid.set(pid, info);
+    }),
+  );
+
+  const enriched: DevServerListener[] = [];
+  for (const entry of listeners) {
+    if (entry.pid !== null) {
+      enriched.push(entry);
+      continue;
+    }
+    const inode = inodesByPort.get(entry.port);
+    const pid = inode ? pidByInode.get(inode) : undefined;
+    const info = pid !== undefined ? infoByPid.get(pid) : undefined;
+    if (!info) {
+      enriched.push(entry);
+      continue;
+    }
+    if (info.isOwnServer) continue;
+    const next: DevServerListener = {
+      ...entry,
+      pid: info.pid,
+      command: info.command || entry.command,
+    };
+    if (info.directory) next.directory = info.directory;
+    enriched.push(next);
+  }
+  return enriched;
 };
 
 const withProcessDirectories = async (spawn: typeof nodeSpawn, listeners: DevServerListener[]) => {
@@ -105,18 +228,24 @@ const withProcessDirectories = async (spawn: typeof nodeSpawn, listeners: DevSer
   const serverPids = new Set<number>();
   for (const line of (processes ?? '').split('\n')) {
     const match = /^\s*(\d+)\s+(.+)$/.exec(line);
-    if (match && /(?:^|[\s/])(?:(?:openchamber|opencode)\s+(?:serve|web)\b|(?:@openchamber\/web|openchamber\/packages\/web)\/(?:build\/)?bin\/cli\.js\s+serve\b|opencode-server\/serve\.mjs\b)/i.test(match[2] ?? '')) {
+    if (match && SERVER_COMMAND_PATTERN.test(match[2] ?? '')) {
       serverPids.add(Number(match[1]));
     }
   }
   const cwdByPid = parseLsofCwds(output);
   return listeners.filter((entry) => entry.pid === null || !serverPids.has(entry.pid)).map((entry) => {
     const directory = entry.pid === null ? undefined : cwdByPid.get(entry.pid);
-    return directory ? { ...entry, directory } : entry;
+    return directory && !entry.directory ? { ...entry, directory } : entry;
   });
 };
 
-export const createDevServerScanner = ({ spawn, platform, readFile = fsPromises.readFile }: DevServerScannerOptions): DevServerScanner => {
+export const createDevServerScanner = ({
+  spawn,
+  platform,
+  readFile = fsPromises.readFile,
+  readdir = fsPromises.readdir,
+  readlink = fsPromises.readlink,
+}: DevServerScannerOptions): DevServerScanner => {
   let cache: { at: number; listeners: DevServerListener[] } | null = null;
 
   const scan = async (): Promise<ScanResult> => {
@@ -127,15 +256,23 @@ export const createDevServerScanner = ({ spawn, platform, readFile = fsPromises.
       return { ok: true, listeners: parseNetstatListeners(output) };
     }
 
-    const [lsofOutput, procListeners] = await Promise.all([
+    const [lsofOutput, procData] = await Promise.all([
       runCommand(spawn, 'lsof', ['-iTCP', '-sTCP:LISTEN', '-P', '-n', '-F', 'pcn'], SCAN_TIMEOUT_MS),
-      readProcListeners(readFile),
+      readProcTables(readFile),
     ]);
-    if (lsofOutput === null && procListeners === null) return { ok: false, reason: 'no-listener-source' };
+    if (lsofOutput === null && procData === null) return { ok: false, reason: 'no-listener-source' };
 
     const lsofListeners = lsofOutput === null ? [] : parseLsofListeners(lsofOutput);
-    const listeners = mergeListenersByPort([...lsofListeners, ...(procListeners ?? [])]);
-    return { ok: true, listeners: await withProcessDirectories(spawn, listeners) };
+    let listeners = mergeListenersByPort([...lsofListeners, ...(procData?.listeners ?? [])]);
+    listeners = await withProcessDirectories(spawn, listeners);
+    if (platform === 'linux' && lsofOutput === null && procData && procData.inodesByPort.size > 0) {
+      listeners = await resolveProcSocketOwners(listeners, procData.inodesByPort, {
+        readFile,
+        readdir,
+        readlink,
+      });
+    }
+    return { ok: true, listeners };
   };
 
   return {

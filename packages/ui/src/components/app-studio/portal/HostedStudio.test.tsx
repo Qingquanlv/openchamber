@@ -59,6 +59,7 @@ const { notifyAppStudioComposerSubmitted } = await import(
   '@/components/app-studio/host/composerSubmitHooks'
 );
 const { useUIStore } = await import('@/stores/useUIStore');
+const { useInputStore } = await import('@/sync/input-store');
 const { useSessionUIStore } = await import('@/sync/session-ui-store');
 const { ChildStoreManager } = await import('@/sync/child-store');
 const { SessionMessageLoader } = await import('@/sync/session-message-loader');
@@ -229,6 +230,12 @@ describe('HostCapabilities & Hosted Studio', () => {
       projectDirectory: '/workspace',
       firstMessage: 'Track invoices',
     });
+    expect(useInputStore.getState().pendingInputText).toBeNull();
+    expect(useInputStore.getState().pendingDraftSubmit).toEqual({
+      draftId: useSessionUIStore.getState().newSessionDraft.draftId,
+      text: 'Track invoices',
+    });
+    useInputStore.setState({ pendingDraftSubmit: null });
   });
 
   test('usePreviewIframeNavigation mints preview ticket under StrictMode without unticketed flash', async () => {
@@ -603,5 +610,140 @@ describe('HostCapabilities & Hosted Studio', () => {
     expect(useUIStore.getState().isSidebarOpen).toBe(false);
     dom.happyDOM.setURL('https://portal.example.com/');
     childStores.disposeAll();
+  });
+
+  test('usePreviewIframeNavigation appends __oc_ws for registered worktree targets and resets to default when leaving', async () => {
+    const { useAppStudioStageStore } = await import('@/stores/useAppStudioStageStore');
+    const prevTargets = useAppStudioStageStore.getState().previewTargets;
+    const mintSpy = spyOn(studioHostApi, 'mintTicket').mockResolvedValue({
+      ticket: 'wt-ticket-1',
+      redirect_url: 'https://app-2-preview.example.com/api/v1/gateway/redeem?ticket=wt-ticket-1',
+    });
+    spies.push(mintSpy);
+
+    const Probe: React.FC<{ workspaceKey: string }> = ({ workspaceKey }) => {
+      const iframeRef = React.useRef<HTMLIFrameElement | null>(null);
+      const { frameSrc } = usePreviewIframeNavigation({
+        enabled: true,
+        workspaceKey,
+        previewReloadNonce: 0,
+        previewPath: '/admin',
+        iframeRef,
+        previewOrigin: 'https://app-2-preview.example.com',
+        studioAppId: 'app-2',
+      });
+      return <div data-frame-src={frameSrc} />;
+    };
+
+    try {
+      useAppStudioStageStore.setState({
+        previewTargets: [
+          { workspaceKey: 'slice-1-abc', host: '127.0.0.1', port: 41234, protocol: 'http' },
+        ],
+      });
+
+      await act(async () => {
+        root?.render(<Probe workspaceKey="slice-1-abc" />);
+      });
+      await flushUi();
+      expect(container?.querySelector('[data-frame-src]')?.getAttribute('data-frame-src')).toBe(
+        'https://app-2-preview.example.com/api/v1/gateway/redeem?ticket=wt-ticket-1&next=%2Fadmin%3F__oc_ws%3Dslice-1-abc',
+      );
+
+      await act(async () => {
+        root?.render(<Probe key="fresh-root" workspaceKey="root-app" />);
+      });
+      await flushUi();
+      expect(container?.querySelector('[data-frame-src]')?.getAttribute('data-frame-src')).toBe(
+        'https://app-2-preview.example.com/api/v1/gateway/redeem?ticket=wt-ticket-1&next=%2Fadmin%3F__oc_ws%3Ddefault',
+      );
+    } finally {
+      useAppStudioStageStore.setState({ previewTargets: prevTargets });
+    }
+  });
+
+  test('useAutoOpenDraft relocates a Hosted Studio session from a deleted slice worktree to the app root instead of leaving a blank pane', async () => {
+    const { useAutoOpenDraft } = await import('@/components/chat/column/useChatColumnSelection');
+    const { opencodeClient } = await import('@/lib/opencode/client');
+    const prevSessions = useGlobalSessionsStore.getState();
+    const prevProjects = useProjectsStore.getState();
+    const prevUi = useSessionUIStore.getState();
+
+    const deletedWorktree = '/var/lib/demoso-state/fda/worktrees/app/slice-28fa3228';
+    const appRoot = '/workspace/app';
+    const mergedSession = {
+      id: 'ses_merged_1',
+      projectID: 'proj-1',
+      title: '极简公告板应用',
+      directory: deletedWorktree,
+      cost: 0,
+      tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+      time: { created: 100, updated: 200 },
+    };
+
+    const availSpy = spyOn(opencodeClient, 'getDirectoryAvailability').mockImplementation(async (dir: string) =>
+      dir === deletedWorktree ? 'missing' : dir === appRoot ? 'available' : 'unknown',
+    );
+    const moveSpy = spyOn(opencodeClient, 'moveSession').mockResolvedValue(undefined);
+    const setCurrentSpy = spyOn(useSessionUIStore.getState(), 'setCurrentSession').mockImplementation(
+      (id, dir) => {
+        useSessionUIStore.setState({
+          currentSessionId: id,
+          currentSessionDirectory: dir ?? null,
+        });
+      },
+    );
+    spies.push(availSpy, moveSpy, setCurrentSpy);
+
+    const Probe: React.FC = () => {
+      const currentSessionId = useSessionUIStore((s) => s.currentSessionId);
+      const draftOpen = useSessionUIStore((s) => s.newSessionDraft.open);
+      useAutoOpenDraft({ autoOpenDraft: true, liveSessionId: currentSessionId, draftOpen });
+      return <div data-selected-session={currentSessionId ?? ''} />;
+    };
+
+    try {
+      dom.happyDOM.setURL('https://bae4e2f4-f829-4cd6-83e1-8236e44db0e4-studio.home.qingquanlv.site/');
+      useProjectsStore.setState({
+        projects: [{ id: 'proj-1', path: appRoot, label: 'App' }],
+        activeProjectId: 'proj-1',
+        hasServerSnapshot: true,
+        serverSnapshotFailed: false,
+      });
+      useSessionUIStore.setState({
+        currentSessionId: null,
+        currentSessionDirectory: null,
+        availableWorktreesByProject: new Map(),
+        newSessionDraft: {
+          draftId: 1,
+          open: false,
+          directoryOverride: null,
+          parentID: null,
+          initialPrompt: '',
+          target: 'project',
+        },
+      });
+      useGlobalSessionsStore.getState().applySnapshot([mergedSession], [], 'ready');
+      useGlobalSessionsStore.setState({ hasLoaded: true });
+
+      await act(async () => {
+        root?.render(<Probe />);
+      });
+      await flushUi();
+
+      expect(moveSpy).toHaveBeenCalledTimes(1);
+      expect(moveSpy.mock.calls[0]).toEqual([
+        'ses_merged_1',
+        appRoot,
+        { fromDirectory: deletedWorktree },
+      ]);
+      expect(useSessionUIStore.getState().currentSessionId).toBe('ses_merged_1');
+      expect(useSessionUIStore.getState().currentSessionDirectory).toBe(appRoot);
+    } finally {
+      dom.happyDOM.setURL('https://portal.example.com/');
+      useGlobalSessionsStore.setState(prevSessions, true);
+      useProjectsStore.setState(prevProjects, true);
+      useSessionUIStore.setState(prevUi, true);
+    }
   });
 });

@@ -7,6 +7,8 @@ export interface PreviewRouteOption {
   path: string;
   label: string;
   source: PreviewRouteSource;
+  roles?: readonly string[];
+  roleLabel?: string;
 }
 
 const ROUTE_LABEL_BY_SEGMENT = new Map<string, string>([
@@ -204,8 +206,17 @@ export function mergePreviewRouteOptions(groups: {
       byPath.set(path, { ...option, path, label: deriveRouteLabel(path, option.label) });
       return;
     }
+    const nextRoles = existing.roles?.length ? existing.roles : option.roles;
+    const nextRoleLabel = existing.roleLabel || option.roleLabel;
     if (option.source === 'live' && option.label && option.label !== path) {
-      byPath.set(path, { ...existing, label: deriveRouteLabel(path, option.label) });
+      byPath.set(path, {
+        ...existing,
+        label: deriveRouteLabel(path, option.label),
+        roles: nextRoles,
+        roleLabel: nextRoleLabel,
+      });
+    } else if (nextRoles !== existing.roles || nextRoleLabel !== existing.roleLabel) {
+      byPath.set(path, { ...existing, roles: nextRoles, roleLabel: nextRoleLabel });
     }
   };
 

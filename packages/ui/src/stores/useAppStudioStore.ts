@@ -19,6 +19,7 @@ import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { createDeferredSafeJSONStorage } from '@/stores/utils/safeStorage';
+import { useInputStore } from '@/sync/input-store';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 
 function parseStageTab(value: unknown, fallback: ActiveStageTab): ActiveStageTab {
@@ -69,7 +70,10 @@ interface AppStudioState {
     projectDirectory: string;
     sessionId: string | null;
   }) => void;
-  selectRequirement: (req: RequirementRowNode, options?: { initialPrompt?: string }) => void;
+  selectRequirement: (
+    req: RequirementRowNode,
+    options?: { initialPrompt?: string; autoSubmitPrompt?: string },
+  ) => void;
   syncScopeFromDirectory: (
     targetDir: string | null | undefined,
     groups: readonly ProjectRequirementGroup[],
@@ -132,7 +136,7 @@ function syncHostNavigation(
   targetDir: string,
   sessionId: string | null,
   worktreeMeta?: { sliceId: string; branch: string; title?: string },
-  draftOptions?: { title?: string; initialPrompt?: string },
+  draftOptions?: { title?: string; initialPrompt?: string; autoSubmitPrompt?: string },
 ): void {
   if (worktreeMeta && normalizeStudioDirectory(targetDir) !== normalizeStudioDirectory(projectDir)) {
     registerFdaWorktreeInSessionUI(
@@ -150,13 +154,14 @@ function syncHostNavigation(
   if (sessionId) {
     useSessionUIStore.getState().setCurrentSession(sessionId, targetDir);
   } else {
+    const autoSubmitPrompt = draftOptions?.autoSubmitPrompt?.trim() || undefined;
     useSessionUIStore.getState().openNewSessionDraft({
       selectedProjectId: projectId,
       directoryOverride: targetDir,
       preserveDirectoryOverride: true,
       target: 'project',
       title: draftOptions?.title,
-      initialPrompt: draftOptions?.initialPrompt,
+      initialPrompt: autoSubmitPrompt ? undefined : draftOptions?.initialPrompt,
       beforeFirstPrompt: worktreeMeta ? async (createdId, directory) => {
         if (!directory || normalizeStudioDirectory(directory) !== normalizeStudioDirectory(targetDir)) {
           throw new Error('主会话目录与需求工作树不一致');
@@ -164,6 +169,11 @@ function syncHostNavigation(
         await appStudioApi.bindMainSession(projectDir, targetDir, worktreeMeta.sliceId, createdId);
       } : undefined,
     });
+    if (autoSubmitPrompt) {
+      const draftId = useSessionUIStore.getState().newSessionDraft.draftId;
+      useInputStore.getState().setPendingInputText(null);
+      useInputStore.getState().requestDraftSubmit(draftId, autoSubmitPrompt);
+    }
   }
 }
 
@@ -354,7 +364,11 @@ export const useAppStudioStore = create<AppStudioState>()(
             targetDir,
             req.sessionId,
             { sliceId: req.sliceId, branch: req.branch, title: req.title },
-            { title: req.title, initialPrompt: options?.initialPrompt },
+            {
+              title: req.title,
+              initialPrompt: options?.initialPrompt,
+              autoSubmitPrompt: options?.autoSubmitPrompt,
+            },
           );
         },
 
@@ -519,7 +533,7 @@ export const useAppStudioStore = create<AppStudioState>()(
               archived: loadedSlice?.archived ?? false,
             };
             set({ creatingRequirement: false, newRequirementProjectDir: null });
-            get().selectRequirement(node, { initialPrompt: trimmed });
+            get().selectRequirement(node, { autoSubmitPrompt: trimmed });
             return node;
           } catch (error) {
             if (!current()) return null;

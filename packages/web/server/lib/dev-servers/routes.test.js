@@ -39,9 +39,18 @@ const proc = (tables) => async (path) => {
   return table;
 };
 
+const emptyReaddir = async () => [];
+const emptyReadlink = async () => '';
+
 const discover = ({ lsofOutput, procTables, ownPorts, cwdOutput = null }) => {
   const { spawn } = fakeSpawn((_command, args) => (args.includes('cwd') ? cwdOutput : lsofOutput));
-  return createDevServerScanner({ spawn, platform: 'linux', readFile: proc(procTables) }).discover({ ownPorts });
+  return createDevServerScanner({
+    spawn,
+    platform: 'linux',
+    readFile: proc(procTables),
+    readdir: emptyReaddir,
+    readlink: emptyReadlink,
+  }).discover({ ownPorts });
 };
 
 describe('dev server scanner', () => {
@@ -50,7 +59,13 @@ describe('dev server scanner', () => {
       if (command === 'ps') return '10 bun /home/u/.bun/bin/openchamber serve --foreground\n11 /usr/bin/opencode serve\n12 node /projects/openchamber/site/node_modules/vite/bin/vite.js';
       return args.includes('cwd') ? null : 'p10\ncbun\nn*:3002\np11\ncopencode\nn*:4096\np12\ncnode\nn*:5173';
     });
-    const scanner = createDevServerScanner({ spawn, platform: 'linux', readFile: proc({}) });
+    const scanner = createDevServerScanner({
+      spawn,
+      platform: 'linux',
+      readFile: proc({}),
+      readdir: emptyReaddir,
+      readlink: emptyReadlink,
+    });
     expect((await scanner.discover()).servers.map(({ port }) => port)).toEqual([5173]);
     expect((await scanner.discover({ ownPorts: [5173] })).servers).toEqual([]);
   });
@@ -133,6 +148,94 @@ describe('dev-server discovery on Linux', () => {
   test('reports failure, never an empty list, when neither source answers', async () => {
     expect(await discover({ lsofOutput: null, procTables: {} }))
       .toEqual({ ok: false, reason: 'no-listener-source' });
+  });
+
+  test('resolves pid, command, directory, and excludes own servers from /proc when lsof and ps are unavailable', async () => {
+    const procFiles = {
+      // 8EFF=36607 (preview), 0BC2=3010 (openchamber), 1F90=8080 (unreadable), 1538=5432 (ignored postgres)
+      '/proc/net/tcp': procTable('0100007F:8EFF', '0100007F:0BC2', '0100007F:1F90', '0100007F:1538'),
+      '/proc/200/comm': 'python\n',
+      '/proc/200/cmdline': ['/opt/fda/.venv/bin/python', '-m', 'fastapi_dev_agent.engine.spa_preview_server', '--port', '36607', ''].join('\x00'),
+      '/proc/300/comm': 'node\n',
+      '/proc/300/cmdline': ['node', '/opt/openchamber/node_modules/.bin/openchamber', 'serve', '--port', '3010', ''].join('\x00'),
+    };
+    const procDirs = {
+      '/proc': ['1', '200', '300', 'self'],
+      '/proc/200/fd': ['0', '3'],
+      '/proc/300/fd': ['4'],
+    };
+    const procLinks = {
+      '/proc/200/fd/3': 'socket:[1]',
+      '/proc/200/cwd': '/var/lib/demoso-state/fda/worktrees/app/3-5/frontend/dist',
+      '/proc/300/fd/4': 'socket:[2]',
+      '/proc/300/cwd': '/workspace/app',
+    };
+    const { spawn } = fakeSpawn(() => null);
+    const scanner = createDevServerScanner({
+      spawn,
+      platform: 'linux',
+      readFile: proc(procFiles),
+      readdir: async (target) => {
+        const entries = procDirs[target];
+        if (!entries) throw new Error(`ENOENT: ${target}`);
+        return entries;
+      },
+      readlink: async (target) => {
+        const link = procLinks[target];
+        if (!link) throw new Error(`ENOENT: ${target}`);
+        return link;
+      },
+    });
+
+    const result = await scanner.discover();
+    expect(result).toEqual({
+      ok: true,
+      servers: [
+        // Port 3010 (inode 2, openchamber serve) and 5432 (ignored postgres) are excluded; port 8080 stays listed.
+        { port: 8080, pid: null, command: '', url: 'http://localhost:8080/' },
+        {
+          port: 36607,
+          pid: 200,
+          command: 'python',
+          directory: '/var/lib/demoso-state/fda/worktrees/app/3-5/frontend/dist',
+          url: 'http://localhost:36607/',
+        },
+      ],
+    });
+  });
+
+  test('stops scanning /proc once non-ignored sockets are matched even when ignored system ports exist', async () => {
+    const procFiles = {
+      // 8EFF=36607 (preview), 1538=5432 (ignored postgres owned by another uid)
+      '/proc/net/tcp': procTable('0100007F:8EFF', '0100007F:1538'),
+      '/proc/200/comm': 'python\n',
+      '/proc/200/cmdline': ['python', '-m', 'http.server', '36607', ''].join('\x00'),
+    };
+    const scannedFds = [];
+    const { spawn } = fakeSpawn(() => null);
+    const scanner = createDevServerScanner({
+      spawn,
+      platform: 'linux',
+      readFile: proc(procFiles),
+      readdir: async (target) => {
+        if (target === '/proc') return ['200', '999'];
+        scannedFds.push(target);
+        if (target === '/proc/200/fd') return ['3'];
+        return ['0', '1', '2'];
+      },
+      readlink: async (target) => {
+        if (target === '/proc/200/fd/3') return 'socket:[1]';
+        if (target === '/proc/200/cwd') return '/workspace/dist';
+        throw new Error(`ENOENT: ${target}`);
+      },
+    });
+
+    const result = await scanner.discover();
+    expect(result).toEqual({
+      ok: true,
+      servers: [{ port: 36607, pid: 200, command: 'python', directory: '/workspace/dist', url: 'http://localhost:36607/' }],
+    });
+    expect(scannedFds).toEqual(['/proc/200/fd']);
   });
 });
 

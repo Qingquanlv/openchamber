@@ -18,9 +18,11 @@ allowlist.
 - Discovery excludes the current app and OpenCode ports on each request, including cached scans. On macOS and Linux it also checks the listening PIDs for recognizable OpenChamber and OpenCode server commands before offering those ports to either the panel or the tunnel. A port without a visible owner can only be excluded by port number. Failed scans are not cached.
 - A failed scan answers 503, never an empty list.
 - Linux merges `lsof` and `/proc/net/tcp*` listeners by port. The `lsof` pid and command take priority so own-process exclusions still apply. A successful command does not prove that its listener list is complete.
-- `directory` is optional. It is present only where `lsof` named the process's
-  folder: never on Windows (`netstat`) or from `/proc/net/tcp`, which a space's
-  container reads while its image has no `lsof`. A missing folder means unknown,
+- `directory` is optional. It is present where `lsof` named the process's
+  folder or, on Linux when `lsof` is unavailable, where `/proc/<pid>/fd/*`
+  matched a non-ignored listening `/proc/net/tcp*` socket's inode and
+  `/proc/<pid>/cwd` was readable. Never on Windows (`netstat`) or for root-owned
+  listeners whose `/proc/<pid>/fd` cannot be read. A missing folder means unknown,
   and the panel keeps such a server in its list.
 - The folder is the resolved path `lsof` reports. The panel compares it with
   project and worktree paths as stored, so a project registered through a
@@ -59,10 +61,19 @@ JavaScript permits property reads on every other value. Its message property
 stays optional and unknown to preserve missing and non-string messages without
 adding object, string or property-presence checks.
 
-### Why proc listeners have no process name and not an exhaustive owner lookup
+### Why proc fallback resolves socket owners when lsof is absent
 
-Mapping every socket through every process's file descriptors costs more than
-the label is worth. The listener remains usable without that optional metadata.
+Minimal Linux containers and isolated spaces frequently omit both `lsof` and
+`ps`. Without `directory`, Studio preview ownership verification cannot confirm
+that a managed worktree preview port belongs to the active worktree, leaving
+preview stuck on draft HTML. When `/proc/net/tcp*` reports listening ports that
+still lack a PID after `lsof`, scanning `/proc/<pid>/fd` only for those
+unresolved socket inodes recovers `pid`, `command`, `directory` (`/proc/<pid>/cwd`),
+and OpenChamber/OpenCode self-exclusion (`/proc/<pid>/cmdline`) with zero
+external binaries, stopping early once all target inodes are matched and
+keeping unreadable root-owned sockets reachable without optional metadata.
+Scanning `/proc` unconditionally when `lsof` already identified all listeners
+was rejected to avoid extra filesystem work on hosts with `lsof`.
 
 ### Why kernel listeners supplement lsof
 

@@ -89,14 +89,15 @@ export function RequirementWorkflowCard({
   const loading = status === 'loading' || status === 'idle';
   const steps = data?.sliceId === sliceId && status !== 'error' ? data.workflowSteps : [];
   const step = currentWorkflowStep(steps);
-  const qualityChecks = Object.entries(data?.qualityProgress ?? {});
+  const rawQualityChecks = Object.entries(data?.qualityProgress ?? {});
   const fuzz = data?.qualityReportSummary?.test_runs.find((run) => run.family === 'fuzz');
-  const baseline = qualityChecks.find(([key]) => key === 'openapi_fuzz');
+  const baseline = rawQualityChecks.find(([key]) => key === 'openapi_fuzz');
   if (baseline) {
     baseline[0] = 'openapi_fuzz_baseline';
     if (baseline[1] === 'pending' && fuzz?.baseline_status) baseline[1] = fuzz.baseline_status;
   }
-  if (fuzz) qualityChecks.push(['openapi_fuzz', fuzz.status]);
+  if (fuzz) rawQualityChecks.push(['openapi_fuzz', fuzz.status]);
+  const qualityChecks = rawQualityChecks.filter(([, checkStatus]) => checkStatus.toLowerCase() !== 'pending');
 
   const refreshButton = !building ? (
     <Button
@@ -164,6 +165,7 @@ export function RequirementWorkflowCard({
 
   const clarify = steps.find((entry) => entry.stage === 'clarify');
   const confirmed = clarify?.status === 'passed';
+  const clarifySettled = !clarify || clarify.status === 'passed' || clarify.status === 'skipped';
   const reason = hasInsightsStep && step
     ? stepReason(data?.attempts ?? [], step) ||
       (buildStatus === 'failed' && !build?.pendingRepair && (failed || step.status === 'pending')
@@ -180,7 +182,7 @@ export function RequirementWorkflowCard({
     (!buildStatus || buildStatus === 'idle') &&
     requirementStatus === 'clarifying' &&
     data?.lifecycle === 'clarifying' &&
-    Boolean(clarify && ['waiting', 'pending'].includes(clarify.status)) &&
+    Boolean(clarify && clarify.status === 'waiting') &&
     !clarify?.error_summary &&
     Boolean(step === clarify || (step?.stage === 'ignite' && step.status === 'pending')) &&
     steps.every((entry) => !clarify || entry.step_number <= clarify.step_number || ['pending', 'skipped'].includes(entry.status));
@@ -194,7 +196,42 @@ export function RequirementWorkflowCard({
     step?.status !== 'running' &&
     buildStatus !== 'failed';
 
+  const canLockSpec = !building &&
+    hasInsightsStep &&
+    status === 'loaded' &&
+    !sessionBusy &&
+    !canConfirm &&
+    !drifted &&
+    !failed &&
+    !running &&
+    clarifySettled &&
+    Boolean(step && step.status === 'waiting' && (step.stage === 'spec' || step.stage === 'repro'));
+
+  const canResumeBuild = !building &&
+    hasInsightsStep &&
+    status === 'loaded' &&
+    !sessionBusy &&
+    !canConfirm &&
+    !canLockSpec &&
+    !drifted &&
+    !failed &&
+    !running &&
+    clarifySettled &&
+    Boolean(step && step.status === 'pending' && ['ignite', 'skeleton', 'spec', 'repro', 'spec-review', 'implement'].includes(step.stage));
+
   const executedSteps = steps.filter((entry) => entry.status !== 'pending');
+  if (
+    !building &&
+    !hasBuildProgress &&
+    !canConfirm &&
+    !drifted &&
+    !failed &&
+    !running &&
+    executedSteps.length === 0 &&
+    step?.status === 'pending'
+  ) {
+    return null;
+  }
   const buildStagesToShow = build?.stages.length
     ? (building || executedSteps.length === 0 ? build.stages : [])
     : [];
@@ -283,6 +320,30 @@ export function RequirementWorkflowCard({
               {drifted ? t('studio.workflow.confirmChanges') : t('studio.workflow.confirm')}
             </Button>
           </div>
+        </div>
+      ) : canLockSpec ? (
+        <div className="flex justify-end pt-0.5">
+          <Button
+            type="button"
+            size="sm"
+            data-app-studio-lock-spec="true"
+            onClick={onConfirm}
+          >
+            <Icon name="check" className="size-3.5 shrink-0" />
+            {step?.stage === 'repro' ? t('studio.workflow.lockRepro') : t('studio.workflow.lockSpec')}
+          </Button>
+        </div>
+      ) : canResumeBuild ? (
+        <div className="flex justify-end pt-0.5">
+          <Button
+            type="button"
+            size="sm"
+            data-app-studio-resume-build="true"
+            onClick={onConfirm}
+          >
+            <Icon name="play" className="size-3.5 shrink-0" />
+            {t('studio.workflow.continueBuild')}
+          </Button>
         </div>
       ) : null}
 

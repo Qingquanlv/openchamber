@@ -254,6 +254,15 @@ export function resolvePreviewWorkspaceKey(
 export interface PreviewIframeSrcOptions {
   previewOrigin?: string | null;
   ticket?: string | null;
+  workspaceQueryKey?: string | null;
+}
+
+function appendWorkspaceQueryParam(path: string, workspaceQueryKey: string | null | undefined): string {
+  const key = workspaceQueryKey?.trim();
+  if (!key || !/^[A-Za-z0-9._-]{1,128}$/.test(key)) return path;
+  const parsed = new URL(path, 'http://preview.local');
+  parsed.searchParams.set('__oc_ws', key);
+  return `${parsed.pathname}${parsed.search}${parsed.hash}`;
 }
 
 export function buildPreviewIframeSrc(
@@ -265,11 +274,12 @@ export function buildPreviewIframeSrc(
   const rawOrigin = options?.previewOrigin?.trim();
   if (rawOrigin) {
     const cleanOrigin = rawOrigin.replace(/\/+$/, '');
+    const targetPath = appendWorkspaceQueryParam(normalizedPath, options?.workspaceQueryKey);
     const ticket = options?.ticket?.trim();
     if (ticket) {
-      return `${cleanOrigin}/api/v1/gateway/redeem?ticket=${encodeURIComponent(ticket)}&next=${encodeURIComponent(normalizedPath)}`;
+      return `${cleanOrigin}/api/v1/gateway/redeem?ticket=${encodeURIComponent(ticket)}&next=${encodeURIComponent(targetPath)}`;
     }
-    return `${cleanOrigin}${normalizedPath}`;
+    return `${cleanOrigin}${targetPath}`;
   }
   const cleanKey = /^[A-Za-z0-9._-]{1,128}$/.test(workspaceKey) ? workspaceKey : 'default';
   return `/__app_preview/${encodeURIComponent(cleanKey)}${normalizedPath}`;
@@ -327,7 +337,10 @@ export function findProjectDirForTarget(targetDir: string | null): string | null
       return projectDir;
     }
   }
-  return studio.activeProjectId ? normalizedTarget || null : null;
+  const activeProjectPath = useProjectsStore
+    .getState()
+    .projects.find((item) => item.id === studio.activeProjectId)?.path;
+  return activeProjectPath ?? (studio.activeProjectId ? normalizedTarget || null : null);
 }
 
 export function parseLineNumberFromFileLine(fileLine: string | null): number {
