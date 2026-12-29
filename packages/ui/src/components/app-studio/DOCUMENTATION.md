@@ -4,6 +4,12 @@
 
 FDA supplies role declarations, account bindings, database metadata, and case evidence. Architecture filters the diagram and the case tree together. The preview frame owns the running app's login. App management reads live diagnostics from `useAppStudioDiagnosticsStore`, fixed-path dev logs from `GET /api/app-studio/backend-logs`, and read-only preview API probes from `POST /api/app-studio/preview/proxy-read`.
 
+## Hosted desktop
+
+The web host opts in by setting `<meta name="app-studio-desktop" content="1">` and supplying the matching layout CSS. The split activates desktop controls only for a hosted app with a visible stage at 900 CSS pixels or wider. Layout changes preserve mounted editors and frames. The split owns focus, resizing and tab navigation. Preview and test panes derive their status from the actual frame and current results.
+
+The host can mount its conversation picker inside `[data-studio-conversations]`. Treat this slot as disposable on resize or unmount. Session lookup, preview credentials and external report retrieval stay with the host. A host without the marker keeps the original layout.
+
 ## Invariants
 
 - A role can have backend routes without a matching page, test or account. Only explicit page evidence connects that role to a page.

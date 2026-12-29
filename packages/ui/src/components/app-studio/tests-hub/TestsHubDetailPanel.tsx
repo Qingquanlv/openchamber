@@ -1,3 +1,4 @@
+import { HostedDesktop } from '../host/HostedDesktop';
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
@@ -13,6 +14,8 @@ import { useAppStudioStageStore } from '@/stores/useAppStudioStageStore';
 import { getFamilyBadgeStyle, getOutcomeBadgeStyle } from './testsHubBadges';
 
 interface TestsHubDetailPanelProps {
+  outsideFilter?: boolean;
+  onOpenReport?: () => void;
   item: ResolvedTestItem;
   targetDirectory: string;
   sliceId: string | null;
@@ -30,8 +33,14 @@ export const TestsHubDetailPanel: React.FC<TestsHubDetailPanelProps> = ({
   onStartSingleRun,
   onStopActiveRun,
   onClose,
+  onOpenReport,
+  outsideFilter,
 }) => {
   const { t } = useI18n();
+  const desktop = React.useContext(HostedDesktop);
+  const mismatch = desktop && item.effectiveOutcome === 'failed'
+    && /^qa\/results\/exploratory\/probes\/exp-\d+\.case\.yaml$/.test(item.source_path?.trim() ?? '')
+    && item.effectiveFirstDivergence?.trim().startsWith('Probe failed semantic assertion without Track A objective signal:');
   const [aiFixDispatchedId, setAiFixDispatchedId] = React.useState<string | null>(null);
   const openCodeDrawer = useAppStudioStageStore((state) => state.openCodeDrawer);
 
@@ -80,6 +89,7 @@ export const TestsHubDetailPanel: React.FC<TestsHubDetailPanelProps> = ({
       aria-label={item.title}
       className="flex h-full min-h-0 flex-col overflow-y-auto bg-background p-4"
     >
+      {desktop && outsideFilter && <div className="ds-test-scope" role="status">{t('studio.desktop.filtered')}</div>}
       <div className="flex items-start justify-between gap-2 border-b border-edge-muted pb-3">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -159,6 +169,12 @@ export const TestsHubDetailPanel: React.FC<TestsHubDetailPanelProps> = ({
         >
           {item.source_path || '未记录源文件路径'}
         </div>
+        {mismatch && (
+          <aside className="ds-probe-review">
+            <span>{t('studio.desktop.probe')}</span>
+            {onOpenReport && <Button variant="ghost" size="sm" onClick={onOpenReport}>{t('studio.quality.report')}</Button>}
+          </aside>
+        )}
         <div className="flex flex-wrap items-center gap-2">
           <Button
             type="button"

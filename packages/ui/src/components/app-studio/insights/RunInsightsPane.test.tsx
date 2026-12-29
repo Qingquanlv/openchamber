@@ -1101,6 +1101,7 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
         quality_report_summary: qualityFixture.missing ? null : {
           round_number,
           collected_tests: 5, passed_tests: 3, failed_tests: 1, skipped_tests: 1,
+          quality_metrics: { new_count: 0, existing_count: 2 },
           test_runs: [{ family: 'baseline', status: 'failed', duration_ms: 231 }],
           approved,
           mandatory_passed: Boolean(conditional || saved),
@@ -1186,6 +1187,7 @@ const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input, ini
 
 const { createRoot } = await import('react-dom/client');
 const { I18nProvider } = await import('@/lib/i18n');
+const { HostedDesktop } = await import('../host/HostedDesktop');
 const { TooltipProvider } = await import('@/components/ui/tooltip');
 const { useAppStudioStore } = await import('@/stores/useAppStudioStore');
 const { useAppStudioStageStore, resolvePreviewWorkspaceKey } = await import('@/stores/useAppStudioStageStore');
@@ -1599,10 +1601,14 @@ describe('RunInsightsPane', () => {
     qualityFixture = { saved: false, submissions: [] };
     try {
       useAppStudioStore.getState().setActiveInsightsSection('report');
-      mount(<RunInsightsPane />);
+      mount(<HostedDesktop.Provider value><RunInsightsPane /></HostedDesktop.Provider>);
       await flushMicrotasks();
       expect(container?.querySelector('[data-quality-report-overview]')?.textContent).toContain('3/5');
       expect(container?.textContent).toContain('Failed 1 · Skipped 1');
+      const counts = container?.querySelector('[data-quality-report-overview] dl');
+      expect(counts?.textContent).toContain('New issues0');
+      expect(counts?.textContent).toContain('Existing issues2');
+      expect(counts?.textContent).toContain('Not comparable—');
       const choose = async () => {
         const selector = container?.querySelectorAll('select')[1];
         if (!selector) throw new Error('Missing issue decision');
@@ -1901,6 +1907,18 @@ describe('RunInsightsPane', () => {
     expect(header?.querySelector('[title*="/workspace/"]')).toBeNull();
   });
 
+  test('the hosted test shortcut returns keyboard focus to the selected report tab', async () => {
+    useAppStudioStore.getState().setActiveInsightsSection('tests');
+    mount(<HostedDesktop.Provider value><RunInsightsPane /></HostedDesktop.Provider>);
+    await flushMicrotasks();
+    const shortcut = container?.querySelector<HTMLButtonElement>('.ds-inventory button');
+    expect(shortcut).not.toBeNull();
+    shortcut?.focus();
+    await act(async () => { shortcut?.click(); });
+    const selected = container?.querySelector('[data-run-insights-nav-item="report"][aria-selected="true"]');
+    expect(document.activeElement === selected).toBe(true);
+  });
+
   test('keeps test cases selected after leaving a quality report and revisiting Insights', async () => {
     const { resolvePreviewWorkspaceKey } = await import('@/stores/appStudioStageHelpers');
     const { activeSliceId, activeTargetDirectory } = useAppStudioStore.getState();
@@ -2004,6 +2022,21 @@ describe('RunInsightsPane', () => {
     const { activeSliceId, activeTargetDirectory } = useAppStudioStore.getState();
     return resolvePreviewWorkspaceKey(activeSliceId, activeTargetDirectory);
   };
+
+  test('the hosted missing result link moves focus without expanding the step or running it', async () => {
+    mockState.insightFields = { workflow_steps: [] };
+    useAppStudioStore.getState().setActiveInsightsSection('workflow');
+    mount(<HostedDesktop.Provider value><RunInsightsPane /></HostedDesktop.Provider>);
+    await waitForCondition(() => Boolean(container?.querySelector('[data-flow-group]')));
+    const link = container?.querySelector<HTMLButtonElement>('.ds-missing-step');
+    const missing = Array.from(container?.querySelectorAll<HTMLButtonElement>('[data-flow-group]') ?? [])
+      .find(item => item.textContent?.includes('No result received'));
+    if (!link || !missing) throw new Error('Expected a missing workflow result');
+    const before = missing.getAttribute('aria-expanded');
+    await act(async () => { link.click(); });
+    expect(document.activeElement === missing).toBe(true);
+    expect(missing.getAttribute('aria-expanded')).toBe(before);
+  });
 
   test('waiting for a lock survives review and offers no simulated actions', async () => {
     mockState.insightFields = { workflow_steps: [

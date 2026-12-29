@@ -1,3 +1,4 @@
+import { HostedDesktop, useStudioDesktop } from './host/HostedDesktop';
 import React from 'react';
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
 import { isRightToLeft } from '@/lib/i18n';
@@ -157,6 +158,7 @@ const AppStudioMainSplitInner: React.FC<AppStudioMainSplitProps & AppStudioMainS
     wasConfirmedEmptyRef.current = confirmedEmpty;
   }, [confirmedEmpty, hideStage, isEmptyWelcomeState]);
 
+  const desktop = useStudioDesktop(Boolean(hostedAppId) && !effectiveHideStage);
   const splitRef = React.useRef<HTMLDivElement | null>(null);
   const dragStateRef = React.useRef<{ pointerId: number; startX: number; startWidth: number } | null>(null);
 
@@ -204,11 +206,13 @@ const AppStudioMainSplitInner: React.FC<AppStudioMainSplitProps & AppStudioMainS
   return (
     <div
       ref={splitRef}
+      data-ds-mode={desktop.mode}
       data-app-studio-split="true"
       data-app-studio-welcome-only={isEmptyWelcomeState ? 'true' : undefined}
       className="relative flex min-h-0 min-w-0 flex-1 overflow-x-auto overflow-y-hidden"
     >
       <div
+        ref={desktop.chat}
         data-workspace-chat="true"
         data-app-studio-chat-pane="true"
         className={cn(
@@ -217,6 +221,7 @@ const AppStudioMainSplitInner: React.FC<AppStudioMainSplitProps & AppStudioMainS
         )}
         style={effectiveHideStage ? undefined : { width: `clamp(320px, ${(chatPanelRatio * 100).toFixed(2)}%, 56%)` }}
       >
+        {desktop.bar}
         <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
           {children}
         </div>
@@ -239,6 +244,9 @@ const AppStudioMainSplitInner: React.FC<AppStudioMainSplitProps & AppStudioMainS
 
       <div
         aria-hidden={effectiveHideStage || undefined}
+        ref={desktop.stage}
+        onClick={desktop.onClick}
+        onKeyDown={desktop.onKeyDown}
         data-app-studio-stage-shell="true"
         data-app-studio-stage-hidden={effectiveHideStage ? 'true' : undefined}
         className={cn(
@@ -247,7 +255,9 @@ const AppStudioMainSplitInner: React.FC<AppStudioMainSplitProps & AppStudioMainS
         )}
       >
         <ErrorBoundary>
-          <AppStudioStage />
+          <HostedDesktop.Provider value={desktop.active}>
+            <AppStudioStage focusControl={desktop.focusControl} />
+          </HostedDesktop.Provider>
           <CodeWalkthroughDrawer />
         </ErrorBoundary>
       </div>

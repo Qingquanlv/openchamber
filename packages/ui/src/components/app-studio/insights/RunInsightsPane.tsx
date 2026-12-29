@@ -53,6 +53,11 @@ export const RunInsightsPane: React.FC = () => {
   const { t } = useI18n();
   const activeSection = useAppStudioStore((state) => state.activeInsightsSection);
   const handleSelectSection = useAppStudioStore((state) => state.setActiveInsightsSection);
+  const reportTab = React.useRef<HTMLButtonElement>(null);
+  const openReport = () => {
+    reportTab.current?.focus();
+    handleSelectSection('report');
+  };
   const currentSessionId = useSessionUIStore((state) => state.currentSessionId);
   const currentSessionDirectory = useSessionUIStore((state) => state.currentSessionDirectory);
   const sessionBusy = useOptionalSessionBusy(currentSessionId, currentSessionDirectory);
@@ -178,6 +183,7 @@ export const RunInsightsPane: React.FC = () => {
       kind="insights"
       label={t('studio.stage.insights')}
       items={INSIGHTS_NAV_ITEMS.map(({ id, icon, labelKey }) => ({
+        inactiveRef: id === 'report' ? reportTab : undefined,
         id, icon, label: t(labelKey), count: id === 'retro' && pendingSuggestions ? pendingSuggestions : undefined,
       }))}
       activeId={visibleSection(activeSection)}
@@ -194,7 +200,7 @@ export const RunInsightsPane: React.FC = () => {
             {sliceSelector && (
               <div className="shrink-0 border-b border-edge-muted px-3 py-1.5">{sliceSelector}</div>
             )}
-            <TestsHubPane key={scopeKey} targetDirectory={effectiveTargetDirectory} sliceId={effectiveSliceId} />
+            <TestsHubPane onOpenReport={openReport} key={scopeKey} targetDirectory={effectiveTargetDirectory} sliceId={effectiveSliceId} />
           </>
         ) : (
           <>

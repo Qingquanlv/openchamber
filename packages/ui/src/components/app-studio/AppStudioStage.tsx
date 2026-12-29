@@ -1,3 +1,5 @@
+import type { IconName } from '@/components/icon/icons';
+import { hasDesktopLayout } from '@/hooks/useAppStudioDesktop';
 import { studioBadge } from './studioStatus';
 import { useI18n, type I18nKey } from '@/lib/i18n';
 import { resolvePreviewWorkspaceKey } from '@/stores/appStudioStageHelpers';
@@ -31,14 +33,14 @@ import {
 } from './sidebar/projectRequirementModel';
 import { StageMoreMenu } from './StageMoreMenu';
 
-const STAGE_TABS: ReadonlyArray<{ id: ActiveStageTab; labelKey: I18nKey }> = [
-  { id: 'preview', labelKey: 'studio.stage.preview' },
-  { id: 'spec', labelKey: 'studio.stage.spec' },
-  { id: 'insights', labelKey: 'studio.stage.insights' },
-  { id: 'data-backend', labelKey: 'studio.stage.data' },
+const STAGE_TABS: ReadonlyArray<{ id: ActiveStageTab; icon: IconName; labelKey: I18nKey }> = [
+  { id: 'preview', icon: 'computer', labelKey: 'studio.stage.preview' },
+  { id: 'spec', icon: 'node-tree', labelKey: 'studio.stage.spec' },
+  { id: 'insights', icon: 'bar-chart', labelKey: 'studio.stage.insights' },
+  { id: 'data-backend', icon: 'apps', labelKey: 'studio.stage.data' },
 ];
 
-export const AppStudioStage: React.FC = () => {
+export const AppStudioStage: React.FC<{ focusControl?: React.ReactNode }> = ({ focusControl }) => {
   const { t, locale } = useI18n();
   const openQuality = useAppStudioStageStore((state) => state.openQuality);
   const { activeProject } = useActiveProjectLayoutMode();
@@ -62,6 +64,7 @@ export const AppStudioStage: React.FC = () => {
   const [previewToolbarSlot, setPreviewToolbarSlot] = React.useState<HTMLDivElement | null>(null);
   const { studioAppId: hostedAppId } = useHostCapabilities();
   useConsumeHostedInitialPrompt(hostedAppId, activeProject);
+  const showTabIcons = hostedAppId && hasDesktopLayout();
   const activeReq = findRequirementNode(requirementsByProject, activeSliceId, activeTargetDir);
   const workspaceKey = resolvePreviewWorkspaceKey(activeSliceId, activeTargetDir);
   const deepAcceptance = activeSliceId ? deepAcceptanceBySlice[resolvePreviewWorkspaceKey(activeSliceId,activeTargetDir)] : undefined;
@@ -150,6 +153,7 @@ export const AppStudioStage: React.FC = () => {
                     active ? 'bg-interactive-selection text-foreground' : 'text-muted-foreground hover:bg-interactive-hover hover:text-foreground',
                   )}
                 >
+                  {showTabIcons && <Icon name={tab.icon} className="ds-stage-icon" />}
                   {t(tab.labelKey)}
                 </button>
               );
@@ -159,6 +163,7 @@ export const AppStudioStage: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-1.5">
+          {focusControl}
           {activeReq?.previewDirty && !isRequirementFinalized ? (
             <span
               data-stage-dirty-badge="true"

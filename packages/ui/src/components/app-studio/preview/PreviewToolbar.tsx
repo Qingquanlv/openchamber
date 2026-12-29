@@ -1,3 +1,5 @@
+import { HostedDesktop } from '../host/HostedDesktop';
+import { PreviewSize } from './PreviewViewport';
 import { Popover } from '@base-ui/react/popover';
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
@@ -43,6 +45,7 @@ interface PreviewActorItem {
 }
 
 interface PreviewToolbarProps {
+  frame: React.RefObject<HTMLDivElement | null>;
   standalone: boolean;
   drawerTarget?: string | null;
   previewPickMode: boolean;
@@ -80,6 +83,7 @@ interface PreviewToolbarProps {
 
 export const PreviewToolbar: React.FC<PreviewToolbarProps> = ({
   standalone,
+  frame,
   drawerTarget,
   previewPickMode,
   previewDrawMode,
@@ -114,6 +118,7 @@ export const PreviewToolbar: React.FC<PreviewToolbarProps> = ({
   onResetTheme,
 }) => {
   const { t } = useI18n();
+  const desktop = React.useContext(HostedDesktop);
   const [popup, popupRef] = usePopupScrollerRef<HTMLDivElement>(undefined);
   const activeActor = actors.find((actor) => actor.actor_id === selectedActorId);
 
@@ -298,6 +303,7 @@ export const PreviewToolbar: React.FC<PreviewToolbarProps> = ({
           </DropdownMenuContent>
         </DropdownMenu>
 
+        {desktop && <PreviewSize frame={frame} />}
         <Button
           size="icon"
           variant="ghost"

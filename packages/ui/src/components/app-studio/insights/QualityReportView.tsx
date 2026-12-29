@@ -1,4 +1,5 @@
 import { studioBadge } from '../studioStatus';
+import { IssueCounts } from './IssueCounts';
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from '@/components/ui/dialog';
@@ -226,7 +227,6 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
 
   const showRoundHeader = Boolean(summary && summary.round_number > 0);
   const skippedReasonEntries = Object.entries(summary?.skipped_reasons ?? {});
-  const qualityMetricsEntries = Object.entries(summary?.quality_metrics ?? {});
 
   return (
     <div
@@ -405,18 +405,7 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
           </div>
         </div>
 
-        {showRoundHeader && qualityMetricsEntries.length > 0 ? (
-          <dl className="flex flex-wrap gap-4 border-t border-edge-muted pt-2 text-xs tabular-nums">
-            {['new_count', 'existing_count', 'fixed_count', 'incomparable_count'].map((key) => (
-              <div key={key}>
-                <dt className="typography-micro text-muted-foreground">{key}</dt>
-                <dd className="font-mono text-sm font-semibold text-foreground">
-                  {summary?.quality_metrics[key] ?? '—'}
-                </dd>
-              </div>
-            ))}
-          </dl>
-        ) : null}
+        {showRoundHeader && summary && <IssueCounts metrics={summary.quality_metrics} />}
 
         {summary && summary.families.length > 0 ? (
           <div data-quality-families="true" className="space-y-1.5 pt-1">

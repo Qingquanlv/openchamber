@@ -1,3 +1,4 @@
+import { HostedDesktop } from '../host/HostedDesktop';
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
@@ -181,6 +182,10 @@ export function RunOverviewView(props: OverviewProps): React.ReactElement {
   const { sections, focus, quality, ending } = useRunGroups(props);
   const [selection, setSelection] = React.useState<{ focus: number | null; open: number[] }>();
   const open = selection?.focus === focus ? selection.open : focus === null ? [] : [focus];
+  const desktop = React.useContext(HostedDesktop);
+  const missingIndex = sections.findIndex(section => section.state === 'missing');
+  const missing = sections[missingIndex];
+  const missingButton = React.useRef<HTMLButtonElement>(null);
   const log = React.useRef<HTMLDetailsElement>(null);
   const archive = archiveStatus ?? (archived ? 'passed' : ending === 'passed' ? 'review' : ending ?? 'pending');
   const recorded = data.retroRecord && data.retroRecord.slice_id === data.sliceId && data.retroRecord.summary.slice_id === data.sliceId;
@@ -226,6 +231,14 @@ export function RunOverviewView(props: OverviewProps): React.ReactElement {
             : reportAction ? <Button size="sm" onClick={() => onOpen('report')}>{t('studio.quality.report')}</Button>
             : headline.state === 'failed' || headline.state === 'blocked' ? <Button size="sm" onClick={showLog}>{t('studio.workflow.executionLog')}</Button>
             : <Button size="sm" variant="outline" onClick={() => onOpen('tests')}>{t('studio.insights.testCases')}</Button>}
+          {desktop && missing && (
+            <Button className="ds-missing-step" variant="ghost" size="sm" onClick={() => missingButton.current?.focus()}>
+              {t('studio.desktop.missing', {
+                step: !open.includes(missingIndex) && missing.current && missing.current.title !== missing.title
+                  ? `${missing.title} · ${missing.current.title}` : missing.title,
+              })}
+            </Button>
+          )}
         </div>
         <div className="grid items-start gap-4 @[720px]/flow:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]">
           <section className="min-w-0">
@@ -241,6 +254,7 @@ export function RunOverviewView(props: OverviewProps): React.ReactElement {
                 return (
                   <div key={index} className="oc-tile rounded-xl">
                     <button type="button" className="grid min-h-11 w-full grid-cols-[auto_1fr_auto_auto] items-center gap-2 rounded-xl px-3 py-3 text-start hover:bg-interactive-hover focus-visible:bg-interactive-hover"
+                      ref={index === missingIndex ? missingButton : undefined}
                       data-flow-group={index} aria-expanded={expanded}
                       onClick={() => setSelection({ focus, open: expanded ? open.filter((i) => i !== index) : [...open, index] })}>
                       <span className={cn('flex size-7 items-center justify-center rounded-full typography-ui-label font-semibold', statusText[tone(state)],

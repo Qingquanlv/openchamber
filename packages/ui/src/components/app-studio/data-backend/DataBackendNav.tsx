@@ -1,4 +1,6 @@
+import { HostedDesktop } from '../host/HostedDesktop';
 import React from 'react';
+import { useSessionUIStore } from '@/sync/session-ui-store';
 import { Icon } from '@/components/icon/Icon';
 import type { IconName } from '@/components/icon/icons';
 import { Button } from '@/components/ui/button';
@@ -81,6 +83,17 @@ export const DataBackendNav: React.FC<DataBackendNavProps> = ({
   onSelectTable,
 }) => {
   const { t, locale } = useI18n();
+  const desktop = React.useContext(HostedDesktop);
+  const sessionId = useSessionUIStore(state => state.currentSessionId);
+  const [expandedFor, setExpandedFor] = React.useState<string | null>();
+  const expanded = desktop && !vertical && expandedFor === sessionId;
+  const toggle = React.useRef<HTMLButtonElement>(null);
+  const title = t(expanded ? 'studio.desktop.hideTabs' : 'studio.desktop.showTabs');
+  if (expandedFor !== undefined && expandedFor !== sessionId) setExpandedFor(undefined);
+  const collapse = (target?: HTMLElement | null) => {
+    setExpandedFor(undefined);
+    target?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  };
   const totalCount =
     1 + groups.reduce((acc, group) => acc + group.items.length, 0);
   const activeTabRef = useActiveStageTabRef(activeId, paneWidth, locale, totalCount);
@@ -148,7 +161,10 @@ export const DataBackendNav: React.FC<DataBackendNavProps> = ({
             aria-selected={active}
             title={item.label}
             data-data-backend-nav-item={item.id}
-            onClick={() => onSelect(item.id)}
+            onClick={(event) => {
+              if (expanded) collapse(event.currentTarget);
+              onSelect(item.id);
+            }}
             className={cn(
               'flex min-w-0 shrink-0 items-center whitespace-nowrap rounded-lg text-start transition-colors focus-visible:bg-interactive-hover',
               vertical
@@ -247,6 +263,13 @@ export const DataBackendNav: React.FC<DataBackendNavProps> = ({
 
   return (
     <div
+      onKeyDown={event => {
+        if (!expanded || event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return;
+        if (!(event.target instanceof Element) || !event.target.closest('[data-data-backend-nav], .ds-nav-toggle')) return;
+        event.preventDefault();
+        collapse(activeTabRef.current);
+        toggle.current?.focus({ preventScroll: true });
+      }}
       className={cn(
         'relative flex shrink-0 flex-col',
         vertical ? 'min-h-0 w-60 border-e border-edge-muted' : 'min-w-0 border-b border-edge-muted',
@@ -265,6 +288,14 @@ export const DataBackendNav: React.FC<DataBackendNavProps> = ({
         />
       </div>
 
+      {desktop && !vertical && hasAnyMatches && (
+        <Button ref={toggle} size="sm" variant="ghost" className="ds-nav-toggle" title={title}
+          aria-label={title} aria-expanded={expanded}
+          onClick={() => expanded ? collapse(activeTabRef.current) : setExpandedFor(sessionId)}>
+          <Icon name="menu-2" />
+          <span>{t(expanded ? 'studio.desktop.less' : 'studio.desktop.tabs')}</span>
+        </Button>
+      )}
       <div className={cn('relative', vertical ? 'min-h-0 flex-1' : 'min-w-0')}>
         <ScrollShadow
           as="nav"
@@ -272,6 +303,7 @@ export const DataBackendNav: React.FC<DataBackendNavProps> = ({
           aria-label={label}
           aria-orientation={orientation}
           data-data-backend-nav="true"
+          data-ds-expanded={expanded || undefined}
           orientation={orientation}
           surface="var(--background)"
           onWheel={vertical ? undefined : scrollTabsWithWheel}

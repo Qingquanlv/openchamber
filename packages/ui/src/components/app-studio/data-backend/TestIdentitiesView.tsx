@@ -1,3 +1,4 @@
+import { HostedDesktop } from '../host/HostedDesktop';
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
@@ -23,6 +24,7 @@ const TestIdentitiesContent: React.FC<TestIdentitiesViewProps> = ({
   sliceId,
 }) => {
   const { t } = useI18n();
+  const desktop = React.useContext(HostedDesktop);
   const identitiesQuery = useStudioTestIdentities({
     enabled: true,
     targetDirectory,
@@ -122,6 +124,7 @@ const TestIdentitiesContent: React.FC<TestIdentitiesViewProps> = ({
             <h3 className="typography-ui-label text-muted-foreground">
               {t('studio.appMgmt.identities.groupLabel')}
             </h3>
+            {desktop && <p className="ds-identity-help">{t('studio.desktop.identity')}</p>}
 
             <div className="flex flex-col gap-2">
               {actors.map((actor) => {

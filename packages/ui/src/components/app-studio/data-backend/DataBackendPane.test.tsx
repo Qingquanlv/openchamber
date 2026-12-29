@@ -1358,6 +1358,7 @@ const { resolvePreviewWorkspaceKey } = await import('@/stores/appStudioStageHelp
 const { switchRuntimeEndpoint } = await import('@/lib/runtime-switch');
 const { createRoot } = await import('react-dom/client');
 const { I18nProvider } = await import('@/lib/i18n');
+const { HostedDesktop } = await import('../host/HostedDesktop');
 const { TooltipProvider } = await import('@/components/ui/tooltip');
 const { useAppStudioStore } = await import('@/stores/useAppStudioStore');
 const { useAppStudioStageStore } = await import('@/stores/useAppStudioStageStore');
@@ -4289,10 +4290,9 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
       });
 
     mount(
-      React.createElement(TestIdentitiesView, {
-        targetDirectory: cartDir,
-        sliceId: 'cart-coupon',
-      }),
+      <HostedDesktop.Provider value>
+        <TestIdentitiesView targetDirectory={cartDir} sliceId="cart-coupon" />
+      </HostedDesktop.Provider>,
     );
     await waitForCondition(() => Boolean(container?.querySelector('[data-identity-row="demo_user"]')));
 
@@ -4300,6 +4300,7 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
     expect(toolbar?.className.includes('flex-nowrap')).toBe(true);
     expect(toolbar?.className.includes('flex-wrap')).toBe(false);
 
+    expect(container?.querySelector('.ds-identity-help')?.textContent).toContain('App users');
     const group = container?.querySelector('[data-identities-group="test-env"]');
     expect(group !== null).toBe(true);
     expect(group?.textContent).toContain('Test environment');
@@ -5142,7 +5143,21 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
       get: () => 400,
     });
     try {
-      mount(<DataBackendPane initialSection="overview" />);
+      mount(<HostedDesktop.Provider value><DataBackendPane initialSection="overview" /></HostedDesktop.Provider>);
+      await waitForCondition(() => Boolean(container?.querySelector('[data-data-backend-nav-item="overview"]')));
+      const toggle = container?.querySelector<HTMLButtonElement>('.ds-nav-toggle');
+      const nav = container?.querySelector('[data-data-backend-nav]');
+      const tab = nav?.querySelector<HTMLButtonElement>('[data-data-backend-nav-item="overview"]');
+      if (!toggle || !tab) throw new Error('Missing horizontal navigation');
+      await act(async () => { toggle.click(); });
+      expect(nav?.hasAttribute('data-ds-expanded')).toBe(true);
+      await act(async () => { tab.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+      expect(document.activeElement === toggle).toBe(true);
+      expect(tab.getAttribute('aria-selected')).toBe('true');
+      await act(async () => { toggle.click(); });
+      await act(async () => { tab.click(); });
+      expect(nav?.hasAttribute('data-ds-expanded')).toBe(false);
       await waitForCondition(() =>
         Boolean(container?.querySelector('[data-data-backend-nav-search="true"]')),
       );

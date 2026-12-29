@@ -1,3 +1,4 @@
+import { HostedDesktop } from '../host/HostedDesktop';
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
@@ -17,6 +18,7 @@ import {
 } from './testsHubBadges';
 
 interface TestsHubPaneProps {
+  onOpenReport?: () => void;
   targetDirectory: string;
   sliceId: string | null;
 }
@@ -24,8 +26,10 @@ interface TestsHubPaneProps {
 export const TestsHubPane: React.FC<TestsHubPaneProps> = ({
   targetDirectory,
   sliceId,
+  onOpenReport,
 }) => {
   const { t } = useI18n();
+  const desktop = React.useContext(HostedDesktop);
   const scopeDescriptionId = React.useId();
   const [activeFamily, setActiveFamily] = React.useState<TestCategoryTab>('all');
   const [searchQuery, setSearchQuery] = React.useState('');
@@ -84,6 +88,9 @@ export const TestsHubPane: React.FC<TestsHubPaneProps> = ({
     activeFamily === 'all'
       ? items.length
       : items.filter((item) => item.family === activeFamily).length;
+  const count = countForCategory(activeFamily);
+  const batchLabel = t(activeFamily === 'all' ? 'studio.desktop.all' : 'studio.desktop.category')
+    + (data ? ` (${count})` : '');
   const canRunBatch = batchTargetCount > 0 && loadStatus !== 'loading';
   const detailOpen = selectedItem !== null;
 
@@ -133,6 +140,13 @@ export const TestsHubPane: React.FC<TestsHubPaneProps> = ({
             );
           })}
         </div>
+        {desktop && (
+          <div className="ds-inventory">
+            <strong>{data ? `${t('studio.desktop.inventory', { count: data.total_count })} · ${t('studio.desktop.exploratory', { count: data.counts_by_family.exploratory ?? 0 })}` : t('studio.insights.testCases')}</strong>
+            <span>{t('studio.desktop.scope')}</span>
+            {onOpenReport && <Button variant="ghost" size="sm" onClick={onOpenReport}>{t('studio.quality.report')}</Button>}
+          </div>
+        )}
       </div>
 
       <div className="shrink-0 px-3 pt-2 text-xs text-muted-foreground">
@@ -198,14 +212,14 @@ export const TestsHubPane: React.FC<TestsHubPaneProps> = ({
             size="sm"
             variant="outline"
             data-tests-run-batch="true"
-            aria-label="运行当前分类测试"
+            aria-label={desktop ? batchLabel : '运行当前分类测试'}
             aria-describedby={scopeDescriptionId}
             disabled={!canRunBatch}
             onClick={() => void startBatchRun(activeFamily)}
             className="h-7 shrink-0 gap-1.5 whitespace-nowrap px-2.5 text-xs"
           >
             <Icon name="play" className="size-3.5 shrink-0 text-muted-foreground" />
-            <span>运行</span>
+            <span>{desktop ? batchLabel : '运行'}</span>
           </Button>
         )}
 
@@ -359,6 +373,8 @@ export const TestsHubPane: React.FC<TestsHubPaneProps> = ({
         {selectedItem ? (
           <TestsHubDetailPanel
             item={selectedItem}
+            onOpenReport={onOpenReport}
+            outsideFilter={!filteredItems.includes(selectedItem)}
             targetDirectory={targetDirectory}
             sliceId={sliceId}
             runState={runState}

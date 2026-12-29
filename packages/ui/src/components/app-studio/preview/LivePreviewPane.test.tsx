@@ -1154,6 +1154,109 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     expect(menu.querySelector('[data-stage-download-zip]')).toBeNull();
   });
 
+  test('hosted desktop keeps the same draft through breakpoints, remounts, locale and focus changes', async () => {
+    const { useI18nStore } = await import('@/lib/i18n');
+    const original = dom.location.href;
+    const matchMedia = window.matchMedia.bind(window);
+    const media = matchMedia('(min-width: 900px)');
+    const browser = spyOn(window, 'matchMedia').mockImplementation(query =>
+      query === media.media ? media : matchMedia(query));
+    const resize = (width: number) => {
+      Object.defineProperty(media, 'matches', { configurable: true, value: width >= 900 });
+      media.dispatchEvent(new Event('change'));
+    };
+    const meta = document.createElement('meta');
+    meta.name = 'app-studio-desktop';
+    meta.content = '1';
+    const split = () => container?.querySelector<HTMLElement>('[data-app-studio-split]');
+    const button = (label: string) => {
+      const item = container?.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`);
+      if (!item) throw new Error(`Missing control ${label}`);
+      return item;
+    };
+    const click = (label: string) => act(() => button(label).click());
+    const render = (key: number) => mount(
+      <AppStudioMainSplit key={key}><textarea data-chat-input defaultValue="draft" /></AppStudioMainSplit>,
+    );
+    try {
+      dom.happyDOM.setURL('https://aba1-studio.localhost/');
+      resize(1200);
+      render(0);
+      await flushMicrotasks();
+      expect(container?.querySelector('.ds-chat-bar')).toBeNull();
+      document.head.append(meta);
+      render(1);
+      await flushMicrotasks();
+      expect(container?.querySelectorAll('[data-stage-tab] .ds-stage-icon')).toHaveLength(4);
+      expect(container?.querySelectorAll('[data-studio-conversations]')).toHaveLength(1);
+      expect(container?.querySelector('.ds-preview-size')).not.toBeNull();
+      expect(container?.querySelector('.ds-preview-wait')?.textContent).toContain('Retry');
+      const input = container?.querySelector<HTMLTextAreaElement>('textarea');
+      await click('Widen chat');
+      await click('Collapse chat');
+      await act(async () => { resize(899); });
+      expect(container?.querySelector('.ds-chat-bar')).toBeNull();
+      expect(split()?.dataset.dsMode).toBeUndefined();
+      await act(async () => { resize(900); });
+      expect(split()?.dataset.dsMode).toBe('folded');
+      await click('Open and focus composer');
+      expect(document.activeElement === input).toBe(true);
+      expect(input?.value).toBe('draft');
+      expect(split()?.dataset.dsMode).toBe('wide');
+      const restore = button('Restore split');
+      await act(async () => { await useI18nStore.getState().applyProfileLocale('zh-CN'); });
+      expect(button('恢复分栏') === restore).toBe(true);
+      await click('收起对话');
+      await click('专注模式');
+      render(2);
+      await flushMicrotasks();
+      expect(split()?.dataset.dsMode).toBe('focus');
+      const focus = button('退出专注模式 (Esc)');
+      const popup = document.createElement('div');
+      popup.setAttribute('role', 'dialog');
+      document.body.append(popup);
+      const escape = () => new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+      await act(async () => { focus.dispatchEvent(escape()); });
+      expect(split()?.dataset.dsMode).toBe('focus');
+      popup.remove();
+      await act(async () => { document.body.dispatchEvent(escape()); });
+      expect(document.activeElement === focus).toBe(true);
+      expect(split()?.dataset.dsMode).toBe('folded');
+      const attach = document.createElement('button');
+      attach.dataset.tableAttachChat = '';
+      container?.querySelector('[data-app-studio-stage-shell]')?.append(attach);
+      await act(async () => { attach.click(); });
+      expect(split()?.dataset.dsMode).toBe('wide');
+      await click('恢复分栏');
+      expect(split()?.dataset.dsMode).toBeUndefined();
+
+      const tabs = Array.from(container?.querySelectorAll<HTMLButtonElement>('[data-stage-tab]') ?? []);
+      tabs[1].disabled = true;
+      for (const tab of tabs) Object.defineProperty(tab, 'getClientRects', { value: () => [new dom.DOMRect(0, 0, 48, 28)] });
+      const arrow = (key: string, ctrlKey = false) => new KeyboardEvent('keydown', { key, ctrlKey, bubbles: true, cancelable: true });
+      tabs[0].focus();
+      tabs[0].dispatchEvent(arrow('ArrowRight', true));
+      expect(document.activeElement === tabs[0]).toBe(true);
+      tabs[0].dispatchEvent(arrow('ArrowRight'));
+      expect(document.activeElement === tabs[2]).toBe(true);
+      expect(tabs[0].getAttribute('aria-selected')).toBe('true');
+      tabs[2].dispatchEvent(arrow('End'));
+      expect(document.activeElement === tabs[3]).toBe(true);
+      tabs[3].dispatchEvent(arrow('Home'));
+      expect(document.activeElement === tabs[0]).toBe(true);
+      await act(async () => { await useI18nStore.getState().applyProfileLocale('ar'); });
+      tabs[0].dispatchEvent(arrow('ArrowRight'));
+      expect(document.activeElement === tabs[3]).toBe(true);
+    } finally {
+      meta.remove();
+      await act(async () => {
+        await useI18nStore.getState().applyProfileLocale('en');
+        browser.mockRestore();
+      });
+      dom.happyDOM.setURL(original);
+    }
+  });
+
   test('hosted More offers view code, view changes, and download code', async () => {
     const originalUrl = dom.location.href;
     try {
