@@ -117,7 +117,8 @@ describe('aborting a relay stream', () => {
     leg.pause();
     const chunk = 'x'.repeat(256 * 1024);
     for (let index = 0; index < 64; index += 1) socket.send(chunk);
-    while (wire.bufferedAmount === 0) await tick();
+    // One frame can drain into the OS before abort. Wait for a full chunk to back up.
+    await expect.poll(() => wire.bufferedAmount, { timeout: 5000 }).toBeGreaterThanOrEqual(chunk.length);
     const wireClosed = new Promise((resolve) => {
       const previous = wire.onclose;
       wire.onclose = (event) => { previous?.(event); resolve(); };

@@ -412,7 +412,8 @@ describe('account login callback', () => {
   it('rejects a wrong or missing state without redeeming, and the transaction is spent', async () => {
     const stand = createStand();
     const { cookie, state } = await stand.start();
-    const wrong = await stand.callback(cookie, { code: 'oc_login_good', state: `${state.slice(0, -1)}x` });
+    const wrongState = state.slice(0, -1) + (state.endsWith('x') ? 'y' : 'x');
+    const wrong = await stand.callback(cookie, { code: 'oc_login_good', state: wrongState });
     expect(wrong.headers.location).toBe('/sessions/abc?tab=chat&account_login_error=expired');
     const retry = await stand.callback(cookie, { code: 'oc_login_good', state });
     expect(retry.headers.location).toBe('/?account_login_error=expired');
