@@ -187,6 +187,43 @@ describe('HostCapabilities & Hosted Studio', () => {
     });
   });
 
+  test('a host with accounts and shared pages disabled starts without probing either service', async () => {
+    const { useAccountStoreConnection } = await import('@/hooks/useAccountStoreConnection');
+    const { useAccountConsentRequest } = await import('@/hooks/useAccountConsentRequest');
+    const { useReceivedPagesStore } = await import('@/components/chat/sharePages/received/receivedPagesStore');
+    const { useWaitingAnswersStore } = await import('@/components/chat/sharePages/waitingAnswersStore');
+    const disabled = document.createElement('meta');
+    disabled.name = 'app-studio-disabled-services';
+    disabled.content = 'accounts shared-pages';
+    document.head.appendChild(disabled);
+    const services = new Set([
+      '/api/openchamber-account/status',
+      '/api/openchamber/node/account-consent',
+      '/api/openchamber/received-pages',
+      '/api/openchamber/share-pages/waiting',
+    ]);
+    const paths: string[] = [];
+    const request = spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      paths.push(new URL(input instanceof Request ? input.url : String(input), location.href).pathname);
+      return new Response(null, { status: 404 });
+    });
+    spies.push(request);
+    function Probe() {
+      useAccountStoreConnection();
+      useAccountConsentRequest();
+      return null;
+    }
+    try {
+      await act(async () => root?.render(<I18nProvider><Probe /></I18nProvider>));
+      await flushUi();
+      expect(paths.filter((path) => services.has(path))).toEqual([]);
+      expect(useReceivedPagesStore.getState().turnedOff).toBe(true);
+      expect(useWaitingAnswersStore.getState().turnedOff).toBe(true);
+    } finally {
+      disabled.remove();
+    }
+  });
+
   test('buildPortalNavigationUrl prefers cached portal origin and falls back to host stripping', () => {
     dom.happyDOM.setURL('http://12345678-1234-1234-1234-1234567890ab-studio.localhost/');
     setCachedPortalOrigin(null);

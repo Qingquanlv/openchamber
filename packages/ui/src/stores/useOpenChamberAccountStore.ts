@@ -6,6 +6,7 @@ import { confirmPhoneEnterpriseMode } from '@/lib/account/phoneEnterprise';
 import { createServerAccountBackend } from '@/lib/account/serverAccount';
 import type { AccountStatus } from '@/lib/account/status';
 import type { AccountMachine, ConnectGrantResult, MachineTarget } from '@/lib/account/machines';
+import { isStudioServiceDisabled } from '@/lib/app-studio/hostCapabilities';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { isCapacitorApp } from '@/lib/platform';
 import { subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
@@ -26,6 +27,7 @@ let backend: AccountBackend | null | undefined;
 let loadSeq = 0;
 
 const getBackend = (): AccountBackend | null => {
+  if (isStudioServiceDisabled('accounts')) return null;
   if (backend !== undefined) return backend;
   if (isVSCodeRuntime()) backend = null;
   else if (isCapacitorApp()) {

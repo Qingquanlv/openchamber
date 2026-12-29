@@ -1,5 +1,6 @@
 import React from 'react';
 
+import { isStudioServiceDisabled } from '@/lib/app-studio/hostCapabilities';
 import { answerAccountConsent, readAccountConsentRequests, type AccountConsentRequest } from '@/lib/locations/machine-work-api';
 import { subscribeOpenchamberEvents } from '@/lib/openchamberEvents';
 
@@ -17,6 +18,7 @@ export function useAccountConsentRequest() {
   }, []);
 
   React.useEffect(() => {
+    if (isStudioServiceDisabled('accounts')) return;
     load();
     return subscribeOpenchamberEvents((event) => {
       if (event.type === 'account-consent-changed' || event.type === 'event-stream-ready') load();

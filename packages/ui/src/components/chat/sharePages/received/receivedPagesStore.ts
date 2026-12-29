@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 
+import { isStudioServiceDisabled } from '@/lib/app-studio/hostCapabilities';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { phoneAccountsOn } from '@/lib/account/phoneAccountSwitch';
 import { subscribeOpenchamberEvents } from '@/lib/openchamberEvents';
@@ -61,6 +62,10 @@ export const ensureReceivedPagesFeed = (enterpriseMode: boolean) => {
   stopFeed?.();
   feedKey = key;
   sequence += 1;
+  if (isStudioServiceDisabled('shared-pages')) {
+    publishPages([], true);
+    return;
+  }
   publishPages(null, false);
   void reload();
   let connected = false;

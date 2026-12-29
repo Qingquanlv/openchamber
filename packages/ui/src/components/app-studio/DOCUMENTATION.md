@@ -10,6 +10,12 @@ The web host opts in by setting `<meta name="app-studio-desktop" content="1">` a
 
 The host can mount its conversation picker inside `[data-studio-conversations]`. Treat this slot as disposable on resize or unmount. Session lookup, preview credentials and external report retrieval stay with the host. A host without the marker keeps the original layout.
 
+### Optional host services
+
+A host that supplies its own sign-in or has no sharing relay can declare `<meta name="app-studio-disabled-services" content="accounts shared-pages">` in the document head. Each token is optional. The document keeps this choice for its lifetime, including reconnects. Without the marker all existing runtime rules apply.
+
+The account token skips OpenChamber account status and machine consent. The shared pages token starts the inbox and waiting list in their disabled state. Declaring this before mount avoids requests that the host already knows will fail. Server authorization and enterprise policy still govern direct requests.
+
 ## Invariants
 
 - A role can have backend routes without a matching page, test or account. Only explicit page evidence connects that role to a page.
