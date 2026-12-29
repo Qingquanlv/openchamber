@@ -42,7 +42,6 @@ import { PermissionsMatrixView } from './PermissionsMatrixView';
 import { RequestHistoryReplayView } from './RequestHistoryReplayView';
 import { TestIdentitiesView } from './TestIdentitiesView';
 
-export type { DataBackendSectionId } from './dataBackendTypes';
 
 interface DataBackendPaneProps {
   initialSection?: DataBackendSectionId;

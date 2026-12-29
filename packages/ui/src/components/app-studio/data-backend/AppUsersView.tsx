@@ -20,7 +20,7 @@ type PreviewActor = PreviewAuthData['actors'][number];
 const DEFAULT_USERS_PATH = '/api/v1/users/';
 const APP_USERS_PAGE_SIZE = 20;
 
-export interface AppUsersViewProps {
+interface AppUsersViewProps {
   targetDirectory: string;
   sliceId: string | null;
   usersPath?: string;

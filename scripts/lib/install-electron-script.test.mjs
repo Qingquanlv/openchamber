@@ -8,7 +8,7 @@ import test from 'node:test';
 
 import { installElectronScript } from './install-electron-script.mjs';
 
-const stand = (t) => {
+const stand = (t, { updating = false } = {}) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-install-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const built = path.join(dir, 'build', 'OpenChamber.app');
@@ -22,6 +22,8 @@ const stand = (t) => {
   const opened = path.join(dir, 'opened');
   const opener = path.join(dir, 'open.sh');
   fs.writeFileSync(opener, `#!/bin/sh\necho "$1" >> ${JSON.stringify(opened)}\n`, { mode: 0o755 });
+  // Other apps on this Mac can also run ShipIt. Give the temporary bundles their own updater state.
+  fs.writeFileSync(path.join(dir, 'pgrep'), `#!/bin/sh\n[ "$*" = "-x ShipIt" ] && ${updating}\n`, { mode: 0o755 });
   return { dir, built, installed, lock: path.join(dir, 'install.lock'), opened, opener };
 };
 
@@ -35,7 +37,7 @@ const install = (paths, extra = {}) => spawnSync('/bin/sh', ['-c', installElectr
   openCommand: JSON.stringify(paths.opener),
   notifyCommand: `echo >> ${JSON.stringify(path.join(paths.dir, 'notices'))}`,
   ...extra,
-})], { encoding: 'utf8' });
+})], { encoding: 'utf8', env: { ...process.env, PATH: `${paths.dir}${path.delimiter}${process.env.PATH}` } });
 
 test('the new build replaces the installed app, opens it and leaves nothing behind', { skip: process.platform !== 'darwin' }, (t) => {
   const paths = stand(t);
@@ -45,6 +47,15 @@ test('the new build replaces the installed app, opens it and leaves nothing behi
   assert.equal(fs.existsSync(paths.opened), true);
   assert.equal(fs.existsSync(`${paths.installed}.new`), false);
   assert.equal(fs.existsSync(`${paths.installed}.previous`), false);
+});
+
+test('an active updater stops the install before replacing or reopening the app', { skip: process.platform !== 'darwin' }, (t) => {
+  const paths = stand(t, { updating: true });
+  const result = install(paths);
+  assert.notEqual(result.status, 0);
+  assert.match(fs.readFileSync(path.join(paths.dir, 'notices'), 'utf8'), /update is installing/);
+  assert.equal(fs.readFileSync(path.join(paths.installed, 'version'), 'utf8'), 'old');
+  assert.equal(fs.existsSync(paths.opened), false);
 });
 
 test('a second install while one runs leaves the app alone', { skip: process.platform !== 'darwin', timeout: 30_000 }, async (t) => {

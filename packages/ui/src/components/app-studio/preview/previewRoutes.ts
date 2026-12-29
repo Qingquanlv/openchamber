@@ -252,7 +252,7 @@ export function mergePreviewRouteOptions(groups: {
   });
 }
 
-export function toWorkspaceRelativePath(targetDirectory: string, rawPath: string): string {
+function toWorkspaceRelativePath(targetDirectory: string, rawPath: string): string {
   const normRoot = targetDirectory.trim().replace(/\\/g, '/').replace(/\/+$/, '');
   const normPath = rawPath.trim().replace(/\\/g, '/');
   if (normRoot && normPath.startsWith(`${normRoot}/`)) {

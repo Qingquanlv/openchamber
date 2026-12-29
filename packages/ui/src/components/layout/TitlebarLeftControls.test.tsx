@@ -132,7 +132,7 @@ describe('TitlebarLeftControls', () => {
   });
 
   test('renders only hosted Studio home link and app switcher on a studio subdomain', async () => {
-    browser.happyDOM.setURL('https://a27e77db-8b24-452e-9a21-566392d20a43-studio.home.qingquanlv.site/');
+    browser.happyDOM.setURL('https://12345678-1234-4234-9234-123456789012-studio.home.example.test/');
     useUIStore.getState().setSidebarOpen(true);
     await renderControls();
 
@@ -143,7 +143,7 @@ describe('TitlebarLeftControls', () => {
     expect(document.querySelector('[data-hosted-titlebar-history]')).toBeNull();
     expect(document.querySelector('button[aria-label="New session"]')).toBeNull();
     const homeLink = document.querySelector<HTMLAnchorElement>('[data-hosted-titlebar-home="true"]');
-    expect(homeLink?.getAttribute('href')).toBe('https://home.qingquanlv.site/');
+    expect(homeLink?.getAttribute('href')).toBe('https://home.example.test/');
     expect(homeLink?.textContent?.trim()).toBe('Back to home');
     expect(document.querySelector('[data-hosted-titlebar-switcher-trigger="true"]')).not.toBeNull();
   });

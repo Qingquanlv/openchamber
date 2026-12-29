@@ -1,5 +1,5 @@
 import type { QualityReport, QualitySummary } from '@/lib/app-studio/apiSchemas';
-export type { QualityReport, QualitySummary };
+export type { QualityReport };
 export type QualityReportSummary = QualitySummary;
 import { captureRuntimeInstance, getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { formatCaughtError, isAbortCause } from '@/lib/app-studio/appStudioUtils';

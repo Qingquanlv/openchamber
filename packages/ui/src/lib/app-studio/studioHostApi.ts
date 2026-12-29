@@ -1,30 +1,9 @@
 import { z } from 'zod';
 import { runtimeFetch } from '@/lib/runtime-fetch';
+import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import { setCachedPortalOrigin } from './hostCapabilities';
 
 const PLATFORM_API_BASE = '/api/platform/v1';
-
-const platformUserSchema = z.object({
-  id: z.string(),
-  email: z.string(),
-  full_name: z.string().nullable().optional(),
-  is_active: z.boolean().default(true),
-  is_superuser: z.boolean().default(false),
-  monthly_budget_usd: z.number().default(25),
-  daily_limit_usd: z.number().default(5),
-});
-
-export type PlatformUser = z.infer<typeof platformUserSchema>;
-
-const accountCreditsSchema = z.object({
-  monthly_spend_usd: z.number(),
-  monthly_budget_usd: z.number(),
-  renews_at: z.string().nullable().optional(),
-  daily_spend_usd: z.number(),
-  daily_limit_usd: z.number(),
-});
-
-export type AccountCredits = z.infer<typeof accountCreditsSchema>;
 
 const studioAppSummarySchema = z.object({
   id: z.string(),
@@ -55,18 +34,9 @@ const studioAppSchema = z.object({
 
 export type StudioApp = z.infer<typeof studioAppSchema>;
 
-const studioAppsListSchema = z.object({
-  data: z.array(studioAppSchema),
-  count: z.number(),
-});
-
 const gatewayTicketSchema = z.object({
   ticket: z.string(),
   redirect_url: z.string(),
-});
-
-const messageSchema = z.object({
-  message: z.string(),
 });
 
 const errorDetailSchema = z.object({
@@ -74,7 +44,7 @@ const errorDetailSchema = z.object({
   message: z.string().optional(),
 });
 
-export class StudioHostApiError extends Error {
+class StudioHostApiError extends Error {
   readonly status: number;
 
   constructor(message: string, status: number) {
@@ -127,37 +97,23 @@ export function getAppDownloadUrl(appId: string): string {
   return `${PLATFORM_API_BASE}/apps/${encodeURIComponent(appId)}/download`;
 }
 
+let pendingApp: { id: string; current: () => boolean; request: Promise<StudioApp> } | undefined;
+
 export const studioHostApi = {
-  getMe(): Promise<PlatformUser> {
-    return hostFetchJson('/login/me', platformUserSchema);
-  },
-
-  logout(): Promise<{ message: string }> {
-    return hostFetchJson('/login/logout', messageSchema, { method: 'POST' });
-  },
-
-  listApps(options?: { recent?: boolean; limit?: number }): Promise<z.infer<typeof studioAppsListSchema>> {
-    const params = new URLSearchParams();
-    if (options?.recent) params.set('recent', 'true');
-    if (options?.limit !== undefined) params.set('limit', String(options.limit));
-    const query = params.toString();
-    return hostFetchJson(`/apps${query ? `?${query}` : ''}`, studioAppsListSchema);
-  },
-
-  createApp(input: { name?: string; initial_prompt: string; template_repo?: string }): Promise<StudioApp> {
-    return hostFetchJson('/apps', studioAppSchema, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(input),
-    });
-  },
-
-  async getApp(appId: string): Promise<StudioApp> {
-    const app = await hostFetchJson(`/apps/${encodeURIComponent(appId)}`, studioAppSchema);
-    if (app.portal_origin) {
-      setCachedPortalOrigin(app.portal_origin);
-    }
-    return app;
+  getApp(appId: string): Promise<StudioApp> {
+    if (pendingApp?.id === appId && pendingApp.current()) return pendingApp.request;
+    const current = captureRuntimeInstance();
+    const request: Promise<StudioApp> = hostFetchJson(`/apps/${encodeURIComponent(appId)}`, studioAppSchema)
+      .then((app) => {
+        if (!current()) throw new DOMException('Runtime changed', 'AbortError');
+        if (pendingApp?.request === request && app.portal_origin) setCachedPortalOrigin(app.portal_origin);
+        return app;
+      })
+      .finally(() => {
+        if (pendingApp?.request === request) pendingApp = undefined;
+      });
+    pendingApp = { id: appId, current, request };
+    return request;
   },
 
   consumeInitialPrompt(appId: string): Promise<StudioApp> {

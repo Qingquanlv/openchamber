@@ -52,14 +52,14 @@ export function subscribePortalOrigin(listener: () => void): () => void {
   };
 }
 
-export function extractStudioAppIdFromHostname(
+function extractStudioAppIdFromHostname(
   hostname: string = globalThis.window?.location?.hostname ?? '',
 ): string | null {
   const match = STUDIO_HOST_PATTERN.exec(hostname.trim());
   return match?.[1] ?? null;
 }
 
-export function resolvePortalOrigin(
+function resolvePortalOrigin(
   locationLike: LocationLike | null | undefined = globalThis.window?.location,
 ): string | null {
   const configuredOrigin =

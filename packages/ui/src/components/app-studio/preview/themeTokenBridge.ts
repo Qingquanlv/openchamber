@@ -19,7 +19,7 @@ export interface ThemeCustomizerDraft {
   fontPreset: ThemeFontPresetId;
 }
 
-export interface ThemeFontPresetOption {
+interface ThemeFontPresetOption {
   id: ThemeFontPresetId;
   label: string;
   sans: string;
@@ -104,11 +104,11 @@ function relativeLuminance(hex: string): number {
   return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
 }
 
-export function contrastForegroundHex(bgHex: string): string {
+function contrastForegroundHex(bgHex: string): string {
   return relativeLuminance(bgHex) > 0.45 ? '#111827' : '#ffffff';
 }
 
-export function detectPresetColorMode(preset: StudioThemePresetSummary | undefined): ThemeColorMode {
+function detectPresetColorMode(preset: StudioThemePresetSummary | undefined): ThemeColorMode {
   const bg = preset?.bg;
   if (!bg) return 'light';
   return relativeLuminance(bg) < 0.25 ? 'dark' : 'light';

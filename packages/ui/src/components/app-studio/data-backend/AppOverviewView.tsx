@@ -19,7 +19,7 @@ import type { DataBackendSectionId } from './dataBackendTypes';
 
 const EMPTY_MISSING_ENV_KEYS: string[] = [];
 
-export interface AppOverviewViewProps {
+interface AppOverviewViewProps {
   targetDirectory: string;
   sliceId: string | null;
   showUsersLink?: boolean;

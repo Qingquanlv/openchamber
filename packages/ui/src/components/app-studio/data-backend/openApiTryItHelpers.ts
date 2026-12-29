@@ -14,7 +14,7 @@ export interface TryItResponseState {
   bodyText: string;
 }
 
-export function buildTryItRequestUrl(
+function buildTryItRequestUrl(
   baseUrl: string,
   endpoint: ParsedOpenApiEndpoint,
   paramDrafts: { [key: string]: string },
@@ -44,7 +44,7 @@ export function buildTryItRequestUrl(
   return fullPath.includes('?') ? `${fullPath}&${qs}` : `${fullPath}?${qs}`;
 }
 
-export function formatTryItResponseBody(rawText: string): string {
+function formatTryItResponseBody(rawText: string): string {
   if (!rawText.trim()) return rawText;
   try {
     return JSON.stringify(JSON.parse(rawText), null, 2);
@@ -53,7 +53,7 @@ export function formatTryItResponseBody(rawText: string): string {
   }
 }
 
-export function resolveTryItAllowedOrigins(previewOrigin: string | null | undefined): string[] {
+function resolveTryItAllowedOrigins(previewOrigin: string | null | undefined): string[] {
   const allowed: string[] = [];
   const windowOrigin = globalThis.window?.location?.origin;
   if (windowOrigin) allowed.push(windowOrigin);
@@ -62,7 +62,7 @@ export function resolveTryItAllowedOrigins(previewOrigin: string | null | undefi
   return allowed;
 }
 
-export function recordTryItHttpRequest(input: {
+function recordTryItHttpRequest(input: {
   targetDirectory: string;
   sliceId: string | null;
   method: string;

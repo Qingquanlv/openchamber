@@ -78,7 +78,7 @@ export function readSseNullableString(
   return parsed.success ? { present: true, value: parsed.data } : { present: false, value: null };
 }
 
-export function readSseStrings(data: AppStudioSseEvent['data'], key: string): string[] {
+function readSseStrings(data: AppStudioSseEvent['data'], key: string): string[] {
   const parsed = sseStringArraySchema.safeParse(data[key]);
   return parsed.success ? parsed.data : [];
 }

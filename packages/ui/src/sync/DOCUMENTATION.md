@@ -2527,8 +2527,10 @@ once initialization completes. Only a completed list load may say the session
 is gone (deleted or archived): then the pointer is dropped if it still names
 that session, and the chat falls back to the draft only if that session is
 still the one on screen. A session the list places in another directory is
-reselected there. When the directory is unknown, or a route names a session,
-nothing is selected up front and the restore waits for the list as before
+reselected there. Hosted Studio waits for the workspace session list before
+opening a saved session because the workspace may have restarted. The list
+never clears a new choice made while it was loading. A route
+that names a session or a pointer with no directory also waits for the list
 (`restoreLastActiveSession`). The Capacitor shell keeps its own overlay and
 calls `restoreLastActiveSession` after it connects. A route, link, or click
 that selected a session first wins. The sidebar's project session selection

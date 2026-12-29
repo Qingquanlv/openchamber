@@ -672,7 +672,7 @@ export const RequirementTreeSidebar: React.FC<RequirementTreeSidebarProps> = ({
           )}
         </ScrollableOverlay>
 
-        {hostedAppId ? <HostedSidebarFooterNav /> : null}
+        {hostedAppId ? <HostedSidebarFooterNav appId={hostedAppId} /> : null}
 
         {!hostedAppId && onOpenSettings && onOpenUpdate ? (
           <SidebarFooter

@@ -14,7 +14,7 @@ import { useAppStudioStageStore } from '@/stores/useAppStudioStageStore';
 import { normalizeStudioDirectory } from '../sidebar/projectRequirementModel';
 import { type BadgeTone, statusFill, statusText, studioBadge } from '../studioStatus';
 
-export interface DataBaselinesViewProps {
+interface DataBaselinesViewProps {
   targetDirectory: string;
   sliceId: string | null;
   readOnly?: boolean;

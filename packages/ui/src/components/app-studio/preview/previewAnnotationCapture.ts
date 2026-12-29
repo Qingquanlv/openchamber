@@ -129,7 +129,7 @@ function quickSelectorFor(el: Element): string {
   return cls ? `${tag}.${cls}` : tag;
 }
 
-export function collectElementsUnderAnnotations(
+function collectElementsUnderAnnotations(
   iframeDoc: Document | null,
   strokes: readonly AnnotationStroke[],
 ): TouchedPreviewElement[] {

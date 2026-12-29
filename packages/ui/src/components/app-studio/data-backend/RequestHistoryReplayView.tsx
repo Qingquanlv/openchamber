@@ -24,7 +24,7 @@ import { httpMethodBadgeTone, statusFill, statusText, studioBadge } from '../stu
 
 const MAX_REPLAY_PREVIEW_CHARS = 8000;
 
-export interface RequestHistoryReplayViewProps {
+interface RequestHistoryReplayViewProps {
   targetDirectory: string;
   sliceId: string | null;
 }

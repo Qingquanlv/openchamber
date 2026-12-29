@@ -5,9 +5,11 @@ import {
     resolveHostedStudioProjectRoot,
 } from '@/lib/app-studio/hostedStudioSessionRecovery';
 import { probeFolder } from '@/lib/locations/folderPresence';
+import { getRuntimeKey } from '@/lib/runtime-switch';
 import { afterDelay } from '@/lib/timing/afterDelay';
 import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
+import { readLastActiveSession } from '@/sync/last-session-cache';
 import { isSessionDirectoryAdmitted } from '@/sync/session-admission-rule';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import type { Message } from '@/lib/opencode/model';
@@ -95,7 +97,7 @@ export const useAutoOpenDraft = ({
 }): void => {
     const { isHostedStudio } = useHostCapabilities();
     const openNewSessionDraft = useSessionUIStore((s) => s.openNewSessionDraft);
-    const hasLoadedSessions = useGlobalSessionsStore((s) => s.hasLoaded);
+    const hasLoadedSessions = useGlobalSessionsStore((s) => s.hasLoaded && s.status !== 'error');
     const activeSessions = useGlobalSessionsStore((s) => s.activeSessions);
     const projects = useProjectsStore((s) => s.projects);
     const activeProjectId = useProjectsStore((s) => s.activeProjectId);
@@ -112,8 +114,9 @@ export const useAutoOpenDraft = ({
         if (!hasLoadedSessions || !projectsReady) return;
         const live = useSessionUIStore.getState();
         if (live.currentSessionId || live.newSessionDraft.open) return;
-        const primarySession =
-            activeSessions.find((session) => !session.parentID) ?? activeSessions[0] ?? null;
+        const savedId = readLastActiveSession(getRuntimeKey())?.sessionId;
+        const saved = savedId ? activeSessions.find((session) => session.id === savedId) : null;
+        const primarySession = saved ?? activeSessions.find((session) => !session.parentID) ?? activeSessions[0];
         if (!primarySession) {
             openNewSessionDraft({ automatic: true });
             return;

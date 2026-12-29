@@ -9,9 +9,8 @@ export type StudioHealthWithCapabilities = z.infer<typeof studioHealthWithCapabi
 export const studioSettingsWithProtectedSchema = studioSettingsSchema.extend({
   protected_env_keys: z.array(z.string()).default([]),
 });
-export type StudioSettingsWithProtected = z.infer<typeof studioSettingsWithProtectedSchema>;
 
-export const studioDatabaseEngineSchema = z.enum([
+const studioDatabaseEngineSchema = z.enum([
   'postgresql',
   'mysql',
   'sqlite',
@@ -31,7 +30,7 @@ export const studioDatabaseStatusSchema = z.object({
 });
 export type StudioDatabaseStatusV1 = z.infer<typeof studioDatabaseStatusSchema>;
 
-export const studioAuthorizationModeSchema = z.enum([
+const studioAuthorizationModeSchema = z.enum([
   'public',
   'authenticated',
   'permission',
@@ -41,18 +40,17 @@ export const studioAuthorizationModeSchema = z.enum([
 ]);
 export type StudioAuthorizationMode = z.infer<typeof studioAuthorizationModeSchema>;
 
-export const studioAuthorizationCellSchema = z.enum(['own', 'all', 'deny', 'unknown']);
+const studioAuthorizationCellSchema = z.enum(['own', 'all', 'deny', 'unknown']);
 export type StudioAuthorizationCell = z.infer<typeof studioAuthorizationCellSchema>;
 
-export const studioAuthorizationRoleSchema = z.object({
+const studioAuthorizationRoleSchema = z.object({
   code: z.string(),
   name: z.string(),
   source_file: z.string(),
   line: z.number(),
 });
-export type StudioAuthorizationRoleV1 = z.infer<typeof studioAuthorizationRoleSchema>;
 
-export const studioAuthorizationRouteSchema = z.object({
+const studioAuthorizationRouteSchema = z.object({
   route_id: z.string(),
   method: z.string(),
   path: z.string(),
@@ -76,16 +74,15 @@ export const studioAuthorizationSchema = z.object({
 });
 export type StudioAuthorizationV1 = z.infer<typeof studioAuthorizationSchema>;
 
-export const studioBackendLogLevelSchema = z.enum(['error', 'warn', 'info', 'debug']);
+const studioBackendLogLevelSchema = z.enum(['error', 'warn', 'info', 'debug']);
 export type StudioBackendLogLevel = z.infer<typeof studioBackendLogLevelSchema>;
 
-export const studioBackendLogEntrySchema = z.object({
+const studioBackendLogEntrySchema = z.object({
   id: z.number(),
   raw: z.string(),
   level: studioBackendLogLevelSchema,
   timestamp: z.string().nullable(),
 });
-export type StudioBackendLogEntry = z.infer<typeof studioBackendLogEntrySchema>;
 
 export const studioBackendLogsSchema = z.object({
   exists: z.boolean(),
@@ -106,7 +103,7 @@ export const studioPreviewReadResultSchema = z.object({
 });
 export type StudioPreviewReadResult = z.infer<typeof studioPreviewReadResultSchema>;
 
-export const studioAppUserItemSchema = z.object({
+const studioAppUserItemSchema = z.object({
   id: z.union([z.string(), z.number()]).transform(String).optional(),
   email: z.string().nullable().optional(),
   username: z.string().nullable().optional(),
@@ -126,7 +123,7 @@ export const studioAppUserItemSchema = z.object({
 });
 export type StudioAppUserItem = z.infer<typeof studioAppUserItemSchema>;
 
-export const studioAppUsersPageSchema = z.object({
+const studioAppUsersPageSchema = z.object({
   items: z.array(studioAppUserItemSchema).default([]),
   total: z.number().nullable().default(null),
   limit: z.number().int().positive().default(20),
@@ -209,4 +206,3 @@ export const httpRequestBridgePayloadSchema = z.object({
   route: z.string().default('/'),
   error: z.string().optional(),
 });
-export type HttpRequestBridgePayload = z.infer<typeof httpRequestBridgePayloadSchema>;

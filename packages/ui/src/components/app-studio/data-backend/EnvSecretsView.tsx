@@ -17,7 +17,7 @@ import { normalizeStudioDirectory } from '../sidebar/projectRequirementModel';
 import { statusFill, statusText, studioBadge } from '../studioStatus';
 import { StudioSettingsSection } from './StudioQueryBody';
 
-export interface EnvSecretsViewProps {
+interface EnvSecretsViewProps {
   targetDirectory: string;
 }
 

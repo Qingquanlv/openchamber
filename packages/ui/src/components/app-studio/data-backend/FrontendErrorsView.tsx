@@ -34,7 +34,7 @@ const ERROR_KIND_OPTIONS: ReadonlyArray<{ id: ErrorKindFilter; labelKey: I18nKey
   { id: 'compile-error', labelKey: 'studio.appMgmt.errorKind.compileError' },
 ];
 
-export interface FrontendErrorsViewProps {
+interface FrontendErrorsViewProps {
   targetDirectory: string;
   sliceId: string | null;
 }

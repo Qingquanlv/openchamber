@@ -47,7 +47,10 @@ const installers = {
 
 const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 const manifest = readJson(path.join(webRoot, 'package.json'));
-const patched = Object.keys(readJson(path.join(webRoot, '..', '..', 'package.json')).patchedDependencies ?? {})
+const repo = path.resolve(webRoot, '../..');
+const workspace = readJson(path.join(repo, 'package.json'));
+const notice = fs.readFileSync(path.join(repo, 'LICENSE'));
+const patched = Object.keys(workspace.patchedDependencies ?? {})
   .map((key) => key.slice(0, key.lastIndexOf('@')));
 const unbundled = patched.filter((name) => manifest.dependencies[name] && !manifest.bundleDependencies?.includes(name));
 
@@ -61,6 +64,24 @@ try {
     fs.writeFileSync(path.join(project, 'package.json'), JSON.stringify({ private: true, overrides: { '@openchamber/sdk': `file:${sdkTarball}` } }));
     run(...command(webTarball), project);
     const installed = path.join(project, 'node_modules', '@openchamber', 'web');
+    const license = path.join(installed, 'LICENSE');
+    if (readJson(path.join(installed, 'package.json')).license !== workspace.license ||
+        !fs.existsSync(license) || !fs.readFileSync(license).equals(notice)) {
+      failures.push(`${installer}: the installed package must include the repository license and its full notice`);
+    }
+    const server = path.join(installed, 'build', 'opencode-server');
+    const licenses = path.join(server, 'assets', 'licenses');
+    if (!fs.readFileSync(path.join(licenses, 'openchamber.txt')).equals(notice) ||
+        !fs.readFileSync(path.join(licenses, 'claude-agent-sdk.md'), 'utf8').trim()) {
+      failures.push(`${installer}: missing notices in the standalone server`);
+    }
+    for (const file of fs.readdirSync(server, { recursive: true })) {
+      if (!file.endsWith('.mjs')) continue;
+      const code = fs.readFileSync(path.join(server, file), 'utf8');
+      if (code.includes(JSON.stringify(repo).slice(1, -1)) || code.includes(repo.replaceAll('\\', '/'))) {
+        failures.push(`${installer}: ${file} contains the build machine's repository path`);
+      }
+    }
     for (const name of manifest.bundleDependencies ?? []) {
       if (!fs.existsSync(path.join(installed, 'node_modules', name, 'package.json'))) {
         failures.push(`${installer}: ${name} is not in the tarball packed by bun ${run('bun', ['--version'], webRoot).trim()}; bun 1.4.2 leaves symlinked bundleDependencies out`);
@@ -81,6 +102,6 @@ try {
 }
 
 if (failures.length > 0) {
-  console.error(`Patched dependencies missing from the packed @openchamber/web:\n${failures.join('\n')}`);
+  console.error(`Packed @openchamber/web checks failed:\n${failures.join('\n')}`);
   process.exit(1);
 }

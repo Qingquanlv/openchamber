@@ -15,7 +15,7 @@ import { studioBadge } from '../studioStatus';
 import { CompactSearchInput } from './CompactSearchInput';
 import type { DataBackendSectionId } from './dataBackendTypes';
 
-export interface DataBackendNavTableEntry {
+interface DataBackendNavTableEntry {
   table_name: string;
   model_name?: string | null;
   columns: ReadonlyArray<{ name: string }>;

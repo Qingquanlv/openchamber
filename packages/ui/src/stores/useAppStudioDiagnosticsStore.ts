@@ -4,7 +4,7 @@ import { appStudioApi } from '@/lib/app-studio/apiClient';
 import type { StudioHealthWithCapabilities } from '@/lib/app-studio/appMgmtSchemas';
 import { captureRuntimeInstance, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 
-export type StudioHealthStatus = 'idle' | 'loading' | 'loaded' | 'error';
+type StudioHealthStatus = 'idle' | 'loading' | 'loaded' | 'error';
 
 export interface RecordedRuntimeError {
   id: string;

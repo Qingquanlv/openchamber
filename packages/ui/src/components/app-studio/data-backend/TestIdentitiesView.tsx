@@ -14,7 +14,7 @@ import { statusFill, statusText, studioBadge } from '../studioStatus';
 
 type PreviewActor = PreviewAuthData['actors'][number];
 
-export interface TestIdentitiesViewProps {
+interface TestIdentitiesViewProps {
   targetDirectory: string;
   sliceId: string | null;
 }

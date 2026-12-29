@@ -314,26 +314,71 @@ describe('HostCapabilities & Hosted Studio', () => {
     );
   });
 
+  test('the titlebar and sidebar share pending reads, hide stale admin links and retry failed loads', async () => {
+    const [first, second] = SAMPLE_APPS;
+    let available = false;
+    useHostedNewViewStore.setState({ hostedAppInfo: null });
+    const paths: string[] = [];
+    const request = spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const path = new URL(input instanceof Request ? input.url : String(input), location.href).pathname;
+      paths.push(path);
+      if (path.endsWith('/app-1')) return Response.json({ ...first, owner_is_superuser: true });
+      if (available && path.endsWith('/app-2')) return Response.json(second);
+      return new Response(null, { status: 503 });
+    });
+    spies.push(request);
+    const show = async (appId: string) => {
+      await act(async () => {
+        root?.render(
+          <React.StrictMode>
+            <I18nProvider>
+              <HostedStudioTitlebarControls appId={appId} />
+              <HostedAppSwitcher appId={appId} />
+              <HostedSidebarFooterNav appId={appId} />
+            </I18nProvider>
+          </React.StrictMode>,
+        );
+      });
+      await flushUi();
+    };
+    await show(first.id);
+    expect(container?.querySelector('[data-hosted-footer-admin]')).toBeTruthy();
+    expect(container?.querySelector('[data-hosted-app-switcher-trigger]')?.textContent).toContain(first.name);
+    await show(second.id);
+    expect(Boolean(container?.querySelector('[data-hosted-footer-admin]'))).toBe(false);
+    expect(container?.querySelector('[data-hosted-app-switcher-trigger]')?.textContent).not.toContain(first.name);
+    expect(container?.querySelector('[data-hosted-footer-apps]')).toBeTruthy();
+    await act(async () => { root?.render(null); });
+    available = true;
+    await show(second.id);
+    expect(container?.querySelector('[data-hosted-app-switcher-trigger]')?.textContent).toContain(second.name);
+    expect(paths.filter((path) => path.startsWith('/api/platform/v1/apps/'))).toEqual([
+      '/api/platform/v1/apps/app-1',
+      '/api/platform/v1/apps/app-2',
+      '/api/platform/v1/apps/app-2',
+    ]);
+  });
+
   test('HostedAppSwitcher keeps dropdown to apps only while HostedSidebarFooterNav renders All apps and 配置 at bottom', async () => {
     useHostedNewViewStore.setState({ hostedNewOpen: false, hostedAppInfo: null });
-    const getAppSpy = spyOn(studioHostApi, 'getApp').mockResolvedValue({
+    const getAppSpy = spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({
       ...SAMPLE_APPS[0],
       id: 'app-1',
       name: 'Invoice Tracker',
-      portal_origin: 'http://43.133.109.79.nip.io',
+      portal_origin: 'http://192.0.2.10.example.test',
       owner_is_superuser: true,
       switcher_apps: [
         { id: 'app-1', slug: 'invoice-tracker', name: 'Invoice Tracker' },
         { id: 'app-2', slug: 'crm-board', name: 'CRM Board' },
       ],
-    });
+    }));
     spies.push(getAppSpy);
 
     await act(async () => {
       root?.render(
         <I18nProvider>
           <HostedAppSwitcher appId="app-1" />
-          <HostedSidebarFooterNav />
+          <HostedSidebarFooterNav appId="app-1" />
         </I18nProvider>,
       );
     });
@@ -362,14 +407,14 @@ describe('HostCapabilities & Hosted Studio', () => {
     const crmLink = Array.from(menu?.querySelectorAll('a') ?? []).find((a) =>
       a.textContent?.includes('CRM Board'),
     );
-    expect(crmLink?.getAttribute('href')).toBe('http://43.133.109.79.nip.io/wake/app-2');
+    expect(crmLink?.getAttribute('href')).toBe('http://192.0.2.10.example.test/wake/app-2');
 
     const footerApps = container?.querySelector<HTMLAnchorElement>('[data-hosted-footer-apps="true"]');
     const footerAdmin = container?.querySelector<HTMLAnchorElement>('[data-hosted-footer-admin="true"]');
     expect(footerApps?.textContent).toContain('All apps');
-    expect(footerApps?.getAttribute('href')).toBe('http://43.133.109.79.nip.io/apps');
+    expect(footerApps?.getAttribute('href')).toBe('http://192.0.2.10.example.test/apps');
     expect(footerAdmin?.textContent).toContain('配置');
-    expect(footerAdmin?.getAttribute('href')).toBe('http://43.133.109.79.nip.io/admin');
+    expect(footerAdmin?.getAttribute('href')).toBe('http://192.0.2.10.example.test/admin');
   });
 
   test('the titlebar lists projects, labels portal links and omits admin access for a regular user', async () => {
@@ -450,14 +495,14 @@ describe('HostCapabilities & Hosted Studio', () => {
   });
 
   test('HostedNewView project picker switches between existing projects and New Project creation', async () => {
-    setCachedPortalOrigin('http://43.133.109.79.nip.io');
+    setCachedPortalOrigin('http://192.0.2.10.example.test');
     useHostedNewViewStore.setState({
       hostedNewOpen: true,
       hostedAppInfo: {
         ...SAMPLE_APPS[0],
         id: 'app-1',
         name: 'Invoice Tracker',
-        portal_origin: 'http://43.133.109.79.nip.io',
+        portal_origin: 'http://192.0.2.10.example.test',
         owner_is_superuser: true,
         switcher_apps: [
           { id: 'app-1', slug: 'invoice-tracker', name: 'Invoice Tracker' },
@@ -523,7 +568,7 @@ describe('HostCapabilities & Hosted Studio', () => {
     expect(queueSpy).toHaveBeenCalledWith('app-1', 'app-2', {
       initial_prompt: 'Add CSV export',
     });
-    expect(navigatedUrls).toEqual(['http://43.133.109.79.nip.io/wake/app-2']);
+    expect(navigatedUrls).toEqual(['http://192.0.2.10.example.test/wake/app-2']);
 
     await act(async () => {
       pickerTrigger?.click();
@@ -548,8 +593,8 @@ describe('HostCapabilities & Hosted Studio', () => {
       initial_prompt: 'Build a landing page',
     });
     expect(navigatedUrls).toEqual([
-      'http://43.133.109.79.nip.io/wake/app-2',
-      'http://43.133.109.79.nip.io/wake/app-3',
+      'http://192.0.2.10.example.test/wake/app-2',
+      'http://192.0.2.10.example.test/wake/app-3',
     ]);
     useHostedNewViewStore.setState({ hostedNewOpen: false, hostedAppInfo: null });
   });
@@ -623,7 +668,7 @@ describe('HostCapabilities & Hosted Studio', () => {
     expect(useUIStore.getState().isSidebarOpen).toBe(false);
 
     // Hosted Studio subdomain always shows chat + stage immediately without opening the sidebar
-    dom.happyDOM.setURL('https://12345678-1234-1234-1234-1234567890ab-studio.home.qingquanlv.site/');
+    dom.happyDOM.setURL('https://12345678-1234-1234-1234-1234567890ab-studio.home.example.test/');
     useUIStore.getState().setSidebarOpen(false);
     await act(async () => {
       root?.render(
@@ -699,6 +744,71 @@ describe('HostCapabilities & Hosted Studio', () => {
     }
   });
 
+  test('a hosted chat uses the saved second root when the list renders before launch restore completes', async () => {
+    const { useAutoOpenDraft } = await import('@/components/chat/column/useChatColumnSelection');
+    const { getRuntimeKey } = await import('@/lib/runtime-switch');
+    const { clearLastActiveSession, persistLastActiveSession, readLastActiveSession } = await import('@/sync/last-session-cache');
+    const { beginLastSessionRestore } = await import('@/sync/last-session-restore');
+    const prevSessions = useGlobalSessionsStore.getState();
+    const prevProjects = useProjectsStore.getState();
+    const prevUi = useSessionUIStore.getState();
+    const sessions = ['ses_first', 'ses_last'].map((id, index) => ({
+      id, projectID: 'repo', directory: '/workspace', title: id, cost: 0,
+      tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+      time: { created: 2 - index, updated: 2 - index },
+    }));
+    const Probe = () => {
+      const id = useSessionUIStore((s) => s.currentSessionId);
+      useAutoOpenDraft({ autoOpenDraft: true, liveSessionId: id, draftOpen: false });
+      return null;
+    };
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => { release = resolve; });
+    dom.happyDOM.setURL('https://12345678-1234-4234-9234-123456789012-studio.home.example.test/');
+    const key = getRuntimeKey();
+    try {
+      persistLastActiveSession(key, { sessionId: 'ses_last', directory: '/workspace' });
+      useProjectsStore.setState({ projects: [{ id: 'repo', path: '/workspace' }], activeProjectId: 'repo' });
+      useSessionUIStore.setState({
+        currentSessionId: null,
+        newSessionDraft: { ...prevUi.newSessionDraft, open: false },
+        setCurrentSession: (id, dir) => {
+          useSessionUIStore.setState({ currentSessionId: id, currentSessionDirectory: dir ?? null });
+          if (id) persistLastActiveSession(key, { sessionId: id, directory: dir ?? null });
+        },
+      });
+      useGlobalSessionsStore.setState({
+        hasLoaded: false, status: 'loading', activeSessions: [],
+        loadSessions: async () => {
+          await pending;
+          return { activeSessions: sessions, archivedSessions: [] };
+        },
+      });
+      const restore = beginLastSessionRestore({ selectNow: true, refresh: false })();
+      await act(async () => { root?.render(<Probe />); });
+      expect(useSessionUIStore.getState().currentSessionId).toBeNull();
+      await act(async () => {
+        useGlobalSessionsStore.setState({ hasLoaded: true, status: 'error', activeSessions: sessions.slice(0, 1) });
+      });
+      expect(useSessionUIStore.getState().currentSessionId).toBeNull();
+      await act(async () => {
+        useGlobalSessionsStore.setState({ hasLoaded: true, status: 'ready', activeSessions: sessions });
+      });
+      release();
+      await restore;
+      expect(useSessionUIStore.getState().currentSessionId).toBe('ses_last');
+      expect(readLastActiveSession(key)?.sessionId).toBe('ses_last');
+    } finally {
+      release();
+      await act(async () => { root?.render(null); });
+      clearLastActiveSession(key);
+      dom.happyDOM.setURL('https://portal.example.com/');
+      useGlobalSessionsStore.setState(prevSessions, true);
+      useProjectsStore.setState(prevProjects, true);
+      useSessionUIStore.setState(prevUi, true);
+    }
+  });
+
   test('useAutoOpenDraft relocates a Hosted Studio session from a deleted slice worktree to the app root instead of leaving a blank pane', async () => {
     const { useAutoOpenDraft } = await import('@/components/chat/column/useChatColumnSelection');
     const { opencodeClient } = await import('@/lib/opencode/client');
@@ -740,7 +850,7 @@ describe('HostCapabilities & Hosted Studio', () => {
     };
 
     try {
-      dom.happyDOM.setURL('https://bae4e2f4-f829-4cd6-83e1-8236e44db0e4-studio.home.qingquanlv.site/');
+      dom.happyDOM.setURL('https://12345678-1234-4234-9234-123456789012-studio.home.example.test/');
       useProjectsStore.setState({
         projects: [{ id: 'proj-1', path: appRoot, label: 'App' }],
         activeProjectId: 'proj-1',

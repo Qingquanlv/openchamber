@@ -37,7 +37,7 @@ const ALL_MODULES = '__all__';
 const EMPTY_ACTORS: PreviewActor[] = [];
 const EMPTY_ROUTES: StudioAuthorizationRouteV1[] = [];
 
-export interface PermissionsMatrixViewProps {
+interface PermissionsMatrixViewProps {
   targetDirectory: string;
   sliceId: string | null;
 }
