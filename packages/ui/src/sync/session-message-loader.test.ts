@@ -418,11 +418,15 @@ describe("SessionMessageLoader", () => {
     childStores.disposeAll()
   })
 
-  test("opens a confirmed new session without fetching history", async () => {
+  test("opening a locally minted session skips history and inbox until recovery", async () => {
     let calls = 0
+    let inboxReads = 0
     const { childStores, loader } = createLoader(async () => {
       calls += 1
       return failure(404, "not found")
+    }, async () => {
+      inboxReads += 1
+      return []
     })
     const target = { directory: "/created-repo", sessionID: "session-created" }
 
@@ -438,13 +442,34 @@ describe("SessionMessageLoader", () => {
     loader.optimisticAdd({ ...target, message: record.info, parts: record.parts })
     await loader.ensure(target)
     expect(calls).toBe(0)
+    expect(inboxReads).toBe(0)
     expect(childStores.getChild(target.directory)?.getState().message[target.sessionID]).toEqual([record.info])
 
     // Explicit recovery still reaches the server and exposes a real failure.
     await loader.ensure(target, { force: true })
     expect(calls).toBe(1)
+    expect(inboxReads).toBe(1)
     expect(loader.getSnapshot(target).status).toBe("error")
     expect(childStores.getChild(target.directory)?.getState().message[target.sessionID]).toEqual([record.info])
+    loader.dispose()
+    childStores.disposeAll()
+  })
+
+  test("creation still reconciles an inbox when an event populated the transcript first", async () => {
+    let reads = 0
+    const { childStores, loader } = createLoader(async () => response([]), async () => {
+      reads += 1
+      return []
+    })
+    const target = { directory: "/created-events", sessionID: "session-created" }
+    const store = childStores.ensureChild(target.directory, { bootstrap: false })
+    const record = createRecord(target.sessionID)
+    store.setState({ message: { [target.sessionID]: [record.info] } })
+
+    loader.initializeCreatedSession(target)
+    await loader.ensure(target, { reason: "navigation" })
+    expect(reads).toBe(1)
+    expect(store.getState().message[target.sessionID]).toEqual([record.info])
     loader.dispose()
     childStores.disposeAll()
   })

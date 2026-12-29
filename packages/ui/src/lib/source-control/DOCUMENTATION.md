@@ -80,6 +80,10 @@ performs its own fresh safety reads through RuntimeAPIs, outside this UI owner.
 - Demand is keyed by runtime identity and exact directory. Only an authoritative
   repository ID joins worktree scopes. Equal paths on different runtimes never
   share state.
+- While a draft has no checkout, the UI may select the runtime's managed Chats
+  root. Once the server confirms that root, its binding stays idle. The owner
+  still reads each selected project or worktree, including paths with the same
+  prefix. This rule leaves the fresh reads for Git operations unchanged.
 - `idle`, `loading`, `ready`, `stale` and `error` distinguish an unresolved read, an actual
   request, successful empty binding and failure. Refresh failure retains the last
   complete `read` as stale, along with the original Error and its metadata.

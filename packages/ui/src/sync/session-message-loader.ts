@@ -32,7 +32,7 @@ import { nodeIdOfLocation } from "@/lib/locations/location"
 import { startSessionLoadPerformanceEvent } from "./session-load-performance"
 import { dropSessionCaches } from "./session-cache"
 import { SessionCacheRetention } from "./session-cache-retention"
-import { readOpeningInbox, type OpeningInboxRead } from "./session-opening-inbox"
+import { readOpeningInbox, seedCreatedTranscript, type OpeningInboxRead } from "./session-opening-inbox"
 import { SESSION_CACHE_LIMIT } from "./types"
 import { fitPageToCachedWindow, isCachedTranscriptRecord } from "./transcript-cache"
 import { extendWindow, findHistoryTrimIndex, hasInitialTurns, hasUserMessage, INITIAL_USER_TURNS, isUserMessage, MAX_MESSAGE_PAGE_SIZE, refreshWindowGoal, trimToColdWindow, type FetchedPage } from "./session-cold-window"
@@ -307,15 +307,12 @@ export class SessionMessageLoader {
     const normalized = this.normalizeTarget(target)
     if (!normalized || this.disposed) return
     const store = this.childStores.ensureChild(normalized.directory, { bootstrap: false })
-    const current = store.getState()
     const entry = this.getEntry(normalized)
     if (entryCoversHistory(entry)) return
     this.bumpGeneration(entry)
     entry.inflight = null
     entry.verifiedEpoch = entry.historyEpoch
-    if (current.message[normalized.sessionID] === undefined) {
-      store.setState({ message: { ...current.message, [normalized.sessionID]: [] } })
-    }
+    seedCreatedTranscript(normalized.sessionID, entry, store)
     this.patchEntry(entry, {
       status: "ready",
       loadingKind: null,

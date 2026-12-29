@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import type { SourceControlAPI, SourceControlBindingRead, SourceControlIdentity, SourceControlReadContext } from '@/lib/api/types';
+import { getChatsRoot, hasConfirmedChatsRoot } from '@/lib/chatDirectories';
 import { getRuntimeKey, subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { getWorktreeBootstrapState, waitForWorktreeGitReady } from '@/lib/worktrees/worktreeBootstrap';
 import { defaultSourceControlIdentities, getBoundSourceControlReadContexts } from './identity';
@@ -168,6 +169,7 @@ export class RepositoryBindingOwner {
 
   read = (scope: BindingScope, api: BindingAPI, force = false): Promise<BindingState> => {
     if (!this.current(scope) || !scope.directory) return Promise.resolve(IDLE);
+    if (hasConfirmedChatsRoot() && scope.directory === getChatsRoot()) return Promise.resolve(IDLE);
     const entry = this.entry(scope);
     if (entry.pending) return entry.pending;
     if (!force && entry.state.status !== 'idle' && entry.state.status !== 'stale') return Promise.resolve(entry.state);
