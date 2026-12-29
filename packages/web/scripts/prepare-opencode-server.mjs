@@ -272,20 +272,27 @@ export const bundleOpenCodeServer = async ({
   const workerUrls = new Set();
   const clientTlsAgents = new Set();
   const pacoteGitFallbacks = new Set();
-  const result = await Bun.build({
-    entrypoints: [entry],
-    outdir: outputDir,
+  const nodeBundle = {
     target: 'node',
     format: 'esm',
-    splitting: true,
     minify: true,
     sourcemap: 'none',
-    naming: { entry: '[name].mjs', chunk: 'chunks/[name]-[hash].mjs', asset: 'chunks/[name]-[hash].[ext]' },
+    banner: 'const ocChunkDirectory = import.meta.dirname, ocChunkFilename = import.meta.filename;',
+    external: ['node-gyp/bin/node-gyp.js'],
     conditions: ['node'],
     define: {
+      __dirname: 'ocChunkDirectory',
+      __filename: 'ocChunkFilename',
       __OPENCODE_SERVER_VERSION__: JSON.stringify(serverVersion),
       'process.env.WS_NO_BUFFER_UTIL': JSON.stringify('1'),
     },
+  };
+  const result = await Bun.build({
+    ...nodeBundle,
+    entrypoints: [entry],
+    outdir: outputDir,
+    splitting: true,
+    naming: { entry: '[name].mjs', chunk: 'chunks/[name]-[hash].mjs', asset: 'chunks/[name]-[hash].[ext]' },
     plugins: [
       claudeAgentSdkPlugin(claudeAgentSdkEntry),
       headWatchPlugin(headWatches),
@@ -319,25 +326,20 @@ export const bundleOpenCodeServer = async ({
     if (!fs.existsSync(workerEntry)) throw new Error(`Missing OpenCode worker entrypoint: ${workerEntry}`);
   }
   const workerResult = await Bun.build({
+    ...nodeBundle,
     entrypoints: workerEntries,
     outdir: path.join(outputDir, 'chunks'),
-    target: 'node',
-    format: 'esm',
     splitting: false,
-    minify: true,
-    sourcemap: 'none',
     naming: { entry: '[name].mjs' },
-    conditions: ['node'],
-    define: {
-      __OPENCODE_SERVER_VERSION__: JSON.stringify(serverVersion),
-      'process.env.WS_NO_BUFFER_UTIL': JSON.stringify('1'),
-    },
     plugins: [claudeAgentSdkPlugin(claudeAgentSdkEntry), workerUrlPlugin(new Set()), nativeLoaderPlugin],
   });
   if (!workerResult.success) {
     for (const message of workerResult.logs) console.error(message);
     throw new Error('Bundling the OpenCode worker threads failed');
   }
+
+  copy(path.join(webRoot, 'LICENSE'), path.join(assetsDir, 'licenses', 'openchamber.txt'));
+  copy(path.join(claudeAgentSdkDir, 'LICENSE.md'), path.join(assetsDir, 'licenses', 'claude-agent-sdk.md'));
 
   const photonDir = packageDir('@silvia-odwyer/photon-node', coreDir);
   copy(path.join(photonDir, 'photon_rs_bg.wasm'), path.join(assetsDir, 'photon_rs_bg.wasm'));

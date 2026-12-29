@@ -7,6 +7,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createHttp1Dispatcher, noProxyWithLoopback, nodeUsesEnvProxy } from './http1-fetch.mjs';
 
+const negativeDns = new URL('../test/negative-dns.mjs', import.meta.url).href;
 const fixture = fileURLToPath(new URL('./http1-fetch-test.fixture.mjs', import.meta.url));
 
 const fakeUndici = () => ({
@@ -79,7 +80,7 @@ const runtimeSurvivesAbortedHttp2 = () => {
 
 const runFixture = (certDir, mode, client, { envProxy }) => new Promise((resolve) => {
   const env = envProxy ? { ...cleanEnv(), ...PROXY_PLACEHOLDER } : cleanEnv();
-  const child = spawn(process.execPath, [fixture, certDir, mode, client], {
+  const child = spawn(process.execPath, ['--import', negativeDns, fixture, certDir, mode, client], {
     env,
     stdio: ['ignore', 'pipe', 'pipe'],
   });

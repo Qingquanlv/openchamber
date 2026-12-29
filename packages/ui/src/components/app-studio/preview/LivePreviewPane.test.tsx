@@ -1853,14 +1853,14 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     expect(stateRecord.settingsUpdates.some((u) => u.env_updates?.STRIPE_SECRET_KEY === 'sk_test_123')).toBe(true);
 
     const viewDiffBtn = queryButton(container, '[data-app-studio-turn-diff="true"]');
-    expect(viewDiffBtn?.textContent).toContain('查看改动 (2 文件)');
+    expect(viewDiffBtn?.textContent).toBe('View changes (2 files)');
     await act(async () => {
       viewDiffBtn?.click();
     });
     expect(container?.querySelector('[data-app-studio-code-drawer="true"]')).not.toBeNull();
 
     const revertBtn = queryButton(container, '[data-app-studio-turn-revert="true"]');
-    expect(revertBtn?.textContent).toContain('回退到此版本');
+    expect(revertBtn?.textContent).toBe('Revert to this version');
     await act(async () => {
       revertBtn?.click();
     });

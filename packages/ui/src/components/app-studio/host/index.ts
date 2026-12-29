@@ -12,13 +12,5 @@ export {
   afterAppStudioComposerSubmit,
   beforeAppStudioComposerSubmit,
 } from './composerSubmitHooks';
-export {
-  createAppStudioNativeTurnFooter,
-  type AppStudioNativeTurnFooterController,
-  type NativeTurnFooterUpdateInput,
-} from './nativeTurnFooter';
-export {
-  useAppStudioAssistantBridge,
-  type AppStudioAssistantBridge,
-  type AppStudioAssistantRevertInput,
-} from './useAppStudioAssistantBridge';
+export { createAppStudioNativeTurnFooter } from './nativeTurnFooter';
+export { useAppStudioAssistantBridge } from './useAppStudioAssistantBridge';

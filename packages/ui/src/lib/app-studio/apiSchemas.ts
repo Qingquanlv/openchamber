@@ -434,7 +434,7 @@ export type OutboundBindingKind = z.infer<typeof outboundBindingKindSchema>;
 export const egressGuardModeSchema = z.enum(['block_unmocked', 'warn', 'off']);
 export type EgressGuardMode = z.infer<typeof egressGuardModeSchema>;
 
-export const outboundBindingSchema = z.object({
+const outboundBindingSchema = z.object({
   def_ref: z.string().default(''),
   kind: outboundBindingKindSchema.default('http'),
   method: z.string().default('*'),
@@ -463,35 +463,32 @@ export const mockSandboxConfigSchema = z.object({
 });
 export type MockSandboxConfigV1 = z.infer<typeof mockSandboxConfigSchema>;
 
-export const studioComponentKindSchema = z.enum(['http', 'email', 'mq', 'redis', 'storage']);
+const studioComponentKindSchema = z.enum(['http', 'email', 'mq', 'redis', 'storage']);
 export type StudioComponentKind = z.infer<typeof studioComponentKindSchema>;
 
-export const studioComponentDirectionSchema = z.enum([
+const studioComponentDirectionSchema = z.enum([
   'outbound',
   'publish',
   'subscribe',
   'read',
   'write',
 ]);
-export type StudioComponentDirection = z.infer<typeof studioComponentDirectionSchema>;
 
-export const studioComponentFieldSchema = z.object({
+const studioComponentFieldSchema = z.object({
   name: z.string(),
   type: z.string(),
   required: z.boolean().default(true),
   default: z.string().nullable().optional(),
   constraints: z.array(z.string()).default([]),
 });
-export type StudioComponentFieldV1 = z.infer<typeof studioComponentFieldSchema>;
 
-export const studioComponentResponseFieldSchema = z.object({
+const studioComponentResponseFieldSchema = z.object({
   name: z.string(),
   type: z.string(),
   sample: z.string().default(''),
 });
-export type StudioComponentResponseFieldV1 = z.infer<typeof studioComponentResponseFieldSchema>;
 
-export const studioComponentMockBindingSchema = z.object({
+const studioComponentMockBindingSchema = z.object({
   binding_key: z.string(),
   def_ref: z.string().default(''),
   enabled: z.boolean().default(true),
@@ -506,9 +503,8 @@ export const studioComponentMockBindingSchema = z.object({
   default_response: z.record(z.string(), jsonValueSchema).default({}),
   response_fields: z.array(studioComponentResponseFieldSchema).default([]),
 });
-export type StudioComponentMockBindingV1 = z.infer<typeof studioComponentMockBindingSchema>;
 
-export const studioComponentItemSchema = z.object({
+const studioComponentItemSchema = z.object({
   id: z.string(),
   kind: studioComponentKindSchema,
   operation: z.string().default(''),
@@ -672,7 +668,7 @@ const qualityReportIssueSchema = z.object({
     .nullish(),
 });
 
-export const qualityReport = z.object({
+const qualityReport = z.object({
   schema_version: z.string().default('1'),
   slice_id: z.string(),
   round_number: z.number().default(0),

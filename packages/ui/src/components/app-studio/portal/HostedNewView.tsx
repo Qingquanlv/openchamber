@@ -5,10 +5,7 @@ import { OpenChamberLogo } from '@/components/ui/OpenChamberLogo';
 import { notifyAppStudioComposerSubmitted } from '@/components/app-studio/host/composerSubmitHooks';
 import { useDismissOnOutsideOrEscape } from '@/hooks/useAppStudioUiUtils';
 import { useActiveProjectLayoutMode } from '@/hooks/useAppStudioSync';
-import {
-  buildPortalNavigationUrl,
-  setCachedPortalOrigin,
-} from '@/lib/app-studio/hostCapabilities';
+import { buildPortalNavigationUrl } from '@/lib/app-studio/hostCapabilities';
 import {
   studioHostApi,
   type StudioAppSummary,
@@ -18,11 +15,11 @@ import { useAppStudioStore } from '@/stores/useAppStudioStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { useInputStore } from '@/sync/input-store';
 import { useSessionUIStore } from '@/sync/session-ui-store';
-import { useHostedNewViewStore } from './hostedNewViewState';
+import { useHostedAppInfo, useHostedNewViewStore } from './hostedNewViewState';
 
 const NEW_PROJECT_VALUE = '__new__';
 
-export interface HostedNewViewProps {
+interface HostedNewViewProps {
   appId: string;
   onNavigateToUrl?: (url: string) => void;
 }
@@ -32,8 +29,7 @@ export const HostedNewView: React.FC<HostedNewViewProps> = ({
   onNavigateToUrl,
 }) => {
   const { activeProject } = useActiveProjectLayoutMode();
-  const appInfo = useHostedNewViewStore((state) => state.hostedAppInfo);
-  const setHostedAppInfo = useHostedNewViewStore((state) => state.setHostedAppInfo);
+  const appInfo = useHostedAppInfo(appId, 'if-missing');
   const closeHostedNewView = useHostedNewViewStore((state) => state.closeHostedNewView);
 
   const [prompt, setPrompt] = React.useState('');
@@ -57,26 +53,6 @@ export const HostedNewView: React.FC<HostedNewViewProps> = ({
     }
     setProjectSearch('');
   }, [pickerOpen]);
-
-  React.useEffect(() => {
-    if (appInfo && appInfo.id === appId) return;
-    let cancelled = false;
-    void studioHostApi
-      .getApp(appId)
-      .then((data) => {
-        if (cancelled) return;
-        if (data.portal_origin) {
-          setCachedPortalOrigin(data.portal_origin);
-        }
-        setHostedAppInfo(data);
-      })
-      .catch(() => {
-        void 0;
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [appId, appInfo, setHostedAppInfo]);
 
   const projectOptions = React.useMemo<StudioAppSummary[]>(() => {
     const raw = appInfo?.switcher_apps ?? [];

@@ -7,7 +7,6 @@ import type {
   EvalMetricStatus,
   RetroLayer,
   RetroState,
-  WorkflowStepStatus,
 } from '@/hooks/useAppStudioRunInsights';
 
 export type EvalMetricStatusFilter = 'all' | EvalMetricStatus;
@@ -35,73 +34,6 @@ interface BadgeMeta {
   className: string;
   dotClassName: string;
 }
-
-export const WORKFLOW_STEP_STATUS_META = new Map<WorkflowStepStatus, BadgeMeta>([
-  [
-    'passed',
-    {
-      label: '通过',
-      className: 'bg-muted/60 text-foreground',
-      dotClassName: 'bg-emerald-500',
-    },
-  ],
-  [
-    'running',
-    {
-      label: '运行中',
-      className: 'bg-muted/60 text-foreground',
-      dotClassName: 'bg-sky-500',
-    },
-  ],
-  [
-    'failed',
-    {
-      label: '失败',
-      className: 'bg-muted/60 text-foreground',
-      dotClassName: 'bg-rose-500',
-    },
-  ],
-  [
-    'blocked',
-    {
-      label: '已阻断',
-      className: 'bg-muted/60 text-foreground',
-      dotClassName: 'bg-amber-500',
-    },
-  ],
-  [
-    'waiting',
-    {
-      label: '等待门禁',
-      className: 'bg-muted/60 text-foreground',
-      dotClassName: 'bg-violet-500',
-    },
-  ],
-  [
-    'stale',
-    {
-      label: '需重验',
-      className: 'bg-muted/60 text-foreground',
-      dotClassName: 'bg-amber-500',
-    },
-  ],
-  [
-    'skipped',
-    {
-      label: '已跳过',
-      className: 'bg-muted/60 text-muted-foreground',
-      dotClassName: 'bg-muted-foreground/50',
-    },
-  ],
-  [
-    'pending',
-    {
-      label: '待执行',
-      className: 'bg-muted/60 text-muted-foreground',
-      dotClassName: 'bg-muted-foreground/40',
-    },
-  ],
-]);
 
 export const WORKFLOW_LIFECYCLE_META = new Map<string, BadgeMeta>([
   [
@@ -156,12 +88,6 @@ export const WORKFLOW_LIFECYCLE_META = new Map<string, BadgeMeta>([
     'idle',
     { label: '待启动', className: 'bg-muted/60 text-muted-foreground', dotClassName: 'bg-muted-foreground/50' },
   ],
-]);
-
-export const ATTEMPT_STATE_META = new Map<'running' | 'completed' | 'failed', BadgeMeta>([
-  ['running', { label: '运行中', className: 'bg-muted/60 text-foreground', dotClassName: 'bg-sky-500' }],
-  ['completed', { label: '完成', className: 'bg-muted/60 text-foreground', dotClassName: 'bg-emerald-500' }],
-  ['failed', { label: '失败', className: 'bg-muted/60 text-foreground', dotClassName: 'bg-rose-500' }],
 ]);
 
 export const EVAL_GROUP_META: ReadonlyArray<{

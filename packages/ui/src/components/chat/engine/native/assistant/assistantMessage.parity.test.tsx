@@ -22,6 +22,7 @@ const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
 const { getRegisteredRuntimeAPIs, registerRuntimeAPIs } = await import('@/contexts/runtimeAPIRegistry');
 const { ThemeSystemContext } = await import('@/contexts/theme-system-context');
 const { I18nProvider, useI18nStore } = await import('@/lib/i18n');
+const { useAppStudioStageStore } = await import('@/stores/useAppStudioStageStore');
 const { sessionNoticePart } = await import('@/lib/opencode/session-notices');
 const { getDefaultTheme } = await import('@/lib/theme/themes');
 const { useUIStore } = await import('@/stores/useUIStore');
@@ -293,6 +294,44 @@ test('completed answer includes duration, action buttons and native file pills',
     await draw({ ...value, turnGroupingContext: { ...value.turnGroupingContext, changedFiles: value.turnGroupingContext.changedFiles.slice(0, 4) } }, 'default', hub);
     expect(markup(native)).toBe(markup(react));
     expect(nativeOverflow.isConnected).toBe(false);
+});
+
+test('Studio turn actions stay in sync through a pending revert, locale change and failure', async () => {
+    const { react, native } = await draw({ ...assistant(), turnGroupingContext: {
+        ...turn, changedFiles: [{ file: 'src/a.ts' }],
+    } });
+    const revert = errorButton(native, '[data-app-studio-turn-revert]');
+    const diff = errorButton(native, '[data-app-studio-turn-diff]');
+    const locale = useI18nStore.getState().locale;
+    const { revertPendingByKey, revertErrorByKey } = useAppStudioStageStore.getState();
+    try {
+        expect(revert.textContent).toBe('Revert to this version');
+        expect(diff.textContent).toBe('View changes (1 file)');
+        await act(async () => useAppStudioStageStore.setState({ revertPendingByKey: { [messageId]: true } }));
+        expect(revert.disabled).toBe(true);
+        expect(revert.getAttribute('aria-busy')).toBe('true');
+        diff.focus();
+        await act(async () => {
+            useI18nStore.getState().setLocale('zh-CN');
+            await import('@/lib/i18n/messages/zh-CN');
+        });
+        expect(revert.textContent).toBe('正在回退…');
+        expect(document.activeElement === diff).toBe(true);
+        expect(markup(native)).toBe(markup(react));
+        await act(async () => useAppStudioStageStore.setState({
+            revertPendingByKey: {}, revertErrorByKey: { [messageId]: 'Revert failed' },
+        }));
+        expect(revert.disabled).toBe(false);
+        expect(revert.textContent).toBe('回退到此版本');
+        expect(diff.textContent).toBe('查看改动 (1 个文件)');
+        expect(native.querySelector('[data-app-studio-turn-revert-error]')?.textContent).toBe('Revert failed');
+        expect(markup(native)).toBe(markup(react));
+    } finally {
+        await act(async () => {
+            useAppStudioStageStore.setState({ revertPendingByKey, revertErrorByKey });
+            useI18nStore.getState().setLocale(locale);
+        });
+    }
 });
 
 test('the footer names the effort after the model as a fact that drops first', async () => {

@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url';
 
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 
+const NEGATIVE_DNS = new URL('../../../test/negative-dns.mjs', import.meta.url).href;
 const PROGRAM = fileURLToPath(new URL('./gatekeeper-program.cjs', import.meta.url));
 const SECRET = 'sk-the-real-key-the-space-never-sees';
 // TEST-NET-3, reserved for documentation and not on our block list, so a decision can be `allow`
@@ -71,7 +72,7 @@ const freePort = () => new Promise((resolve) => {
 const startGatekeeper = async (tail) => {
   for (let attempt = 1; ; attempt += 1) {
     const ports = { corridor: await freePort(), window: await freePort(), control: await freePort() };
-    const child = spawn(process.execPath, [PROGRAM, '127.0.0.1', String(ports.corridor), String(ports.window), String(ports.control), ...tail], { stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(process.execPath, ['--import', NEGATIVE_DNS, PROGRAM, '127.0.0.1', String(ports.corridor), String(ports.window), String(ports.control), ...tail], { stdio: ['ignore', 'pipe', 'pipe'] });
     let output = '';
     const keep = (chunk) => { output = `${output}${chunk}`.slice(-4_000); };
     child.stdout.on('data', keep);
@@ -983,14 +984,11 @@ describe('gatekeeper program', () => {
       expect((await control('GET', '/health')).status).toBe(200);
     });
 
-    it('records a connection that was allowed and did not happen, apart from a refusal', async () => {
-      // 198.51.100.0/24 is documentation space: allowed by every rule here, and nothing answers.
-      // The corridor's own connect timeout ends it, so this waits for the record, not the socket.
+    it('records an unresolved name after the network policy permits the request', async () => {
       await control('POST', '/network', { mode: 'open', domains: [] });
       const at = await journalMark();
       connect('CONNECT one.example.test:443 HTTP/1.1', { keepOpen: true, wait: 500 });
       const decision = await decisionFor('one.example.test', at);
-      // It never resolves here, so what is recorded is the refusal that follows the name rules.
       // The failure record is covered where a host does resolve: the escape suite.
       expect(decision.decision).toMatch(/^deny:unresolved:/);
     }, 30_000);

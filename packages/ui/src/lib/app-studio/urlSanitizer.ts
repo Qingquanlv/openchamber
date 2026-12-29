@@ -20,7 +20,7 @@ export interface SanitizedRecordedUrl {
   internal: boolean;
 }
 
-export type DbEngineLabelKey =
+type DbEngineLabelKey =
   | 'studio.appMgmt.dbEngine.postgresql'
   | 'studio.appMgmt.dbEngine.mysql'
   | 'studio.appMgmt.dbEngine.sqlite'
@@ -162,7 +162,7 @@ export function normalizePreviewSourcePath(
   return safeSegments.join('/');
 }
 
-export function getDbEngineLabelKey(
+function getDbEngineLabelKey(
   engine: StudioDatabaseEngine | null | undefined,
 ): DbEngineLabelKey {
   switch (engine) {

@@ -296,26 +296,28 @@ describe('beginLastSessionRestore', () => {
         }
     });
 
-    test('keeps what the user opened meanwhile when the reopened session turns out gone', async () => {
-        persistLastActiveSession(getRuntimeKey(), { sessionId: 'ses_deleted', directory: '/repo' });
-        const list = holdSessionList();
-        try {
-            const attempt = beginLastSessionRestore({ selectNow: true, refresh: false });
-            const result = attempt();
-            // The user clicks another session while the list loads; selecting
-            // it moves the pointer, as setCurrentSession does.
-            useSessionUIStore.getState().setCurrentSession('ses_other', '/repo');
-            persistLastActiveSession(getRuntimeKey(), { sessionId: 'ses_other', directory: '/repo' });
-            list.answer([session('ses_other')]);
-            expect(await result).toBe('none');
-            expect(useSessionUIStore.getState().currentSessionId).toBe('ses_other');
-            expect(readLastActiveSession(getRuntimeKey())?.sessionId).toBe('ses_other');
-        } finally {
-            list.restore();
-        }
-    });
+    for (const selectNow of [true, false]) {
+        test(`keeps a new choice when the previous session is gone, selectNow: ${selectNow}`, async () => {
+            persistLastActiveSession(getRuntimeKey(), { sessionId: 'ses_deleted', directory: '/repo' });
+            const list = holdSessionList();
+            try {
+                const attempt = beginLastSessionRestore({ selectNow, refresh: false });
+                const result = attempt();
+                // The user clicks another session while the list loads; selecting
+                // it moves the pointer, as setCurrentSession does.
+                useSessionUIStore.getState().setCurrentSession('ses_other', '/repo');
+                persistLastActiveSession(getRuntimeKey(), { sessionId: 'ses_other', directory: '/repo' });
+                list.answer([session('ses_other')]);
+                expect(await result).toBe('none');
+                expect(useSessionUIStore.getState().currentSessionId).toBe('ses_other');
+                expect(readLastActiveSession(getRuntimeKey())?.sessionId).toBe('ses_other');
+            } finally {
+                list.restore();
+            }
+        });
+    }
 
-    test('skips auto-restoring the last session on hosted Studio subdomains so fresh entry stays on welcome composer', async () => {
+    test('hosted Studio stays on the composer unless the workspace confirms the previous session', async () => {
         persistLastActiveSession(getRuntimeKey(), { sessionId: 'ses_prev', directory: '/repo' });
         const prevWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
         Object.defineProperty(globalThis, 'window', {
@@ -323,7 +325,7 @@ describe('beginLastSessionRestore', () => {
             writable: true,
             value: {
                 location: {
-                    hostname: '29515d0b-936c-4189-a8f7-823a44acc20d-studio.43.133.109.79.nip.io',
+                    hostname: '12345678-1234-4234-9234-123456789012-studio.192.0.2.10.example.test',
                 },
             },
         });
@@ -333,6 +335,18 @@ describe('beginLastSessionRestore', () => {
             expect(await attempt()).toBe('none');
             expect(await restoreLastActiveSession({ refresh: false })).toBe('none');
             expect(useSessionUIStore.getState().currentSessionId).toBeNull();
+
+            persistLastActiveSession(getRuntimeKey(), { sessionId: 'ses_open', directory: '/repo' });
+            const list = holdSessionList();
+            try {
+                const restore = beginLastSessionRestore({ selectNow: true, refresh: false })();
+                expect(useSessionUIStore.getState().currentSessionId).toBeNull();
+                list.answer([session('ses_open')]);
+                expect(await restore).toBe('restored');
+                expect(useSessionUIStore.getState().currentSessionId).toBe('ses_open');
+            } finally {
+                list.restore();
+            }
         } finally {
             if (prevWindow) {
                 Object.defineProperty(globalThis, 'window', prevWindow);

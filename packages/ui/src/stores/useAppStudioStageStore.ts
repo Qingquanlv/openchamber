@@ -53,7 +53,6 @@ export {
   resolveEffectivePreviewTarget,
   resolvePreviewWorkspaceKey,
   type CodeDrawerMode,
-  type DefaultPreviewTarget,
   type PreviewRuntimeErrorState,
 };
 

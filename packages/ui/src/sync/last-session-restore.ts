@@ -33,20 +33,21 @@ export const restoreLastActiveSession = async (options: {
     if (getRuntimeKey() !== runtimeKey) return 'none';
     if (!snapshot || !isSessionListAuthoritative()) return 'failed';
 
+    const latest = useSessionUIStore.getState();
+    if (latest.currentSessionId || readLastActiveSession(runtimeKey)?.sessionId !== persisted.sessionId) {
+        return 'none';
+    }
     const session = snapshot.activeSessions.find((entry) => entry.id === persisted.sessionId);
     if (!session) {
         clearLastActiveSession(runtimeKey);
         return 'none';
     }
 
-    const latest = useSessionUIStore.getState();
-    if (latest.currentSessionId || readLastActiveSession(runtimeKey)?.sessionId !== persisted.sessionId) {
-        return 'none';
-    }
-    if (!isSessionAdmitted(resolveGlobalSessionDirectory(session))) return 'none';
+    const directory = resolveGlobalSessionDirectory(session);
+    if (!isSessionAdmitted(directory)) return 'none';
     void latest.setCurrentSession(
         session.id,
-        resolveGlobalSessionDirectory(session) ?? persisted.directory ?? undefined,
+        directory ?? persisted.directory ?? undefined,
         { keepSingleProject: true },
     );
     return 'restored';
@@ -98,8 +99,9 @@ export const beginLastSessionRestore = (options: {
     readonly refresh: boolean;
 }): (() => Promise<LastSessionRestoreResult>) => {
     if (isContextWindow()) return async () => 'none';
-    if (!getHostCapabilities().allowSessionRestore) return async () => 'none';
-    const reopened = options.selectNow ? reopenLastActiveSession() : null;
+    const host = getHostCapabilities();
+    if (!host.allowSessionRestore) return async () => 'none';
+    const reopened = options.selectNow && !host.isHostedStudio ? reopenLastActiveSession() : null;
     return reopened
         ? () => confirmReopenedSession(reopened, options.refresh)
         : () => restoreLastActiveSession({ refresh: options.refresh });

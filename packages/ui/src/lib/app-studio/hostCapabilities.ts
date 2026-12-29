@@ -2,6 +2,12 @@ import React from 'react';
 
 const STUDIO_HOST_PATTERN = /^([0-9a-f-]+)-studio\.(.+)$/i;
 
+export function isStudioServiceDisabled(service: 'accounts' | 'shared-pages'): boolean {
+  return Boolean(globalThis.document?.head?.querySelector(
+    `meta[name="app-studio-disabled-services"][content~="${service}"]`,
+  ));
+}
+
 export interface HostCapabilities {
   readonly isHostedStudio: boolean;
   readonly studioAppId: string | null;
@@ -46,14 +52,14 @@ export function subscribePortalOrigin(listener: () => void): () => void {
   };
 }
 
-export function extractStudioAppIdFromHostname(
+function extractStudioAppIdFromHostname(
   hostname: string = globalThis.window?.location?.hostname ?? '',
 ): string | null {
   const match = STUDIO_HOST_PATTERN.exec(hostname.trim());
   return match?.[1] ?? null;
 }
 
-export function resolvePortalOrigin(
+function resolvePortalOrigin(
   locationLike: LocationLike | null | undefined = globalThis.window?.location,
 ): string | null {
   const configuredOrigin =

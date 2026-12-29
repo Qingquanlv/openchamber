@@ -36,7 +36,7 @@ import {
 } from './databaseGridHelpers';
 import { StudioQueryBody } from './StudioQueryBody';
 
-export interface DatabaseGridAndErdViewProps {
+interface DatabaseGridAndErdViewProps {
   targetDirectory: string;
   sliceId: string | null;
   readOnly?: boolean;

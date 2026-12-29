@@ -7,7 +7,7 @@ import { resolvePreviewWorkspaceKey } from '@/stores/useAppStudioStageStore';
 import { normalizeStudioDirectory } from '../sidebar/projectRequirementModel';
 import { SettingsDevServerSection } from './SettingsDevServerSection';
 
-export interface AppSettingsViewProps {
+interface AppSettingsViewProps {
   targetDirectory: string;
   sliceId: string | null;
   onOpenEnv?: () => void;

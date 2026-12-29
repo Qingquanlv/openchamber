@@ -14,22 +14,19 @@ import { dropdownTriggerVariants } from '@/components/ui/dropdown-trigger';
 import { useDismissOnOutsideOrEscape } from '@/hooks/useAppStudioUiUtils';
 import {
   buildPortalNavigationUrl,
-  setCachedPortalOrigin,
   subscribePortalOrigin,
 } from '@/lib/app-studio/hostCapabilities';
-import { studioHostApi } from '@/lib/app-studio/studioHostApi';
 import { useI18n } from '@/lib/i18n';
 import { useWidthMorph } from '@/lib/motion/useSizeMorph';
 import { cn } from '@/lib/utils';
-import { useHostedNewViewStore } from './hostedNewViewState';
+import { useHostedAppInfo, useHostedNewViewStore } from './hostedNewViewState';
 
-export interface HostedAppSwitcherProps {
+interface HostedAppSwitcherProps {
   appId: string;
 }
 
 export const HostedAppSwitcher: React.FC<HostedAppSwitcherProps> = ({ appId }) => {
-  const appInfo = useHostedNewViewStore((state) => state.hostedAppInfo);
-  const setHostedAppInfo = useHostedNewViewStore((state) => state.setHostedAppInfo);
+  const appInfo = useHostedAppInfo(appId);
   const hostedNewOpen = useHostedNewViewStore((state) => state.hostedNewOpen);
   const openHostedNewView = useHostedNewViewStore((state) => state.openHostedNewView);
 
@@ -37,25 +34,6 @@ export const HostedAppSwitcher: React.FC<HostedAppSwitcherProps> = ({ appId }) =
   const containerRef = React.useRef<HTMLDivElement | null>(null);
 
   useDismissOnOutsideOrEscape(open, containerRef, () => setOpen(false));
-
-  React.useEffect(() => {
-    let cancelled = false;
-    void studioHostApi
-      .getApp(appId)
-      .then((data) => {
-        if (cancelled) return;
-        if (data.portal_origin) {
-          setCachedPortalOrigin(data.portal_origin);
-        }
-        setHostedAppInfo(data);
-      })
-      .catch(() => {
-        // Keep fallback navigation links usable even if metadata fetch fails
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [appId, setHostedAppInfo]);
 
   const currentLabel = appInfo?.name?.trim() || 'Workspace';
   const switcherApps = appInfo?.switcher_apps ?? [];
@@ -175,8 +153,10 @@ export const HostedAppSwitcher: React.FC<HostedAppSwitcherProps> = ({ appId }) =
   );
 };
 
-export const HostedSidebarFooterNav: React.FC = () => {
-  const appInfo = useHostedNewViewStore((state) => state.hostedAppInfo);
+export const HostedSidebarFooterNav: React.FC<HostedAppSwitcherProps> = ({ appId }) => {
+  const isAdmin = useHostedNewViewStore((state) =>
+    state.hostedAppInfo?.id === appId && state.hostedAppInfo.owner_is_superuser,
+  );
   const portalAppsHref = React.useSyncExternalStore(
     subscribePortalOrigin,
     () => buildPortalNavigationUrl('/apps'),
@@ -203,7 +183,7 @@ export const HostedSidebarFooterNav: React.FC = () => {
           <span className="truncate leading-none">All apps</span>
         </a>
 
-        {appInfo?.owner_is_superuser ? (
+        {isAdmin ? (
           <a
             data-hosted-footer-admin="true"
             href={portalAdminHref}
@@ -222,32 +202,10 @@ export const HostedSidebarFooterNav: React.FC = () => {
 
 export const HostedStudioTitlebarControls: React.FC<HostedAppSwitcherProps> = ({ appId }) => {
   const { t } = useI18n();
-  const appInfo = useHostedNewViewStore((state) =>
-    state.hostedAppInfo?.id === appId ? state.hostedAppInfo : null,
-  );
-  const setHostedAppInfo = useHostedNewViewStore((state) => state.setHostedAppInfo);
+  const appInfo = useHostedAppInfo(appId);
   const [open, setOpen] = React.useState(false);
   const triggerRef = React.useRef<HTMLButtonElement>(null);
   useWidthMorph(triggerRef);
-
-  React.useEffect(() => {
-    let cancelled = false;
-    void studioHostApi
-      .getApp(appId)
-      .then((data) => {
-        if (cancelled) return;
-        if (data.portal_origin) {
-          setCachedPortalOrigin(data.portal_origin);
-        }
-        setHostedAppInfo(data);
-      })
-      .catch(() => {
-        // Keep fallback navigation links usable even if metadata fetch fails
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [appId, setHostedAppInfo]);
 
   const portalHomeHref = React.useSyncExternalStore(
     subscribePortalOrigin,

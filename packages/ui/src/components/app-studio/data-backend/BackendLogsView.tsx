@@ -21,7 +21,7 @@ type LogLevelFilter = 'all' | StudioBackendLogLevel;
 const LOG_LEVEL_OPTIONS: ReadonlyArray<LogLevelFilter> = ['all', 'error', 'warn', 'info', 'debug'];
 const BACKEND_LOGS_LIMIT = 200;
 
-export interface BackendLogsViewProps {
+interface BackendLogsViewProps {
   targetDirectory: string;
   sliceId: string | null;
 }

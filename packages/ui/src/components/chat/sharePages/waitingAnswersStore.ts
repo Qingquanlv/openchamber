@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 
+import { isStudioServiceDisabled } from '@/lib/app-studio/hostCapabilities';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { subscribeOpenchamberEvents } from '@/lib/openchamberEvents';
 import { fetchWaitingAnswers, isSharingTurnedOff, type WaitingPage } from '@/lib/share-pages/api';
@@ -38,6 +39,10 @@ export const ensureWaitingAnswersFeed = (enterpriseMode: boolean) => {
   stopFeed?.();
   feedKey = key;
   sequence += 1;
+  if (isStudioServiceDisabled('shared-pages')) {
+    useWaitingAnswersStore.setState({ pages: [], error: null, turnedOff: true });
+    return;
+  }
   useWaitingAnswersStore.setState({ pages: null, error: null, turnedOff: false });
   void reload();
   let connected = false;

@@ -1,21 +1,17 @@
+import React from 'react';
 import { create } from 'zustand';
-import type { StudioApp } from '@/lib/app-studio/studioHostApi';
+import { studioHostApi, type StudioApp } from '@/lib/app-studio/studioHostApi';
 import { useUIStore } from '@/stores/useUIStore';
-
-export function shouldDefaultHostedNewViewOpen(): boolean {
-  return false;
-}
 
 interface HostedNewViewStore {
   hostedNewOpen: boolean;
   hostedAppInfo: StudioApp | null;
   openHostedNewView: () => void;
   closeHostedNewView: () => void;
-  setHostedAppInfo: (info: StudioApp | null) => void;
 }
 
 export const useHostedNewViewStore = create<HostedNewViewStore>((set) => ({
-  hostedNewOpen: shouldDefaultHostedNewViewOpen(),
+  hostedNewOpen: false,
   hostedAppInfo: null,
   openHostedNewView: () => {
     set({ hostedNewOpen: true });
@@ -24,7 +20,25 @@ export const useHostedNewViewStore = create<HostedNewViewStore>((set) => ({
   closeHostedNewView: () => {
     set({ hostedNewOpen: false });
   },
-  setHostedAppInfo: (info) => {
-    set({ hostedAppInfo: info });
-  },
 }));
+
+export function useHostedAppInfo(appId: string, load: 'refresh' | 'if-missing' = 'refresh'): StudioApp | null {
+  const app = useHostedNewViewStore((state) =>
+    state.hostedAppInfo?.id === appId ? state.hostedAppInfo : null,
+  );
+  const shouldLoad = load === 'refresh' || !app;
+  React.useEffect(() => {
+    if (!shouldLoad) return;
+    let cancelled = false;
+    void studioHostApi.getApp(appId).then(
+      (info) => {
+        if (!cancelled) useHostedNewViewStore.setState({ hostedAppInfo: info });
+      },
+      () => undefined,
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [appId, shouldLoad]);
+  return app;
+}

@@ -12,7 +12,7 @@ import type { FeatureDiagramHubData } from '@/hooks/useAppStudioDataBackend';
 import { cn } from '@/lib/utils';
 import type { DiagramRole } from '../diagramRoles';
 
-export type DiagramFeatureOption = FeatureDiagramHubData['features'][number];
+type DiagramFeatureOption = FeatureDiagramHubData['features'][number];
 
 interface DiagramFilterDropdownsProps {
   actors: readonly DiagramRole[];

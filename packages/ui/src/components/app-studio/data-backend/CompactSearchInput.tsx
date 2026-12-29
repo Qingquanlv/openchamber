@@ -3,7 +3,7 @@ import { Icon } from '@/components/icon/Icon';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 
-export interface CompactSearchInputProps
+interface CompactSearchInputProps
   extends Omit<React.ComponentPropsWithoutRef<typeof Input>, 'value' | 'onChange' | 'inputSize'> {
   value: string;
   onChange: (value: string) => void;

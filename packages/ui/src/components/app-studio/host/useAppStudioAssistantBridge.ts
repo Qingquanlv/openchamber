@@ -3,7 +3,7 @@ import { useActiveProjectLayoutMode } from '@/hooks/useAppStudioSync';
 import { useAppStudioStageStore } from '@/stores/useAppStudioStageStore';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
 
-export interface AppStudioAssistantRevertInput {
+interface AppStudioAssistantRevertInput {
   targetDir: string | null;
   sessionId: string | null;
   messageId: string;

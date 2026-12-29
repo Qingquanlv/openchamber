@@ -17,7 +17,7 @@ import {
   stripLineSuffix,
 } from './chatContextBridge';
 
-export interface ComponentKindNavMeta {
+interface ComponentKindNavMeta {
   kind: StudioComponentKind;
   label: string;
   icon: IconName;
@@ -52,7 +52,7 @@ const DIRECTION_BADGE_MAP = new Map<string, string>([
   ['SMTP', 'bg-muted/70 text-[var(--status-info-text)]'],
 ]);
 
-export interface ComponentKindExplorerViewProps {
+interface ComponentKindExplorerViewProps {
   kind: StudioComponentKind;
   targetDirectory: string;
   sliceId: string | null;

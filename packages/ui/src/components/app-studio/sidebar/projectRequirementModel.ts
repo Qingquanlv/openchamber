@@ -212,7 +212,7 @@ function pickPrimarySessionId(
   return active?.id ?? sessions[0]?.id ?? null;
 }
 
-export function mapSliceToRequirementNode(
+function mapSliceToRequirementNode(
   slice: RequirementSliceItemV1,
   projectId: string,
   projectDir: string,

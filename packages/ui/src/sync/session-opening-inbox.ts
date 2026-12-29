@@ -13,6 +13,14 @@ type InboxOwner = {
 
 export type OpeningInboxRead = { generation: number; removed: Set<string>; read: Promise<Inbox> }
 
+export function seedCreatedTranscript(sessionID: string, entry: InboxOwner, store: InboxStore): void {
+  const { message } = store.getState()
+  if (message[sessionID] !== undefined) return
+  // Draft selection can precede session.create. Publish both empty states together.
+  entry.inboxSeeded = true
+  store.setState({ message: { ...message, [sessionID]: [] } })
+}
+
 function seedInbox(sessionID: string, entry: InboxOwner, store: InboxStore, items: Inbox): void {
   if (!items) return
   entry.inboxSeeded = true

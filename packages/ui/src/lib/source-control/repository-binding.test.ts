@@ -1,5 +1,7 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import type { SourceControlBindingRead } from '@/lib/api/types';
+import { resolveChatsRootDirectory } from '@/lib/chatDirectories';
+import { opencodeClient } from '@/lib/opencode/client';
 import { clearWorktreeBootstrapState, setWorktreeBootstrapState } from '@/lib/worktrees/worktreeBootstrap';
 import { RepositoryBindingOwner } from './repository-binding';
 
@@ -22,6 +24,21 @@ const deferred = () => {
 };
 
 describe('repository binding authority', () => {
+  test('skips the managed Chats root and still reads repositories with similar paths', async () => {
+    const home = spyOn(opencodeClient, 'getFilesystemHomeInfo').mockResolvedValue({ home: '/user', chatsRoot: '/data/chats' });
+    try {
+      const root = await resolveChatsRootDirectory();
+      const owner = new RepositoryBindingOwner();
+      const requests: string[] = [];
+      const api = { repositoryBinding: async (directory: string) => { requests.push(directory); return missing(); } };
+      expect((await owner.read(owner.scope(root), api)).status).toBe('idle');
+      expect((await owner.read(owner.scope('/data/chats-repo'), api)).status).toBe('ready');
+      expect(requests).toEqual(['/data/chats-repo']);
+    } finally {
+      home.mockRestore();
+    }
+  });
+
   test('a partial binding publishes only ready provider contexts at the new CAS revision', async () => {
     const owner = new RepositoryBindingOwner(() => 'runtime');
     const scope = owner.scope('/repo');

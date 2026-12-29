@@ -25,7 +25,9 @@ This package owns the browser build, Vite plugins, development launchers and web
   isolated install makes those copies symlinks; bun 1.4.4 and later pack them,
   bun 1.4.2 leaves them out without an error. Release and canary pack with the
   bun `packageManager` pins.
-  `check:packed-install` installs the packed tarball outside the repository
+  The web package carries a copy of the repository's MIT notice in `LICENSE`.
+  `check:packed-install` compares both the installed notice and license field
+  with the repository originals. It installs the tarball outside the repository
   with bun and npm, runs its checks with the installed package as the working
   directory so bare imports resolve as they do for its server, fails when that
   resolves an unpatched zod or a bun-pty that drops output written before its first listener, or when a patched dependency is missing

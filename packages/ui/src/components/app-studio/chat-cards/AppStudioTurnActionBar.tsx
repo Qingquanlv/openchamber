@@ -1,8 +1,11 @@
 import React from 'react';
+import { useI18n } from '@/lib/i18n';
 import { Icon } from '@/components/icon/Icon';
+import { Button } from '@/components/ui/button';
 import { useActiveProjectLayoutMode } from '@/hooks/useAppStudioSync';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
 import { useAppStudioStageStore } from '@/stores/useAppStudioStageStore';
+import { turnActionStyles, turnChangesLabel, turnRevertLabel } from '../turnActions';
 
 interface AppStudioTurnActionBarProps {
   directory: string | null | undefined;
@@ -23,6 +26,7 @@ export const AppStudioTurnActionBar: React.FC<AppStudioTurnActionBarProps> = ({
   changedFilesCount,
   changedPaths,
 }) => {
+  const { t } = useI18n();
   const { activeProject, isAppStudioMode } = useActiveProjectLayoutMode();
   const activeSliceId = useAppStudioStore((state) => state.activeSliceId);
   const activeTargetDir = useAppStudioStore((state) => state.activeTargetDirectory);
@@ -45,8 +49,8 @@ export const AppStudioTurnActionBar: React.FC<AppStudioTurnActionBarProps> = ({
   return (
     <div data-app-studio-turn-actions="true" className="flex flex-col gap-1 pt-0.5">
       <div className="flex flex-wrap items-center gap-1.5">
-        <button
-          type="button"
+        <Button
+          {...turnActionStyles.button}
           data-app-studio-turn-revert="true"
           aria-busy={revertPending || undefined}
           disabled={revertPending}
@@ -64,14 +68,13 @@ export const AppStudioTurnActionBar: React.FC<AppStudioTurnActionBarProps> = ({
               paths: changedPaths,
             });
           }}
-          className="oc-recessed inline-flex h-7 items-center gap-1.5 rounded-lg px-2.5 typography-micro font-medium text-muted-foreground transition-colors hover:bg-interactive-hover hover:text-foreground disabled:opacity-50"
         >
-          <Icon name="arrow-go-back" className="size-3 shrink-0 text-muted-foreground" />
-          <span>{revertPending ? '正在回退...' : '回退到此版本'}</span>
-        </button>
+          <Icon name="arrow-go-back" className={turnActionStyles.icon} />
+          <span>{turnRevertLabel(t, revertPending)}</span>
+        </Button>
 
-        <button
-          type="button"
+        <Button
+          {...turnActionStyles.button}
           data-app-studio-turn-diff="true"
           onClick={(event) => {
             event.stopPropagation();
@@ -80,18 +83,17 @@ export const AppStudioTurnActionBar: React.FC<AppStudioTurnActionBarProps> = ({
               targetDirectory: resolvedTargetDir ?? null,
             });
           }}
-          className="oc-recessed inline-flex h-7 items-center gap-1.5 rounded-lg px-2.5 typography-micro font-medium text-muted-foreground transition-colors hover:bg-interactive-hover hover:text-foreground"
         >
-          <Icon name="code" className="size-3 shrink-0" />
-          <span>查看改动 ({changedFilesCount} 文件)</span>
-        </button>
+          <Icon name="code" className={turnActionStyles.icon} />
+          <span>{turnChangesLabel(t, changedFilesCount)}</span>
+        </Button>
       </div>
 
       {revertError ? (
         <div
           role="alert"
           data-app-studio-turn-revert-error="true"
-          className="typography-micro text-[var(--status-error-text)]"
+          className={turnActionStyles.error}
         >
           {revertError}
         </div>

@@ -146,6 +146,7 @@ export function createNativeAssistantFooter(touchActions: boolean) {
                 expanded = false;
             } else if (!changed.parentNode) element.append(changed);
             studioFooter.update({
+                t: nextContext.i18n.t,
                 hostElement: element,
                 bridge: nextContext.assistant?.appStudio,
                 showChangedFiles,

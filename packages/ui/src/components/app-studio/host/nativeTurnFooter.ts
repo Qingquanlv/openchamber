@@ -1,9 +1,16 @@
 import { el, iconElement, syncAttribute, syncText } from '@/components/chat/engine/native/dom';
+import { buttonVariants } from '@/components/ui/button-variants';
+import { cn } from '@/lib/utils';
 import type { TurnChangedFile } from '@/components/chat/lib/turns/types';
+import { turnActionStyles, turnChangesLabel, turnRevertLabel, type TurnTranslate } from '../turnActions';
 import type { AppStudioAssistantBridge } from './useAppStudioAssistantBridge';
 
-export interface NativeTurnFooterUpdateInput {
+const buttonClass = cn(buttonVariants(turnActionStyles.button));
+const buttonAttributes = { type: 'button', 'data-slot': 'button', 'data-size': turnActionStyles.button.size };
+
+interface NativeTurnFooterUpdateInput {
   hostElement: HTMLElement;
+  t: TurnTranslate;
   bridge: AppStudioAssistantBridge | undefined;
   showChangedFiles: boolean;
   files: readonly TurnChangedFile[];
@@ -14,7 +21,7 @@ export interface NativeTurnFooterUpdateInput {
   turnId?: string;
 }
 
-export interface AppStudioNativeTurnFooterController {
+interface AppStudioNativeTurnFooterController {
   update: (input: NativeTurnFooterUpdateInput) => void;
   dispose: () => void;
 }
@@ -24,22 +31,21 @@ export function createAppStudioNativeTurnFooter(): AppStudioNativeTurnFooterCont
   const studioButtonsRow = el('div', 'flex flex-wrap items-center gap-1.5');
   const studioRevertBtn = el(
     'button',
-    'inline-flex h-6 items-center gap-1 rounded-md border border-border/80 bg-background/80 px-2 text-[0.6875rem] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50',
-    { type: 'button', 'data-app-studio-turn-revert': 'true' },
+    buttonClass,
+    { ...buttonAttributes, 'data-app-studio-turn-revert': 'true' },
   );
   const studioRevertLabel = el('span');
-  studioRevertLabel.textContent = '↺ 回退到此版本';
-  studioRevertBtn.append(iconElement('arrow-go-back', 'size-3 shrink-0'), studioRevertLabel);
+  studioRevertBtn.append(iconElement('arrow-go-back', turnActionStyles.icon), studioRevertLabel);
 
   const studioDiffBtn = el(
     'button',
-    'inline-flex h-6 items-center gap-1 rounded-md border border-border/80 bg-background/80 px-2 text-[0.6875rem] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground',
-    { type: 'button', 'data-app-studio-turn-diff': 'true' },
+    buttonClass,
+    { ...buttonAttributes, 'data-app-studio-turn-diff': 'true' },
   );
   const studioDiffLabel = el('span');
-  studioDiffBtn.append(iconElement('code', 'size-3 shrink-0'), studioDiffLabel);
+  studioDiffBtn.append(iconElement('code', turnActionStyles.icon), studioDiffLabel);
 
-  const studioRevertError = el('div', 'text-[0.6875rem] text-destructive', {
+  const studioRevertError = el('div', turnActionStyles.error, {
     role: 'alert',
     'data-app-studio-turn-revert-error': 'true',
   });
@@ -50,10 +56,14 @@ export function createAppStudioNativeTurnFooter(): AppStudioNativeTurnFooterCont
   let revertUnsubscribe: (() => void) | null = null;
   let subscribedRevertKey: string | null = null;
 
+  const syncRevertLabel = () => {
+    if (latestInput) syncText(studioRevertLabel, turnRevertLabel(latestInput.t, studioRevertBtn.disabled));
+  };
+
   const applyRevertUiState = (pending: boolean, error: string | null) => {
     studioRevertBtn.disabled = pending;
     syncAttribute(studioRevertBtn, 'aria-busy', pending ? 'true' : undefined);
-    syncText(studioRevertLabel, pending ? '正在回退...' : '↺ 回退到此版本');
+    syncRevertLabel();
     if (error) {
       syncText(studioRevertError, error);
       if (!studioRevertError.parentNode) studioBar.append(studioRevertError);
@@ -97,7 +107,8 @@ export function createAppStudioNativeTurnFooter(): AppStudioNativeTurnFooterCont
             ({ pending, error }) => applyRevertUiState(pending, error),
           );
         }
-        syncText(studioDiffLabel, `查看改动 (${input.files.length} 文件)`);
+        syncRevertLabel();
+        syncText(studioDiffLabel, turnChangesLabel(input.t, input.files.length));
         if (!studioBar.parentNode) input.hostElement.append(studioBar);
       } else {
         revertUnsubscribe?.();

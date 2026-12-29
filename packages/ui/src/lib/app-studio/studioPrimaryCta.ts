@@ -25,7 +25,7 @@ const PRE_S0_LIFECYCLES = new Set([
   'pending_s0',
 ]);
 
-export function isS0ConfirmedForCodegen(
+function isS0ConfirmedForCodegen(
   req: Pick<RequirementRowNode, 'lifecycle' | 'status'>,
 ): boolean {
   const lifecycle = req.lifecycle.trim().toLowerCase();
