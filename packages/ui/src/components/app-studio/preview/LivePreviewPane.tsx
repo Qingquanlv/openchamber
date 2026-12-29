@@ -20,7 +20,7 @@ import {
 import { useActiveProjectLayoutMode } from '@/hooks/useAppStudioSync';
 import { usePreviewDiscoveredRoutes } from '@/hooks/useAppStudioWorkspaceHooks';
 import { useI18n } from '@/lib/i18n';
-import { cn } from '@/lib/utils';
+import { PreviewViewport } from './PreviewViewport';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
 import {
   extractStorageAuthEntries,
@@ -572,6 +572,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
 
   const toolbarNode = (
     <PreviewToolbar
+      frame={frameBoxRef}
       standalone={!toolbarContainer}
       drawerTarget={drawerTarget}
       previewPickMode={previewPickMode}
@@ -612,11 +613,6 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
       onResetTheme={handleResetTheme}
     />
   );
-
-  const frameWidthStyle =
-    previewViewport === 'custom' && previewCustomWidth
-      ? { width: `${previewCustomWidth}px` }
-      : undefined;
 
   return (
     <div data-live-preview-pane="true" className="relative flex h-full min-h-0 flex-col bg-background">
@@ -672,18 +668,11 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
         ref={canvasHostRef}
         className="relative flex min-h-0 flex-1 items-stretch justify-center overflow-hidden bg-muted/30"
       >
-        <div
-          ref={frameBoxRef}
-          data-preview-viewport-frame={previewViewport}
-          style={frameWidthStyle}
-          className={cn(
-            'relative h-full max-w-full bg-background',
-            !resizingWidth && 'transition-[width]',
-            previewViewport === 'mobile' && 'w-[390px] border-x border-border shadow-xl',
-            previewViewport === 'tablet' && 'w-[768px] border-x border-border shadow-xl',
-            previewViewport === 'custom' && 'border-x border-border shadow-xl',
-            previewViewport === 'desktop' && 'w-full',
-          )}
+        <PreviewViewport
+          frame={frameBoxRef}
+          previewViewport={previewViewport}
+          previewCustomWidth={previewCustomWidth}
+          resizingWidth={resizingWidth}
         >
           <div
             role="separator"
@@ -728,7 +717,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
               onClose={() => setDrawMode(false)}
             />
           ) : null}
-        </div>
+        </PreviewViewport>
 
         {activeInspection && !drawMode ? (
           <PreviewVisualInspector

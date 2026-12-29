@@ -625,6 +625,37 @@ describe('TestsHubPane', () => {
     void dom.happyDOM.close();
   });
 
+  test('hosted counts follow the full family, even with the selected probe outside the filter', async () => {
+    const { HostedDesktop } = await import('../host/HostedDesktop');
+    const probe = mockState.cartItems[3];
+    probe.source_path = 'qa/results/exploratory/probes/exp-9.case.yaml';
+    probe.first_divergence = 'Probe failed semantic assertion without Track A objective signal: text changed';
+    mount(<HostedDesktop.Provider value><RunInsightsPane /></HostedDesktop.Provider>);
+    await waitForCondition(() => Boolean(container?.querySelector('[data-test-row]')));
+    const select = async (query: string) => {
+      const item = container?.querySelector<HTMLButtonElement>(query);
+      if (!item) throw new Error(query);
+      await act(async () => { item.click(); });
+    };
+    const batch = () => container?.querySelector('[data-tests-run-batch]')?.getAttribute('aria-label');
+    expect(batch()).toContain('4');
+    expect(container?.querySelector('.ds-inventory strong')?.textContent).toBe('列表 4 项 · 探索 1 项');
+    await select('[data-test-row^="exploratory:"]');
+    expect(container?.querySelector('.ds-test-scope')).toBeNull();
+    expect(container?.querySelector('.ds-probe-review')?.textContent).toContain('最新需求');
+    await select('[data-tests-family-tab="api"]');
+    expect(container?.querySelector('.ds-test-scope')?.textContent).toContain('筛选结果');
+    const input = container?.querySelector<HTMLInputElement>('[data-tests-search]');
+    if (!input) throw new Error('Missing search');
+    setControlValue(input, 'none-of-the-cases-match');
+    expect(container?.querySelectorAll('[data-test-row]')).toHaveLength(0);
+    expect(batch()).toContain('1');
+    expect(container?.querySelector('.ds-inventory strong')?.textContent).toContain('4');
+    await select('.ds-probe-review button');
+    expect(useAppStudioStore.getState().activeInsightsSection).toBe('report');
+    expect(mockState.runCalls).toHaveLength(0);
+  });
+
   test('opens under Insights when the log is unavailable, renders 5 non-wrapping category tabs with live counts, and filters by category, search, and outcome', async () => {
     useAppStudioStore.setState({ activeStageTab: 'preview', activeInsightsSection: 'workflow' });
     mount(<AppStudioStage />);

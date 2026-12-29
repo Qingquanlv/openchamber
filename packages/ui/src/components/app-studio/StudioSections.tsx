@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 import { Icon } from '@/components/icon/Icon';
 import type { IconName } from '@/components/icon/icons';
 import { ScrollShadow, ScrollShadowBands } from '@/components/ui/ScrollShadow';
@@ -10,7 +10,7 @@ import { cn } from '@/lib/utils';
 interface StudioSectionsProps<Id extends string> {
   kind: 'insights' | 'data-backend';
   label: string;
-  items: readonly { id: Id; label: string; icon: IconName; count?: number }[];
+  items: readonly { id: Id; label: string; icon: IconName; count?: number; inactiveRef?: Ref<HTMLButtonElement> }[];
   activeId: Id;
   onSelect: (id: Id) => void;
   children: ReactNode;
@@ -59,7 +59,7 @@ export function StudioSections<Id extends string>({
             return (
               <button
                 key={item.id}
-                ref={active ? activeTabRef : undefined}
+                ref={active ? activeTabRef : item.inactiveRef}
                 type="button"
                 role="tab"
                 aria-selected={active}
