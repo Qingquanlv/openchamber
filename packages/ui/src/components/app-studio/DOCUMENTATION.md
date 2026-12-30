@@ -14,11 +14,13 @@ The titlebar, sidebar and new view read navigation metadata for the current app 
 
 ### Optional host services
 
-A host can declare `<meta name="app-studio-disabled-services" content="accounts shared-pages update-polling">` in the document head. Each token is optional. The document keeps this choice for its lifetime, including reconnects. Without the marker all existing runtime rules apply.
+A host can declare `<meta name="app-studio-disabled-services" content="accounts shared-pages update-polling pwa-install-prompt">` in the document head. Each token is optional. The document keeps this choice for its lifetime, including reconnects. Without the marker all existing runtime rules apply.
 
 The account token skips OpenChamber account status and machine consent. The shared pages token starts the inbox and waiting list in their disabled state. Declaring this before mount avoids requests that the host already knows will fail. Server authorization and enterprise policy still govern direct requests.
 
 Hosts that ship OpenChamber in a managed image can set `update-polling` to skip automatic OpenChamber update checks. Probing package managers during startup can block the server long enough for a local folder check to time out. Manual checks, desktop download events and OpenCode version checks keep their usual behavior.
+
+A host that serves each workspace on a different origin can set `pwa-install-prompt`. This cancels the browser’s automatic installation offer and skips the OpenChamber installation notifications on web and mobile web. A dismissal in storage would only cover one origin. The host policy leaves existing install preferences and other notifications alone.
 
 ## Invariants
 

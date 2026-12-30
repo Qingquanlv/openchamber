@@ -247,6 +247,45 @@ describe('HostCapabilities & Hosted Studio', () => {
     }
   });
 
+  test('the host can suppress installation without recording a dismissal', async () => {
+    const { usePwaInstallPrompt } = await import('@/hooks/usePwaInstallPrompt');
+    const { toast } = await import('sonner');
+    function Probe() {
+      usePwaInstallPrompt(true);
+      return null;
+    }
+    function requestInstall() {
+      const event = Object.assign(new Event('beforeinstallprompt', { cancelable: true }), {
+        prompt: async () => {},
+      });
+      window.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(true);
+    }
+    const policy = document.createElement('meta');
+    policy.name = 'app-studio-disabled-services';
+    policy.content = 'accounts pwa-install-prompt update-polling';
+    document.head.appendChild(policy);
+    const before = toast.getHistory().length;
+    try {
+      await act(async () => root?.render(<I18nProvider><Probe /></I18nProvider>));
+      await act(async () => {
+        requestInstall();
+        window.dispatchEvent(new Event('appinstalled'));
+      });
+      expect(toast.getHistory()).toHaveLength(before);
+      expect(window.sessionStorage.getItem('pwa-install-toast-shown')).toBeNull();
+      expect(localStorage.getItem('pwa-install-toast-dismissed')).toBeNull();
+
+      policy.content = 'accounts update-polling';
+      await act(async () => root?.render(<I18nProvider><Probe key="default" /></I18nProvider>));
+      requestInstall();
+      expect(toast.getHistory()).toHaveLength(before + 1);
+    } finally {
+      policy.remove();
+      window.sessionStorage.removeItem('pwa-install-toast-shown');
+    }
+  });
+
   test('buildPortalNavigationUrl prefers cached portal origin and falls back to host stripping', () => {
     dom.happyDOM.setURL('http://12345678-1234-1234-1234-1234567890ab-studio.localhost/');
     setCachedPortalOrigin(null);

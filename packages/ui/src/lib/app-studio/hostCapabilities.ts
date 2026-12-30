@@ -2,7 +2,7 @@ import React from 'react';
 
 const STUDIO_HOST_PATTERN = /^([0-9a-f-]+)-studio\.(.+)$/i;
 
-export function isStudioServiceDisabled(service: 'accounts' | 'shared-pages' | 'update-polling'): boolean {
+export function isStudioServiceDisabled(service: 'accounts' | 'shared-pages' | 'update-polling' | 'pwa-install-prompt'): boolean {
   return Boolean(globalThis.document?.head?.querySelector(
     `meta[name="app-studio-disabled-services"][content~="${service}"]`,
   ));

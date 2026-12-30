@@ -1,5 +1,6 @@
 import React from 'react';
 import { toast } from '@/components/ui';
+import { isStudioServiceDisabled } from '@/lib/app-studio/hostCapabilities';
 import { isWebRuntime } from '@/lib/desktop';
 import { isCapacitorApp } from '@/lib/platform';
 import { usePwaDetection } from '@/hooks/usePwaDetection';
@@ -32,6 +33,12 @@ export const usePwaInstallPrompt = (canShow: boolean) => {
   React.useEffect(() => {
     if (typeof window === 'undefined' || !isWebRuntime() || isCapacitorApp() || !browserTab) {
       return;
+    }
+
+    if (isStudioServiceDisabled('pwa-install-prompt')) {
+      const preventPrompt = (event: Event) => event.preventDefault();
+      window.addEventListener('beforeinstallprompt', preventPrompt);
+      return () => window.removeEventListener('beforeinstallprompt', preventPrompt);
     }
 
     let deferredPrompt: BeforeInstallPromptEvent | null = null;
