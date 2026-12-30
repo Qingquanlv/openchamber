@@ -1,5 +1,6 @@
 import React from 'react';
 
+import { isStudioServiceDisabled } from '@/lib/app-studio/hostCapabilities';
 import { listenDesktopUpdateDownloaded } from '@/lib/desktop-auto-update';
 import { useUpdateStore } from '@/stores/useUpdateStore';
 
@@ -28,6 +29,8 @@ export function useUpdatePolling() {
   }, [markDownloaded]);
 
   React.useEffect(() => {
+    if (isStudioServiceDisabled('update-polling')) return;
+
     const initialDelayMs = 3000;
     const defaultIntervalMs = 60 * 60 * 1000;
     const minIntervalMs = 5 * 60 * 1000;
