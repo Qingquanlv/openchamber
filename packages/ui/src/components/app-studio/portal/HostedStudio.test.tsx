@@ -224,6 +224,29 @@ describe('HostCapabilities & Hosted Studio', () => {
     }
   });
 
+  test('only hosts that manage OpenChamber updates skip the polling timer', async () => {
+    const { useUpdatePolling } = await import('@/hooks/useUpdatePolling');
+    function Probe() {
+      useUpdatePolling();
+      return null;
+    }
+    const disabled = document.createElement('meta');
+    disabled.name = 'app-studio-disabled-services';
+    disabled.content = 'accounts update-polling shared-pages';
+    document.head.appendChild(disabled);
+    const schedule = spyOn(dom, 'setTimeout');
+    spies.push(schedule);
+    try {
+      await act(async () => root?.render(<Probe />));
+      expect(schedule).not.toHaveBeenCalled();
+      disabled.content = 'accounts shared-pages';
+      await act(async () => root?.render(<Probe key="self-managed" />));
+      expect(schedule).toHaveBeenCalledTimes(1);
+    } finally {
+      disabled.remove();
+    }
+  });
+
   test('buildPortalNavigationUrl prefers cached portal origin and falls back to host stripping', () => {
     dom.happyDOM.setURL('http://12345678-1234-1234-1234-1234567890ab-studio.localhost/');
     setCachedPortalOrigin(null);
