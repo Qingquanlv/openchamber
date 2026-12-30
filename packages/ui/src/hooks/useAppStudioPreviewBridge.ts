@@ -247,7 +247,7 @@ export function writePreviewPathQueryParam(path: string): void {
   const url = new URL(window.location.href);
   if (url.searchParams.get('preview-path') === normalized) return;
   url.searchParams.set('preview-path', normalized);
-  window.history.replaceState(null, '', url.toString());
+  window.history.replaceState(window.history.state, '', url.toString());
 }
 
 export function useUrlPreviewPathSync(enabled: boolean): void {

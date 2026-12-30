@@ -47,6 +47,7 @@ export function PreviewFrame({ iframeRef, src, mode, resizing, onLoad, onRetry }
   return (
     <>
       <iframe
+        key={mobile && src === 'about:blank' ? 'pending' : 'preview'}
         ref={iframeRef}
         title="App Studio Live Preview"
         data-app-preview-iframe="true"

@@ -1878,6 +1878,39 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     expect(useAppStudioStore.getState().activeSliceId).toBe('coupon-schema');
   });
 
+  test('mobile preview starts a fresh frame after a ticket recheck without replacing it on a normal render', async () => {
+    const { PreviewFrame } = await import('./PreviewFrame');
+    const iframeRef = React.createRef<HTMLIFrameElement>();
+    const render = (src: string) => mount(
+      <MobileStudioChatContext.Provider value={() => {}}>
+        <PreviewFrame iframeRef={iframeRef} src={src} mode="live" resizing={false} onLoad={() => {}} onRetry={() => {}} />
+      </MobileStudioChatContext.Provider>,
+    );
+    render('/first');
+    const initial = iframeRef.current;
+    render('about:blank');
+    const waiting = iframeRef.current;
+    render('/second');
+    const ready = iframeRef.current;
+    expect(ready?.getAttribute('src')).toBe('/second');
+    expect(initial?.isConnected).toBe(false);
+    expect(waiting?.isConnected).toBe(false);
+    render('/second');
+    expect(iframeRef.current === ready).toBe(true);
+  });
+
+  test('syncing the preview path leaves the mobile drawer on its Back guard', async () => {
+    const { isBackGuardEntry, pushBackGuard } = await import('@/lib/router/backGuard');
+    dom.history.replaceState(null, '', 'https://local.test/');
+    pushBackGuard();
+    const count = dom.history.length;
+    mount(<LivePreviewPane />);
+    await flushMicrotasks();
+    expect(new URLSearchParams(window.location.search).get('preview-path')).toBe('/orders');
+    expect(isBackGuardEntry()).toBe(true);
+    expect(dom.history.length).toBe(count);
+  });
+
   test('preserves initial ?preview-path=%2Forders when store starts at /, and popstate navigates already-loaded iframe', async () => {
     useAppStudioStore.setState({ previewPath: '/' });
     dom.history.replaceState(null, '', 'https://local.test/?preview-path=%2Forders');
