@@ -826,6 +826,7 @@ describe('HostCapabilities & Hosted Studio', () => {
     expect(useUIStore.getState().isSidebarOpen).toBe(false);
 
     const { HostedMobileStudio } = await import('@/apps/HostedMobileStudio');
+    useAppStudioStore.setState({ activeSliceId: null, activeStageTab: 'preview' });
     await act(async () => {
       root?.render(
         <I18nProvider>
@@ -837,13 +838,22 @@ describe('HostCapabilities & Hosted Studio', () => {
         </I18nProvider>,
       );
     });
-    const tabs = Array.from(container!.querySelectorAll<HTMLButtonElement>('[data-studio-mobile-tab]'));
-    expect(tabs.map((tab) => tab.dataset.studioMobileTab)).toEqual(['chat', 'preview', 'spec', 'insights', 'data-backend']);
+    const open = container!.querySelector<HTMLButtonElement>('[data-studio-mobile-open]')!;
+    const drawer = container!.querySelector<HTMLElement>('#studio-stage')!;
+    expect(open).not.toBeNull();
+    expect(open.getAttribute('aria-expanded')).toBe('false');
+    expect(container!.querySelector('[role="tablist"], [data-app-studio-stage]')).toBeNull();
     const draft = container!.querySelector<HTMLInputElement>('[data-test-chat]')!;
     draft.value = 'Unsent edits';
-    await act(async () => tabs[1].click());
+    await act(async () => open.click());
     await flushUi();
-    expect(draft.closest('[hidden]')).not.toBeNull();
+    expect(open.getAttribute('aria-expanded')).toBe('true');
+    expect(draft.closest('[inert]')).not.toBeNull();
+    expect(drawer.getAttribute('role')).toBe('dialog');
+    const tabs = Array.from(drawer.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+    expect(tabs.map((tab) => tab.closest('[data-sortable-tab-id]')?.getAttribute('data-sortable-tab-id')))
+      .toEqual(['preview', 'spec', 'insights', 'data-backend']);
+    expect(tabs[0].getAttribute('aria-selected')).toBe('true');
     expect(container?.querySelector('[data-app-studio-stage]')).not.toBeNull();
     expect(container?.querySelector('[data-preview-more-trigger], [data-stage-tab]')).toBeNull();
     const { useAppStudioStageStore } = await import('@/stores/useAppStudioStageStore');
@@ -852,8 +862,22 @@ describe('HostCapabilities & Hosted Studio', () => {
     expect(container?.querySelector('[data-code-drawer-mode="file"]')).not.toBeNull();
     expect(container?.querySelector('[data-code-drawer-tab]')).toBeNull();
     await act(async () => container!.querySelector<HTMLButtonElement>('[data-code-drawer-close]')!.click());
-    await act(async () => tabs[0].click());
-    expect(draft.closest('[hidden]')).toBeNull();
+    await act(async () => {
+      tabs[0].focus();
+      tabs[0].dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    });
+    expect(document.activeElement).toBe(tabs[1]);
+    expect(useAppStudioStore.getState().activeStageTab).toBe('spec');
+    await act(async () => drawer.querySelector<HTMLButtonElement>('[data-studio-mobile-close]')!.click());
+    expect(open.getAttribute('aria-expanded')).toBe('false');
+    expect(drawer.querySelector('[data-app-studio-stage]')).toBeNull();
+    expect(draft.closest('[inert]')).toBeNull();
+    expect(document.activeElement).toBe(open);
+    await act(async () => open.click());
+    expect(drawer.querySelector('[data-sortable-tab-id="spec"] [role="tab"]')?.getAttribute('aria-selected')).toBe('true');
+    await act(async () => { drawer.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+    expect(open.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(open);
     expect(container?.querySelector<HTMLInputElement>('[data-test-chat]')?.value).toBe('Unsent edits');
     dom.happyDOM.setURL('https://portal.example.com/');
     childStores.disposeAll();

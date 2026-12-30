@@ -9,6 +9,7 @@ import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
 import { resolvePreviewWorkspaceKey, useAppStudioStageStore } from '@/stores/useAppStudioStageStore';
+import { MobileStudioChatContext } from '../host/mobileStudio';
 import { useFilesViewTabsStore } from '@/stores/useFilesViewTabsStore';
 import {
   useInlineCommentDraftStore,
@@ -60,6 +61,7 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps & { workspac
   const [selectedCaseId, setSelectedCaseId] = React.useState<string | null>(null);
   const [lastPinnedHint, setLastPinnedHint] = React.useState<string | null>(null);
 
+  const mobile = React.useContext(MobileStudioChatContext);
   const setActiveStageTab = useAppStudioStore((state) => state.setActiveStageTab);
   const setPreviewPath = useAppStudioStore((state) => state.setPreviewPath);
 
@@ -532,6 +534,14 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps & { workspac
                         title={caseSource.ok ? caseSource.relativePath : caseSource.reason}
                         onClick={() => {
                           if (!caseSource.ok) return;
+                          if (mobile) {
+                            useAppStudioStageStore.getState().openCodeDrawer({
+                              mode: 'file',
+                              filePath: caseSource.relativePath,
+                              targetDirectory: caseSource.rootDirectory,
+                            });
+                            return;
+                          }
                           useFilesViewTabsStore.getState().setSelectedPath(caseSource.rootDirectory, caseSource.resolvedPath);
                           setActiveStageTab('code');
                         }}

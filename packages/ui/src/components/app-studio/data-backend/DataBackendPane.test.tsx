@@ -2124,6 +2124,38 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
     expect(container?.textContent).toContain('当前筛选条件下暂无关联用例');
   });
 
+  const openSequenceCase = async (onReturnToChat: (() => void) | null) => {
+    useAppStudioStore.setState({ activeStageTab: 'spec' });
+    const { MobileStudioChatContext } = await import('../host/mobileStudio');
+    mount(
+      <MobileStudioChatContext.Provider value={onReturnToChat}>
+        <AppStudioStage />
+      </MobileStudioChatContext.Provider>,
+    );
+    await flushMicrotasks();
+    await act(async () => {
+      container?.querySelector<HTMLButtonElement>('[data-diagram-mode="flowchart"]')?.click();
+    });
+    await waitForCondition(() => Boolean(container?.querySelector('[data-case-item="reject_expired_coupon"]')));
+    await act(async () => {
+      container?.querySelector<HTMLButtonElement>('[data-case-item="reject_expired_coupon"]')?.click();
+    });
+    await act(async () => {
+      container?.querySelector<HTMLButtonElement>('[data-case-open-source]')?.click();
+    });
+  };
+
+  test('opens the selected sequence case as one file without leaving the mobile architecture panel', async () => {
+    await openSequenceCase(() => {});
+    expect(useAppStudioStore.getState().activeStageTab).toBe('spec');
+    expect(container?.querySelector('[data-code-workspace-pane]')).toBeNull();
+    const stage = useAppStudioStageStore.getState();
+    expect(stage.codeDrawerOpen).toBe(true);
+    expect(stage.codeDrawerMode).toBe('file');
+    expect(stage.codeDrawerFilePath).toBe('qa/slices/cart-coupon/expired-coupon.case.yaml');
+    expect(stage.codeDrawerTargetDirectory).toBe('/workspace/.worktrees/shop-app/cart-coupon');
+  });
+
   test('opens the selected sequence case in Code project files without replacing other tabs', async () => {
     const { useFilesViewTabsStore } = await import('@/stores/useFilesViewTabsStore');
     const { byRoot, setSelectedPath } = useFilesViewTabsStore.getState();
@@ -2132,19 +2164,7 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
     const source = `${root}/qa/slices/cart-coupon/expired-coupon.case.yaml`;
     try {
       setSelectedPath(root, previous);
-      useAppStudioStore.setState({ activeStageTab: 'spec' });
-      mount(<AppStudioStage />);
-      await flushMicrotasks();
-      await act(async () => {
-        container?.querySelector<HTMLButtonElement>('[data-diagram-mode="flowchart"]')?.click();
-      });
-      await waitForCondition(() => Boolean(container?.querySelector('[data-case-item="reject_expired_coupon"]')));
-      await act(async () => {
-        container?.querySelector<HTMLButtonElement>('[data-case-item="reject_expired_coupon"]')?.click();
-      });
-      await act(async () => {
-        container?.querySelector<HTMLButtonElement>('[data-case-open-source]')?.click();
-      });
+      await openSequenceCase(null);
 
       expect(container?.querySelector('[data-code-workspace-pane="true"]')).not.toBeNull();
       expect(container?.querySelector('[data-preview-more-trigger]')?.getAttribute('data-stage-more-active')).toBe('true');

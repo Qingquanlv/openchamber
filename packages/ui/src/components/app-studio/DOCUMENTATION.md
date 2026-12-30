@@ -14,7 +14,7 @@ The titlebar, sidebar and new view read navigation metadata for the current app 
 
 ### Hosted mobile
 
-The web host can opt into the mobile Studio layout with the `app-studio-mobile` meta tag set to `1`. Place app links in `[data-studio-mobile-navigation]`. The mobile shell owns conversation selection, first-prompt intake and the tab bar. It loads the stage when a panel opens. The stage uses the same project and requirement selection as chat. A request to generate code or architecture brings the composer back into view for confirmation.
+The web host can opt into the mobile Studio layout with the `app-studio-mobile` meta tag set to `1`. Place app navigation in `[data-studio-mobile-navigation]` and optional stage actions in `[data-studio-mobile-actions]`. A host menu button with `aria-expanded="true"` receives the first Back press. The mobile shell owns conversation selection and first-prompt intake. The Studio button opens the stage and its view switcher in a slide-in panel. Closing it unmounts the stage and preserves the draft and selected view. The active label leaves space for three 36px buttons and their 2px gaps. Sequence case sources open in the single-file viewer on phones and in Code project files on desktop. The stage uses the same project and requirement selection as chat. A request to generate code or architecture brings the composer back into view for confirmation.
 
 ### Optional host services
 
