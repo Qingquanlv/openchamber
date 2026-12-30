@@ -54,8 +54,8 @@ export function useAppStudioStreamResults({
   const blockedAt = buildResult?.blockingStep || buildResult?.stages.find((entry) =>
     entry.status === 'failed' || entry.status === 'running')?.stage || 'implement';
   const buildSettled = canReconcile && priorBuild && data && (
-    (buildResult?.status === 'awaiting_agent_stage' && requirement?.fast_verify_passed &&
-      data.workflowSteps.some((step) => step.stage === blockedAt && step.status === 'passed')) ||
+    (buildResult?.status === 'awaiting_agent_stage' && data.workflowSteps.some((step) =>
+      step.stage === blockedAt && (step.status === 'running' || (step.status === 'passed' && requirement?.fast_verify_passed)))) ||
     stepAdvanced(priorBuild, data, blockedAt) ||
     (data.previewChecks[blockedAt] === 'passed' && (priorBuild.previewChecks[blockedAt] !== 'passed' ||
       data.implementationRound > priorBuild.implementationRound)) ||

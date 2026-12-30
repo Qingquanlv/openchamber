@@ -2220,6 +2220,30 @@ describe('RunInsightsPane', () => {
     expect(quality()).toContain('Needs review');
   });
 
+  test('opening the overview during implementation follows the active step after an agent handoff', async () => {
+    const { initialBuildProgress, reduceBuildStreamEvent } = await import('@/stores/appStudioStageHelpers');
+    const wait = reduceBuildStreamEvent(initialBuildProgress(), {
+      event: 'build_finished', data: { status: 'awaiting_agent_stage', blocking_step: 'implement' },
+    });
+    useAppStudioStageStore.setState({ buildStreamByWorkspace: { [workspaceKey()]: wait } });
+    mockState.keepRequirement = true;
+    mockState.insightFields = {
+      workflow_steps: [{ step_number: 6, stage: 'implement', status: 'running', attempt_count: 1 }],
+      preview_checks: {},
+    };
+    mount(<RunInsightsPane />);
+    await flushMicrotasks();
+    const hero = () => container?.querySelector('[data-flow-hero]')?.textContent;
+    expect(group(2)?.textContent).toContain('In progress');
+    expect(hero()).toContain('In progress');
+    expect(hero()).not.toContain('Continue in the original chat.');
+
+    mockState.insightFields.workflow_steps = [{ step_number: 6, stage: 'implement', status: 'waiting' }];
+    await act(async () => { container?.querySelector<HTMLButtonElement>('[data-run-insights-refresh]')?.click(); });
+    expect(group(2)?.textContent).toContain('Waiting');
+    expect(hero()).toContain('Continue in the original chat.');
+  });
+
   test('fresh scoped implementation results retire an obsolete wait or interrupted build', async () => {
     mockState.keepRequirement = true;
     mockState.insightFields = {
@@ -2235,6 +2259,12 @@ describe('RunInsightsPane', () => {
       } }); });
     };
     await setBuild('awaiting_agent_stage');
+    expect(group(2)?.textContent).toContain('Waiting');
+    mockState.insightFields.workflow_steps = [
+      { step_number: 5, stage: 'spec-review', status: 'running' },
+      { step_number: 6, stage: 'implement', status: 'pending' },
+    ];
+    await act(async () => { container?.querySelector<HTMLButtonElement>('[data-run-insights-refresh]')?.click(); });
     expect(group(2)?.textContent).toContain('Waiting');
     mockState.insightFields = {
       workflow_steps: [{ step_number: 6, stage: 'implement', status: 'passed' }],

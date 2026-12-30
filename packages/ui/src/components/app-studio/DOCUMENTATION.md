@@ -50,7 +50,7 @@ A host that serves each workspace on a different origin can set `pwa-install-pro
 
 ### Why the first overview can clear an agent wait
 
-A phone can open the overview after the agent has already finished. The current workflow and quick check can then confirm the waiting stage on the first read. A failed or interrupted build still needs newer evidence, since a previous quick check can predate that failure.
+A phone can first open the overview while the agent works or after it finishes. A complete, current workflow for the same slice can replace the earlier handoff wait when that exact step is running. A step already marked passed on the first read also needs the quick check to have passed. A failed or interrupted build still needs newer evidence, since a previous quick check can predate that failure.
 
 ### Why a confirmed draft clears an earlier rejection
 
