@@ -876,6 +876,29 @@ test('copy, copy turn and copy link use the same clipboard payloads as the React
         expect(native.querySelector('button[data-visible="true"] use')?.getAttribute('href')).toBe('#oc-check');
     } finally { write.mockRestore(); }
 });
+test('hosted mobile keeps partial replies and reports stops and failures without provider diagnostics', async () => {
+    const value = assistant([text('Partial answer.')], { finish: 'error', error: { type: 'MessageAbortedError', message: 'aborted' } });
+    const { react, native, hub } = await draw(value, 'default', undefined, undefined, true);
+    for (const side of [react, native]) {
+        expect(side.textContent).toContain('Partial answer.');
+        expect(side.textContent).toContain('Generation stopped.');
+        expect(side.textContent).not.toContain('OpenCode');
+    }
+    const failed = assistant([], { finish: 'error', error: {
+        type: 'APIError', message: 'provider unavailable', response: { body: 'provider/model response' },
+    } });
+    const hosted = await draw(failed, 'default', hub, undefined, true);
+    for (const side of [hosted.react, hosted.native]) {
+        expect(side.textContent).toContain('Generation failed. Try again later.');
+        expect(side.querySelectorAll('.ps-7 > button').length).toBe(0);
+    }
+    const auth = assistant([], { finish: 'error', error: { type: 'ProviderAuthError', message: 'invalid token' } });
+    const unavailable = await draw(auth, 'default', hub, undefined, true);
+    for (const side of [unavailable.react, unavailable.native]) {
+        expect(side.textContent).toContain('Model authentication failed. Contact your administrator.');
+    }
+});
+
 test('copy prefers answer text over a stop or error notice', async () => {
     const write = spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
     try {

@@ -1,6 +1,7 @@
 
 import { z } from 'zod';
 
+import type { I18nKey } from '@/lib/i18n';
 import type { Message } from '@/lib/opencode/model';
 
 import { isLikelyProviderAuthFailure, PROVIDER_AUTH_FAILURE_MESSAGE } from './providerAuthError';
@@ -50,12 +51,17 @@ const readAssistantErrorDetail = (info: Message): AssistantErrorDetail | null =>
 
 type AssistantErrorNotice = { text: string };
 
-export const assistantErrorNotice = (info: Message): AssistantErrorNotice | null => {
+export const assistantErrorNotice = (info: Message, studio?: (key: I18nKey) => string): AssistantErrorNotice | null => {
     const errorDetail = readAssistantErrorDetail(info);
     if (!errorDetail) {
         return null;
     }
     const { name: errorName, detail } = errorDetail;
+    if (studio) {
+        if (isStoppedTurnError(errorName, detail)) return { text: studio('studio.chat.replyStopped') };
+        if (isLikelyProviderAuthFailure(detail)) return { text: studio('studio.chat.modelAuth') };
+        return { text: studio('studio.chat.replyFailed') };
+    }
     if (errorName === 'SessionRetry') {
         return { text: `Opencode failed to send a message. Retry attempt info: ${detail}` };
     }

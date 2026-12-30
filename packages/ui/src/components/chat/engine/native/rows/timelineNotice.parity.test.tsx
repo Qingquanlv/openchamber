@@ -214,6 +214,8 @@ test('a subagent run reverts and forks from its row, with the actions each surfa
     await harness.commit(() => view.update(row, env, { ...context, notices: { ...notices, mobile: true } }));
     expect(actions()).toHaveLength(2);
     expect(actions()[0].parentElement?.classList.contains('absolute')).toBe(false);
+    await harness.commit(() => view.update(row, env, { ...context, mobileStudio: true, notices: { ...notices, mobile: true } }));
+    expect(actions().map((button) => button.dataset.rowTooltip)).toEqual([context.i18n.t('chat.messageBody.actions.revert')]);
     for (const [surface, tooltips] of [['mini-chat', ['chat.messageBody.actions.revert']], ['peek', []]] as const) {
         await harness.commit(() => view.update(row, env, { ...context, notices: { ...notices, surface } }));
         expect(actions().map((button) => button.dataset.rowTooltip)).toEqual(tooltips.map((key) => context.i18n.t(key)));
@@ -257,6 +259,16 @@ for (const { origin, auto, place } of [
         else expect(shown).not.toContain('on this computer');
     });
 }
+
+test('hosted mobile omits the compaction summary and provider', async () => {
+    harness = new ParityHarness();
+    const context = { ...await harness.render(), mobileStudio: true };
+    await harness.commit(() => { view = new RowView(harness.native, firstRow(compaction, true), env, context); });
+    expect(harness.native.querySelectorAll('[data-notice-row]').length).toBe(0);
+    const failed = firstRow({ ...compaction, status: 'failed', error: { type: 'unknown', message: 'provider/model failed' } }, true);
+    await harness.commit(() => view.update(failed, env, context));
+    expect(harness.native.textContent).toBe('Compaction failed');
+});
 
 test('an older completed compaction without a recorded model has no attribution', async () => {
     await draw(firstRow({ ...compaction, model: undefined }, true));

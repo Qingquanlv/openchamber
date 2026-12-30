@@ -116,7 +116,8 @@ export class TimelineNoticeView {
     private draw(input: NoticeInput, context: NativeContext) {
         const info = input.message.info;
         if (info !== this.input.message.info || !this.data) this.data = readNotice(info);
-        const data = this.data;
+        const data = context.mobileStudio && this.data?.kind === 'compaction' && this.data.info.status !== 'failed'
+            ? undefined : this.data;
         const kind = input.origin ? 'prompt' : data?.kind;
         if (kind !== this.kind || info.id !== this.input.message.info.id) this.dispose();
         this.input = input;
@@ -196,7 +197,7 @@ export class TimelineNoticeView {
         const { t } = this.context.i18n;
         const running = info.status === 'running';
         const failed = info.status === 'failed';
-        const summary = info.summary.trim();
+        const summary = this.context.mobileStudio ? '' : info.summary.trim();
         const model = info.status === 'completed' && info.model ? `${info.model.providerID}/${info.model.id}` : undefined;
         const label = t(running ? 'chat.compaction.running' : failed ? 'chat.compaction.failed' : 'chat.compaction.completed');
         const icon = failed ? 'error-warning' : 'scissors';
@@ -224,7 +225,7 @@ export class TimelineNoticeView {
             }
             nodes.push(this.compactionLine);
         }
-        if (info.error) {
+        if (!this.context.mobileStudio && info.error) {
             this.compactionError ??= el('div', 'ps-5 typography-meta text-[var(--status-error)] break-words');
             syncText(this.compactionError, info.error.message);
             nodes.push(this.compactionError);
@@ -245,7 +246,7 @@ export class TimelineNoticeView {
             });
             this.revert.update(t('chat.messageBody.actions.revertAria'), t('chat.messageBody.actions.revert'));
             const buttons = [this.revert.button];
-            if (notices?.surface !== 'mini-chat') {
+            if (!this.context.mobileStudio && notices?.surface !== 'mini-chat') {
                 this.fork ??= noticeAction('git-branch', () => {
                     const { sessionID, id } = this.input.message.info;
                     this.context.notices?.fork(sessionID, id);
