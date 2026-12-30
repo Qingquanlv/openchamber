@@ -118,7 +118,9 @@ export const useAutoOpenDraft = ({
         const saved = savedId ? activeSessions.find((session) => session.id === savedId) : null;
         const primarySession = saved ?? activeSessions.find((session) => !session.parentID) ?? activeSessions[0];
         if (!primarySession) {
-            openNewSessionDraft({ automatic: true });
+            if (hostedProjectRoot) {
+                openNewSessionDraft({ automatic: true, directoryOverride: hostedProjectRoot });
+            }
             return;
         }
         const primaryDirectory = resolveGlobalSessionDirectory(primarySession);

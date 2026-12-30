@@ -806,7 +806,7 @@ describe('HostCapabilities & Hosted Studio', () => {
     }
   });
 
-  test('hosted mobile web opens a first draft without opening the sessions drawer', async () => {
+  test('hosted mobile web opens a project draft and hands off a pending brief with the drawer closed', async () => {
     const { useMobileSessionSync } = await import('@/apps/useMobileSessionSync');
     const { useAutoOpenDraft } = await import('@/components/chat/column/useChatColumnSelection');
     const prevSessions = useGlobalSessionsStore.getState();
@@ -818,13 +818,23 @@ describe('HostCapabilities & Hosted Studio', () => {
       return null;
     };
     let reads = 0;
-    const opened: boolean[] = [];
+    const opened: Array<string | null> = [];
+    const id = '12345678-1234-4234-9234-123456789012';
+    const app = { ...SAMPLE_APPS[1], id };
+    const consumed = { ...app, initial_prompt_consumed: true };
+    const getApp = spyOn(studioHostApi, 'getApp').mockResolvedValue(app);
+    const consume = spyOn(studioHostApi, 'consumeInitialPrompt').mockResolvedValue(consumed);
+    const intake = spyOn(useAppStudioStore.getState(), 'createRequirementFromMessage').mockResolvedValue(null);
+    const prevInput = useInputStore.getState();
+    spies.push(getApp, consume, intake);
     try {
       useProjectsStore.setState({ projects: [{ id: 'repo', path: '/workspace' }], activeProjectId: 'repo' });
       useSessionUIStore.setState({
         currentSessionId: null,
         newSessionDraft: { ...prevUi.newSessionDraft, open: false },
-        openNewSessionDraft: (options) => { opened.push(options?.automatic === true); },
+        openNewSessionDraft: (options) => {
+          if (options?.automatic) opened.push(options.directoryOverride ?? null);
+        },
       });
       useGlobalSessionsStore.setState({
         hasLoaded: false, status: 'idle', activeSessions: [], authoritativeSessions: null,
@@ -836,22 +846,40 @@ describe('HostCapabilities & Hosted Studio', () => {
       });
       dom.happyDOM.setURL('https://portal.example.com/');
       await act(async () => { root?.render(<Probe key="ordinary" native={false} />); });
-      expect(opened).toEqual([true]);
+      expect(opened).toEqual([null]);
       opened.length = 0;
-      dom.happyDOM.setURL('https://12345678-1234-4234-9234-123456789012-studio.home.example.test/mobile.html');
+      dom.happyDOM.setURL('https://' + id + '-studio.home.example.test/mobile.html');
       await act(async () => { root?.render(<Probe key="native" native />); });
       expect(reads).toBe(0);
       expect(opened).toEqual([]);
+      expect(getApp).not.toHaveBeenCalled();
+      useProjectsStore.setState({ projects: [], activeProjectId: null, hasServerSnapshot: true });
       await act(async () => { root?.render(<Probe key="hosted" native={false} />); });
       await flushUi();
       expect(reads).toBe(1);
-      expect(opened).toEqual([true]);
+      expect(opened).toEqual([]);
+      expect(getApp).not.toHaveBeenCalled();
+      await act(async () => {
+        useProjectsStore.setState({ projects: [{ id: 'repo', path: '/workspace' }], activeProjectId: 'repo' });
+      });
+      await flushUi();
+      expect(opened).toEqual(['/workspace']);
+      expect(consume).toHaveBeenCalledWith(id);
+      expect(intake).toHaveBeenCalledWith({
+        projectId: 'repo', projectDirectory: '/workspace', firstMessage: app.initial_prompt,
+      });
+      getApp.mockResolvedValue(consumed);
+      await act(async () => { root?.render(<Probe key="reopen" native={false} />); });
+      await flushUi();
+      expect(consume).toHaveBeenCalledTimes(1);
+      expect(intake).toHaveBeenCalledTimes(1);
     } finally {
       await act(async () => { root?.render(null); });
       dom.happyDOM.setURL('https://portal.example.com/');
       useGlobalSessionsStore.setState(prevSessions, true);
       useProjectsStore.setState(prevProjects, true);
       useSessionUIStore.setState(prevUi, true);
+      useInputStore.setState(prevInput, true);
     }
   });
 
