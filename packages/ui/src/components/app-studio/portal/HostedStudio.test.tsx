@@ -806,6 +806,55 @@ describe('HostCapabilities & Hosted Studio', () => {
     }
   });
 
+  test('hosted mobile web opens a first draft without opening the sessions drawer', async () => {
+    const { useMobileSessionSync } = await import('@/apps/useMobileSessionSync');
+    const { useAutoOpenDraft } = await import('@/components/chat/column/useChatColumnSelection');
+    const prevSessions = useGlobalSessionsStore.getState();
+    const prevProjects = useProjectsStore.getState();
+    const prevUi = useSessionUIStore.getState();
+    const Probe = ({ native }: { native: boolean }) => {
+      useMobileSessionSync(native);
+      useAutoOpenDraft({ autoOpenDraft: true, liveSessionId: null, draftOpen: false });
+      return null;
+    };
+    let reads = 0;
+    const opened: boolean[] = [];
+    try {
+      useProjectsStore.setState({ projects: [{ id: 'repo', path: '/workspace' }], activeProjectId: 'repo' });
+      useSessionUIStore.setState({
+        currentSessionId: null,
+        newSessionDraft: { ...prevUi.newSessionDraft, open: false },
+        openNewSessionDraft: (options) => { opened.push(options?.automatic === true); },
+      });
+      useGlobalSessionsStore.setState({
+        hasLoaded: false, status: 'idle', activeSessions: [], authoritativeSessions: null,
+        loadSessions: async () => {
+          reads += 1;
+          useGlobalSessionsStore.setState({ hasLoaded: true, status: 'ready', authoritativeSessions: [] });
+          return { activeSessions: [], archivedSessions: [] };
+        },
+      });
+      dom.happyDOM.setURL('https://portal.example.com/');
+      await act(async () => { root?.render(<Probe key="ordinary" native={false} />); });
+      expect(opened).toEqual([true]);
+      opened.length = 0;
+      dom.happyDOM.setURL('https://12345678-1234-4234-9234-123456789012-studio.home.example.test/mobile.html');
+      await act(async () => { root?.render(<Probe key="native" native />); });
+      expect(reads).toBe(0);
+      expect(opened).toEqual([]);
+      await act(async () => { root?.render(<Probe key="hosted" native={false} />); });
+      await flushUi();
+      expect(reads).toBe(1);
+      expect(opened).toEqual([true]);
+    } finally {
+      await act(async () => { root?.render(null); });
+      dom.happyDOM.setURL('https://portal.example.com/');
+      useGlobalSessionsStore.setState(prevSessions, true);
+      useProjectsStore.setState(prevProjects, true);
+      useSessionUIStore.setState(prevUi, true);
+    }
+  });
+
   test('a hosted chat uses the saved second root when the list renders before launch restore completes', async () => {
     const { useAutoOpenDraft } = await import('@/components/chat/column/useChatColumnSelection');
     const { getRuntimeKey } = await import('@/lib/runtime-switch');
