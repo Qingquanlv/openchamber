@@ -525,6 +525,7 @@ const { createProjectIdFromPath } = await import('@/lib/projectId');
 testProjectId = createProjectIdFromPath('/workspace/shop-app') ?? 'proj-shop';
 const { LivePreviewPane } = await import('./LivePreviewPane');
 const { AppStudioMainSplit } = await import('../AppStudioMainSplit');
+const { MobileStudioChatContext } = await import('../host/mobileStudio');
 const { CodeWalkthroughDrawer } = await import('../CodeWalkthroughDrawer');
 const { AppStudioChatCards } = await import('../chat-cards/AppStudioChatCards');
 const { AppStudioNextStepSuggestions } = await import('../chat-cards/AppStudioNextStepSuggestions');
@@ -2617,6 +2618,30 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     });
     expect(useInputStore.getState().pendingInputText).toBeTruthy();
     expect(useInputStore.getState().pendingInputMode).toBe('replace');
+  });
+
+  test('phone actions append instructions to the draft and return to chat for review', async () => {
+    const { AppStudioStage } = await import('../AppStudioStage');
+    stateRecord.previewReady = false;
+    setupStudioContext();
+    let returns = 0;
+    mount(
+      <MobileStudioChatContext.Provider value={() => { returns += 1; }}>
+        <AppStudioNextStepSuggestions sessionId={null} />
+        <AppStudioStage />
+      </MobileStudioChatContext.Provider>,
+    );
+    await flushMicrotasks();
+    await act(async () => queryButton(container, '[data-next-step-chip]')!.click());
+    expect(useInputStore.getState().pendingInputMode).toBe('append');
+    for (const tab of ['preview', 'spec'] as const) {
+      act(() => useAppStudioStore.getState().setActiveStageTab(tab));
+      useInputStore.getState().setPendingInputText(null);
+      await act(async () => queryButton(container, '[data-stage-primary-cta]')!.click());
+      expect(useInputStore.getState().pendingInputMode).toBe('append');
+      expect(useInputStore.getState().pendingInputText).toBeTruthy();
+    }
+    expect(returns).toBe(2);
   });
 
   test('hosted Studio suggestions append to a draft instead of discarding its text', async () => {

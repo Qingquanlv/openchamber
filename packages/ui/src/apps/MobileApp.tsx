@@ -79,6 +79,7 @@ import { BusyDots } from '@/components/ui/busy-dots';
 import { MobileAccountSheets } from './MobileAccountSheets';
 import type { MobileConnectionNotice } from './MobileConnectionWelcome';
 import { MobileDisconnectedHome } from './MobileOfflinePages';
+import { HostedMobileStudio } from './HostedMobileStudio';
 import { MobileHeader } from './MobileHeader';
 import { MobileInstancesSurface } from './MobileInstancesSurface';
 import { MobileSessionsSheet } from './MobileSessionsSheet';
@@ -124,12 +125,8 @@ import { focusChatInput } from '@/components/chat/composer/editor/dom';
 import { isSharedPagesSurfaceShown } from '@/components/chat/sharePages/sharedPagesShown';
 import { LazyPluginPane } from '@/components/layout/LazyPluginPane';
 
-type MobileAppProps = {
-  apis: RuntimeAPIs;
-};
-
+type MobileAppProps = { apis: RuntimeAPIs };
 const NATIVE_RESUME_SYNC_EVENT_THROTTLE_MS = 1_000;
-
 type MobileSurface = 'archive' | 'board' | 'overview' | 'instances' | 'scheduled' | 'settings' | 'update' | 'usage';
 
 const MobileShell: React.FC<{
@@ -480,6 +477,10 @@ const MobileShell: React.FC<{
 
   return (
     <MobileAppScope actions={mobileActions}>
+      <OpenCodeUpdateToast />
+      <MobileAppUpdateToast />
+      <SnippetQuickCreateDialog />
+      <MobileAccountSheets />
       <div
         className="oc-mobile-app-shell main-content-safe-area oc-side-safe-area flex h-[100dvh] flex-row bg-background text-foreground"
         data-page-scroll-lock="true" data-theme-part="backdrop"
@@ -830,7 +831,7 @@ function MobileAppContent({ apis, hasRuntimeEndpoint }: MobileAppProps & { hasRu
   const autoConnectLabel = React.useMemo(() => getAutoConnectTargetLabel(), []);
   const [, bumpTransportSwitch] = React.useReducer((count: number) => count + 1, 0);
   const isNativeMobileApp = React.useMemo(() => isCapacitorMobileApp(), []);
-  useMobileSessionSync(isNativeMobileApp);
+  const studioAppId = useMobileSessionSync(isNativeMobileApp);
   const lastNativeResumeSyncEventAtRef = React.useRef(0);
   const nativeResumeValidationSeqRef = React.useRef(0);
 
@@ -1175,20 +1176,18 @@ function MobileAppContent({ apis, hasRuntimeEndpoint }: MobileAppProps & { hasRu
               {isNativeMobileApp ? <ServerUnavailableScreen apis={apis} reprobe={handleNativeResume} /> : null}
               <AppStartupOverlay ready={!isNativeMobileApp || !lastSessionRestorePending} animated />
               <SyncAppEffects backgroundWorkEnabled={isInitialized} />
-              <OpenCodeUpdateToast />
-              <MobileAppUpdateToast />
-              <MobileShell activeSurface={activeSurface} setActiveSurface={setActiveSurface} onActiveConnectionDeleted={() => {
-                suppressAutoConnectUntilManualConnect();
-                switchRuntimeEndpoint({ apiBaseUrl: '', clientToken: null, runtimeKey: MOBILE_DISCONNECTED_RUNTIME_KEY });
-                setConnectionEpoch((value) => value + 1);
-              }} />
+              {studioAppId ? <HostedMobileStudio appId={studioAppId}><ChatView /></HostedMobileStudio> : (
+                <MobileShell activeSurface={activeSurface} setActiveSurface={setActiveSurface} onActiveConnectionDeleted={() => {
+                  suppressAutoConnectUntilManualConnect();
+                  switchRuntimeEndpoint({ apiBaseUrl: '', clientToken: null, runtimeKey: MOBILE_DISCONNECTED_RUNTIME_KEY });
+                  setConnectionEpoch((value) => value + 1);
+                }} />
+              )}
               <AppLinkConfirmDialog />
-              <SnippetQuickCreateDialog />
               <GlobalQuestionDialogs />
               <OpenCodeTrustDialog />
               {isolatedSpacesEnabled ? <><SpaceAccessDialog /><SpaceActionsSheet /><SpaceApplyDialog /><SpaceDeleteDialog /><SpaceSetupOutputDialog /></> : null}
               <MobileToaster />
-              <MobileAccountSheets />
               {isInitialized ? <ConfigUpdateOverlay /> : null}
             </div>
           </TooltipProvider>

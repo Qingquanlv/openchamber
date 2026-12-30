@@ -1,8 +1,10 @@
 import React from 'react';
+import { MobileStudioChatContext } from '@/components/app-studio/host/mobileStudio';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
 import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
+import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { useEffectiveStudioScope } from '@/hooks/useEffectiveStudioScope';
 import { useAppStudioStageStore, type CodeDrawerMode } from '@/stores/useAppStudioStageStore';
@@ -26,6 +28,8 @@ const MODE_LABELS: { id: CodeDrawerMode; label: string }[] = [
 ];
 
 export const CodeWalkthroughDrawer: React.FC = () => {
+  const mobile = React.useContext(MobileStudioChatContext);
+  const { t } = useI18n();
   const open = useAppStudioStageStore((state) => state.codeDrawerOpen);
   const mode = useAppStudioStageStore((state) => state.codeDrawerMode);
   const filePath = useAppStudioStageStore((state) => state.codeDrawerFilePath);
@@ -37,15 +41,16 @@ export const CodeWalkthroughDrawer: React.FC = () => {
 
   const targetDirectory = drawerTargetDir ?? effectiveTargetDirectory ?? '';
 
-  if (!open) {
+  if (!open || (mobile && mode !== 'file')) {
     return null;
   }
 
+  const heading = mobile ? t('studio.preview.viewCode') : '代码与改动抽屉';
   return (
     <aside
       role="dialog"
       aria-modal="false"
-      aria-label="代码与改动走查抽屉"
+      aria-label={mobile ? heading : '代码与改动走查抽屉'}
       data-app-studio-code-drawer="true"
       data-code-drawer-mode={mode}
       className="absolute inset-e-0 inset-y-0 z-40 flex w-[min(780px,92vw)] max-w-full flex-col border-s border-border bg-background shadow-2xl"
@@ -54,7 +59,7 @@ export const CodeWalkthroughDrawer: React.FC = () => {
         <div className="flex min-w-0 items-center gap-2">
           <Icon name="code" className="size-3.5 shrink-0 text-muted-foreground" />
           <span className="shrink-0 whitespace-nowrap text-xs font-semibold text-foreground">
-            代码与改动抽屉
+            {heading}
           </span>
           {filePath && mode === 'file' ? (
             <span
@@ -67,7 +72,7 @@ export const CodeWalkthroughDrawer: React.FC = () => {
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
-          <div className="inline-flex items-center gap-0.5 rounded-md bg-muted/50 p-0.5">
+          {!mobile && <div className="inline-flex items-center gap-0.5 rounded-md bg-muted/50 p-0.5">
             {MODE_LABELS.map((item) => (
               <button
                 key={item.id}
@@ -84,7 +89,7 @@ export const CodeWalkthroughDrawer: React.FC = () => {
                 {item.label}
               </button>
             ))}
-          </div>
+          </div>}
 
           <Button
             type="button"

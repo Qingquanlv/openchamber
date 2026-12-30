@@ -12,6 +12,10 @@ The host can mount its conversation picker inside `[data-studio-conversations]`.
 
 The titlebar, sidebar and new view read navigation metadata for the current app only. Concurrent reads for the same app and runtime share one request. The next read after completion or failure goes back to the host. If a different app cannot load, its controls keep the fallback links and hide the previous name and admin link. The server authorizes each operation.
 
+### Hosted mobile
+
+The web host can opt into the mobile Studio layout with the `app-studio-mobile` meta tag set to `1`. Place app links in `[data-studio-mobile-navigation]`. The mobile shell owns conversation selection, first-prompt intake and the tab bar. It loads the stage when a panel opens. The stage uses the same project and requirement selection as chat. A request to generate code or architecture brings the composer back into view for confirmation.
+
 ### Optional host services
 
 A host can declare `<meta name="app-studio-disabled-services" content="accounts shared-pages update-polling pwa-install-prompt">` in the document head. Each token is optional. The document keeps this choice for its lifetime, including reconnects. Without the marker all existing runtime rules apply.

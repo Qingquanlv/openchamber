@@ -2,6 +2,7 @@
 import type { SourceControlProvider } from '@/lib/api/types';
 import React from 'react';
 
+import { MobileStudioChatContext } from '@/components/app-studio/host/mobileStudio';
 import { SessionGoalButton, SessionGoalObjectiveCounter } from '@/components/chat/SessionGoalButton';
 import { SessionGoalDialog } from '@/components/chat/SessionGoalDialog';
 import { ComposerDictation } from '@/components/dictation/ComposerDictation';
@@ -98,6 +99,7 @@ function OpenCodeStartupNote({ className }: { className?: string }) {
 }
 
 function ComposerFooterView(props: ComposerFooterProps) {
+    const mobileStudio = React.useContext(MobileStudioChatContext);
     const { t } = useI18n();
     const shortcutOverrides = useUIStore((state) => state.shortcutOverrides);
     const {
@@ -222,8 +224,8 @@ function ComposerFooterView(props: ComposerFooterProps) {
                                 onOpenGuestAttach={onOpenGuestAttach}
                                 filesOnly={isBtw}
                             />
-                            {secondaryActions}
-                            {!isBtw ? <SessionGoalObjectiveCounter length={messageLength} /> : null}
+                            {!mobileStudio && secondaryActions}
+                            {!mobileStudio && !isBtw ? <SessionGoalObjectiveCounter length={messageLength} /> : null}
                         </div>
                         <div className="flex items-center min-w-0 gap-x-1 justify-end">
                             {waitingForOpenCode ? <OpenCodeStartupNote /> : null}

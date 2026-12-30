@@ -1,7 +1,8 @@
-import type { IconName } from '@/components/icon/icons';
+import { MobileStudioChatContext } from '@/components/app-studio/host/mobileStudio';
+import { STAGE_TABS } from './stageTabs';
 import { hasDesktopLayout } from '@/hooks/useAppStudioDesktop';
 import { studioBadge } from './studioStatus';
-import { useI18n, type I18nKey } from '@/lib/i18n';
+import { useI18n } from '@/lib/i18n';
 import { resolvePreviewWorkspaceKey } from '@/stores/appStudioStageHelpers';
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
@@ -29,18 +30,12 @@ import { LivePreviewPane } from './preview/LivePreviewPane';
 import {
   findRequirementNode,
   normalizeStudioDirectory,
-  type ActiveStageTab,
 } from './sidebar/projectRequirementModel';
 import { StageMoreMenu } from './StageMoreMenu';
 
-const STAGE_TABS: ReadonlyArray<{ id: ActiveStageTab; icon: IconName; labelKey: I18nKey }> = [
-  { id: 'preview', icon: 'computer', labelKey: 'studio.stage.preview' },
-  { id: 'spec', icon: 'node-tree', labelKey: 'studio.stage.spec' },
-  { id: 'insights', icon: 'bar-chart', labelKey: 'studio.stage.insights' },
-  { id: 'data-backend', icon: 'apps', labelKey: 'studio.stage.data' },
-];
-
 export const AppStudioStage: React.FC<{ focusControl?: React.ReactNode }> = ({ focusControl }) => {
+  const onReturnToChat = React.useContext(MobileStudioChatContext);
+  const mobile = Boolean(onReturnToChat);
   const { t, locale } = useI18n();
   const openQuality = useAppStudioStageStore((state) => state.openQuality);
   const { activeProject } = useActiveProjectLayoutMode();
@@ -63,7 +58,7 @@ export const AppStudioStage: React.FC<{ focusControl?: React.ReactNode }> = ({ f
   const [headerRef, headerWidth] = useElementWidth<HTMLElement>();
   const [previewToolbarSlot, setPreviewToolbarSlot] = React.useState<HTMLDivElement | null>(null);
   const { studioAppId: hostedAppId } = useHostCapabilities();
-  useConsumeHostedInitialPrompt(hostedAppId, activeProject);
+  useConsumeHostedInitialPrompt(mobile ? null : hostedAppId, activeProject);
   const showTabIcons = hostedAppId && hasDesktopLayout();
   const activeReq = findRequirementNode(requirementsByProject, activeSliceId, activeTargetDir);
   const workspaceKey = resolvePreviewWorkspaceKey(activeSliceId, activeTargetDir);
@@ -128,7 +123,7 @@ export const AppStudioStage: React.FC<{ focusControl?: React.ReactNode }> = ({ f
         data-stage-topbar="true"
         className="relative z-20 grid min-h-10 min-w-0 shrink-0 grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-1.5 gap-y-1.5 border-b border-edge-muted bg-background px-2.5 py-1.5"
       >
-        <div className="relative min-w-0">
+        {!mobile && <div className="relative min-w-0">
           <ScrollShadow
             orientation="horizontal"
             surface="var(--background)"
@@ -160,7 +155,7 @@ export const AppStudioStage: React.FC<{ focusControl?: React.ReactNode }> = ({ f
             })}
           </ScrollShadow>
           <ScrollShadowBands orientation="horizontal" surface="var(--background)" size={16} />
-        </div>
+        </div>}
 
         <div className="flex items-center gap-1.5">
           {focusControl}
@@ -213,7 +208,7 @@ export const AppStudioStage: React.FC<{ focusControl?: React.ReactNode }> = ({ f
               <span className="size-1.5 shrink-0 rounded-full bg-[var(--status-error)]" />
               <span>{t('studio.quality.report')}</span>
             </Button>
-          ) : primaryCta.kind === 'finalize' && activeSliceId && activeTargetDir ? (
+          ) : primaryCta.kind === 'finalize' && !mobile && activeSliceId && activeTargetDir ? (
             <div className="flex shrink-0 items-center gap-1">
               <Button
                 type="button"
@@ -284,8 +279,9 @@ export const AppStudioStage: React.FC<{ focusControl?: React.ReactNode }> = ({ f
                   .getState()
                   .setPendingInputText(
                     '前端页面原型已确认，请基于当前页面设计反推架构设计与用例流程。',
-                    'replace',
+                    mobile ? 'append' : 'replace',
                   );
+                onReturnToChat?.();
               }}
               className="h-7 shrink-0 gap-1.5 whitespace-nowrap px-2.5 text-xs"
             >
@@ -303,8 +299,9 @@ export const AppStudioStage: React.FC<{ focusControl?: React.ReactNode }> = ({ f
                   .getState()
                   .setPendingInputText(
                     '架构设计已确认，请基于当前架构设计与用例流程开始生成前后端代码并执行自测验证。',
-                    'replace',
+                    mobile ? 'append' : 'replace',
                   );
+                onReturnToChat?.();
               }}
               className="h-7 shrink-0 gap-1.5 whitespace-nowrap px-2.5 text-xs"
             >

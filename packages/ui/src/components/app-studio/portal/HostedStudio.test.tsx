@@ -661,7 +661,7 @@ describe('HostCapabilities & Hosted Studio', () => {
     useHostedNewViewStore.setState({ hostedNewOpen: false, hostedAppInfo: null });
   });
 
-  test('AppStudioMainSplit hides stage on empty welcome chat and reveals stage while collapsing sidebar on submit', async () => {
+  test('Studio keeps chat mounted while switching between the desktop split and phone stage views', async () => {
     const childStores = new ChildStoreManager();
     const runtimeKey = 'app-studio-split-test';
     const sdk = OpenCode.make({
@@ -752,6 +752,37 @@ describe('HostCapabilities & Hosted Studio', () => {
     ).toBeNull();
     expect(container?.querySelector('[data-app-studio-resizer="true"]')).not.toBeNull();
     expect(useUIStore.getState().isSidebarOpen).toBe(false);
+
+    const { HostedMobileStudio } = await import('@/apps/HostedMobileStudio');
+    await act(async () => {
+      root?.render(
+        <I18nProvider>
+          <SyncRuntimeContext.Provider value={syncRuntime}>
+            <HostedMobileStudio appId="12345678-1234-1234-1234-1234567890ab">
+              <input data-test-chat="" defaultValue="Draft" />
+            </HostedMobileStudio>
+          </SyncRuntimeContext.Provider>
+        </I18nProvider>,
+      );
+    });
+    const tabs = Array.from(container!.querySelectorAll<HTMLButtonElement>('[data-studio-mobile-tab]'));
+    expect(tabs.map((tab) => tab.dataset.studioMobileTab)).toEqual(['chat', 'preview', 'spec', 'insights', 'data-backend']);
+    const draft = container!.querySelector<HTMLInputElement>('[data-test-chat]')!;
+    draft.value = 'Unsent edits';
+    await act(async () => tabs[1].click());
+    await flushUi();
+    expect(draft.closest('[hidden]')).not.toBeNull();
+    expect(container?.querySelector('[data-app-studio-stage]')).not.toBeNull();
+    expect(container?.querySelector('[data-preview-more-trigger], [data-stage-tab]')).toBeNull();
+    const { useAppStudioStageStore } = await import('@/stores/useAppStudioStageStore');
+    await act(async () => useAppStudioStageStore.getState().openCodeDrawer({ mode: 'file', filePath: 'src/app.ts' }));
+    await flushUi();
+    expect(container?.querySelector('[data-code-drawer-mode="file"]')).not.toBeNull();
+    expect(container?.querySelector('[data-code-drawer-tab]')).toBeNull();
+    await act(async () => container!.querySelector<HTMLButtonElement>('[data-code-drawer-close]')!.click());
+    await act(async () => tabs[0].click());
+    expect(draft.closest('[hidden]')).toBeNull();
+    expect(container?.querySelector<HTMLInputElement>('[data-test-chat]')?.value).toBe('Unsent edits');
     dom.happyDOM.setURL('https://portal.example.com/');
     childStores.disposeAll();
   });
@@ -813,9 +844,9 @@ describe('HostCapabilities & Hosted Studio', () => {
     const prevProjects = useProjectsStore.getState();
     const prevUi = useSessionUIStore.getState();
     const Probe = ({ native }: { native: boolean }) => {
-      useMobileSessionSync(native);
+      const appId = useMobileSessionSync(native);
       useAutoOpenDraft({ autoOpenDraft: true, liveSessionId: null, draftOpen: false });
-      return null;
+      return <div data-mobile-studio={appId ?? undefined} />;
     };
     let reads = 0;
     const opened: Array<string | null> = [];
@@ -826,6 +857,10 @@ describe('HostCapabilities & Hosted Studio', () => {
     const consume = spyOn(studioHostApi, 'consumeInitialPrompt').mockResolvedValue(consumed);
     const intake = spyOn(useAppStudioStore.getState(), 'createRequirementFromMessage').mockResolvedValue(null);
     const prevInput = useInputStore.getState();
+    const mobile = document.createElement('meta');
+    mobile.name = 'app-studio-mobile';
+    mobile.content = '1';
+    document.head.append(mobile);
     spies.push(getApp, consume, intake);
     try {
       useProjectsStore.setState({ projects: [{ id: 'repo', path: '/workspace' }], activeProjectId: 'repo' });
@@ -847,16 +882,19 @@ describe('HostCapabilities & Hosted Studio', () => {
       dom.happyDOM.setURL('https://portal.example.com/');
       await act(async () => { root?.render(<Probe key="ordinary" native={false} />); });
       expect(opened).toEqual([null]);
+      expect(container?.querySelector('[data-mobile-studio]')).toBeNull();
       opened.length = 0;
       dom.happyDOM.setURL('https://' + id + '-studio.home.example.test/mobile.html');
       await act(async () => { root?.render(<Probe key="native" native />); });
       expect(reads).toBe(0);
       expect(opened).toEqual([]);
       expect(getApp).not.toHaveBeenCalled();
+      expect(container?.querySelector('[data-mobile-studio]')).toBeNull();
       useProjectsStore.setState({ projects: [], activeProjectId: null, hasServerSnapshot: true });
       await act(async () => { root?.render(<Probe key="hosted" native={false} />); });
       await flushUi();
       expect(reads).toBe(1);
+      expect(container?.querySelector('[data-mobile-studio]')?.getAttribute('data-mobile-studio')).toBe(id);
       expect(opened).toEqual([]);
       expect(getApp).not.toHaveBeenCalled();
       await act(async () => {
@@ -869,11 +907,14 @@ describe('HostCapabilities & Hosted Studio', () => {
         projectId: 'repo', projectDirectory: '/workspace', firstMessage: app.initial_prompt,
       });
       getApp.mockResolvedValue(consumed);
+      mobile.remove();
       await act(async () => { root?.render(<Probe key="reopen" native={false} />); });
       await flushUi();
       expect(consume).toHaveBeenCalledTimes(1);
       expect(intake).toHaveBeenCalledTimes(1);
+      expect(container?.querySelector('[data-mobile-studio]')).toBeNull();
     } finally {
+      mobile.remove();
       await act(async () => { root?.render(null); });
       dom.happyDOM.setURL('https://portal.example.com/');
       useGlobalSessionsStore.setState(prevSessions, true);
