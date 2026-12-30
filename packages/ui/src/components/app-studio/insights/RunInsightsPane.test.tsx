@@ -3460,6 +3460,59 @@ describe('RunInsightsPane', () => {
     }
   });
 
+  test('a repaired draft retires the old confirmation error without hiding a current failure', async () => {
+    const { initialBuildProgress, reduceBuildStreamEvent } = await import('@/stores/appStudioStageHelpers');
+    const renderFailure = (stage: string) => {
+      const errors = ['Invalid route'];
+      const failed = reduceBuildStreamEvent(initialBuildProgress(), {
+        event: 'stage_finished', data: { stage, valid: false, sealed: false, errors },
+      });
+      const build = reduceBuildStreamEvent(failed, {
+        event: 'build_finished', data: { status: 'failed', summary: 'Failed build', errors },
+      });
+      mount(
+        <RequirementWorkflowCard
+          key={stage}
+          sliceId="cart-coupon"
+          targetDirectory="/workspace/.worktrees/shop-app/cart-coupon"
+          title="Cart coupon flow"
+          requirementStatus="clarifying"
+          build={build}
+          sessionBusy={false}
+          driftReasons={[]}
+          onConfirm={() => {}}
+        />,
+      );
+    };
+    mockState.insightFields = { workflow_steps: [
+      { step_number: 1, stage: 'clarify', status: 'waiting' },
+      { step_number: 2, stage: 'ignite', status: 'pending' },
+    ] };
+    renderFailure('clarify');
+    await waitForCondition(() => Boolean(container?.querySelector('[data-app-studio-workflow="clarify"]')));
+    expect(container?.textContent).toContain('Invalid route');
+    expect(container?.querySelector('[data-app-studio-retry-build]')).not.toBeNull();
+
+    mockState.insightFields.workflow_steps = [
+      { step_number: 1, stage: 'clarify', status: 'passed' },
+      { step_number: 2, stage: 'ignite', status: 'pending' },
+    ];
+    await act(async () => {
+      container?.querySelector<HTMLButtonElement>('[data-app-studio-workflow-refresh]')?.click();
+    });
+    await waitForCondition(() => Boolean(container?.querySelector('[data-app-studio-workflow="ignite"]')));
+    expect(container?.querySelector('[data-app-studio-resume-build]')).not.toBeNull();
+    expect(container?.textContent).not.toContain('Invalid route');
+    expect(container?.textContent).not.toContain('Failed build');
+    expect(container?.querySelector('[data-app-studio-retry-build]')).toBeNull();
+
+    renderFailure('ignite');
+    await waitForCondition(() => Boolean(container?.querySelector('[data-app-studio-workflow="ignite"]')));
+    expect(container?.textContent).toContain('Invalid route');
+    expect(container?.querySelector('[data-app-studio-retry-build]')).not.toBeNull();
+    expect(container?.querySelector('[data-app-studio-resume-build]')).toBeNull();
+  });
+
   test('RequirementWorkflowCard renders continue-build button when S0 is confirmed and ignite is pending idle', async () => {
     const { appStudioApi } = await import('@/lib/app-studio/apiClient');
     const { runInsightsSchema } = await import('@/lib/app-studio/apiSchemas');

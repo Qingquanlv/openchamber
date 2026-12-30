@@ -46,6 +46,10 @@ A host that serves each workspace on a different origin can set `pwa-install-pro
 
 ## Decisions
 
+### Why a confirmed draft clears an earlier rejection
+
+An agent can fix a rejected draft in chat and confirm it without reopening the build stream. The workflow card ignores the old rejection only when a complete workflow for the same slice shows that clarification passed and clarification was the only attempted step in the failed stream. The stream starts with pending placeholders for later stages. Other failures and pending repairs retain their diagnostics. Retry and continue use the same build action, so a failed build offers only retry.
+
 ### Why Hosted Studio relocates missing-worktree sessions to the project root
 
 FDA slice merges delete the temporary slice worktree while preserving the conversation in OpenCode. In Hosted Studio (`allowMultiProject: false`, `allowDirectoryControls: false`), the container owns a single app root and exposes no sidebar or folder picker, so leaving a session on a deleted worktree either failed admission into a blank chat pane on fresh loads or locked the composer read-only. Relocating strictly in Hosted Studio after server-confirmed `'missing'` availability preserves full history and keeps the conversation writable while leaving multi-project local surfaces untouched.

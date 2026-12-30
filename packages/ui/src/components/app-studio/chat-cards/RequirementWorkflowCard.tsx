@@ -64,31 +64,36 @@ export function RequirementWorkflowCard({
   targetDirectory,
   title,
   requirementStatus,
-  build,
+  build: stream,
   sessionBusy,
   driftReasons,
   onConfirm,
 }: RequirementWorkflowCardProps) {
   const { t } = useI18n();
   const { labels, stageLabel } = useWorkflowLabels();
-  const buildStatus = build?.status;
-  const building = buildStatus === 'building';
-  const hasBuildProgress = Boolean(
-    build && build.status !== 'idle' && build.status !== 'awaiting_agent_stage',
-  );
+  const building = stream?.status === 'building';
 
   const { data, status, refresh } = useAppStudioRunInsights({
     enabled: !building,
     targetDirectory,
     sliceId,
-    revision: `${requirementStatus}:${buildStatus}`,
-    followWorkflow: sessionBusy || build?.pendingRepair ? 'busy' : 'idle',
+    revision: `${requirementStatus}:${stream?.status}`,
+    followWorkflow: sessionBusy || stream?.pendingRepair ? 'busy' : 'idle',
   });
 
   useVerifiedStudioPreview(sliceId, targetDirectory, status === 'loaded' && data?.sliceId === sliceId ? data.previewPort ?? null : null);
   const loading = status === 'loading' || status === 'idle';
   const steps = data?.sliceId === sliceId && status !== 'error' ? data.workflowSteps : [];
   const step = currentWorkflowStep(steps);
+  const clarify = steps.find((entry) => entry.stage === 'clarify');
+  const confirmed = clarify?.status === 'passed';
+  const attempted = stream?.stages.filter((entry) => entry.status !== 'pending');
+  const draftRejectionResolved = confirmed && status === 'loaded' && data?.workflowStepsComplete &&
+    stream?.status === 'failed' && !stream.pendingRepair && attempted?.length === 1 &&
+    attempted[0]?.stage === 'clarify' && attempted[0].status === 'failed';
+  const build = draftRejectionResolved ? undefined : stream;
+  const buildStatus = build?.status;
+  const hasBuildProgress = Boolean(build && buildStatus !== 'idle' && buildStatus !== 'awaiting_agent_stage');
   const rawQualityChecks = Object.entries(data?.qualityProgress ?? {});
   const fuzz = data?.qualityReportSummary?.test_runs.find((run) => run.family === 'fuzz');
   const baseline = rawQualityChecks.find(([key]) => key === 'openapi_fuzz');
@@ -163,8 +168,6 @@ export function RequirementWorkflowCard({
           ? 'bg-[var(--status-error)]'
           : 'bg-muted-foreground';
 
-  const clarify = steps.find((entry) => entry.stage === 'clarify');
-  const confirmed = clarify?.status === 'passed';
   const clarifySettled = !clarify || clarify.status === 'passed' || clarify.status === 'skipped';
   const reason = hasInsightsStep && step
     ? stepReason(data?.attempts ?? [], step) ||
@@ -187,37 +190,18 @@ export function RequirementWorkflowCard({
     Boolean(step === clarify || (step?.stage === 'ignite' && step.status === 'pending')) &&
     steps.every((entry) => !clarify || entry.step_number <= clarify.step_number || ['pending', 'skipped'].includes(entry.status));
 
-  const drifted = !building &&
-    hasInsightsStep &&
-    driftReasons.length > 0 &&
+  const canAdvance = hasInsightsStep &&
     status === 'loaded' &&
     !sessionBusy &&
     !failed &&
-    step?.status !== 'running' &&
+    !running &&
     buildStatus !== 'failed';
 
-  const canLockSpec = !building &&
-    hasInsightsStep &&
-    status === 'loaded' &&
-    !sessionBusy &&
-    !canConfirm &&
-    !drifted &&
-    !failed &&
-    !running &&
-    clarifySettled &&
-    Boolean(step && step.status === 'waiting' && (step.stage === 'spec' || step.stage === 'repro'));
-
-  const canResumeBuild = !building &&
-    hasInsightsStep &&
-    status === 'loaded' &&
-    !sessionBusy &&
-    !canConfirm &&
-    !canLockSpec &&
-    !drifted &&
-    !failed &&
-    !running &&
-    clarifySettled &&
-    Boolean(step && step.status === 'pending' && ['ignite', 'skeleton', 'spec', 'repro', 'spec-review', 'implement'].includes(step.stage));
+  const drifted = canAdvance && driftReasons.length > 0;
+  const readyForStep = canAdvance && !canConfirm && !drifted && clarifySettled;
+  const canLockSpec = readyForStep && step?.status === 'waiting' && (step.stage === 'spec' || step.stage === 'repro');
+  const canResumeBuild = readyForStep && step?.status === 'pending' &&
+    ['ignite', 'skeleton', 'spec', 'repro', 'spec-review', 'implement'].includes(step.stage);
 
   const executedSteps = steps.filter((entry) => entry.status !== 'pending');
   if (
