@@ -3,13 +3,15 @@ import { Window } from 'happy-dom';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 
-import type { FormRequest, ToolPart } from '@/lib/opencode/model';
+import { MobileStudioChatContext } from '@/components/app-studio/host/mobileStudio';
+import type { FormRequest, Message, ToolPart } from '@/lib/opencode/model';
 import type { State } from '@/sync/types';
 
 // A running turn with an open form, either still holding the turn or deferred
 // past its tool call (#5391).
 let directoryState: Pick<State, 'form' | 'part'> = { form: {}, part: {} };
-const NO_MESSAGES: never[] = [];
+let messages: Message[] = [];
+const NO_PERMISSIONS: never[] = [];
 const NO_SERVERS: never[] = [];
 
 mock.module('@/components/chat/chatColumnSession', () => ({
@@ -17,11 +19,11 @@ mock.module('@/components/chat/chatColumnSession', () => ({
 }));
 mock.module('@/sync/sync-context', () => ({
   useSession: () => undefined,
-  useSessionMessages: () => NO_MESSAGES,
+  useSessionMessages: () => messages,
   useSessionStatus: () => ({ type: 'busy' }),
   useSessionStatusSnapshotReady: () => true,
   useSessionMessagesSelector: () => false,
-  useSessionPermissions: () => NO_MESSAGES,
+  useSessionPermissions: () => NO_PERMISSIONS,
   useDirectorySync: <T,>(select: (state: typeof directoryState) => T) => select(directoryState),
 }));
 mock.module('@/sync/session-ui-store', () => ({
@@ -66,6 +68,7 @@ beforeEach(() => {
     originals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
     Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
   }
+  messages = [];
   recovery.resetRecoverableQuestions();
   host = document.createElement('div');
   root = createRoot(host);
@@ -91,4 +94,27 @@ test('a form whose tool call is still running pauses the status for the answer',
   directoryState = { form: { ses_a: [form] }, part: { msg_ask: [toolPart({ status: 'running', input: {}, time: { start: 1 } })] } };
   await render();
   expect(working()).toBe('false:false');
+});
+
+test('mobile Studio keeps progress and Stop without exposing model or background controls', async () => {
+  messages = [{
+    role: 'assistant', id: 'msg_ask', sessionID: 'ses_a', time: { created: 1 },
+    providerID: 'provider', modelID: 'model', agent: 'build',
+  }];
+  directoryState = { form: {}, part: { msg_ask: [
+    { ...toolPart({ status: 'running', input: {}, time: { start: 1 } }), tool: 'shell' },
+    { type: 'reasoning', sessionID: 'ses_a', messageID: 'msg_ask', id: 'progress', text: '', time: { start: 2 } },
+  ] } };
+  const Progress = () => {
+    const { activeModel, working } = useAssistantStatus();
+    return <span>{JSON.stringify([activeModel?.modelId, working.status, working.canBackground, working.canAbort])}</span>;
+  };
+  await act(async () => root?.render(<Progress />));
+  expect(JSON.parse(host.textContent ?? '')).toEqual(['model', { key: 'chat.agentStatus.thinking', seed: 'progress' }, true, true]);
+  await act(async () => root?.render(
+    <MobileStudioChatContext.Provider value={() => {}}>
+      <Progress />
+    </MobileStudioChatContext.Provider>,
+  ));
+  expect(JSON.parse(host.textContent ?? '')).toEqual([null, { key: 'chat.agentStatus.thinking' }, false, true]);
 });
