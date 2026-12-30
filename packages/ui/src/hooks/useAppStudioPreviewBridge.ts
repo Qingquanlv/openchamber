@@ -338,8 +338,8 @@ export function usePreviewIframeNavigation(options: {
     path: string;
     ticket?: string;
   }>({ workspaceKey, previewReloadNonce, previewOrigin, workspaceQueryKey, path: previewPath });
-  const bootstrapKey = previewOrigin
-    ? `${previewOrigin}\0${workspaceQueryKey ?? ''}\0${previewReloadNonce}`
+  const bootstrapKey = enabled && previewOrigin
+    ? `${previewOrigin}\0${workspaceKey}\0${workspaceQueryKey ?? ''}\0${previewReloadNonce}`
     : null;
   const [bootstrappedKey, setBootstrappedKey] = React.useState<string | null>(null);
   const isCurrentNav =
@@ -349,11 +349,11 @@ export function usePreviewIframeNavigation(options: {
     navigation.workspaceQueryKey === workspaceQueryKey;
   const effectivePath = isCurrentNav ? navigation.path : previewPath;
   const frameSrc = previewOrigin
-    ? bootstrappedKey === bootstrapKey
+    ? enabled && isCurrentNav && bootstrappedKey === bootstrapKey
       ? buildPreviewIframeSrc(workspaceKey, effectivePath, {
           previewOrigin,
           workspaceQueryKey,
-          ...(isCurrentNav && navigation.ticket ? { ticket: navigation.ticket } : {}),
+          ticket: navigation.ticket,
         })
       : 'about:blank'
     : buildPreviewIframeSrc(workspaceKey, effectivePath);
@@ -363,30 +363,21 @@ export function usePreviewIframeNavigation(options: {
   const iframeReportedRouteRef = React.useRef(false);
   const lastBridgeReportedPathRef = React.useRef<string | null>(null);
   const completedBootstrapKeyRef = React.useRef<string | null>(null);
-  const inFlightBootstrapKeyRef = React.useRef<string | null>(null);
   const prevWorkspaceKeyRef = React.useRef(workspaceKey);
   const prevReloadNonceRef = React.useRef(previewReloadNonce);
   const prevPreviewPathRef = React.useRef(previewPath);
   const prevPreviewOriginRef = React.useRef(previewOrigin);
   const prevWorkspaceQueryKeyRef = React.useRef(workspaceQueryKey);
 
-  // Clear any one-time gateway ticket once the preview is disabled/unmounted
-  // (e.g. switching to a session without a live preview) so re-enabling uses
-  // the established preview cookie instead of replaying a consumed ticket.
   React.useEffect(() => {
-    if (!enabled) {
-      setNavigation((prev) => (prev.ticket ? { ...prev, ticket: undefined } : prev));
-    }
-  }, [enabled]);
-
-  React.useEffect(() => {
-    if (!enabled || !previewOrigin || !bootstrapKey) return;
-    if (
-      completedBootstrapKeyRef.current === bootstrapKey ||
-      inFlightBootstrapKeyRef.current === bootstrapKey
-    ) {
-      return;
-    }
+    // Rechecking target ownership can detach the frame before redemption sets a cookie.
+    // The next live frame needs its own ticket, even for the same workspace.
+    const routePending = !hasIframeLoadedRef.current && prevPreviewPathRef.current !== previewPath;
+    if (bootstrapKey && completedBootstrapKeyRef.current === bootstrapKey && !routePending) return;
+    completedBootstrapKeyRef.current = null;
+    setBootstrappedKey(null);
+    setNavigation((prev) => (prev.ticket ? { ...prev, ticket: undefined } : prev));
+    if (!previewOrigin || !bootstrapKey) return;
     const appId = studioAppIdOverride ?? getHostCapabilities().studioAppId;
     if (!appId) {
       completedBootstrapKeyRef.current = bootstrapKey;
@@ -396,13 +387,12 @@ export function usePreviewIframeNavigation(options: {
     }
 
     let cancelled = false;
-    inFlightBootstrapKeyRef.current = bootstrapKey;
     void studioHostApi
       .mintTicket(appId, 'preview')
       .then((res) => {
         if (cancelled) return;
+        if (!res.ticket.trim()) return;
         completedBootstrapKeyRef.current = bootstrapKey;
-        inFlightBootstrapKeyRef.current = null;
         hasIframeLoadedRef.current = false;
         iframeReportedRouteRef.current = false;
         setBootstrappedKey(bootstrapKey);
@@ -416,20 +406,13 @@ export function usePreviewIframeNavigation(options: {
         });
       })
       .catch(() => {
-        if (cancelled) return;
-        completedBootstrapKeyRef.current = bootstrapKey;
-        inFlightBootstrapKeyRef.current = null;
-        setBootstrappedKey(bootstrapKey);
-        setNavigation({ workspaceKey, previewReloadNonce, previewOrigin, workspaceQueryKey, path: previewPath });
+        // Keep the frame blank until Retry requests another scoped ticket.
       });
 
     return () => {
       cancelled = true;
-      if (inFlightBootstrapKeyRef.current === bootstrapKey) {
-        inFlightBootstrapKeyRef.current = null;
-      }
     };
-  }, [bootstrapKey, enabled, previewOrigin, previewPath, previewReloadNonce, studioAppIdOverride, workspaceKey, workspaceQueryKey]);
+  }, [bootstrapKey, previewOrigin, previewPath, previewReloadNonce, studioAppIdOverride, workspaceKey, workspaceQueryKey]);
 
   React.useEffect(() => {
     if (!enabled) return;
@@ -486,8 +469,8 @@ export function usePreviewIframeNavigation(options: {
   }, [bootstrapKey, enabled, iframeRef, previewOrigin, previewPath, previewReloadNonce, workspaceKey, workspaceQueryKey]);
 
   const markIframeLoaded = React.useCallback(() => {
-    hasIframeLoadedRef.current = true;
-  }, []);
+    if (iframeRef.current?.src !== 'about:blank') hasIframeLoadedRef.current = true;
+  }, [iframeRef]);
 
   const markRouteChangedFromIframe = React.useCallback((nextPath: string) => {
     hasIframeLoadedRef.current = true;
@@ -498,9 +481,10 @@ export function usePreviewIframeNavigation(options: {
 
   const commitManualRouteNavigation = React.useCallback(
     (normalizedPath: string) => {
-      prevPreviewPathRef.current = normalizedPath;
       lastBridgeReportedPathRef.current = null;
       setRouteDraft(normalizedPath);
+      if (enabled && previewOrigin && !hasIframeLoadedRef.current) return;
+      prevPreviewPathRef.current = normalizedPath;
       const posted = postMessageToPreviewFrame(
         iframeRef.current,
         {
@@ -514,7 +498,7 @@ export function usePreviewIframeNavigation(options: {
         setNavigation({ workspaceKey, previewReloadNonce, previewOrigin, workspaceQueryKey, path: normalizedPath });
       }
     },
-    [iframeRef, previewOrigin, previewReloadNonce, workspaceKey, workspaceQueryKey],
+    [enabled, iframeRef, previewOrigin, previewReloadNonce, workspaceKey, workspaceQueryKey],
   );
 
   return {

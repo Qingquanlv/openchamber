@@ -50,6 +50,10 @@ A host that serves each workspace on a different origin can set `pwa-install-pro
 
 FDA slice merges delete the temporary slice worktree while preserving the conversation in OpenCode. In Hosted Studio (`allowMultiProject: false`, `allowDirectoryControls: false`), the container owns a single app root and exposes no sidebar or folder picker, so leaving a session on a deleted worktree either failed admission into a blank chat pane on fresh loads or locked the composer read-only. Relocating strictly in Hosted Studio after server-confirmed `'missing'` availability preserves full history and keeps the conversation writable while leaving multi-project local surfaces untouched.
 
+### Why a restored preview needs a fresh ticket
+
+The host can issue a single-use ticket while the registry is still checking who owns a port. A second check may temporarily disable the frame and cancel redemption. The browser only gets a cookie after the gateway responds. Treat each return to a live frame as a new navigation, even for the same workspace. Keep the frame blank while it waits for its own ticket. The retry control can request another ticket if the host fails.
+
 ### Why defer login until the preview opens
 
 Architecture can be inspected without a running app. Applying an account while browsing diagrams would also bypass the preview frame's storage verification. A role change therefore carries only the account ID to that workspace's next live preview.

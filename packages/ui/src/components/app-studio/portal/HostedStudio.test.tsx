@@ -376,6 +376,78 @@ describe('HostCapabilities & Hosted Studio', () => {
     );
   });
 
+  describe('preview tickets', () => {
+    const origin = 'https://app-2-preview.example.com';
+    const issued = (ticket: string) => ({ ticket, redirect_url: origin + '/api/v1/gateway/redeem?ticket=' + ticket });
+    const redeemed = (ticket: string, path = '/orders') => issued(ticket).redirect_url + '&next=' + encodeURIComponent(path);
+
+    function observeNavigation() {
+      const sources: string[] = [];
+      type Options = { enabled?: boolean; workspaceKey?: string; reload?: number; path?: string };
+      function Probe({ enabled = true, workspaceKey = 'a', reload = 0, path = '/orders' }: Options) {
+        const iframeRef = React.useRef<HTMLIFrameElement | null>(null);
+        const { frameSrc } = usePreviewIframeNavigation({
+          enabled, workspaceKey, previewPath: path, previewReloadNonce: reload,
+          previewOrigin: origin, studioAppId: 'app-2', iframeRef,
+        });
+        sources.push(frameSrc);
+        return null;
+      }
+
+      async function render(props: Options = {}) {
+        await act(async () => { root?.render(<Probe {...props} />); });
+        await flushUi();
+        return sources.at(-1);
+      }
+
+      const mint = spyOn(studioHostApi, 'mintTicket');
+      spies.push(mint);
+      return { mint, render, sources };
+    }
+
+    test('rechecks ownership without assuming the previous ticket set a cookie', async () => {
+      const { mint, render, sources } = observeNavigation();
+      mint.mockResolvedValueOnce(issued('first')).mockResolvedValueOnce(issued('second'));
+      expect(await render()).toBe(redeemed('first'));
+      sources.length = 0;
+      await render({ enabled: false });
+      expect(await render()).toBe(redeemed('second'));
+      expect(mint).toHaveBeenCalledTimes(2);
+      expect([...new Set(sources)]).toEqual(['about:blank', redeemed('second')]);
+    });
+
+    test('keeps the frame blank after a failed mint until retry', async () => {
+      const { mint, render, sources } = observeNavigation();
+      mint.mockRejectedValueOnce(new Error('Ticket service unavailable')).mockResolvedValueOnce(issued('fresh'));
+      expect(await render()).toBe('about:blank');
+      expect(await render({ reload: 1 })).toBe(redeemed('fresh'));
+      expect([...new Set(sources)]).toEqual(['about:blank', redeemed('fresh')]);
+    });
+
+    test('rejects a late ticket when returning to a previous workspace', async () => {
+      const { mint, render, sources } = observeNavigation();
+      let completeSecond!: (value: ReturnType<typeof issued>) => void;
+      const pending = new Promise<ReturnType<typeof issued>>((resolve) => { completeSecond = resolve; });
+      mint.mockResolvedValueOnce(issued('original')).mockImplementationOnce(() => pending).mockResolvedValueOnce(issued('replacement'));
+      expect(await render()).toBe(redeemed('original'));
+      sources.length = 0;
+      expect(await render({ workspaceKey: 'b' })).toBe('about:blank');
+      expect(await render()).toBe(redeemed('replacement'));
+      await act(async () => { completeSecond(issued('stale')); });
+      await flushUi();
+      expect(sources.at(-1)).toBe(redeemed('replacement'));
+      expect([...new Set(sources)]).toEqual(['about:blank', redeemed('replacement')]);
+    });
+
+    test('a route change before the frame loads also needs its own ticket', async () => {
+      const { mint, render, sources } = observeNavigation();
+      mint.mockResolvedValueOnce(issued('first')).mockResolvedValueOnce(issued('second'));
+      expect(await render()).toBe(redeemed('first'));
+      expect(await render({ path: '/items?new=1' })).toBe(redeemed('second', '/items?new=1'));
+      expect(sources).not.toContain(origin + '/items?new=1');
+    });
+  });
+
   test('the titlebar and sidebar share pending reads, hide stale admin links and retry failed loads', async () => {
     const [first, second] = SAMPLE_APPS;
     let available = false;
