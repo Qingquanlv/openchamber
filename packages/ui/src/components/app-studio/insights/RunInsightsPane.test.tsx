@@ -2242,6 +2242,19 @@ describe('RunInsightsPane', () => {
     };
     await act(async () => { container?.querySelector<HTMLButtonElement>('[data-run-insights-refresh]')?.click(); });
     expect(group(2)?.textContent).toContain('Passed');
+
+    // On a phone the panel may first open after the agent has already finished.
+    const { initialBuildProgress, reduceBuildStreamEvent } = await import('@/stores/appStudioStageHelpers');
+    const wait = reduceBuildStreamEvent(initialBuildProgress(), {
+      event: 'build_finished', data: { status: 'awaiting_agent_stage', blocking_step: 'implement' },
+    });
+    mount(<></>);
+    setupStudioContext({ fastPassed: true });
+    useAppStudioStageStore.setState({ buildStreamByWorkspace: { [workspaceKey()]: wait } });
+    mount(<RunInsightsPane />);
+    await flushMicrotasks();
+    expect(group(2)?.textContent).toContain('Passed');
+
     await setBuild('failed');
     expect(container?.querySelector('[data-flow-hero]')?.textContent).toContain('Needs review');
     await act(async () => { container?.querySelector<HTMLButtonElement>('[data-flow-hero] button')?.click(); });

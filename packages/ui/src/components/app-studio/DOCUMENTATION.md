@@ -46,6 +46,10 @@ A host that serves each workspace on a different origin can set `pwa-install-pro
 
 ## Decisions
 
+### Why the first overview can clear an agent wait
+
+A phone can open the overview after the agent has already finished. The current workflow and quick check can then confirm the waiting stage on the first read. A failed or interrupted build still needs newer evidence, since a previous quick check can predate that failure.
+
 ### Why a confirmed draft clears an earlier rejection
 
 An agent can fix a rejected draft in chat and confirm it without reopening the build stream. The workflow card ignores the old rejection only when a complete workflow for the same slice shows that clarification passed and clarification was the only attempted step in the failed stream. The stream starts with pending placeholders for later stages. Other failures and pending repairs retain their diagnostics. Retry and continue use the same build action, so a failed build offers only retry.
