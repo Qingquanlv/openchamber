@@ -5,7 +5,7 @@ import { GuestIcon } from '@/components/layout/GuestRailIcon';
 import { AskOtherModelsDialog } from '@/components/multirun/AskOtherModelsDialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { MobileOverlayPanel } from '@/components/ui/MobileOverlayPanel';
-import { MobileSheetRow } from '@/components/ui/MobileSheetList';
+import { MobileMessageAction } from '../../../message/body/MobileMessageAction';
 import type { Session } from '@/lib/opencode/model';
 import { buildFooterSheetActions, type FooterSheetAction } from '../../../message/body/useFooterSheetActions';
 import type { I18nValue } from '../types';
@@ -40,11 +40,8 @@ export function assistantActionOverlay(kind: MenuKind, anchor: HTMLElement, clos
                 </div>
             ) : null}
             {actions.map((action) => (
-                <MobileSheetRow key={action.id} disabled={action.disabled}
-                    leading={<span className="flex size-4 flex-shrink-0 items-center justify-center text-muted-foreground [&>svg]:size-4">{action.icon}</span>}
-                    onClick={() => { action.onSelect(); close(); }}>
-                    {action.label}
-                </MobileSheetRow>
+                <MobileMessageAction key={action.id} action={action} icon={action.icon}
+                    onClick={() => { action.onSelect(); close(); }} />
             ))}
         </MobileOverlayPanel>
     );

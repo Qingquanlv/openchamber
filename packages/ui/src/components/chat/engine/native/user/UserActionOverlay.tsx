@@ -5,7 +5,7 @@ import { Icon } from '@/components/icon/Icon';
 import type { IconName } from '@/components/icon/icons';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { MobileOverlayPanel } from '@/components/ui/MobileOverlayPanel';
-import { MobileSheetRow } from '@/components/ui/MobileSheetList';
+import { MobileMessageAction } from '../../../message/body/MobileMessageAction';
 import { pressOnAnchor } from '../overlayDismiss';
 import { onNextFrame } from '@/lib/timing/onNextFrame';
 
@@ -49,11 +49,8 @@ export function UserActionOverlay({ anchor, sheet, title, timestamp, actions, cl
                 </div>
             ) : null}
             {actions.map((action) => (
-                <MobileSheetRow key={action.id} disabled={action.disabled}
-                    leading={<span className="flex size-4 flex-shrink-0 items-center justify-center text-muted-foreground [&>svg]:size-4">{icon(action)}</span>}
-                    onClick={() => { close(true); action.run(); }}>
-                    {action.label}
-                </MobileSheetRow>
+                <MobileMessageAction key={action.id} action={action} icon={icon(action)}
+                    onClick={() => { close(true); action.run(); }} />
             ))}
         </MobileOverlayPanel>
     );
