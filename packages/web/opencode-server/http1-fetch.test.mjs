@@ -72,10 +72,10 @@ const nodeInstallsEnvProxy = () => {
   return execFileSync(process.execPath, ['-e', probe], { env: { ...cleanEnv(), ...PROXY_PLACEHOLDER }, encoding: 'utf8' }) === 'true';
 };
 
-// Node 26.15.0's http2 no longer leaves the aborted stream to throw on idle, even with the undici 8.12 OpenCode pins.
+// Node 24.24 and 26.15 survive the idle timeout after aborting an HTTP/2 stream with undici 8.12.
 const runtimeSurvivesAbortedHttp2 = () => {
   const [major, minor] = process.versions.node.split('.').map(Number);
-  return major > 26 || (major === 26 && minor >= 15);
+  return (major === 24 && minor >= 24) || major > 26 || (major === 26 && minor >= 15);
 };
 
 const runFixture = (certDir, mode, client, { envProxy }) => new Promise((resolve) => {
