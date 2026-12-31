@@ -15,6 +15,7 @@ import {
   readChatDraft,
   writeChatDraft,
 } from '@/lib/chatDraftPersistence';
+import { formatFileSize } from '@/lib/fileSize';
 import { useI18n } from '@/lib/i18n';
 import { isIMECompositionEvent } from '@/lib/ime';
 import { contextPayloadFromDraft, createContextPart } from '@/lib/messages/contextParts';
@@ -33,7 +34,12 @@ import {
   type InlineCommentDraftTarget,
   useInlineCommentDraftStore,
 } from '@/stores/useInlineCommentDraftStore';
-import { prepareLocalAttachments, useInputStore } from '@/sync/input-store';
+import {
+  MAX_ATTACHMENT_BYTES,
+  MAX_INLINE_ATTACHMENT_BYTES,
+  prepareLocalAttachments,
+  useInputStore,
+} from '@/sync/input-store';
 import type { SendMessageOptions } from '@/sync/send-message-options';
 import { abortCurrentOperation } from '@/sync/session-actions';
 import { useSessionUIStore } from '@/sync/session-ui-store';
@@ -283,8 +289,13 @@ export function useHostedComposerModel({
     };
 
     const restoreSnapshot = () => {
-      textRef.current = snapshot.text;
-      setText(snapshot.text);
+      const currentIdentity = chatDraftIdentityRef.current;
+      const isSameIdentity = (currentIdentity ? getChatDraftIdentityKey(currentIdentity) : null)
+        === (identitySnapshot ? getChatDraftIdentityKey(identitySnapshot) : null);
+      if (isSameIdentity) {
+        textRef.current = snapshot.text;
+        setText(snapshot.text);
+      }
       if (identitySnapshot) {
         if (snapshot.text) writeChatDraft(identitySnapshot, snapshot.text, []);
         else clearChatDraft(identitySnapshot);
@@ -298,7 +309,7 @@ export function useHostedComposerModel({
           snapshot.inlineDrafts,
         );
       }
-      if (snapshot.syntheticParts.length > 0) {
+      if (snapshot.syntheticParts.length > 0 && isSameIdentity) {
         useInputStore.getState().setPendingSyntheticParts(snapshot.syntheticParts, null);
       }
     };
@@ -490,6 +501,16 @@ export function useHostedComposerModel({
     const added: AttachedFile[] = [];
 
     for (const file of files) {
+      if (file.size > MAX_INLINE_ATTACHMENT_BYTES) {
+        const limitBytes = file.size > MAX_ATTACHMENT_BYTES
+          ? MAX_ATTACHMENT_BYTES
+          : MAX_INLINE_ATTACHMENT_BYTES;
+        toast.error(t('chat.fileAttachment.toast.overSendLimit', {
+          name: file.name,
+          size: formatFileSize(limitBytes),
+        }));
+        continue;
+      }
       try {
         const prepared = await prepareLocalAttachments(file, reserved);
         if (!prepared || prepared.length === 0) {

@@ -54,7 +54,9 @@ const { useMessageQueueStore } = await import('@/stores/messageQueueStore');
 const { useConfigStore } = await import('@/stores/useConfigStore');
 const { useInlineCommentDraftStore } = await import('@/stores/useInlineCommentDraftStore');
 const sessionActions = await import('@/sync/session-actions');
-const { useInputStore } = await import('@/sync/input-store');
+const inputStore = await import('@/sync/input-store');
+const { MAX_ATTACHMENT_BYTES, MAX_INLINE_ATTACHMENT_BYTES, useInputStore } = inputStore;
+const uiComponents = await import('@/components/ui');
 const { useSessionUIStore } = await import('@/sync/session-ui-store');
 const { HostedComposer } = await import('./HostedComposer');
 type HostedComposerProps = import('./HostedComposer').HostedComposerProps;
@@ -756,5 +758,105 @@ describe('HostedComposer', () => {
 
     await rerender({ sessionIsWorking: true });
     expect(container!.querySelector('[data-testid="studio-suggestions"]')).toBeNull();
+  });
+
+  test('does not overwrite active session textarea when a failed send restores a previous session snapshot', async () => {
+    let rejectFirstSend!: (error: Error) => void;
+    const sendPromise = new Promise<void>((_resolve, reject) => {
+      rejectFirstSend = reject;
+    });
+    const sendSpy = spyOn(useSessionUIStore.getState(), 'sendMessage');
+    sendSpy.mockReturnValue(sendPromise);
+    const beforeSpy = spyOn(composerSubmitHooks, 'beforeAppStudioComposerSubmit').mockResolvedValue(true);
+    const toastErrorSpy = spyOn(uiComponents.toast, 'error').mockImplementation(() => '');
+
+    const secondSessionId = 'sess-hosted-2';
+    const firstIdentity = createChatDraftIdentity(getRuntimeKey(), DIRECTORY, SESSION_ID);
+    const secondIdentity = createChatDraftIdentity(getRuntimeKey(), DIRECTORY, secondSessionId);
+    if (secondIdentity) clearChatDraft(secondIdentity);
+
+    try {
+      const { rerender } = await renderComposer({ sessionId: SESSION_ID, directory: DIRECTORY });
+      const textarea = getTextarea();
+
+      await act(async () => {
+        setTextareaValue(textarea, 'Original failed prompt');
+      });
+
+      const sendButton = getFooter().querySelector<HTMLButtonElement>(
+        `button[aria-label="${t('chat.chatInput.actions.sendMessageAria')}"]`,
+      );
+      await act(async () => {
+        sendButton!.click();
+      });
+      await flush();
+      expect(sendSpy).toHaveBeenCalledTimes(1);
+
+      // Switch to a second session before the first send rejects
+      await rerender({ sessionId: secondSessionId, directory: DIRECTORY });
+      await act(async () => {
+        setTextareaValue(textarea, 'Second session draft');
+      });
+      expect(textarea.value).toBe('Second session draft');
+
+      // Now reject the first session's send
+      await act(async () => {
+        rejectFirstSend(new Error('network failure'));
+      });
+      await flush();
+
+      expect(textarea.value).toBe('Second session draft');
+      expect(readChatDraft(secondIdentity).text).toBe('Second session draft');
+      expect(readChatDraft(firstIdentity).text).toBe('Original failed prompt');
+    } finally {
+      if (secondIdentity) clearChatDraft(secondIdentity);
+      sendSpy.mockRestore();
+      beforeSpy.mockRestore();
+      toastErrorSpy.mockRestore();
+    }
+  });
+
+  test('rejects oversize local attachments without calling prepareLocalAttachments', async () => {
+    const prepareSpy = spyOn(inputStore, 'prepareLocalAttachments');
+    const toastErrorSpy = spyOn(uiComponents.toast, 'error').mockImplementation(() => '');
+    const identity = createChatDraftIdentity(getRuntimeKey(), DIRECTORY, SESSION_ID);
+
+    try {
+      await renderComposer();
+      const fileInput = container!.querySelector<HTMLInputElement>('input[type="file"]');
+      expect(fileInput).not.toBeNull();
+
+      const overInline = new File(['x'], 'large-video.mp4', { type: 'video/mp4' });
+      Object.defineProperty(overInline, 'size', { value: MAX_INLINE_ATTACHMENT_BYTES + 1 });
+
+      const overMax = new File(['y'], 'huge-archive.zip', { type: 'application/zip' });
+      Object.defineProperty(overMax, 'size', { value: MAX_ATTACHMENT_BYTES + 1 });
+
+      Object.defineProperty(fileInput!, 'files', {
+        configurable: true,
+        value: [overInline, overMax],
+      });
+      await act(async () => {
+        fileInput!.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      await flush();
+
+      expect(prepareSpy).toHaveBeenCalledTimes(0);
+      expect(useInputStore.getState().getAttachedFiles(identity)).toHaveLength(0);
+      expect(toastErrorSpy).toHaveBeenCalledTimes(2);
+      expect(toastErrorSpy.mock.calls[0]?.[0]).toBe(
+        t('chat.fileAttachment.toast.overSendLimit')
+          .replace('{name}', 'large-video.mp4')
+          .replace('{size}', '10.0 MB'),
+      );
+      expect(toastErrorSpy.mock.calls[1]?.[0]).toBe(
+        t('chat.fileAttachment.toast.overSendLimit')
+          .replace('{name}', 'huge-archive.zip')
+          .replace('{size}', '20.0 MB'),
+      );
+    } finally {
+      prepareSpy.mockRestore();
+      toastErrorSpy.mockRestore();
+    }
   });
 });
