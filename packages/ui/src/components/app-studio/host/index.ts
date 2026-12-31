@@ -9,6 +9,7 @@ export {
   AppStudioChatCardsSlot,
   AppStudioComposerSuggestionsSlot,
   AppStudioHeaderSlot,
+  AppStudioHostedComposerSlot,
   AppStudioLayoutProvider,
   AppStudioSidebarSlot,
 } from './AppStudioHostSlots';

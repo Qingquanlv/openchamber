@@ -42,7 +42,6 @@ const CREATING_SESSION_LINE_DELAY_MS = 300;
 type Dependencies = {
     props: Pick<ChatInputProps, 'active'>;
     showAgentStatus: boolean;
-    showSessionSuggestion: boolean;
     isLocalPrompt: boolean;
     draftText: Pick<ReturnType<typeof useComposerDraftText>, 'setMessage'>;
     editorState: Pick<ReturnType<typeof useComposerEditorState>, 'composerRef'>;
@@ -63,7 +62,7 @@ type Dependencies = {
 };
 
 export function useComposerRows({
-    props, showAgentStatus, showSessionSuggestion, isLocalPrompt, draftText, editorState, i18n, preferences, mobileShell: mobile, inlineContext, referenceActions,
+    props, showAgentStatus, isLocalPrompt, draftText, editorState, i18n, preferences, mobileShell: mobile, inlineContext, referenceActions,
     sendAvailability, sessionScope, queueState, draftTarget, selection, queueActions, sessionLifecycle,
     editorActions, referencePicker,
 }: Dependencies) {
@@ -103,7 +102,7 @@ export function useComposerRows({
 
     const suggestionHidden = hasContent || newSessionDraftOpen || isBtwActive || isBtwPanelVisible || queuedMessages.length > 0 || hasPendingForm;
 
-    const suggestionRow = showSessionSuggestion && !isBtwActive ? (
+    const suggestionRow = !isBtwActive ? (
         <SessionSuggestionChip
             sessionId={currentSessionId}
             directory={currentSessionDirectoryForSync ?? currentDirectory}

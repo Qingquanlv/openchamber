@@ -12,6 +12,8 @@ import { abortCurrentOperation } from '@/sync/session-actions';
 import { useGlobalBlockingRequestsStore } from '@/sync/global-blocking-requests';
 import { useBtwStore } from '@/stores/useBtwStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
+import { AppStudioHostedComposerSlot } from '@/components/app-studio/host';
+import { useHostCapabilities } from '@/lib/app-studio/hostCapabilities';
 import { registerFloatingPanelClearanceReader } from '@/components/chat/composer/state/composerInsetReaders';
 import ScrollToBottomButton from '../components/ScrollToBottomButton';
 import { StatusRowContainer } from '../StatusRowContainer';
@@ -182,6 +184,7 @@ export const ComposerSlot: React.FC<{
 }) => {
     const recordingSlot = React.useId();
     const { pinned } = useChatColumnActions();
+    const { isHostedStudio } = useHostCapabilities();
     const showConnectionNotice = useChatActionUnavailable() && active && !pinned;
     const keepComposerMounted = useSlotHasComposerRecording(recordingSlot);
     const hasPendingForm = useGlobalBlockingRequestsStore((state) =>
@@ -249,12 +252,23 @@ export const ComposerSlot: React.FC<{
                 <ComposerRecordingSlotContext.Provider value={recordingSlot}>
                     <ComposerPromptReadOnlyContext.Provider value={promptReadOnly}>
                         <div className={promptReadOnly ? 'hidden' : 'contents'}>
-                            <ChatInput
-                                active={active}
-                                scrollToBottom={scrollToBottomOnSend}
-                                draftPresentationExiting={draftPresentationExiting}
-                                suggestions={showComposerSuggestions ? composerSuggestions : null}
-                            />
+                            {isHostedStudio && !pinned ? (
+                                <AppStudioHostedComposerSlot
+                                    active={active}
+                                    isMobile={isMobile}
+                                    sessionId={currentSessionId}
+                                    directory={directory}
+                                    sessionIsWorking={sessionIsWorking}
+                                    scrollToBottom={scrollToBottomOnSend}
+                                    suggestions={showComposerSuggestions ? composerSuggestions : null}
+                                />
+                            ) : (
+                                <ChatInput
+                                    active={active}
+                                    scrollToBottom={scrollToBottomOnSend}
+                                    draftPresentationExiting={draftPresentationExiting}
+                                />
+                            )}
                         </div>
                     </ComposerPromptReadOnlyContext.Provider>
                 </ComposerRecordingSlotContext.Provider>

@@ -33,7 +33,6 @@ import { MAX_MOBILE_COMPOSER_LINES, MAX_VISIBLE_COMPOSER_LINES, MOBILE_COMPOSER_
 import { continuesSessionMention } from './composerMentionTokens';
 
 type Dependencies = {
-    studioDraft: boolean;
     preferences: Pick<ReturnType<typeof useComposerPreferences>, 'isMobile' | 'largeTextPasteBehavior'>;
     expansion: Pick<ReturnType<typeof useComposerExpansion>, 'isComposerExpanded'>;
     largePasteScope: Pick<ReturnType<typeof useComposerLargePasteScope>, 'getLargeTextPasteScope'>;
@@ -52,7 +51,7 @@ type Dependencies = {
 };
 
 export function useComposerEditorActions({
-    studioDraft, preferences, expansion, largePasteScope, autocompleteState, draftText, editorState, dropState,
+    preferences, expansion, largePasteScope, autocompleteState, draftText, editorState, dropState,
     column, i18n, largePasteState, sessionScope, sessionLifecycle, selection, language, referenceDrafts,
 }: Dependencies) {
     const { isMobile, largeTextPasteBehavior } = preferences;
@@ -127,9 +126,9 @@ export function useComposerEditorActions({
 
     const dictationHeightHostRef = React.useRef<HTMLDivElement | null>(null);
 
-    const fullPlaceholder = t(studioDraft ? 'studio.start.changePrompt' : 'chat.chatInput.placeholder.chat');
-    const placeholderFits = usePlaceholderFitsOneLine(dictationHeightHostRef, fullPlaceholder);
-    const chatPlaceholder = isMobile || !placeholderFits ? t('chat.chatInput.placeholder.chatCompact') : fullPlaceholder;
+    const fullChatPlaceholderFits = usePlaceholderFitsOneLine(dictationHeightHostRef, t('chat.chatInput.placeholder.chat'));
+
+    const useCompactChatPlaceholder = isMobile || !fullChatPlaceholderFits;
 
     const [dictationContentHeight, setDictationContentHeight] = React.useState<number | null>(null);
 
@@ -310,6 +309,6 @@ export function useComposerEditorActions({
         clearDropTextSuppression, scheduleDropTextSuppressionExpiry, handleCycleThinking,
         handleOpenThinkingPanel, handleComposerChange, updateAutocompleteOverlayPosition, handleAbort,
         autocompleteOverlayPosition, dictationHeightHostRef, dictationContentHeight, dictationHeightLimit,
-        chatPlaceholder, handleDictationContentHeightChange,
+        useCompactChatPlaceholder, handleDictationContentHeightChange,
     };
 }

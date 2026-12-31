@@ -10,7 +10,6 @@ import {
     DropdownMenu,
     DropdownMenuContent,
     DropdownMenuItem,
-    DropdownMenuSeparator,
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import type { GuestAttachItem } from '@/hooks/useGuestSurfaces';
@@ -34,8 +33,6 @@ type ComposerAttachmentControlsProps = {
     attachGuests?: readonly GuestAttachItem[];
     onOpenGuestAttach?: (guestId: string) => void;
     filesOnly?: boolean;
-    menuTools?: React.ReactNode;
-    toolStatus?: string;
 };
 
 export const ComposerAttachmentControls = React.memo(function ComposerAttachmentControls(props: ComposerAttachmentControlsProps) {
@@ -52,11 +49,8 @@ export const ComposerAttachmentControls = React.memo(function ComposerAttachment
         attachGuests,
         onOpenGuestAttach,
         filesOnly = false,
-        menuTools,
-        toolStatus,
     } = props;
     const repositoryDescriptor = useSourceControlProvider(repositoryProvider);
-    const menuLabel = t(menuTools ? 'studio.composer.tools' : 'chat.chatInput.actions.addAttachment');
 
     return (
         <div className="flex items-center gap-x-1.5">
@@ -99,19 +93,17 @@ export const ComposerAttachmentControls = React.memo(function ComposerAttachment
                                     <DropdownMenuTrigger asChild>
                                         <button
                                             type="button"
-                                            className={cn(footerIconButtonClass, menuTools && 'relative h-7 w-7 rounded-full bg-muted text-muted-foreground hover:bg-interactive-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[popup-open]:bg-interactive-selection data-[popup-open]:text-foreground')}
-                                            aria-label={menuLabel}
-                                            aria-description={toolStatus}
+                                            className={footerIconButtonClass}
+                                            aria-label={t('chat.chatInput.actions.addAttachment')}
                                         >
-                                            <Icon name={menuTools ? 'add' : 'add-circle'} className={iconSizeClass} />
-                                            {toolStatus ? <span className="absolute end-0 top-0 size-1.5 rounded-full bg-[var(--status-info)]" /> : null}
+                                            <Icon name="add-circle" className={cn(iconSizeClass, 'text-current')} />
                                         </button>
                                     </DropdownMenuTrigger>
                                 </span>
                             </TooltipTrigger>
-                            <TooltipContent side="top" sideOffset={8}>{toolStatus ?? menuLabel}</TooltipContent>
+                            <TooltipContent side="top" sideOffset={8}>{t('chat.chatInput.actions.addAttachment')}</TooltipContent>
                         </Tooltip>
-                        <DropdownMenuContent side="top" align="start" className={menuTools ? 'w-64' : undefined}>
+                        <DropdownMenuContent side="top" align="start">
                             <DropdownMenuItem
                                 onSelect={() => {
                                     requestAnimationFrame(handlePickLocalFiles);
@@ -150,7 +142,6 @@ export const ComposerAttachmentControls = React.memo(function ComposerAttachment
                                     {guest.name}
                                 </DropdownMenuItem>
                             ))}
-                            {menuTools ? <><DropdownMenuSeparator />{menuTools}</> : null}
                         </DropdownMenuContent>
                     </DropdownMenu>
                 )}
@@ -183,8 +174,6 @@ export const ComposerAttachmentControls = React.memo(function ComposerAttachment
     && prev.onOpenMobileSheet === next.onOpenMobileSheet
     && prev.onOpenGuestAttach === next.onOpenGuestAttach
     && prev.filesOnly === next.filesOnly
-    && prev.menuTools === next.menuTools
-    && prev.toolStatus === next.toolStatus
     && prev.repositoryProvider === next.repositoryProvider
     && (prev.attachGuests ?? []).map((guest) => `${guest.id}:${guest.name}:${guest.mode}`).join()
         === (next.attachGuests ?? []).map((guest) => `${guest.id}:${guest.name}:${guest.mode}`).join()

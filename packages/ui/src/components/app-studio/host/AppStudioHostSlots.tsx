@@ -1,8 +1,13 @@
 import React from 'react';
 import { AppStudioChatCards } from '@/components/app-studio/chat-cards/AppStudioChatCards';
 import { AppStudioNextStepSuggestions } from '@/components/app-studio/chat-cards/AppStudioNextStepSuggestions';
+import {
+  HostedComposer,
+  type HostedComposerProps,
+} from '@/components/app-studio/composer/HostedComposer';
 import { AppStudioRequirementSwitcher } from '@/components/app-studio/sidebar/AppStudioHeaderControls';
 import { RequirementTreeSidebar } from '@/components/app-studio/sidebar/RequirementTreeSidebar';
+import { setComposerFocusForwarder } from '@/components/chat/composer/editor/dom';
 import {
   AppStudioSyncHostContext,
   useActiveProjectLayoutMode,
@@ -54,6 +59,29 @@ export const AppStudioComposerSuggestionsSlot: React.FC<{ sessionId: string | nu
   const { isAppStudioMode } = useActiveProjectLayoutMode();
   if (!isAppStudioMode) return null;
   return <AppStudioNextStepSuggestions sessionId={sessionId} />;
+};
+
+export const AppStudioHostedComposerSlot: React.FC<HostedComposerProps> = (props) => {
+  const containerRef = React.useRef<HTMLDivElement>(null);
+
+  React.useEffect(() => {
+    if (!props.active) return;
+    setComposerFocusForwarder(() => {
+      const textarea = containerRef.current?.querySelector<HTMLTextAreaElement>(
+        '[data-studio-composer="true"] textarea[data-chat-input="true"]',
+      );
+      textarea?.focus();
+    });
+    return () => {
+      setComposerFocusForwarder(null);
+    };
+  }, [props.active]);
+
+  return (
+    <div ref={containerRef} className="contents">
+      <HostedComposer {...props} />
+    </div>
+  );
 };
 
 export { RequirementTreeSidebar as AppStudioSidebarSlot };
