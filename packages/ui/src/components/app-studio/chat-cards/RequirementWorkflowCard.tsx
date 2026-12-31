@@ -3,7 +3,12 @@ import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
-import { useAppStudioRunInsights, type WorkflowStepStatus } from '@/hooks/useAppStudioRunInsights';
+import {
+  useAppStudioRunInsights,
+  type RunAttemptSummary,
+  type WorkflowStepStatus,
+  type WorkflowStepView,
+} from '@/hooks/useAppStudioRunInsights';
 import { useVerifiedStudioPreview } from '@/hooks/useAppStudioPreviewBridge';
 import type { RequirementStatus } from '@/lib/app-studio/apiSchemas';
 import { useI18n } from '@/lib/i18n';
@@ -22,6 +27,65 @@ const BUILD_STAGE_LABEL_MAP = new Map<string, string>([
   ['smoke', '冒烟测试'],
   ['fast_api', '冒烟测试'],
 ]);
+
+const CHECK_LABEL_ZH_MAP = new Map<string, string>([
+  ['python_ruff', 'Python 规范检查'],
+  ['python_pyright', 'Python 类型检查'],
+  ['frontend_tsc', '前端类型检查'],
+  ['openapi_fuzz_baseline', '接口基线模糊测试'],
+  ['openapi_fuzz', '接口模糊测试'],
+]);
+
+const CHECK_STATUS_ZH_MAP = new Map<string, string>([
+  ['completed', '已完成'],
+  ['passed', '通过'],
+  ['ok', '通过'],
+  ['failed', '失败'],
+  ['error', '失败'],
+  ['blocked', '阻塞'],
+  ['running', '进行中'],
+  ['queued', '排队中'],
+  ['in_progress', '进行中'],
+  ['unavailable', '未启用'],
+]);
+
+function formatCheckName(name: string, isZh: boolean): string {
+  if (!isZh) return name;
+  const direct = CHECK_LABEL_ZH_MAP.get(name);
+  if (direct) return direct;
+  if (name.startsWith('frontend_tsc:')) return '前端类型检查';
+  return name;
+}
+
+function formatCheckStatus(status: string, isZh: boolean): string {
+  if (!isZh) return status;
+  return CHECK_STATUS_ZH_MAP.get(status.toLowerCase()) ?? status;
+}
+
+function stepDurationSeconds(
+  entry: WorkflowStepView,
+  attempts: readonly RunAttemptSummary[],
+): number | null {
+  if (entry.stage === 'clarify') {
+    const raw = computeIsoDurationSeconds(entry.started_at, entry.ended_at);
+    return raw !== null && raw >= 1 ? raw : null;
+  }
+  if (entry.attempt_orders?.length && attempts.length) {
+    const orderSet = new Set(entry.attempt_orders);
+    let total = 0;
+    let counted = 0;
+    for (const attempt of attempts) {
+      if (!orderSet.has(attempt.order)) continue;
+      const secs = computeIsoDurationSeconds(attempt.started_at, attempt.finished_at);
+      if (secs !== null && secs > 0) {
+        total += secs;
+        counted += 1;
+      }
+    }
+    if (counted > 0) return total;
+  }
+  return computeIsoDurationSeconds(entry.started_at, entry.ended_at);
+}
 
 function checkDotColor(status: string): string {
   const normalized = status.toLowerCase();
@@ -57,6 +121,7 @@ interface RequirementWorkflowCardProps {
   sessionBusy: boolean;
   driftReasons: string[];
   onConfirm: () => void;
+  onInspectArchitecture?: () => void;
 }
 
 export function RequirementWorkflowCard({
@@ -68,8 +133,10 @@ export function RequirementWorkflowCard({
   sessionBusy,
   driftReasons,
   onConfirm,
+  onInspectArchitecture,
 }: RequirementWorkflowCardProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const isZh = locale.startsWith('zh');
   const { labels, stageLabel } = useWorkflowLabels();
   const building = stream?.status === 'building';
 
@@ -86,7 +153,13 @@ export function RequirementWorkflowCard({
   const steps = data?.sliceId === sliceId && status !== 'error' ? data.workflowSteps : [];
   const step = currentWorkflowStep(steps);
   const clarify = steps.find((entry) => entry.stage === 'clarify');
+  const specStep = steps.find((entry) => entry.stage === 'spec' || entry.stage === 'repro' || entry.stage === 'pin');
+  const reviewStep = steps.find((entry) => entry.stage === 'spec-review');
   const confirmed = clarify?.status === 'passed';
+  const specSealed = Boolean(
+    (specStep && specStep.status === 'passed' && (!reviewStep || reviewStep.status === 'passed' || reviewStep.status === 'skipped')) ||
+      ['spec_sealed', 'verified', 'finalized'].includes((data?.lifecycle ?? '').toLowerCase()),
+  );
   const attempted = stream?.stages.filter((entry) => entry.status !== 'pending');
   const draftRejectionResolved = confirmed && status === 'loaded' && data?.workflowStepsComplete &&
     stream?.status === 'failed' && !stream.pendingRepair && attempted?.length === 1 &&
@@ -102,7 +175,9 @@ export function RequirementWorkflowCard({
     if (baseline[1] === 'pending' && fuzz?.baseline_status) baseline[1] = fuzz.baseline_status;
   }
   if (fuzz) rawQualityChecks.push(['openapi_fuzz', fuzz.status]);
-  const qualityChecks = rawQualityChecks.filter(([, checkStatus]) => checkStatus.toLowerCase() !== 'pending');
+  const qualityChecks = rawQualityChecks.filter(
+    ([, checkStatus]) => !['pending', 'skipped'].includes(checkStatus.toLowerCase()),
+  );
 
   const refreshButton = !building ? (
     <Button
@@ -140,34 +215,6 @@ export function RequirementWorkflowCard({
       : buildStatus === 'failed';
   const running = building || (hasInsightsStep && step?.status === 'running');
 
-  const headline = building
-    ? activeBuildStage
-      ? (BUILD_STAGE_LABEL_MAP.get(activeBuildStage.stage) ?? activeBuildStage.stage)
-      : t('studio.workflow.building')
-    : hasInsightsStep && step
-      ? stageLabel(step)
-      : title;
-
-  const statusText = building
-    ? labels.running
-    : hasInsightsStep && step
-      ? labels[step.status]
-      : buildStatus === 'preview_ready'
-        ? t('studio.workflow.previewReady')
-        : buildStatus === 'failed'
-          ? labels.failed
-          : labels.pending;
-
-  const statusDotClass = building
-    ? 'bg-[var(--status-info)]'
-    : hasInsightsStep && step
-      ? stepDotColor(step.status)
-      : buildStatus === 'preview_ready'
-        ? 'bg-[var(--status-success)]'
-        : buildStatus === 'failed'
-          ? 'bg-[var(--status-error)]'
-          : 'bg-muted-foreground';
-
   const clarifySettled = !clarify || clarify.status === 'passed' || clarify.status === 'skipped';
   const reason = hasInsightsStep && step
     ? stepReason(data?.attempts ?? [], step) ||
@@ -182,7 +229,7 @@ export function RequirementWorkflowCard({
     hasInsightsStep &&
     status === 'loaded' &&
     !sessionBusy &&
-    (!buildStatus || buildStatus === 'idle') &&
+    (!buildStatus || buildStatus === 'idle' || buildStatus === 'awaiting_agent_stage') &&
     requirementStatus === 'clarifying' &&
     data?.lifecycle === 'clarifying' &&
     Boolean(clarify && clarify.status === 'waiting') &&
@@ -203,6 +250,48 @@ export function RequirementWorkflowCard({
   const canResumeBuild = readyForStep && step?.status === 'pending' &&
     ['ignite', 'skeleton', 'spec', 'repro', 'spec-review', 'implement'].includes(step.stage);
 
+  const isGate1Waiting = Boolean(!building && canConfirm);
+  const isGate2Waiting = Boolean(!building && canLockSpec);
+  const isReproGate2 = isGate2Waiting && step?.stage === 'repro';
+
+  const headline = building
+    ? activeBuildStage
+      ? (BUILD_STAGE_LABEL_MAP.get(activeBuildStage.stage) ?? activeBuildStage.stage)
+      : t('studio.workflow.building')
+    : isGate1Waiting
+      ? t('studio.workflow.gate1Title')
+      : isGate2Waiting
+        ? (isReproGate2 ? t('studio.workflow.gate2ReproTitle') : t('studio.workflow.gate2Title'))
+        : hasInsightsStep && step
+          ? stageLabel(step)
+          : title;
+
+  const statusText = building
+    ? labels.running
+    : isGate1Waiting
+      ? t('studio.workflow.gate1Badge')
+      : isGate2Waiting
+        ? t('studio.workflow.gate2Badge')
+        : hasInsightsStep && step
+          ? labels[step.status]
+          : buildStatus === 'preview_ready'
+            ? t('studio.workflow.previewReady')
+            : buildStatus === 'failed'
+              ? labels.failed
+              : labels.pending;
+
+  const statusDotClass = building
+    ? 'bg-[var(--status-info)]'
+    : isGate1Waiting || isGate2Waiting
+      ? 'bg-[var(--status-warning)]'
+      : hasInsightsStep && step
+        ? stepDotColor(step.status)
+        : buildStatus === 'preview_ready'
+          ? 'bg-[var(--status-success)]'
+          : buildStatus === 'failed'
+            ? 'bg-[var(--status-error)]'
+            : 'bg-muted-foreground';
+
   const executedSteps = steps.filter((entry) => entry.status !== 'pending');
   if (
     !building &&
@@ -220,6 +309,14 @@ export function RequirementWorkflowCard({
     ? (building || executedSteps.length === 0 ? build.stages : [])
     : [];
   const detailCount = buildStagesToShow.length + (building ? 0 : executedSteps.length) + qualityChecks.length;
+  const specReviewedAndWaiting = Boolean(
+    specStep && specStep.status === 'waiting' && reviewStep?.status === 'passed',
+  );
+  const displayReason = isGate2Waiting
+    ? (isReproGate2 ? t('studio.workflow.gate2ReproHint') : t('studio.workflow.gate2Hint'))
+    : isGate1Waiting
+      ? (reason || t('studio.workflow.gate1Hint'))
+      : reason;
 
   return (
     <div
@@ -241,17 +338,24 @@ export function RequirementWorkflowCard({
               ? studioBadge('error').className
               : running
                 ? studioBadge('info').className
-                : (hasInsightsStep && step?.status === 'passed') || buildStatus === 'preview_ready'
-                  ? studioBadge('success').className
-                  : hasInsightsStep && step && (step.status === 'waiting' || step.status === 'stale')
-                    ? studioBadge('warning').className
-                    : studioBadge('neutral').className,
+                : isGate1Waiting || isGate2Waiting
+                  ? studioBadge('warning').className
+                  : (hasInsightsStep && step?.status === 'passed') || buildStatus === 'preview_ready'
+                    ? studioBadge('success').className
+                    : hasInsightsStep && step && (step.status === 'waiting' || step.status === 'stale')
+                      ? studioBadge('warning').className
+                      : studioBadge('neutral').className,
           )}
         >
           {statusText}
         </span>
         <div className="ms-auto flex items-center gap-1 text-muted-foreground">
-          {confirmed ? (
+          {specSealed ? (
+            <span className="inline-flex items-center gap-1">
+              <Icon name="check" className="size-3.5" />
+              <span>{t('studio.workflow.architectureConfirmed')}</span>
+            </span>
+          ) : confirmed ? (
             <span className="inline-flex items-center gap-1">
               <Icon name="check" className="size-3.5" />
               <span>{t('studio.workflow.confirmed')}</span>
@@ -265,8 +369,8 @@ export function RequirementWorkflowCard({
         <p dir="auto" className="text-muted-foreground">{build.summary}</p>
       ) : building && build?.summary ? (
         <p dir="auto" className="text-muted-foreground">{build.summary}</p>
-      ) : reason ? (
-        <WorkflowReason reason={reason} />
+      ) : displayReason ? (
+        <WorkflowReason reason={displayReason} />
       ) : null}
 
       {buildStatus === 'failed' && build && build.errors.length > 0 ? (
@@ -291,7 +395,7 @@ export function RequirementWorkflowCard({
 
       {canConfirm || drifted ? (
         <div data-app-studio-plan-card="true" className="space-y-2 pt-0.5">
-          <p dir="auto">{title}</p>
+          {drifted ? <p dir="auto">{title}</p> : null}
           {drifted ? <p dir="auto" className="text-muted-foreground">{driftReasons.join(' · ')}</p> : null}
           <div className="flex justify-end">
             <Button
@@ -306,7 +410,19 @@ export function RequirementWorkflowCard({
           </div>
         </div>
       ) : canLockSpec ? (
-        <div className="flex justify-end pt-0.5">
+        <div className="flex flex-wrap items-center justify-end gap-2 pt-0.5">
+          {onInspectArchitecture && step?.stage === 'spec' ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              data-app-studio-inspect-spec="true"
+              onClick={onInspectArchitecture}
+            >
+              <Icon name="flow-chart" className="size-3.5 shrink-0" />
+              {t('studio.workflow.inspectArchitecture')}
+            </Button>
+          ) : null}
           <Button
             type="button"
             size="sm"
@@ -358,11 +474,14 @@ export function RequirementWorkflowCard({
             {!building && executedSteps.length > 0 ? (
               <ul className="space-y-1">
                 {executedSteps.map((entry) => {
-                  const durationSeconds = computeIsoDurationSeconds(entry.started_at, entry.ended_at);
+                  const durationSeconds = stepDurationSeconds(entry, data?.attempts ?? []);
+                  const isReadySpecRow = specReviewedAndWaiting && (entry.stage === 'spec' || entry.stage === 'repro');
+                  const rowDotClass = isReadySpecRow ? 'bg-[var(--status-success)]' : stepDotColor(entry.status);
+                  const rowStatusLabel = isReadySpecRow ? t('studio.workflow.awaitingConfirm') : labels[entry.status];
                   return (
                     <li key={`${entry.step_number}-${entry.stage}`} className="flex items-center justify-between gap-2 text-muted-foreground">
                       <span className="flex min-w-0 items-center gap-1.5">
-                        <span className={cn('size-1.5 shrink-0 rounded-full', stepDotColor(entry.status))} />
+                        <span className={cn('size-1.5 shrink-0 rounded-full', rowDotClass)} />
                         <span className="truncate text-foreground">{stageLabel(entry)}</span>
                       </span>
                       <span className="flex shrink-0 items-center gap-2 tabular-nums">
@@ -371,7 +490,7 @@ export function RequirementWorkflowCard({
                             {durationSeconds < 1 ? `${Math.round(durationSeconds * 1000)} ms` : formatDurationSeconds(durationSeconds)}
                           </span>
                         ) : null}
-                        <span>{labels[entry.status]}</span>
+                        <span>{rowStatusLabel}</span>
                       </span>
                     </li>
                   );
@@ -389,9 +508,13 @@ export function RequirementWorkflowCard({
                     <li key={name} className="flex items-center justify-between gap-2 text-muted-foreground">
                       <span className="flex min-w-0 items-center gap-1.5">
                         <span className={cn('size-1.5 shrink-0 rounded-full', checkDotColor(checkStatus))} />
-                        <span className="truncate font-mono typography-micro text-foreground">{name}</span>
+                        <span className="truncate font-mono typography-micro text-foreground">
+                          {formatCheckName(name, isZh)}
+                        </span>
                       </span>
-                      <span className="shrink-0 font-mono typography-micro">{checkStatus}</span>
+                      <span className="shrink-0 font-mono typography-micro">
+                        {formatCheckStatus(checkStatus, isZh)}
+                      </span>
                     </li>
                   ))}
                 </ul>

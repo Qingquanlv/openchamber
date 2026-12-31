@@ -153,6 +153,49 @@ describe('Task C2 decoupling utilities, CTA derivation, and deduplicated insight
       }),
     ).toEqual({ kind: 'generate-architecture' });
 
+    // Gate 2: server primary_cta='generate-code' after S0 confirmation & spec-review pass
+    // even while FDA lifecycle is still 'clarifying' (status promoted to 'building').
+    expect(
+      deriveStudioPrimaryCta({
+        activeChatScopeKind: 'requirement',
+        activeSliceId: 'slice-1',
+        activeTargetDir: '/workspace/.worktrees/app/slice-1',
+        activeRequirementStatus: 'building',
+        activeReq: makeReq({ status: 'building', lifecycle: 'clarifying', primaryCta: 'generate-code' }),
+        activeStageTab: 'spec',
+        buildStatus: 'idle',
+        isDeepAcceptanceRunning: false,
+      }),
+    ).toEqual({ kind: 'generate-code' });
+
+    // Server primary_cta='running' shows running CTA on preview/spec tabs while agent works
+    expect(
+      deriveStudioPrimaryCta({
+        activeChatScopeKind: 'requirement',
+        activeSliceId: 'slice-1',
+        activeTargetDir: '/workspace/.worktrees/app/slice-1',
+        activeRequirementStatus: 'building',
+        activeReq: makeReq({ status: 'building', lifecycle: 'clarifying', primaryCta: 'running' }),
+        activeStageTab: 'preview',
+        buildStatus: 'idle',
+        isDeepAcceptanceRunning: false,
+      }),
+    ).toEqual({ kind: 'running' });
+
+    // Pre-S0 clarifying slice with stale/invalid server primary_cta='generate-code' stays blocked
+    expect(
+      deriveStudioPrimaryCta({
+        activeChatScopeKind: 'requirement',
+        activeSliceId: 'slice-1',
+        activeTargetDir: '/workspace/.worktrees/app/slice-1',
+        activeRequirementStatus: 'clarifying',
+        activeReq: makeReq({ status: 'clarifying', lifecycle: 'clarifying', primaryCta: 'generate-code' }),
+        activeStageTab: 'spec',
+        buildStatus: 'idle',
+        isDeepAcceptanceRunning: false,
+      }),
+    ).toEqual({ kind: 'none' });
+
     // Once agent completes fast_api preview after an awaiting_agent_stage handoff, preview is verified
     // and primary CTA switches from generate-architecture to deep-acceptance.
     const previewReadyReq = makeReq({
