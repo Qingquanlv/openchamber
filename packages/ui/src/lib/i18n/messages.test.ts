@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 
 import { dict as enDict } from './messages/en';
+import { studioQualityI18n } from './messages/studio-quality.i18n';
+import { LOCALES } from './runtime';
 import { getCustomizableShortcutActions } from '@/lib/shortcuts';
 import { dict as esDict } from './messages/es';
 import { dict as deDict } from './messages/de';
@@ -230,9 +232,23 @@ describe('i18n dictionaries', () => {
     }
   });
 
+  test('studioQualityI18n covers all locales in key parity and has zero intersection with upstream en.ts', () => {
+    const upstreamKeys = new Set(Object.keys(enDict));
+    const studioEnKeys = Object.keys(studioQualityI18n.en).sort();
+
+    expect(Object.keys(studioQualityI18n).sort()).toEqual([...LOCALES].sort());
+    for (const [locale, dictionary] of Object.entries(studioQualityI18n)) {
+      expect(Object.keys(dictionary).sort()).toEqual(studioEnKeys);
+      expect(locale in localeDictionaries).toBe(true);
+    }
+
+    const overlapping = studioEnKeys.filter((key) => upstreamKeys.has(key));
+    expect(overlapping).toEqual([]);
+  });
+
   test('app management keys are translated with matching placeholders in all 17 locales', () => {
-    expect(enDict['studio.stage.data']).toBe('App management');
-    expect(zhCnDict['studio.stage.data']).toBe('应用管理');
+    expect(studioQualityI18n.en['studio.stage.data']).toBe('App management');
+    expect(studioQualityI18n['zh-CN']['studio.stage.data']).toBe('应用管理');
 
     const translatableKeys = [
       'studio.stage.data',
@@ -305,12 +321,12 @@ describe('i18n dictionaries', () => {
     const extractPlaceholders = (text: string): string[] =>
       [...(text.match(/\{\w+\}/g) ?? [])].sort();
 
-    for (const [locale, dictionary] of Object.entries(localeDictionaries)) {
+    for (const [locale, dictionary] of Object.entries(studioQualityI18n)) {
       for (const key of translatableKeys) {
         expect(`${locale} ${key} present: ${Boolean(dictionary[key])}`).toBe(`${locale} ${key} present: true`);
-        expect(extractPlaceholders(dictionary[key])).toEqual(extractPlaceholders(enDict[key]));
+        expect(extractPlaceholders(dictionary[key])).toEqual(extractPlaceholders(studioQualityI18n.en[key]));
         if (locale !== 'en') {
-          expect(`${locale} ${key} translated: ${dictionary[key] !== enDict[key]}`).toBe(`${locale} ${key} translated: true`);
+          expect(`${locale} ${key} translated: ${dictionary[key] !== studioQualityI18n.en[key]}`).toBe(`${locale} ${key} translated: true`);
         }
       }
       expect(dictionary['studio.appMgmt.dbEngine.postgresql']).toBe('PostgreSQL');

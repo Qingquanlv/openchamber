@@ -1,7 +1,7 @@
 import { describe, expect, spyOn, test } from 'bun:test';
 import { ensureChatsRootDirectory } from '@/lib/chatDirectories';
 import { opencodeClient } from '@/lib/opencode/client';
-import type { I18nKey, I18nParams } from '@/lib/i18n/store';
+import { formatMessage, type I18nKey, type I18nParams } from '@/lib/i18n/store';
 import { acmeTrackerDescriptor, linearLikeTrackerDescriptor } from '@/lib/trackers/descriptor.fixture';
 import { acmeDescriptor, githubLikeDescriptor, gitlabLikeDescriptor } from '@/lib/source-control/providers/descriptor.fixture';
 import { buildSettingsSearchResults, SETTINGS_ANCHOR_PAGES } from './search';
@@ -86,7 +86,7 @@ describe('settings search', () => {
 
   test('finds the custom endpoint API format by its localized label wherever the editable endpoint shows', () => {
     const label = ukDict['settings.classification.custom.format.label'];
-    const found = (ctx: typeof runtimeCtx) => buildSettingsSearchResults({ query: label, runtimeCtx: ctx, t: (key) => ukDict[key], getPageTitle: (page) => page })
+    const found = (ctx: typeof runtimeCtx) => buildSettingsSearchResults({ query: label, runtimeCtx: ctx, t: (key) => formatMessage(ukDict, key), getPageTitle: (page) => page })
       .some((result) => result.id === 'providers.classification.format' && result.page === 'providers');
     expect(found({ ...runtimeCtx, routingAvailable: true })).toBe(true);
     expect(found(runtimeCtx)).toBe(false);
@@ -138,7 +138,7 @@ describe('settings search', () => {
               dictationEnabled: enabled,
             });
             for (const query of ['endpoint path', 'custom endpoint', 'resource path', ukDict['settings.voice.page.field.endpointPath']]) {
-              const results = buildSettingsSearchResults({ query, runtimeCtx: context, t: (key) => ukDict[key], getPageTitle: (page) => page });
+              const results = buildSettingsSearchResults({ query, runtimeCtx: context, t: (key) => formatMessage(ukDict, key), getPageTitle: (page) => page });
               const ids = results.map((result) => result.id);
               expect(ids.includes('voice.tts-endpoint-path')).toBe(enabled && custom && !context.isVSCode);
               expect(ids.includes('voice.stt-endpoint-path')).toBe(enabled && custom && !context.isVSCode);

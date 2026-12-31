@@ -6,7 +6,7 @@ import type { Root } from 'react-dom/client';
 import { I18nProvider } from '@/lib/i18n';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { setTranscriptionPrompt } from '@/stores/useTranscriptionPromptStore';
-import { useI18nStore } from '@/lib/i18n/store';
+import { formatMessage, useI18nStore } from '@/lib/i18n/store';
 import { dict as ukDict } from '@/lib/i18n/messages/uk';
 import { switchRuntimeEndpoint } from '@/lib/runtime-switch';
 import { buildSettingsSearchResults } from '@/lib/settings/search';
@@ -115,7 +115,7 @@ describe('VoiceSettings endpoint paths', () => {
     });
     const results = () => buildSettingsSearchResults({
       query: ukDict['settings.voice.page.field.endpointPath'],
-      t: (key) => ukDict[key], getPageTitle: (page) => page,
+      t: (key) => formatMessage(ukDict, key), getPageTitle: (page) => page,
       runtimeCtx: {
         isVSCode: false, isWeb: true, isDesktop: false, isMobile: false,
         isDesktopLocalOrigin: false, isMac: false, isWindows: false, isLinux: false,

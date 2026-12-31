@@ -1,4 +1,3 @@
-import { studioQualityI18n } from './studio-quality.i18n';
 import type { LocaleDictionary } from './en';
 import { settingsDict } from './fr.settings';
 import { linearIssuePickerI18n } from './linear-issue-picker.i18n';
@@ -239,7 +238,6 @@ export const dict: LocaleDictionary = {
   'gitView.publish.stale': 'La branche ou ses remotes ont changé entre-temps. Rien n’a été poussé ; choisissez à nouveau où pousser.',
   'gitView.publish.cancelled': 'Push annulé. Rien n’a été envoyé.',
   'gitView.publish.succeeded': 'Poussé',
-  ...studioQualityI18n['fr'],
   ...linearIssuePickerI18n.fr,
   ...machineWorkI18n.fr,
   ...referencePickerI18n.fr,

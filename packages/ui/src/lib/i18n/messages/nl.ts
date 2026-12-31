@@ -1,4 +1,3 @@
-import { studioQualityI18n } from './studio-quality.i18n';
 import type { LocaleDictionary } from './en';
 import { settingsDict } from './nl.settings';
 import { linearIssuePickerI18n } from './linear-issue-picker.i18n';
@@ -239,7 +238,6 @@ export const dict: LocaleDictionary = {
   ...settingsDict,
   ...selectionApprovalI18n.nl,
   ...pendingSteerI18n.nl,
-  ...studioQualityI18n['nl'],
   ...linearIssuePickerI18n.nl,
   ...machineWorkI18n.nl,
   ...referencePickerI18n.nl,

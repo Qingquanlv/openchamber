@@ -1,4 +1,3 @@
-import { studioQualityI18n } from './studio-quality.i18n';
 import type { I18nKey } from './en';
 import { settingsDict } from './pt-BR.settings';
 import { linearIssuePickerI18n } from './linear-issue-picker.i18n';
@@ -249,7 +248,6 @@ export const dict: Record<I18nKey, string> = {
   'gitView.publish.stale': 'A branch ou seus remotos mudaram nesse meio-tempo. Nada foi enviado; escolha de novo para onde fazer push.',
   'gitView.publish.cancelled': 'Push cancelado. Nada foi enviado.',
   'gitView.publish.succeeded': 'Push feito',
-  ...studioQualityI18n['pt-BR'],
   ...linearIssuePickerI18n['pt-BR'],
   ...machineWorkI18n['pt-BR'],
   ...referencePickerI18n['pt-BR'],

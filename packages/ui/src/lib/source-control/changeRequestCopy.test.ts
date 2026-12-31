@@ -1,8 +1,10 @@
 import { describe, expect, test } from 'bun:test';
-import { dict } from '@/lib/i18n/messages/en';
+import { dict as enDict } from '@/lib/i18n/messages/en';
 import { changeRequestCopy, changeRequestCopyKeys } from './changeRequestCopy';
 import { githubLikeDescriptor, gitlabLikeDescriptor } from './providers/descriptor.fixture';
 import { changeRequestTermOfUrl, createRepositoryUrlMatcher } from './repositoryUrlMatcher';
+
+const dict: Record<string, string> = enDict;
 
 describe('change request copy', () => {
   test('speaks of merge requests on GitLab and leaves every other host and message alone', () => {

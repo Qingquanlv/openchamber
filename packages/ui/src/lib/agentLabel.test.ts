@@ -3,10 +3,10 @@ import { describe, expect, test } from 'bun:test';
 import { agentLabel } from './agentLabel';
 import { dict as en } from './i18n/messages/en';
 import { dict as uk } from './i18n/messages/uk';
-import type { I18nKey } from './i18n/store';
+import { formatMessage, type I18nKey } from './i18n/store';
 
-const english = (key: I18nKey) => en[key];
-const ukrainian = (key: I18nKey) => uk[key];
+const english = (key: I18nKey) => formatMessage(en, key);
+const ukrainian = (key: I18nKey) => formatMessage(uk, key);
 
 describe('agentLabel', () => {
     test('prefers the display name', () => {
