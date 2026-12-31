@@ -16,6 +16,7 @@ export type NativeContext = {
     readonly overlays?: OverlaySink;
     readonly i18n: I18nValue;
     readonly device: DeviceInfo;
+    readonly mobileStudio?: boolean;
     readonly directory: string | undefined;
     readonly sessionId: string;
     readonly settings?: {

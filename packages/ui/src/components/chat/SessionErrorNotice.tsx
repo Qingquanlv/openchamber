@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { ErrorResponseDetails } from '@/components/chat/ErrorResponseDetails';
 import { useI18n } from '@/lib/i18n';
 import { showOpenCodeStatus } from '@/lib/openCodeStatus';
+import { MobileStudioChatContext } from '@/components/app-studio/host/mobileStudio';
 import { DiagnosticDialogAvailableContext } from '@/lib/diagnostics/dialog-availability';
 import { getLastConversationMessage, type Message, type Part, type Session, type StructuredError } from '@/lib/opencode/model';
 import { useLatestSessionError } from '@/sync/notification-store';
@@ -108,6 +109,7 @@ const useLastMessageState = (sessionId: string, directory?: string): LastMessage
 
 export const SessionErrorNotice: React.FC<SessionErrorNoticeProps> = ({ sessionId, directory }) => {
   const { t } = useI18n();
+  const mobileStudio = React.useContext(MobileStudioChatContext);
   const diagnosticDialogAvailable = React.useContext(DiagnosticDialogAvailableContext);
   const latestError = useLatestSessionError(sessionId);
   const status = useSessionStatus(sessionId, directory);
@@ -153,10 +155,13 @@ export const SessionErrorNotice: React.FC<SessionErrorNoticeProps> = ({ sessionI
   if (!reportedError && !storedFailureApplies && !unanswered) return null;
 
   let title: string;
-  let detail: string;
-  let hasDetails = true;
+  let detail: string | undefined;
+  let hasDetails = false;
   let responseBody: string | null = null;
-  if (reportedError) {
+  if (mobileStudio) {
+    const interrupted = storedFailureApplies && storedFailure.outcome === 'interrupted';
+    title = t(unanswered ? 'studio.chat.noReply' : interrupted ? 'studio.chat.replyStopped' : 'studio.chat.replyFailed');
+  } else if (reportedError) {
     title = t('chat.sessionError.title');
     hasDetails = Boolean(reportedError.error?.message);
     const message = reportedError.error?.message ?? t('chat.sessionError.noDetails');
@@ -175,7 +180,6 @@ export const SessionErrorNotice: React.FC<SessionErrorNoticeProps> = ({ sessionI
     detail = storedFailure.parentToolError ?? t('chat.sessionError.noDetails');
   } else {
     title = t('chat.sessionError.noReply');
-    hasDetails = false;
     detail = t('chat.sessionError.noDetails');
   }
 
@@ -189,12 +193,12 @@ export const SessionErrorNotice: React.FC<SessionErrorNoticeProps> = ({ sessionI
           <Icon name="error-warning" className="size-3.5 shrink-0 text-[var(--status-error)]" />
           <span className="typography-meta font-medium text-foreground">{title}</span>
         </div>
-        <LongErrorText text={detail} buttonClassName="ms-[0.875rem]">
+        {detail && <LongErrorText text={detail} buttonClassName="ms-[0.875rem]">
           {(visibleText) => (
             <div className="mt-1 ps-[1.375rem] typography-meta text-muted-foreground break-words">{visibleText}</div>
           )}
-        </LongErrorText>
-        {!hasDetails && diagnosticDialogAvailable ? (
+        </LongErrorText>}
+        {!mobileStudio && !hasDetails && diagnosticDialogAvailable ? (
           <div className="ps-[1.375rem]">
             <Button
               variant="link"

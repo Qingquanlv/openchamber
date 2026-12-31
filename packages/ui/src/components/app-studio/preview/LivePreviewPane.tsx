@@ -63,6 +63,7 @@ interface LivePreviewPaneProps {
   enabled?: boolean;
   onRetry?: () => void;
   draftPrototypeUrl?: string | null;
+  primaryCtaKind?: string;
   toolbarContainer?: HTMLElement | null;
   drawerTarget?: string | null;
 }
@@ -71,6 +72,7 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
   enabled = true,
   onRetry,
   draftPrototypeUrl = null,
+  primaryCtaKind,
   toolbarContainer = null,
   drawerTarget,
 }) => {
@@ -628,7 +630,15 @@ export const LivePreviewPane: React.FC<LivePreviewPaneProps> = ({
           data-draft-prototype-banner="true"
           className="flex shrink-0 items-center justify-between gap-2 border-b border-edge-muted bg-muted/20 px-3 py-1 typography-micro text-muted-foreground"
         >
-          <span className="truncate">草稿 HTML 原型预览 · 确认页面设计后可点击右上角生成架构设计</span>
+          <span className="truncate">
+            {primaryCtaKind === 'running'
+              ? '草稿 HTML 原型预览 · 正在生成架构契约或代码，代码就绪后自动切换为真实预览'
+              : primaryCtaKind === 'generate-code'
+                ? '草稿 HTML 原型预览 · 架构与契约已就绪，请切到「架构设计」审阅并点击「确认架构并生成代码」'
+                : primaryCtaKind === 'none'
+                  ? '草稿 HTML 原型预览 · 代码实现并验证通过后将切换为真实应用预览'
+                  : '草稿 HTML 原型预览 · 确认页面设计后可点击右上角「生成架构设计」'}
+          </span>
         </div>
       ) : null}
 

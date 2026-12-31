@@ -2,13 +2,17 @@ import React from 'react';
 import { StudioQueryBody } from './StudioQueryBody';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
+import { Spinner } from '@/components/ui/spinner';
 import { useFeatureDiagramHub, type FlatCaseFlowItem } from '@/hooks/useAppStudioDataBackend';
+import { useAppStudioRunInsights } from '@/hooks/useAppStudioRunInsights';
 import { resolveFilePathWithinDirectory } from '@/hooks/useAppStudioUiUtils';
 import { stripSourceLineSuffix } from '@/lib/app-studio/appStudioUtils';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
+import { currentWorkflowStep, useWorkflowLabels } from '../insights/workflowProgress';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
 import { resolvePreviewWorkspaceKey, useAppStudioStageStore } from '@/stores/useAppStudioStageStore';
+import { MobileStudioChatContext } from '../host/mobileStudio';
 import { useFilesViewTabsStore } from '@/stores/useFilesViewTabsStore';
 import {
   useInlineCommentDraftStore,
@@ -60,6 +64,7 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps & { workspac
   const [selectedCaseId, setSelectedCaseId] = React.useState<string | null>(null);
   const [lastPinnedHint, setLastPinnedHint] = React.useState<string | null>(null);
 
+  const mobile = React.useContext(MobileStudioChatContext);
   const setActiveStageTab = useAppStudioStore((state) => state.setActiveStageTab);
   const setPreviewPath = useAppStudioStore((state) => state.setPreviewPath);
 
@@ -72,6 +77,76 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps & { workspac
   });
 
   const detached = previewMode === 'detached';
+  const { data: insightsData } = useAppStudioRunInsights({
+    enabled: Boolean(sliceId && targetDirectory && !detached),
+    targetDirectory,
+    sliceId,
+  });
+  const { stageLabel } = useWorkflowLabels();
+  const architectureBanner = React.useMemo(() => {
+    if (detached || !sliceId || !insightsData || insightsData.sliceId !== sliceId || !insightsData.workflowStepsComplete) {
+      return null;
+    }
+    const steps = insightsData.workflowSteps;
+    const clarify = steps.find((entry) => entry.stage === 'clarify');
+    const spec = steps.find((entry) => entry.stage === 'spec' || entry.stage === 'repro' || entry.stage === 'pin');
+    const review = steps.find((entry) => entry.stage === 'spec-review');
+    const current = currentWorkflowStep(steps);
+    const clarifySettled = !clarify || clarify.status === 'passed' || clarify.status === 'skipped';
+    if (!clarifySettled) {
+      const hasDraftDelta = Boolean(
+        data?.features.some((feature) => feature.change === 'added' || feature.change === 'modified'),
+      );
+      return hasDraftDelta
+        ? {
+            tone: 'draft' as const,
+            title: 'S0 架构草稿 · 待确认页面',
+            detail: '当前仅展示初步架构草稿；在「页面预览」确认页面并点击「生成架构设计」后，将生成完整骨架与时序用例。',
+          }
+        : {
+            tone: 'draft' as const,
+            title: '页面原型阶段 · 尚未生成系统架构',
+            detail: '下方仅展示项目存量基线结构。请先在「页面预览」确认页面原型并点击「生成架构设计」，系统将基于确认页面生成完整架构、骨架与时序用例。',
+          };
+    }
+    const specSealed = Boolean(
+      (spec && spec.status === 'passed' && (!review || review.status === 'passed' || review.status === 'skipped')) ||
+        ['spec_sealed', 'verified', 'finalized'].includes(insightsData.lifecycle.toLowerCase()),
+    );
+    if (specSealed) {
+      return {
+        tone: 'sealed' as const,
+        title: '架构与契约已锁定',
+        detail: insightsData.lifecycle === 'finalized' ? '当前需求已完成交付归档。' : '已进入代码实现与验证阶段。',
+      };
+    }
+    if (spec?.status === 'waiting' && (!review || review.status === 'passed' || review.status === 'skipped')) {
+      return {
+        tone: 'ready' as const,
+        title: '架构与契约设计已完成',
+        detail: '独立评审已通过，审阅无误后可点击顶部或会话中的「确认架构并生成代码」。',
+      };
+    }
+    if (current?.status === 'running') {
+      return {
+        tone: 'running' as const,
+        title: `架构与契约生成中 · ${stageLabel(current)}`,
+        detail: '正在补全骨架、接口契约与时序用例流程图，完成后会提示确认并生成代码。',
+      };
+    }
+    if (current && (current.status === 'failed' || current.status === 'blocked')) {
+      return {
+        tone: 'warning' as const,
+        title: `${stageLabel(current)}未通过`,
+        detail: '正在或等待修补评审发现的问题，请在左侧会话查看详情。',
+      };
+    }
+    return {
+      tone: 'draft' as const,
+      title: '架构与契约整理中',
+      detail: '骨架与时序用例尚未完成评审，请在左侧会话推进或查看进度。',
+    };
+  }, [data, detached, insightsData, sliceId, stageLabel]);
   const choice = useAppStudioStageStore((state) => state.diagramRoleByWorkspace[workspace]);
   const accounts = useAppStudioStageStore((state) =>
     detached ? null : state.previewAuthByDir[targetDirectory]?.actors,
@@ -356,6 +431,31 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps & { workspac
         </div>
       </div>
 
+      {architectureBanner ? (
+        <div
+          role="status"
+          data-architecture-phase-banner={architectureBanner.tone}
+          className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-0.5 border-b border-edge-muted bg-muted/20 px-3 py-1.5 typography-micro text-muted-foreground"
+        >
+          {architectureBanner.tone === 'running' ? (
+            <Spinner className="size-3 shrink-0 text-[var(--status-info)]" aria-hidden />
+          ) : (
+            <span
+              className={cn(
+                'size-1.5 shrink-0 rounded-full',
+                architectureBanner.tone === 'ready' || architectureBanner.tone === 'sealed'
+                  ? 'bg-[var(--status-success)]'
+                  : architectureBanner.tone === 'warning'
+                    ? 'bg-[var(--status-error)]'
+                    : 'bg-[var(--status-warning)]',
+              )}
+            />
+          )}
+          <span className="font-medium text-foreground">{architectureBanner.title}</span>
+          <span className="truncate">{architectureBanner.detail}</span>
+        </div>
+      ) : null}
+
       {lastPinnedHint ? (
         <div
           data-spec-pinned-hint="true"
@@ -532,6 +632,14 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps & { workspac
                         title={caseSource.ok ? caseSource.relativePath : caseSource.reason}
                         onClick={() => {
                           if (!caseSource.ok) return;
+                          if (mobile) {
+                            useAppStudioStageStore.getState().openCodeDrawer({
+                              mode: 'file',
+                              filePath: caseSource.relativePath,
+                              targetDirectory: caseSource.rootDirectory,
+                            });
+                            return;
+                          }
                           useFilesViewTabsStore.getState().setSelectedPath(caseSource.rootDirectory, caseSource.resolvedPath);
                           setActiveStageTab('code');
                         }}

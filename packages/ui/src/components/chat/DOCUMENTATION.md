@@ -84,6 +84,9 @@ OpenCode access.
   turn as failed.
 - An error boundary recovers only a fallback that already exists when the
   session changes, preserving an error first caught in the new session.
+- Hosted mobile Studio keeps partial replies, reports stops and failures in the
+  active language, and leaves provider payloads and diagnostic controls out of
+  the transcript. The project workflow card owns detailed verification results.
 - Session error feedback waits for a successful status snapshot before treating
   an absent status as idle. Synthetic and switch records cannot hide an
   unanswered conversation prompt, and an inline assistant error is not repeated.

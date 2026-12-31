@@ -1,6 +1,7 @@
 import React from 'react';
 import { useShallow } from 'zustand/react/shallow';
 
+import { MobileStudioChatContext } from '@/components/app-studio/host/mobileStudio';
 import { useDeviceInfo } from '@/lib/device';
 import { useI18n } from '@/lib/i18n';
 import { useUIStore } from '@/stores/useUIStore';
@@ -14,6 +15,7 @@ import { useNoticeEnvironment } from './rows/noticeEnvironment';
 export const useNativeContext = (hub: IslandHub, sessionId: string, directory: string | undefined): NativeContext => {
     const i18n = useI18n();
     const device = useDeviceInfo();
+    const mobileStudio = React.useContext(MobileStudioChatContext) !== null;
     const toolRows = useNativeToolRowsEnvironment(directory);
     const user = useNativeUserEnvironment(directory);
     const assistant = useNativeAssistantEnvironment(sessionId);
@@ -33,6 +35,7 @@ export const useNativeContext = (hub: IslandHub, sessionId: string, directory: s
         overlays: hub,
         i18n,
         device,
+        mobileStudio,
         directory,
         sessionId,
         settings,
@@ -40,5 +43,5 @@ export const useNativeContext = (hub: IslandHub, sessionId: string, directory: s
         user,
         assistant,
         notices,
-    }), [assistant, device, directory, hub, i18n, notices, sessionId, settings, toolRows, user]);
+    }), [assistant, device, directory, hub, i18n, mobileStudio, notices, sessionId, settings, toolRows, user]);
 };

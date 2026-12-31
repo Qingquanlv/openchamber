@@ -291,6 +291,11 @@
       };
 
       const canUseManifestEndpoint = async (manifestUrl, requestVersion) => {
+        // WebKit can fetch the link without the workspace cookie even after
+        // the authenticated probe succeeds. Use the in-page manifest here.
+        if (document.querySelector('meta[name="app-studio-disabled-services"][content~="pwa-install-prompt"]')) {
+          return false;
+        }
         if (typeof fetch !== 'function') {
           return false;
         }

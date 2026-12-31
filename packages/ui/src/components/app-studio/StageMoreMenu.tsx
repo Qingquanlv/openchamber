@@ -1,3 +1,5 @@
+import { useContext } from 'react';
+import { MobileStudioChatContext } from '@/components/app-studio/host/mobileStudio';
 import { Icon } from '@/components/icon/Icon';
 import {
   DropdownMenu,
@@ -24,7 +26,8 @@ export function StageMoreMenu({ targetDirectory }: StageMoreMenuProps) {
   const openCodeDrawer = useAppStudioStageStore((state) => state.openCodeDrawer);
   const label = t('documentToolbar.moreActions');
   const viewingCode = activeStageTab === 'code';
-  if (targetDirectory === undefined && !studioAppId) return null;
+  const mobileStudio = useContext(MobileStudioChatContext);
+  if (mobileStudio || (targetDirectory === undefined && !studioAppId)) return null;
 
   return (
     <DropdownMenu>

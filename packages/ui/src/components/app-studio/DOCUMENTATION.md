@@ -12,6 +12,12 @@ The host can mount its conversation picker inside `[data-studio-conversations]`.
 
 The titlebar, sidebar and new view read navigation metadata for the current app only. Concurrent reads for the same app and runtime share one request. The next read after completion or failure goes back to the host. If a different app cannot load, its controls keep the fallback links and hide the previous name and admin link. The server authorizes each operation.
 
+### Hosted mobile
+
+The web host can opt into the mobile Studio layout with the `app-studio-mobile` meta tag set to `1`. Place app navigation in `[data-studio-mobile-navigation]` and optional stage actions in `[data-studio-mobile-actions]`. A host menu button with `aria-expanded="true"` receives the first Back press. The mobile shell owns conversation selection and first-prompt intake. The Studio button opens the stage and its view switcher in a slide-in panel. Closing it unmounts the stage and preserves the draft and selected view. The active label leaves space for three 36px buttons and their 2px gaps. Sequence case sources open in the single-file viewer on phones and in Code project files on desktop. The stage uses the same project and requirement selection as chat. A request to generate code or architecture brings the composer back into view for confirmation.
+
+The mobile drawer owns one Back entry. Keep its history state when writing the preview path. During a ticket recheck, use a separate blank frame so the browser does not add an iframe navigation ahead of the drawer.
+
 ### Optional host services
 
 A host can declare `<meta name="app-studio-disabled-services" content="accounts shared-pages update-polling pwa-install-prompt">` in the document head. Each token is optional. The document keeps this choice for its lifetime, including reconnects. Without the marker all existing runtime rules apply.
@@ -20,7 +26,7 @@ The account token skips OpenChamber account status and machine consent. The shar
 
 Hosts that ship OpenChamber in a managed image can set `update-polling` to skip automatic OpenChamber update checks. Probing package managers during startup can block the server long enough for a local folder check to time out. Manual checks, desktop download events and OpenCode version checks keep their usual behavior.
 
-A host that serves each workspace on a different origin can set `pwa-install-prompt`. This cancels the browser’s automatic installation offer and skips the OpenChamber installation notifications on web and mobile web. A dismissal in storage would only cover one origin. The host policy leaves existing install preferences and other notifications alone.
+A host that serves each workspace on a different origin can set `pwa-install-prompt`. This cancels the browser’s automatic installation offer and skips the OpenChamber installation notifications on web and mobile web. A dismissal in storage would only cover one origin. The host policy leaves existing install preferences and other notifications alone. Place the meta tag before the first script in the parent page to use the local manifest. This avoids a second request that WebKit can send without the workspace cookie.
 
 ## Invariants
 
@@ -42,9 +48,21 @@ A host that serves each workspace on a different origin can set `pwa-install-pro
 
 ## Decisions
 
+### Why the first overview can clear an agent wait
+
+A phone can first open the overview while the agent works or after it finishes. A complete, current workflow for the same slice can replace the earlier handoff wait when that exact step is running. A step already marked passed on the first read also needs the quick check to have passed. A failed or interrupted build still needs newer evidence, since a previous quick check can predate that failure.
+
+### Why a confirmed draft clears an earlier rejection
+
+An agent can fix a rejected draft in chat and confirm it without reopening the build stream. The workflow card ignores the old rejection only when a complete workflow for the same slice shows that clarification passed and clarification was the only attempted step in the failed stream. The stream starts with pending placeholders for later stages. Other failures and pending repairs retain their diagnostics. Retry and continue use the same build action, so a failed build offers only retry.
+
 ### Why Hosted Studio relocates missing-worktree sessions to the project root
 
 FDA slice merges delete the temporary slice worktree while preserving the conversation in OpenCode. In Hosted Studio (`allowMultiProject: false`, `allowDirectoryControls: false`), the container owns a single app root and exposes no sidebar or folder picker, so leaving a session on a deleted worktree either failed admission into a blank chat pane on fresh loads or locked the composer read-only. Relocating strictly in Hosted Studio after server-confirmed `'missing'` availability preserves full history and keeps the conversation writable while leaving multi-project local surfaces untouched.
+
+### Why a restored preview needs a fresh ticket
+
+The host can issue a single-use ticket while the registry is still checking who owns a port. A second check may temporarily disable the frame and cancel redemption. The browser only gets a cookie after the gateway responds. Treat each return to a live frame as a new navigation, even for the same workspace. Keep the frame blank while it waits for its own ticket. The retry control can request another ticket if the host fails.
 
 ### Why defer login until the preview opens
 

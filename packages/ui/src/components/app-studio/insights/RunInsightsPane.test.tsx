@@ -2220,6 +2220,30 @@ describe('RunInsightsPane', () => {
     expect(quality()).toContain('Needs review');
   });
 
+  test('opening the overview during implementation follows the active step after an agent handoff', async () => {
+    const { initialBuildProgress, reduceBuildStreamEvent } = await import('@/stores/appStudioStageHelpers');
+    const wait = reduceBuildStreamEvent(initialBuildProgress(), {
+      event: 'build_finished', data: { status: 'awaiting_agent_stage', blocking_step: 'implement' },
+    });
+    useAppStudioStageStore.setState({ buildStreamByWorkspace: { [workspaceKey()]: wait } });
+    mockState.keepRequirement = true;
+    mockState.insightFields = {
+      workflow_steps: [{ step_number: 6, stage: 'implement', status: 'running', attempt_count: 1 }],
+      preview_checks: {},
+    };
+    mount(<RunInsightsPane />);
+    await flushMicrotasks();
+    const hero = () => container?.querySelector('[data-flow-hero]')?.textContent;
+    expect(group(2)?.textContent).toContain('In progress');
+    expect(hero()).toContain('In progress');
+    expect(hero()).not.toContain('Continue in the original chat.');
+
+    mockState.insightFields.workflow_steps = [{ step_number: 6, stage: 'implement', status: 'waiting' }];
+    await act(async () => { container?.querySelector<HTMLButtonElement>('[data-run-insights-refresh]')?.click(); });
+    expect(group(2)?.textContent).toContain('Waiting');
+    expect(hero()).toContain('Continue in the original chat.');
+  });
+
   test('fresh scoped implementation results retire an obsolete wait or interrupted build', async () => {
     mockState.keepRequirement = true;
     mockState.insightFields = {
@@ -2236,12 +2260,31 @@ describe('RunInsightsPane', () => {
     };
     await setBuild('awaiting_agent_stage');
     expect(group(2)?.textContent).toContain('Waiting');
+    mockState.insightFields.workflow_steps = [
+      { step_number: 5, stage: 'spec-review', status: 'running' },
+      { step_number: 6, stage: 'implement', status: 'pending' },
+    ];
+    await act(async () => { container?.querySelector<HTMLButtonElement>('[data-run-insights-refresh]')?.click(); });
+    expect(group(2)?.textContent).toContain('Waiting');
     mockState.insightFields = {
       workflow_steps: [{ step_number: 6, stage: 'implement', status: 'passed' }],
       preview_checks: { service_health: 'passed' },
     };
     await act(async () => { container?.querySelector<HTMLButtonElement>('[data-run-insights-refresh]')?.click(); });
     expect(group(2)?.textContent).toContain('Passed');
+
+    // On a phone the panel may first open after the agent has already finished.
+    const { initialBuildProgress, reduceBuildStreamEvent } = await import('@/stores/appStudioStageHelpers');
+    const wait = reduceBuildStreamEvent(initialBuildProgress(), {
+      event: 'build_finished', data: { status: 'awaiting_agent_stage', blocking_step: 'implement' },
+    });
+    mount(<></>);
+    setupStudioContext({ fastPassed: true });
+    useAppStudioStageStore.setState({ buildStreamByWorkspace: { [workspaceKey()]: wait } });
+    mount(<RunInsightsPane />);
+    await flushMicrotasks();
+    expect(group(2)?.textContent).toContain('Passed');
+
     await setBuild('failed');
     expect(container?.querySelector('[data-flow-hero]')?.textContent).toContain('Needs review');
     await act(async () => { container?.querySelector<HTMLButtonElement>('[data-flow-hero] button')?.click(); });
@@ -3460,6 +3503,59 @@ describe('RunInsightsPane', () => {
     }
   });
 
+  test('a repaired draft retires the old confirmation error without hiding a current failure', async () => {
+    const { initialBuildProgress, reduceBuildStreamEvent } = await import('@/stores/appStudioStageHelpers');
+    const renderFailure = (stage: string) => {
+      const errors = ['Invalid route'];
+      const failed = reduceBuildStreamEvent(initialBuildProgress(), {
+        event: 'stage_finished', data: { stage, valid: false, sealed: false, errors },
+      });
+      const build = reduceBuildStreamEvent(failed, {
+        event: 'build_finished', data: { status: 'failed', summary: 'Failed build', errors },
+      });
+      mount(
+        <RequirementWorkflowCard
+          key={stage}
+          sliceId="cart-coupon"
+          targetDirectory="/workspace/.worktrees/shop-app/cart-coupon"
+          title="Cart coupon flow"
+          requirementStatus="clarifying"
+          build={build}
+          sessionBusy={false}
+          driftReasons={[]}
+          onConfirm={() => {}}
+        />,
+      );
+    };
+    mockState.insightFields = { workflow_steps: [
+      { step_number: 1, stage: 'clarify', status: 'waiting' },
+      { step_number: 2, stage: 'ignite', status: 'pending' },
+    ] };
+    renderFailure('clarify');
+    await waitForCondition(() => Boolean(container?.querySelector('[data-app-studio-workflow="clarify"]')));
+    expect(container?.textContent).toContain('Invalid route');
+    expect(container?.querySelector('[data-app-studio-retry-build]')).not.toBeNull();
+
+    mockState.insightFields.workflow_steps = [
+      { step_number: 1, stage: 'clarify', status: 'passed' },
+      { step_number: 2, stage: 'ignite', status: 'pending' },
+    ];
+    await act(async () => {
+      container?.querySelector<HTMLButtonElement>('[data-app-studio-workflow-refresh]')?.click();
+    });
+    await waitForCondition(() => Boolean(container?.querySelector('[data-app-studio-workflow="ignite"]')));
+    expect(container?.querySelector('[data-app-studio-resume-build]')).not.toBeNull();
+    expect(container?.textContent).not.toContain('Invalid route');
+    expect(container?.textContent).not.toContain('Failed build');
+    expect(container?.querySelector('[data-app-studio-retry-build]')).toBeNull();
+
+    renderFailure('ignite');
+    await waitForCondition(() => Boolean(container?.querySelector('[data-app-studio-workflow="ignite"]')));
+    expect(container?.textContent).toContain('Invalid route');
+    expect(container?.querySelector('[data-app-studio-retry-build]')).not.toBeNull();
+    expect(container?.querySelector('[data-app-studio-resume-build]')).toBeNull();
+  });
+
   test('RequirementWorkflowCard renders continue-build button when S0 is confirmed and ignite is pending idle', async () => {
     const { appStudioApi } = await import('@/lib/app-studio/apiClient');
     const { runInsightsSchema } = await import('@/lib/app-studio/apiSchemas');
@@ -3622,6 +3718,7 @@ describe('RunInsightsPane', () => {
     );
 
     try {
+      let inspectClicks = 0;
       mount(
         <RequirementWorkflowCard
           key="spec-waiting"
@@ -3635,14 +3732,24 @@ describe('RunInsightsPane', () => {
           onConfirm={() => {
             confirmClicks += 1;
           }}
+          onInspectArchitecture={() => {
+            inspectClicks += 1;
+          }}
         />,
       );
       await waitForCondition(() => Boolean(container?.querySelector('[data-app-studio-lock-spec="true"]')));
       const lockBtn = container?.querySelector<HTMLButtonElement>('[data-app-studio-lock-spec="true"]');
-      expect(lockBtn?.textContent).toContain('Lock contracts & cases');
+      expect(lockBtn?.textContent).toContain('Confirm & build code');
+      expect(container?.textContent).toContain('Architecture & contracts ready');
+      expect(container?.textContent).toContain('Gate 2 · Confirm');
+      expect(container?.textContent).toContain('Prototype confirmed');
+      const inspectBtn = container?.querySelector<HTMLButtonElement>('[data-app-studio-inspect-spec="true"]');
+      expect(inspectBtn).not.toBeNull();
       await act(async () => {
+        inspectBtn?.click();
         lockBtn?.click();
       });
+      expect(inspectClicks).toBe(1);
       expect(confirmClicks).toBe(1);
 
       mode = 'repro-waiting';
@@ -3660,7 +3767,7 @@ describe('RunInsightsPane', () => {
         />,
       );
       await waitForCondition(() =>
-        Boolean(container?.querySelector('[data-app-studio-lock-spec="true"]')?.textContent?.includes('Lock reproduction')),
+        Boolean(container?.querySelector('[data-app-studio-lock-spec="true"]')?.textContent?.includes('Confirm repro & fix')),
       );
 
       mode = 'review-pending';
@@ -3681,6 +3788,186 @@ describe('RunInsightsPane', () => {
       expect(container?.querySelector('[data-app-studio-lock-spec="true"]')).toBeNull();
     } finally {
       getInsightsSpy.mockRestore();
+    }
+  });
+
+  test('RequirementWorkflowCard sums interleaved attempt durations, omits skipped checks, and shows ready-to-confirm spec row', async () => {
+    const { appStudioApi } = await import('@/lib/app-studio/apiClient');
+    const { runInsightsSchema } = await import('@/lib/app-studio/apiSchemas');
+    const getInsightsSpy = spyOn(appStudioApi, 'getInsights').mockImplementation(async (target, slice) =>
+      runInsightsSchema.parse({
+        ...buildInsightsResponse(slice ?? null, target),
+        lifecycle: 'clarifying',
+        quality_baseline_progress: {
+          python_ruff: 'completed',
+          frontend_tsc: 'skipped',
+          openapi_fuzz: 'skipped',
+        },
+        attempts: [
+          {
+            order: 1,
+            role: 'spec-author',
+            stage: 'spec',
+            session_id: 'att-1',
+            state: 'completed',
+            started_at: '2026-12-31T06:00:00Z',
+            finished_at: '2026-12-31T06:02:00Z',
+          },
+          {
+            order: 2,
+            role: 'reviewer',
+            stage: 'spec-review',
+            session_id: 'att-2',
+            state: 'failed',
+            started_at: '2026-12-31T06:02:00Z',
+            finished_at: '2026-12-31T06:03:00Z',
+          },
+          {
+            order: 3,
+            role: 'spec-author',
+            stage: 'spec',
+            session_id: 'att-3',
+            state: 'completed',
+            started_at: '2026-12-31T06:03:00Z',
+            finished_at: '2026-12-31T06:06:00Z',
+          },
+          {
+            order: 4,
+            role: 'reviewer',
+            stage: 'spec-review',
+            session_id: 'att-4',
+            state: 'completed',
+            started_at: '2026-12-31T06:06:00Z',
+            finished_at: '2026-12-31T06:07:00Z',
+          },
+        ],
+        workflow_steps: [
+          {
+            step_number: 1,
+            stage: 'clarify',
+            label_zh: '需求与原型架构',
+            label_en: 'Design & clarify',
+            execution_kind: 'agent',
+            status: 'passed',
+            attempt_count: 1,
+            started_at: '2026-12-31T05:59:59.990Z',
+            ended_at: '2026-12-31T06:00:00.000Z',
+            summary: 'clarify_ok',
+            output_refs: [],
+          },
+          {
+            step_number: 4,
+            stage: 'spec',
+            label_zh: '生成契约与用例',
+            label_en: 'Contract & cases',
+            execution_kind: 'agent',
+            status: 'waiting',
+            attempt_count: 2,
+            attempt_orders: [1, 3],
+            started_at: '2026-12-31T06:00:00Z',
+            ended_at: '2026-12-31T06:06:00Z',
+            summary: '架构与契约评审已通过，请审阅后点击「确认架构并生成代码」。',
+            output_refs: [],
+          },
+          {
+            step_number: 5,
+            stage: 'spec-review',
+            label_zh: '契约评审',
+            label_en: 'Contract review',
+            execution_kind: 'agent',
+            status: 'passed',
+            attempt_count: 2,
+            attempt_orders: [2, 4],
+            started_at: '2026-12-31T06:02:00Z',
+            ended_at: '2026-12-31T06:07:00Z',
+            summary: '',
+            output_refs: [],
+          },
+        ],
+      }),
+    );
+
+    try {
+      mount(
+        <RequirementWorkflowCard
+          key="interleaved-gate2"
+          sliceId="cart-coupon"
+          targetDirectory="/workspace/.worktrees/shop-app/cart-coupon"
+          title="Cart coupon flow"
+          requirementStatus="building"
+          build={undefined}
+          sessionBusy={false}
+          driftReasons={[]}
+          onConfirm={() => {}}
+        />,
+      );
+      await waitForCondition(() => Boolean(container?.querySelector('[data-app-studio-lock-spec="true"]')));
+      const detailsText = container?.querySelector('[data-app-studio-workflow-details="true"]')?.textContent ?? '';
+      expect(detailsText).not.toContain('10 ms');
+      expect(detailsText).toContain('Ready · Confirm');
+      expect(detailsText).toContain('5m 00s');
+      expect(detailsText).toContain('2m 00s');
+      expect(detailsText).toContain('python_ruff');
+      expect(detailsText).not.toContain('frontend_tsc');
+      expect(detailsText).not.toContain('openapi_fuzz');
+    } finally {
+      getInsightsSpy.mockRestore();
+    }
+  });
+
+  test('confirmAndStartBuild dispatches Gate 1 prototype-to-architecture prompt when build stream awaits clarify', async () => {
+    const { opencodeClient } = await import('@/lib/opencode/client');
+    const { useSelectionStore } = await import('@/sync/selection-store');
+    mockState.keepRequirement = true;
+    setupStudioContext();
+    useSelectionStore.getState().saveSessionModelSelection('ses-cart-main', 'openai', 'model-a');
+    const { appStudioApi } = await import('@/lib/app-studio/apiClient');
+    const sendSpy = spyOn(opencodeClient, 'sendMessage').mockResolvedValue('ok');
+    const buildSpy = spyOn(appStudioApi, 'buildSliceStream').mockImplementation(async (_slice, _input, emit) => {
+      emit({
+        event: 'stage_progress',
+        data: {
+          blocking_step: 'clarify',
+          steps: [
+            { stage: 'clarify', status: 'waiting' },
+            { stage: 'ignite', status: 'pending' },
+          ],
+        },
+      });
+      emit({
+        event: 'build_finished',
+        data: {
+          status: 'awaiting_agent_stage',
+          passed: true,
+          blocking_step: 'clarify',
+          pending_action: {
+            kind: 'awaiting_agent_stage',
+            target_role: null,
+            tool_or_endpoint: 'fda_confirm_s0',
+            reason: 'Prototype confirmed (Gate 1)',
+          },
+        },
+      });
+    });
+
+    try {
+      await useAppStudioStageStore.getState().confirmAndStartBuild(
+        'cart-coupon',
+        '/workspace/.worktrees/shop-app/cart-coupon',
+        '/workspace/shop-app',
+      );
+      expect(sendSpy).toHaveBeenCalledTimes(1);
+      const sent = sendSpy.mock.calls[0][0];
+      expect(sent.id).toBe('ses-cart-main');
+      expect(sent.text).toContain('门禁 1 已通过');
+      expect(sent.text).toContain('.fda/drafts/cart-coupon/prototype/index.html');
+      expect(sent.text).toContain('fda_compile_intent');
+      expect(sent.text).toContain('fda_confirm_s0');
+      expect(sent.text).toContain('spec-author');
+      expect(sent.text).toContain('spec-review');
+    } finally {
+      sendSpy.mockRestore();
+      buildSpy.mockRestore();
     }
   });
 });

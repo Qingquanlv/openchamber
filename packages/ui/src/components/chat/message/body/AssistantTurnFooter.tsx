@@ -2,7 +2,7 @@ import React from 'react';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { MobileOverlayPanel } from '@/components/ui/MobileOverlayPanel';
-import { MobileSheetRow } from '@/components/ui/MobileSheetList';
+import { MobileMessageAction } from './MobileMessageAction';
 import { Icon } from '@/components/icon/Icon';
 import { ProviderLogo } from '@/components/ui/ProviderLogo';
 import type { TurnGroupingContext } from '../../lib/turns/types';
@@ -125,17 +125,15 @@ export const AssistantTurnFooter = ({
                 </div>
             ) : null}
             {footerSheetActions.map((action) => (
-                <MobileSheetRow
+                <MobileMessageAction
                     key={action.id}
-                    disabled={action.disabled}
-                    leading={<span className="flex size-4 flex-shrink-0 items-center justify-center text-muted-foreground [&>svg]:size-4">{action.icon}</span>}
+                    action={action}
+                    icon={action.icon}
                     onClick={() => {
                         setActionSheetOpen(false);
                         action.onSelect();
                     }}
-                >
-                    {action.label}
-                </MobileSheetRow>
+                />
             ))}
         </MobileOverlayPanel>
     );

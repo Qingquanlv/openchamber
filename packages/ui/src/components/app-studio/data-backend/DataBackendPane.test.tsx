@@ -2124,6 +2124,38 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
     expect(container?.textContent).toContain('当前筛选条件下暂无关联用例');
   });
 
+  const openSequenceCase = async (onReturnToChat: (() => void) | null) => {
+    useAppStudioStore.setState({ activeStageTab: 'spec' });
+    const { MobileStudioChatContext } = await import('../host/mobileStudio');
+    mount(
+      <MobileStudioChatContext.Provider value={onReturnToChat}>
+        <AppStudioStage />
+      </MobileStudioChatContext.Provider>,
+    );
+    await flushMicrotasks();
+    await act(async () => {
+      container?.querySelector<HTMLButtonElement>('[data-diagram-mode="flowchart"]')?.click();
+    });
+    await waitForCondition(() => Boolean(container?.querySelector('[data-case-item="reject_expired_coupon"]')));
+    await act(async () => {
+      container?.querySelector<HTMLButtonElement>('[data-case-item="reject_expired_coupon"]')?.click();
+    });
+    await act(async () => {
+      container?.querySelector<HTMLButtonElement>('[data-case-open-source]')?.click();
+    });
+  };
+
+  test('opens the selected sequence case as one file without leaving the mobile architecture panel', async () => {
+    await openSequenceCase(() => {});
+    expect(useAppStudioStore.getState().activeStageTab).toBe('spec');
+    expect(container?.querySelector('[data-code-workspace-pane]')).toBeNull();
+    const stage = useAppStudioStageStore.getState();
+    expect(stage.codeDrawerOpen).toBe(true);
+    expect(stage.codeDrawerMode).toBe('file');
+    expect(stage.codeDrawerFilePath).toBe('qa/slices/cart-coupon/expired-coupon.case.yaml');
+    expect(stage.codeDrawerTargetDirectory).toBe('/workspace/.worktrees/shop-app/cart-coupon');
+  });
+
   test('opens the selected sequence case in Code project files without replacing other tabs', async () => {
     const { useFilesViewTabsStore } = await import('@/stores/useFilesViewTabsStore');
     const { byRoot, setSelectedPath } = useFilesViewTabsStore.getState();
@@ -2132,19 +2164,7 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
     const source = `${root}/qa/slices/cart-coupon/expired-coupon.case.yaml`;
     try {
       setSelectedPath(root, previous);
-      useAppStudioStore.setState({ activeStageTab: 'spec' });
-      mount(<AppStudioStage />);
-      await flushMicrotasks();
-      await act(async () => {
-        container?.querySelector<HTMLButtonElement>('[data-diagram-mode="flowchart"]')?.click();
-      });
-      await waitForCondition(() => Boolean(container?.querySelector('[data-case-item="reject_expired_coupon"]')));
-      await act(async () => {
-        container?.querySelector<HTMLButtonElement>('[data-case-item="reject_expired_coupon"]')?.click();
-      });
-      await act(async () => {
-        container?.querySelector<HTMLButtonElement>('[data-case-open-source]')?.click();
-      });
+      await openSequenceCase(null);
 
       expect(container?.querySelector('[data-code-workspace-pane="true"]')).not.toBeNull();
       expect(container?.querySelector('[data-preview-more-trigger]')?.getAttribute('data-stage-more-active')).toBe('true');
@@ -5979,5 +5999,172 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
     expect(
       Object.values(useAppStudioStageStore.getState().diagramRoleByWorkspace).some((c) => c?.pendingPreviewActorId),
     ).toBe(false);
+  });
+
+  test('FeatureDiagramHubView shows clear architecture phase banner for Gate 2 ready and running states', async () => {
+    const { FeatureDiagramHubView } = await import('./FeatureDiagramHubView');
+    const { appStudioApi } = await import('@/lib/app-studio/apiClient');
+    const { runInsightsSchema } = await import('@/lib/app-studio/apiSchemas');
+    const dir = '/workspace/.worktrees/shop-app/arch-banner';
+    let mode: 'running' | 'ready' = 'running';
+    const insightsSpy = spyOn(appStudioApi, 'getInsights').mockImplementation(async () =>
+      runInsightsSchema.parse({
+        schema_version: '1',
+        slice_id: 'arch-banner',
+        lifecycle: 'clarifying',
+        workflow_steps:
+          mode === 'running'
+            ? [
+                {
+                  step_number: 1,
+                  stage: 'clarify',
+                  label_zh: '需求与原型架构',
+                  label_en: 'Design & clarify',
+                  execution_kind: 'agent',
+                  status: 'passed',
+                  attempt_count: 1,
+                  summary: 'clarify_ok',
+                  output_refs: [],
+                },
+                {
+                  step_number: 4,
+                  stage: 'spec',
+                  label_zh: '生成契约与用例',
+                  label_en: 'Contract & cases',
+                  execution_kind: 'agent',
+                  status: 'running',
+                  attempt_count: 1,
+                  summary: '',
+                  output_refs: [],
+                },
+              ]
+            : [
+                {
+                  step_number: 1,
+                  stage: 'clarify',
+                  label_zh: '需求与原型架构',
+                  label_en: 'Design & clarify',
+                  execution_kind: 'agent',
+                  status: 'passed',
+                  attempt_count: 1,
+                  summary: 'clarify_ok',
+                  output_refs: [],
+                },
+                {
+                  step_number: 4,
+                  stage: 'spec',
+                  label_zh: '生成契约与用例',
+                  label_en: 'Contract & cases',
+                  execution_kind: 'agent',
+                  status: 'waiting',
+                  attempt_count: 1,
+                  summary: '架构与契约评审已通过，请审阅后点击「确认架构并生成代码」。',
+                  output_refs: [],
+                },
+                {
+                  step_number: 5,
+                  stage: 'spec-review',
+                  label_zh: '契约评审',
+                  label_en: 'Contract review',
+                  execution_kind: 'agent',
+                  status: 'passed',
+                  attempt_count: 1,
+                  summary: '',
+                  output_refs: [],
+                },
+              ],
+        attempts: [],
+        eval_summary: null,
+        quality_report: null,
+        quality_report_summary: null,
+        retro_ledger: {},
+        retro_items: [],
+        retro_counts_by_layer: {},
+      }),
+    );
+
+    try {
+      mount(<FeatureDiagramHubView key="run" targetDirectory={dir} sliceId="arch-banner" previewMode="draft" />);
+      await waitForCondition(() => Boolean(container?.querySelector('[data-architecture-phase-banner="running"]')));
+      expect(container?.querySelector('[data-architecture-phase-banner="running"]')?.textContent).toContain(
+        '架构与契约生成中',
+      );
+
+      mode = 'ready';
+      mount(<FeatureDiagramHubView key="ready" targetDirectory={`${dir}-2`} sliceId="arch-banner" previewMode="draft" />);
+      await waitForCondition(() => Boolean(container?.querySelector('[data-architecture-phase-banner="ready"]')));
+      expect(container?.querySelector('[data-architecture-phase-banner="ready"]')?.textContent).toContain(
+        '架构与契约设计已完成',
+      );
+    } finally {
+      insightsSpy.mockRestore();
+    }
+  });
+
+  test('FeatureDiagramHubView shows prototype-first message before Gate 1 when no added/modified features exist', async () => {
+    const dir = '/workspace/.worktrees/shop-app/proto-first';
+    const { FeatureDiagramHubView } = await import('./FeatureDiagramHubView');
+    const { appStudioApi } = await import('@/lib/app-studio/apiClient');
+    const { featureDiagramHubSchema, runInsightsSchema } = await import('@/lib/app-studio/apiSchemas');
+
+    const diagramSpy = spyOn(appStudioApi, 'getDiagrams').mockResolvedValue(
+      featureDiagramHubSchema.parse({
+        schema_version: '1',
+        slice_id: 'proto-first',
+        features: [
+          {
+            feature_id: 'users',
+            title: 'Users',
+            change: 'existing',
+            route_ids: ['api:GET /users'],
+            table_ids: ['table:user'],
+            ui_routes: [],
+            case_count: 0,
+          },
+        ],
+        selected_feature_id: 'users',
+        component_c4_dsl: '',
+        cases: [],
+        edges: [],
+      }),
+    );
+    const insightsSpy = spyOn(appStudioApi, 'getInsights').mockResolvedValue(
+      runInsightsSchema.parse({
+        schema_version: '1',
+        slice_id: 'proto-first',
+        lifecycle: 'clarifying',
+        workflow_steps: [
+          {
+            step_number: 1,
+            stage: 'clarify',
+            label_zh: '需求与原型架构',
+            label_en: 'Design & clarify',
+            execution_kind: 'agent',
+            status: 'waiting',
+            attempt_count: 0,
+            summary: '页面原型已就绪，请体验并确认页面后点击「生成架构设计」。',
+            output_refs: [],
+          },
+        ],
+        attempts: [],
+        eval_summary: null,
+        quality_report: null,
+        quality_report_summary: null,
+        retro_ledger: {},
+        retro_items: [],
+        retro_counts_by_layer: {},
+      }),
+    );
+
+    try {
+      mount(<FeatureDiagramHubView key="proto-first" targetDirectory={dir} sliceId="proto-first" previewMode="draft" />);
+      await waitForCondition(() => Boolean(container?.querySelector('[data-architecture-phase-banner="draft"]')));
+      expect(container?.querySelector('[data-architecture-phase-banner="draft"]')?.textContent).toContain(
+        '页面原型阶段 · 尚未生成系统架构',
+      );
+    } finally {
+      diagramSpy.mockRestore();
+      insightsSpy.mockRestore();
+    }
   });
 });

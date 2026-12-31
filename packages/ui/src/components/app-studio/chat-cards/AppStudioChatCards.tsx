@@ -18,6 +18,7 @@ export const AppStudioChatCards: React.FC<{ sessionBusy?: boolean }> = ({ sessio
   const activeRequirementTitle = useAppStudioStore((state) => state.activeRequirementTitle);
   const activeRequirementStatus = useAppStudioStore((state) => state.activeRequirementStatus);
   const activeChatScopeKind = useAppStudioStore((state) => state.activeChatScopeKind);
+  const setActiveStageTab = useAppStudioStore((state) => state.setActiveStageTab);
 
   const buildStreamByWorkspace = useAppStudioStageStore((state) => state.buildStreamByWorkspace);
   const contractDriftBySlice = useAppStudioStageStore((state) => state.contractDriftBySlice);
@@ -109,6 +110,7 @@ export const AppStudioChatCards: React.FC<{ sessionBusy?: boolean }> = ({ sessio
           sessionBusy={sessionBusy}
           driftReasons={driftReasons}
           onConfirm={() => void confirmAndStartBuild(activeSliceId, activeTargetDir, projectDir)}
+          onInspectArchitecture={() => setActiveStageTab('spec')}
         />
       ) : null}
 

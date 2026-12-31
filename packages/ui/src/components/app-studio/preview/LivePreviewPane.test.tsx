@@ -525,6 +525,7 @@ const { createProjectIdFromPath } = await import('@/lib/projectId');
 testProjectId = createProjectIdFromPath('/workspace/shop-app') ?? 'proj-shop';
 const { LivePreviewPane } = await import('./LivePreviewPane');
 const { AppStudioMainSplit } = await import('../AppStudioMainSplit');
+const { MobileStudioChatContext } = await import('../host/mobileStudio');
 const { CodeWalkthroughDrawer } = await import('../CodeWalkthroughDrawer');
 const { AppStudioChatCards } = await import('../chat-cards/AppStudioChatCards');
 const { AppStudioNextStepSuggestions } = await import('../chat-cards/AppStudioNextStepSuggestions');
@@ -1877,6 +1878,39 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     expect(useAppStudioStore.getState().activeSliceId).toBe('coupon-schema');
   });
 
+  test('mobile preview starts a fresh frame after a ticket recheck without replacing it on a normal render', async () => {
+    const { PreviewFrame } = await import('./PreviewFrame');
+    const iframeRef = React.createRef<HTMLIFrameElement>();
+    const render = (src: string) => mount(
+      <MobileStudioChatContext.Provider value={() => {}}>
+        <PreviewFrame iframeRef={iframeRef} src={src} mode="live" resizing={false} onLoad={() => {}} onRetry={() => {}} />
+      </MobileStudioChatContext.Provider>,
+    );
+    render('/first');
+    const initial = iframeRef.current;
+    render('about:blank');
+    const waiting = iframeRef.current;
+    render('/second');
+    const ready = iframeRef.current;
+    expect(ready?.getAttribute('src')).toBe('/second');
+    expect(initial?.isConnected).toBe(false);
+    expect(waiting?.isConnected).toBe(false);
+    render('/second');
+    expect(iframeRef.current === ready).toBe(true);
+  });
+
+  test('syncing the preview path leaves the mobile drawer on its Back guard', async () => {
+    const { isBackGuardEntry, pushBackGuard } = await import('@/lib/router/backGuard');
+    dom.history.replaceState(null, '', 'https://local.test/');
+    pushBackGuard();
+    const count = dom.history.length;
+    mount(<LivePreviewPane />);
+    await flushMicrotasks();
+    expect(new URLSearchParams(window.location.search).get('preview-path')).toBe('/orders');
+    expect(isBackGuardEntry()).toBe(true);
+    expect(dom.history.length).toBe(count);
+  });
+
   test('preserves initial ?preview-path=%2Forders when store starts at /, and popstate navigates already-loaded iframe', async () => {
     useAppStudioStore.setState({ previewPath: '/' });
     dom.history.replaceState(null, '', 'https://local.test/?preview-path=%2Forders');
@@ -2605,6 +2639,23 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     });
     expect(errorSuggestions[0]?.id).toBe('fix-runtime-error');
 
+    const runningSuggestions = buildProjectNextStepSuggestions({
+      projectName: 'calendar',
+      activeStageTab: 'spec',
+      primaryCta: 'running',
+    });
+    expect(runningSuggestions.map((s) => s.id)).not.toContain('spec-generate-code');
+    expect(runningSuggestions.map((s) => s.id)).not.toContain('preview-generate-architecture');
+
+    const gate2Suggestions = buildProjectNextStepSuggestions({
+      projectName: 'calendar',
+      activeStageTab: 'spec',
+      primaryCta: 'generate-code',
+      lifecycle: 'clarifying',
+    });
+    expect(gate2Suggestions.map((s) => s.id)).toContain('spec-generate-code');
+    expect(gate2Suggestions.map((s) => s.id)).not.toContain('preview-generate-architecture');
+
     mount(<AppStudioNextStepSuggestions sessionId={null} />);
     await flushMicrotasks();
 
@@ -2617,6 +2668,30 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     });
     expect(useInputStore.getState().pendingInputText).toBeTruthy();
     expect(useInputStore.getState().pendingInputMode).toBe('replace');
+  });
+
+  test('phone actions append instructions to the draft and return to chat for review', async () => {
+    const { AppStudioStage } = await import('../AppStudioStage');
+    stateRecord.previewReady = false;
+    setupStudioContext();
+    let returns = 0;
+    mount(
+      <MobileStudioChatContext.Provider value={() => { returns += 1; }}>
+        <AppStudioNextStepSuggestions sessionId={null} />
+        <AppStudioStage />
+      </MobileStudioChatContext.Provider>,
+    );
+    await flushMicrotasks();
+    await act(async () => queryButton(container, '[data-next-step-chip]')!.click());
+    expect(useInputStore.getState().pendingInputMode).toBe('append');
+    for (const tab of ['preview', 'spec'] as const) {
+      act(() => useAppStudioStore.getState().setActiveStageTab(tab));
+      useInputStore.getState().setPendingInputText(null);
+      await act(async () => queryButton(container, '[data-stage-primary-cta]')!.click());
+      expect(useInputStore.getState().pendingInputMode).toBe('append');
+      expect(useInputStore.getState().pendingInputText).toBeTruthy();
+    }
+    expect(returns).toBe(2);
   });
 
   test('hosted Studio suggestions append to a draft instead of discarding its text', async () => {

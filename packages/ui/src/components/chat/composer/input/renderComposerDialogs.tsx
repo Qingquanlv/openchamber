@@ -40,7 +40,7 @@ type Dependencies = {
     preferences: Pick<ReturnType<typeof useComposerPreferences>, 'isMobile' | 'currentTheme'>;
     referenceActions: Pick<ReturnType<typeof useComposerReferenceActions>, 'openSharedPage' | 'trackerPickers' | 'guestAttachItems' | 'openGuestAttach'>;
     filePicker: ReturnType<typeof useComposerFilePicker>;
-    mobilePanels: Pick<ReturnType<typeof useComposerMobilePanels>, 'mobileAttachMenuOpen' | 'setMobileAttachMenuOpen' | 'mobileDraftPicker'>;
+    mobilePanels: Pick<ReturnType<typeof useComposerMobilePanels>, 'mobileAttachMenuOpen' | 'setMobileAttachMenuOpen' | 'mobileDraftPicker' | 'filesOnly'>;
     i18n: Pick<ReturnType<typeof useI18n>, 't'>;
     draftTarget: Pick<ReturnType<typeof useComposerDraftTarget>, 'showDraftTargetSelectors' | 'selectedDraftProject' | 'draftProjects' | 'selectedMachineId' | 'machineOptions' | 'handleDraftMachineChange' | 'selectedDraftDirectory' | 'selectedDraftBranchLabel' | 'selectedDraftBranchIsKnown' | 'selectedDraftDirectoryHasUncommittedChanges' | 'projectRootBranchOption' | 'worktreeBranchOptions' | 'spaceBranchOptions' | 'machineBranchOptions' | 'machineWorktreeOptions' | 'handleCreateMachineWorktree' | 'draftBranchItems' | 'shouldShowDraftBranchSelector' | 'handleDraftProjectChange' | 'handleDraftDirectoryChange' | 'handleCreateSpace' | 'handleCreateCustomWorktree' | 'handleMobileDraftPickerChange' | 'newSpaceProject' | 'setNewSpaceProject' | 'newWorktreeProject' | 'setNewWorktreeProject' | 'handleCustomWorktreeCreated'>;
 };
@@ -177,7 +177,7 @@ export function renderComposerDialogs({
                 >
                     {t('chat.chatInput.actions.attachFiles')}
                 </MobileSheetRow>
-                <MobileSheetRow
+                {!mobilePanels.filesOnly && <MobileSheetRow
                     leading={<ProviderIcon descriptor={repositoryDescriptor} className="size-4 flex-shrink-0 text-muted-foreground" />}
                     onClick={() => {
                         mobileShell.skipNextOverlayCloseRestore();
@@ -186,8 +186,8 @@ export function renderComposerDialogs({
                     }}
                 >
                     {t(`chat.chatInput.actions.linkRepositoryItem.${repositoryDescriptor.terminology.changeRequest}`, { provider: repositoryDescriptor.label })}
-                </MobileSheetRow>
-                {trackerPickers.map((picker) => (
+                </MobileSheetRow>}
+                {!mobilePanels.filesOnly && trackerPickers.map((picker) => (
                     <MobileSheetRow
                         key={picker.provider}
                         icon={picker.icon}
@@ -200,7 +200,7 @@ export function renderComposerDialogs({
                         {picker.label}
                     </MobileSheetRow>
                 ))}
-                {guestAttachItems.map((guest) => (
+                {!mobilePanels.filesOnly && guestAttachItems.map((guest) => (
                     <MobileSheetRow
                         key={guest.id}
                         leading={<GuestIcon icon={guest.icon} iconSrc={guest.iconSrc} className="size-4 flex-shrink-0 text-muted-foreground" />}

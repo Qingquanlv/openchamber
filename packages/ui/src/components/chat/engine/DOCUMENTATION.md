@@ -28,6 +28,11 @@ Markdown, image export, follow stops, the scroll spy) keep working unchanged.
 
 ## Invariants
 
+- Only the hosted Studio phone shell sets `mobileStudio` on the native context.
+  Its transcript omits compaction summaries, model names and subagent forks.
+  A failed compaction keeps a localized status. Both renderers preserve partial
+  replies and show the same error text on that surface.
+
 - Rows sit in normal flow in reading order. A row is a carrier
   (`.oc-transcript-row`, `contain: layout style paint`) holding the
   `[data-list-row]` node a renderer draws into. Rows of one turn share a group

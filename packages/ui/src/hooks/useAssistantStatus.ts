@@ -1,5 +1,6 @@
 import React from 'react';
 import { z } from 'zod';
+import { MobileStudioChatContext } from '@/components/app-studio/host/mobileStudio';
 import { useChatSessionSelection } from '@/components/chat/chatColumnSession';
 import type { JsonValue, Message, ModelRef, Part, ReasoningPart, StructuredError, TextPart, ToolPart } from '@/lib/opencode/model';
 import {
@@ -528,6 +529,7 @@ export function limitResetsAt(error: StructuredError | undefined): number | unde
 }
 
 export function useAssistantStatus(): AssistantStatusSnapshot {
+    const mobileStudio = React.useContext(MobileStudioChatContext) !== null;
     const { sessionId: currentSessionId, directory: currentSessionDirectory } = useChatSessionSelection();
 
     const rawSessionMessages = useSessionMessages(
@@ -601,8 +603,13 @@ export function useAssistantStatus(): AssistantStatusSnapshot {
     }, [rawSessionMessages, lastAssistantId]);
 
     const parsedStatus = React.useMemo<ParsedStatusResult>(() => {
-        return decodeParsedStatus(lastAssistantStatusSignature);
-    }, [lastAssistantStatusSignature]);
+        const parsed = decodeParsedStatus(lastAssistantStatusSignature);
+        if (!mobileStudio) return parsed;
+        parsed.canBackground = false;
+        if (parsed.isGenericStatus) parsed.status = status('chat.agentStatus.working');
+        else if (parsed.status.seed) parsed.status = status(parsed.status.key);
+        return parsed;
+    }, [lastAssistantStatusSignature, mobileStudio]);
 
     const abortState = React.useMemo(() => {
         const hasActiveAbort = Boolean(sessionAbortRecord && !sessionAbortRecord.acknowledged);
@@ -716,7 +723,7 @@ export function useAssistantStatus(): AssistantStatusSnapshot {
     }, [baseWorking, sessionPermissionRequests, formHoldsTurn]);
 
     return {
-        activeModel: activeAssistant.model,
+        activeModel: mobileStudio ? null : activeAssistant.model,
         forming,
         working,
     };

@@ -143,8 +143,8 @@ export function createNativeAssistantMessage(initial: AssistantMessageInput, ini
         syncAttribute(element, 'data-message-continues', slice?.to ? '' : undefined);
         syncAttribute(element, 'data-message-row', slice ? `${slice.index}/${slice.count}` : undefined);
 
-        const error = followed ? undefined : assistantErrorNotice(info)?.text;
-        const response = error ? assistant?.error?.response?.body.trim() || undefined : undefined;
+        const error = followed ? undefined : assistantErrorNotice(info, context.mobileStudio ? context.i18n.t : undefined)?.text;
+        const response = !context.mobileStudio && error ? assistant?.error?.response?.body.trim() || undefined : undefined;
         if (isSliceEnd && error) {
             if (!errorView) {
                 errorView = createAssistantError(id, showPopup);

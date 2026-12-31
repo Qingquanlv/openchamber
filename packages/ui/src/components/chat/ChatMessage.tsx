@@ -1,4 +1,5 @@
 import React from 'react';
+import { MobileStudioChatContext } from '@/components/app-studio/host/mobileStudio';
 import { z } from 'zod';
 import { MessageSliceContext } from './message/messageSliceContext';
 import { modelVariantNames } from '@/lib/modelVariants';
@@ -368,6 +369,7 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
     const headerVariant = !isUser && modelHasVariants ? (headerVariantRaw ?? 'Default') : undefined;
 
 
+    const mobileStudio = React.useContext(MobileStudioChatContext);
     const assistantError = React.useMemo(() => {
         if (isUser) {
             return undefined;
@@ -375,11 +377,11 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
         if (isFollowedByAssistant) {
             return undefined;
         }
-        return assistantErrorNotice(message.info);
-    }, [isFollowedByAssistant, isUser, message.info]);
+        return assistantErrorNotice(message.info, mobileStudio ? t : undefined);
+    }, [isFollowedByAssistant, isUser, message.info, mobileStudio, t]);
 
     const assistantErrorText = assistantError?.text;
-    const assistantErrorResponseBody = assistantErrorText && message.info.role === 'assistant'
+    const assistantErrorResponseBody = !mobileStudio && assistantErrorText && message.info.role === 'assistant'
         ? message.info.error?.response?.body.trim() || undefined
         : undefined;
 

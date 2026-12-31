@@ -1,3 +1,4 @@
+import { MobileStudioChatContext } from '@/components/app-studio/host/mobileStudio';
 import { afterEach, beforeAll, beforeEach, expect, jest, spyOn, test } from 'bun:test';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -194,9 +195,9 @@ function NativeFixture({ value, hub, directory }: { value: AssistantMessageInput
     return <div data-native="" ref={ref}><IslandHost hub={hub} /></div>;
 }
 
-async function draw(value: AssistantMessageInput, surface: ChatSurfaceMode = 'default', hub = new createIslandHub(), directory?: string) {
+async function draw(value: AssistantMessageInput, surface: ChatSurfaceMode = 'default', hub = new createIslandHub(), directory?: string, studio = false) {
     await act(async () => {
-        root.render(
+        const tree = (
             <RuntimeAPIContext.Provider value={getRegisteredRuntimeAPIs() ?? runtime}>
                 <SyncProvider sdk={sdk} directory="">
                     <ThemeSystemContext.Provider value={themeContext}>
@@ -214,8 +215,9 @@ async function draw(value: AssistantMessageInput, surface: ChatSurfaceMode = 'de
                         </I18nProvider>
                     </ThemeSystemContext.Provider>
                 </SyncProvider>
-            </RuntimeAPIContext.Provider>,
+            </RuntimeAPIContext.Provider>
         );
+        root.render(studio ? <MobileStudioChatContext.Provider value={() => {}}>{tree}</MobileStudioChatContext.Provider> : tree);
     });
     const react = host.querySelector('[data-react]');
     const native = host.querySelector('[data-native]');
@@ -797,6 +799,21 @@ test('selected answer keeps its checkbox and highlight mark as direct children',
     expect(markup(native)).toBe(markup(react));
     expect(native.querySelector('[data-message-select-unit] > [data-message-selection-mark="selected"] [role="checkbox"]')).not.toBeNull();
 });
+test('a Studio answer keeps copy and image export without OpenChamber session tools', async () => {
+    browser.happyDOM.setViewport({ width: 390, height: 800 });
+    Object.defineProperty(browser.navigator, 'maxTouchPoints', { configurable: true, value: 1 });
+    const { native } = await draw(assistant(), 'default', new createIslandHub(), undefined, true);
+    const trigger = native.querySelector<HTMLButtonElement>('[data-message-footer] button[data-message-action-group]');
+    await act(async () => { trigger?.click(); });
+    const sheet = document.querySelector('#mobile-overlay-root [role="dialog"]')?.textContent;
+    expect(sheet).toContain('Copy answer');
+    expect(sheet).toContain('Save as image');
+    expect(sheet).not.toContain('Pin into context');
+    expect(sheet).not.toContain('Fork from here');
+    expect(sheet).not.toContain('Start new session');
+    expect(sheet).not.toContain('Copy link');
+});
+
 test('mobile puts answer actions behind the sheet button', async () => {
     browser.happyDOM.setViewport({ width: 390, height: 800 });
     Object.defineProperty(browser.navigator, 'maxTouchPoints', { configurable: true, value: 1 });
@@ -859,6 +876,29 @@ test('copy, copy turn and copy link use the same clipboard payloads as the React
         expect(native.querySelector('button[data-visible="true"] use')?.getAttribute('href')).toBe('#oc-check');
     } finally { write.mockRestore(); }
 });
+test('hosted mobile keeps partial replies and reports stops and failures without provider diagnostics', async () => {
+    const value = assistant([text('Partial answer.')], { finish: 'error', error: { type: 'MessageAbortedError', message: 'aborted' } });
+    const { react, native, hub } = await draw(value, 'default', undefined, undefined, true);
+    for (const side of [react, native]) {
+        expect(side.textContent).toContain('Partial answer.');
+        expect(side.textContent).toContain('Generation stopped.');
+        expect(side.textContent).not.toContain('OpenCode');
+    }
+    const failed = assistant([], { finish: 'error', error: {
+        type: 'APIError', message: 'provider unavailable', response: { body: 'provider/model response' },
+    } });
+    const hosted = await draw(failed, 'default', hub, undefined, true);
+    for (const side of [hosted.react, hosted.native]) {
+        expect(side.textContent).toContain('Generation failed. Try again later.');
+        expect(side.querySelectorAll('.ps-7 > button').length).toBe(0);
+    }
+    const auth = assistant([], { finish: 'error', error: { type: 'ProviderAuthError', message: 'invalid token' } });
+    const unavailable = await draw(auth, 'default', hub, undefined, true);
+    for (const side of [unavailable.react, unavailable.native]) {
+        expect(side.textContent).toContain('Model authentication failed. Contact your administrator.');
+    }
+});
+
 test('copy prefers answer text over a stop or error notice', async () => {
     const write = spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
     try {

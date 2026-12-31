@@ -13,7 +13,7 @@ import type { PromptOrigin } from '@/lib/opencode/prompt-origin';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { MobileOverlayPanel } from '@/components/ui/MobileOverlayPanel';
-import { MobileSheetRow } from '@/components/ui/MobileSheetList';
+import { MobileMessageAction } from './MobileMessageAction';
 import { useUIStore } from '@/stores/useUIStore';
 import { useChatSurfaceMode } from '@/components/chat/useChatSurfaceMode';
 import { toast } from '@/components/ui';
@@ -303,17 +303,15 @@ export const UserMessageBody = React.memo(({ parts, isPending = false, messageCr
                             </div>
                         ) : null}
                         {userSheetActions.map((action) => (
-                            <MobileSheetRow
+                            <MobileMessageAction
                                 key={action.id}
-                                disabled={action.disabled}
-                                leading={<span className="flex size-4 flex-shrink-0 items-center justify-center text-muted-foreground [&>svg]:size-4">{action.icon}</span>}
+                                action={action}
+                                icon={action.icon}
                                 onClick={() => {
                                     setUserActionSheetOpen(false);
                                     action.onSelect();
                                 }}
-                            >
-                                {action.label}
-                            </MobileSheetRow>
+                            />
                         ))}
                     </MobileOverlayPanel>
                 </>

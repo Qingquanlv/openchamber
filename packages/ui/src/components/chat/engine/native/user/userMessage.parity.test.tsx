@@ -1,3 +1,4 @@
+import { MobileStudioChatContext } from '@/components/app-studio/host/mobileStudio';
 import React, { act } from 'react';
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { OpenCode } from '@opencode/client';
@@ -130,10 +131,10 @@ function NativeFixture({ value, hub }: { value: UserMessageInput; hub: IslandHub
     return <div ref={host} data-fixture="native"><IslandHost hub={hub} /></div>;
 }
 
-const mount = async (value: UserMessageInput) => {
+const mount = async (value: UserMessageInput, studio = false) => {
     const hub = new IslandHub();
     await act(async () => {
-        root.render(<RuntimeAPIContext.Provider value={runtimeApis}>
+        const tree = <RuntimeAPIContext.Provider value={runtimeApis}>
             <SyncProvider sdk={sdk} directory="">
                 <I18nProvider>
                     <ChatColumnSessionContext.Provider value={{ sessionId: 'session', directory: '/project' }}>
@@ -146,7 +147,8 @@ const mount = async (value: UserMessageInput) => {
                     </ChatColumnSessionContext.Provider>
                 </I18nProvider>
             </SyncProvider>
-        </RuntimeAPIContext.Provider>);
+        </RuntimeAPIContext.Provider>;
+        root.render(studio ? <MobileStudioChatContext.Provider value={() => {}}>{tree}</MobileStudioChatContext.Provider> : tree);
     });
     return {
         react: mountNode.querySelector<HTMLElement>('[data-fixture="react"]')!,
@@ -450,6 +452,20 @@ test('native desktop actions send the prompt to history, snippets and selection'
         useSessionUIStore.setState({ forkFromMessage, revertToMessage });
         useSnippetsStore.getState().closeQuickCreate();
     }
+});
+
+test('a Studio prompt keeps copy and selection without chat management tools', async () => {
+    window.__OPENCHAMBER_SURFACE__ = 'mobile';
+    const { native } = await mount(input([text('Prompt')]), true);
+    const trigger = native.querySelector<HTMLButtonElement>('[data-user-message-actions] button');
+    await act(async () => { trigger?.click(); });
+    const sheet = document.querySelector('[role="dialog"]')?.textContent;
+    expect(sheet).toContain('Copy message');
+    expect(sheet).toContain('Select messages');
+    expect(sheet).toContain('Revert from here');
+    expect(sheet).not.toContain('Pin into context');
+    expect(sheet).not.toContain('Fork from here');
+    expect(sheet).not.toContain('Save as snippet');
 });
 
 test('mobile More opens one sheet overlay and releases it on selection', async () => {

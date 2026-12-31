@@ -1,4 +1,5 @@
 import React from 'react';
+import { MobileStudioChatContext } from '@/components/app-studio/host/mobileStudio';
 import { Icon } from '@/components/icon/Icon';
 import { buttonVariants } from '@/components/ui/button-variants';
 import { useActiveProjectLayoutMode } from '@/hooks/useAppStudioSync';
@@ -53,6 +54,7 @@ const NextStepSuggestionsBar: React.FC<NextStepSuggestionsBarProps> = ({
   const { isHostedStudio } = useHostCapabilities();
   const isMobile = useUIStore((state) => state.isMobile);
   const hostedDesktop = isHostedStudio && !isMobile;
+  const mobileStudio = React.useContext(MobileStudioChatContext);
   const activeSliceId = useAppStudioStore((state) => state.activeSliceId);
   const activeStageTab = useAppStudioStore((state) => state.activeStageTab);
   const activeRequirementTitle = useAppStudioStore((state) => state.activeRequirementTitle);
@@ -85,6 +87,9 @@ const NextStepSuggestionsBar: React.FC<NextStepSuggestionsBarProps> = ({
         deepAcceptancePassed: activeSlice?.deep_acceptance_passed,
         isArchived: Boolean(activeSlice?.archived || activeRequirementStatus === 'finalized'),
         activeStageTab,
+        primaryCta: activeSlice?.primary_cta ?? null,
+        requirementStatus: activeSlice?.status ?? activeRequirementStatus ?? null,
+        lifecycle: activeSlice?.lifecycle ?? null,
       }),
     [
       activeProject?.label,
@@ -94,7 +99,10 @@ const NextStepSuggestionsBar: React.FC<NextStepSuggestionsBarProps> = ({
       activeStageTab,
       activeSlice?.archived,
       activeSlice?.deep_acceptance_passed,
+      activeSlice?.lifecycle,
       activeSlice?.preview_dirty,
+      activeSlice?.primary_cta,
+      activeSlice?.status,
       latestAssistantText,
       previewPath,
       previewRuntimeError,
@@ -125,13 +133,13 @@ const NextStepSuggestionsBar: React.FC<NextStepSuggestionsBarProps> = ({
           data-next-step-chip={suggestion.id}
           title={suggestion.prompt}
           onClick={() => {
-            useInputStore.getState().setPendingInputText(suggestion.prompt, hostedDesktop ? 'append' : 'replace');
+            useInputStore.getState().setPendingInputText(suggestion.prompt, hostedDesktop || mobileStudio ? 'append' : 'replace');
           }}
           className={hostedDesktop
             ? cn(buttonVariants({ variant: 'chip', size: 'sm' }), 'min-w-0 rounded-lg px-2 typography-meta font-normal text-muted-foreground')
             : 'oc-raised inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 text-xs text-foreground transition-colors hover:bg-interactive-hover'}
         >
-          {!hostedDesktop ? <Icon name="sparkling-2" className="size-3 shrink-0 text-muted-foreground" /> : null}
+          {!hostedDesktop && !mobileStudio ? <Icon name="sparkling-2" className="size-3 shrink-0 text-muted-foreground" /> : null}
           <span className={hostedDesktop ? 'truncate' : undefined}>{suggestion.label}</span>
         </button>
       ))}
