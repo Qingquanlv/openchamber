@@ -35,7 +35,6 @@ import {
   useInlineCommentDraftStore,
 } from '@/stores/useInlineCommentDraftStore';
 import {
-  MAX_SAVED_ATTACHMENT_BYTES,
   MAX_INLINE_ATTACHMENT_BYTES,
   prepareLocalAttachments,
   useInputStore,
@@ -119,7 +118,6 @@ export function useHostedComposerModel({
   const newSessionDraft = useSessionUIStore((state) => state.newSessionDraft);
 
   const pendingInputText = useInputStore((state) => state.pendingInputText);
-  const pendingInputMode = useInputStore((state) => state.pendingInputMode);
   const pendingInputTarget = useInputStore((state) => state.pendingInputTarget);
   const pendingDraftSubmit = useInputStore((state) => state.pendingDraftSubmit);
   const pendingPresetSubmit = useInputStore((state) => state.pendingPresetSubmit);
@@ -242,7 +240,7 @@ export function useHostedComposerModel({
       : appendWithBreaks(textRef.current, consumed.text);
     setDraftText(nextValue);
     textareaRef.current?.focus();
-  }, [active, pendingInputMode, pendingInputTarget, pendingInputText, setDraftText]);
+  }, [active, pendingInputTarget, pendingInputText, setDraftText]);
 
   const executeSubmit = React.useCallback(async (opts?: { textOverride?: string }) => {
     if (submitInFlightRef.current) return;
@@ -372,6 +370,7 @@ export function useHostedComposerModel({
         const queueTarget = createMessageQueueTarget(sessionSnapshot, targetDirectory, runtimeKeySnapshot);
         if (!queueTarget) {
           restoreSnapshot();
+          toast.error(t('chat.queuedMessage.toast.queueFailed'));
           return;
         }
         await useMessageQueueStore.getState().addToQueue(queueTarget, {
@@ -442,7 +441,8 @@ export function useHostedComposerModel({
     if (!submittedText) return;
     const unsentSyntheticCount = useInputStore.getState().getPendingSyntheticParts(null)?.length ?? 0;
     const composerHolds =
-      textRef.current.trim().length > 0
+      submitInFlightRef.current
+      || textRef.current.trim().length > 0
       || attachedFilesRef.current.length > 0
       || inlineDraftsRef.current.length > 0
       || unsentSyntheticCount > 0;
@@ -466,13 +466,15 @@ export function useHostedComposerModel({
 
   React.useEffect(() => {
     if (!active || pendingPresetSubmit == null) return;
-    if (offline || isChatActionUnavailable()) return;
-    if (!configCatalogLoaded || !currentProviderId || !currentModelId) return;
+    const isOffline = offline || isChatActionUnavailable();
+    if (!isOffline && (!configCatalogLoaded || !currentProviderId || !currentModelId)) return;
     const preset = useInputStore.getState().consumePendingPresetSubmit();
     if (!preset) return;
     const unsentSyntheticCount = useInputStore.getState().getPendingSyntheticParts(null)?.length ?? 0;
     const composerHolds =
-      textRef.current.trim().length > 0
+      submitInFlightRef.current
+      || isOffline
+      || textRef.current.trim().length > 0
       || attachedFilesRef.current.length > 0
       || inlineDraftsRef.current.length > 0
       || unsentSyntheticCount > 0;
@@ -502,12 +504,9 @@ export function useHostedComposerModel({
 
     for (const file of files) {
       if (file.size > MAX_INLINE_ATTACHMENT_BYTES) {
-        const limitBytes = file.size > MAX_SAVED_ATTACHMENT_BYTES
-          ? MAX_SAVED_ATTACHMENT_BYTES
-          : MAX_INLINE_ATTACHMENT_BYTES;
         toast.error(t('chat.fileAttachment.toast.overSendLimit', {
           name: file.name,
-          size: formatFileSize(limitBytes),
+          size: formatFileSize(MAX_INLINE_ATTACHMENT_BYTES),
         }));
         continue;
       }
@@ -627,6 +626,7 @@ export function useHostedComposerModel({
   }, []);
 
   const handleDrop = React.useCallback((event: React.DragEvent<HTMLDivElement>) => {
+    if (!hasDraggedFiles(event)) return;
     event.preventDefault();
     dragDepthRef.current = 0;
     setIsDragging(false);

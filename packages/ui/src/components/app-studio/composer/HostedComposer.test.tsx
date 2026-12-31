@@ -852,11 +852,108 @@ describe('HostedComposer', () => {
       expect(toastErrorSpy.mock.calls[1]?.[0]).toBe(
         t('chat.fileAttachment.toast.overSendLimit')
           .replace('{name}', 'huge-archive.zip')
-          .replace('{size}', '100.0 MB'),
+          .replace('{size}', '10.0 MB'),
       );
     } finally {
       prepareSpy.mockRestore();
       toastErrorSpy.mockRestore();
+    }
+  });
+
+  test('preserves pendingDraftSubmit and pendingPresetSubmit in textarea when a submit is already in flight (and when offline for preset)', async () => {
+    let resolveInFlightSend!: () => void;
+    const inFlightPromise = new Promise<void>((resolve) => {
+      resolveInFlightSend = resolve;
+    });
+    const sendSpy = spyOn(useSessionUIStore.getState(), 'sendMessage').mockReturnValue(inFlightPromise);
+    const beforeSpy = spyOn(composerSubmitHooks, 'beforeAppStudioComposerSubmit').mockResolvedValue(true);
+    const afterSpy = spyOn(composerSubmitHooks, 'afterAppStudioComposerSubmit').mockImplementation(() => {});
+
+    const draftId = 91;
+    const draftIdentity = createChatDraftIdentity(getRuntimeKey(), DIRECTORY, `draft:${draftId}`);
+    if (draftIdentity) clearChatDraft(draftIdentity);
+
+    try {
+      useSessionUIStore.setState({
+        currentSessionId: null,
+        currentSessionDirectory: DIRECTORY,
+        newSessionDraft: {
+          draftId,
+          open: true,
+          directoryOverride: DIRECTORY,
+          parentID: null,
+          target: 'project',
+        },
+      });
+
+      await renderComposer({ sessionId: null, directory: DIRECTORY });
+      const textarea = getTextarea();
+
+      await act(async () => {
+        setTextareaValue(textarea, 'Initial prompt in flight');
+      });
+
+      const sendButton = getFooter().querySelector<HTMLButtonElement>(
+        `button[aria-label="${t('chat.chatInput.actions.sendMessageAria')}"]`,
+      );
+      await act(async () => {
+        sendButton!.click();
+      });
+      await flush();
+
+      expect(sendSpy).toHaveBeenCalledTimes(1);
+      expect(textarea.value).toBe('');
+
+      // 1. pendingDraftSubmit arrives while sendMessage is still in flight
+      await act(async () => {
+        useInputStore.getState().requestDraftSubmit(draftId, 'External draft prompt');
+      });
+      await flush();
+
+      expect(useInputStore.getState().pendingDraftSubmit).toBeNull();
+      expect(textarea.value).toBe('External draft prompt');
+      expect(readChatDraft(draftIdentity).text).toBe('External draft prompt');
+      expect(document.activeElement).toBe(textarea);
+      expect(sendSpy).toHaveBeenCalledTimes(1);
+
+      // 2. pendingPresetSubmit arrives while sendMessage is still in flight
+      await act(async () => {
+        useInputStore.getState().requestPresetSubmit('/review', 'command');
+      });
+      await flush();
+
+      expect(useInputStore.getState().pendingPresetSubmit).toBeNull();
+      expect(textarea.value).toBe('External draft prompt\n\n/review');
+      expect(readChatDraft(draftIdentity).text).toBe('External draft prompt\n\n/review');
+      expect(document.activeElement).toBe(textarea);
+      expect(sendSpy).toHaveBeenCalledTimes(1);
+
+      // Resolving the in-flight send must not clobber the preserved prompts
+      await act(async () => {
+        resolveInFlightSend();
+      });
+      await flush();
+      expect(textarea.value).toBe('External draft prompt\n\n/review');
+
+      // 3. pendingPresetSubmit arriving while offline preserves into empty textarea without dropping
+      await act(async () => {
+        setTextareaValue(textarea, '');
+        useConnectionRecoveryStore.setState({ reached: false, actionsUnavailable: true });
+      });
+      await act(async () => {
+        useInputStore.getState().requestPresetSubmit('/fix', 'command');
+      });
+      await flush();
+
+      expect(useInputStore.getState().pendingPresetSubmit).toBeNull();
+      expect(textarea.value).toBe('/fix');
+      expect(document.activeElement).toBe(textarea);
+      expect(sendSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      if (draftIdentity) clearChatDraft(draftIdentity);
+      sendSpy.mockRestore();
+      beforeSpy.mockRestore();
+      afterSpy.mockRestore();
     }
   });
 });
