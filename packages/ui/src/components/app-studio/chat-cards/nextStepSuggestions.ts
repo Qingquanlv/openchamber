@@ -1,4 +1,5 @@
 import type { PreviewRuntimeErrorState } from '@/stores/useAppStudioStageStore';
+import type { RequirementStatus } from '@/lib/app-studio/apiSchemas';
 import type { ActiveStageTab } from '../sidebar/projectRequirementModel';
 
 export interface NextStepSuggestion {
@@ -19,6 +20,9 @@ export interface NextStepSuggestionContext {
   deepAcceptancePassed?: boolean;
   isArchived?: boolean;
   activeStageTab?: ActiveStageTab;
+  primaryCta?: string | null;
+  requirementStatus?: RequirementStatus | null;
+  lifecycle?: string | null;
 }
 
 function includesAny(haystack: string, needles: readonly string[]): boolean {
@@ -137,7 +141,16 @@ export function buildProjectNextStepSuggestions(
     });
   }
 
-  if (context.activeStageTab === 'preview' && !context.isArchived) {
+  const serverCta = context.primaryCta?.trim() || null;
+  const isRunning = serverCta === 'running';
+  const showGenerateArchitecture =
+    !context.isArchived &&
+    !isRunning &&
+    (serverCta
+      ? serverCta === 'generate-architecture'
+      : context.activeStageTab === 'preview' && context.requirementStatus !== 'preview_ready');
+
+  if (showGenerateArchitecture) {
     pushUnique({
       id: 'preview-generate-architecture',
       label: '基于页面生成架构设计',
@@ -145,12 +158,22 @@ export function buildProjectNextStepSuggestions(
     });
   }
 
-  if (context.activeStageTab === 'spec' && !context.isArchived) {
+  const showGenerateCode =
+    !context.isArchived &&
+    !isRunning &&
+    (serverCta
+      ? serverCta === 'generate-code'
+      : context.activeStageTab === 'spec' &&
+        (context.lifecycle ?? '').trim().toLowerCase() !== 'clarifying');
+
+  if (context.activeStageTab === 'spec' && !context.isArchived && !isRunning) {
     pushUnique({
       id: 'spec-derive-edge-cases',
       label: '补充异常分支用例',
       prompt: '请检查当前架构设计的流程图，为关键接口和表单操作补充异常与边界分支场景。',
     });
+  }
+  if (showGenerateCode) {
     pushUnique({
       id: 'spec-generate-code',
       label: '确认架构并生成代码',

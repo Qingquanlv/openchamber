@@ -2639,6 +2639,23 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     });
     expect(errorSuggestions[0]?.id).toBe('fix-runtime-error');
 
+    const runningSuggestions = buildProjectNextStepSuggestions({
+      projectName: 'calendar',
+      activeStageTab: 'spec',
+      primaryCta: 'running',
+    });
+    expect(runningSuggestions.map((s) => s.id)).not.toContain('spec-generate-code');
+    expect(runningSuggestions.map((s) => s.id)).not.toContain('preview-generate-architecture');
+
+    const gate2Suggestions = buildProjectNextStepSuggestions({
+      projectName: 'calendar',
+      activeStageTab: 'spec',
+      primaryCta: 'generate-code',
+      lifecycle: 'clarifying',
+    });
+    expect(gate2Suggestions.map((s) => s.id)).toContain('spec-generate-code');
+    expect(gate2Suggestions.map((s) => s.id)).not.toContain('preview-generate-architecture');
+
     mount(<AppStudioNextStepSuggestions sessionId={null} />);
     await flushMicrotasks();
 

@@ -39,7 +39,7 @@ function buildAwaitingAgentStagePrompt(sliceId: string, stage: AwaitingAgentStag
   if (specStep?.status === 'waiting' && (!reviewStep || reviewStep.status === 'passed')) {
     const isRepro = specStep.stage === 'repro';
     return [
-      `${isRepro ? '用户已确认锁定复现用例' : '用户已确认锁定契约与时序用例'}（slice_id: ${sliceId}）。请按 FDA 工作流在当前 worktree 中继续推进：`,
+      `${isRepro ? '用户已确认复现用例并开始修复' : '架构设计与契约用例已确认，请封存并开始生成代码与自测'}（slice_id: ${sliceId}）。请按 FDA 工作流在当前 worktree 中继续推进：`,
       `1. 调用 fda_check(slice_id="${sliceId}", stage="${specStep.stage}", seal=True, red_check=True) ${isRepro ? '锁定复现并验证红灯' : '封存契约与用例并验证红灯'}。`,
       `2. 调用 fda_ignite(slice_id="${sliceId}", before_implementation=True) 检查隔离运行环境。`,
       `3. 派发 implement 完成${isRepro ? '修复' : '前后端代码实现'}与自测（fda_validate_defs、fda_run_ut），并调用 fda_role_complete(..., seal=True)。`,

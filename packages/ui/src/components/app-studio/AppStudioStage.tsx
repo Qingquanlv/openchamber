@@ -48,6 +48,7 @@ export const AppStudioStage: React.FC<{ focusControl?: React.ReactNode }> = ({ f
   const activeChatScopeKind = useAppStudioStore((state) => state.activeChatScopeKind);
   const requirementsByProject = useAppStudioStore((state) => state.requirementsByProject);
 
+  const confirmAndStartBuild = useAppStudioStageStore((state) => state.confirmAndStartBuild);
   const runDeepAcceptance = useAppStudioStageStore((state) => state.runDeepAcceptance);
   const runFinalizeSlice = useAppStudioStageStore((state) => state.runFinalizeSlice);
   const deepAcceptanceBySlice = useAppStudioStageStore((state) => state.deepAcceptanceBySlice);
@@ -249,7 +250,7 @@ export const AppStudioStage: React.FC<{ focusControl?: React.ReactNode }> = ({ f
               className="h-7 shrink-0 gap-1.5 whitespace-nowrap px-2.5 text-xs"
             >
               <Icon name="loader-4" className="size-3.5 shrink-0 animate-spin" />
-              <span>生成自测中</span>
+              <span>{t('studio.workflow.runningCta')}</span>
             </Button>
           ) : primaryCta.kind === 'deep-acceptance' && activeSliceId && activeTargetDir ? (
             <Button
@@ -295,6 +296,10 @@ export const AppStudioStage: React.FC<{ focusControl?: React.ReactNode }> = ({ f
               data-stage-primary-cta="true"
               data-stage-cta-kind="generate-code"
               onClick={() => {
+                if (!mobile && activeSliceId && activeTargetDir && activeReq?.primaryCta === 'generate-code') {
+                  void confirmAndStartBuild(activeSliceId, activeTargetDir, projectDir);
+                  return;
+                }
                 useInputStore
                   .getState()
                   .setPendingInputText(
@@ -306,7 +311,7 @@ export const AppStudioStage: React.FC<{ focusControl?: React.ReactNode }> = ({ f
               className="h-7 shrink-0 gap-1.5 whitespace-nowrap px-2.5 text-xs"
             >
               <Icon name="code" className="size-3.5 shrink-0" />
-              <span>生成代码</span>
+              <span>{denseHeader ? '生成代码' : '确认架构并生成代码'}</span>
             </Button>
           ) : null}
         </div>
@@ -389,6 +394,7 @@ export const AppStudioStage: React.FC<{ focusControl?: React.ReactNode }> = ({ f
             enabled={showLivePreview}
             onRetry={retryPreview}
             draftPrototypeUrl={draftPrototypeUrl}
+            primaryCtaKind={primaryCta.kind}
             toolbarContainer={previewToolbarSlot}
             drawerTarget={drawerTarget}
           />

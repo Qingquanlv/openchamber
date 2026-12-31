@@ -34,6 +34,13 @@ function isS0ConfirmedForCodegen(
   return true;
 }
 
+function canOfferCodegenForServerCta(
+  req: Pick<RequirementRowNode, 'lifecycle' | 'status'>,
+): boolean {
+  if (req.status !== 'clarifying') return true;
+  return !PRE_S0_LIFECYCLES.has(req.lifecycle.trim().toLowerCase());
+}
+
 export interface DeriveStudioPrimaryCtaInput {
   activeChatScopeKind: 'global-chat' | 'requirement' | null;
   activeSliceId: string | null;
@@ -113,11 +120,12 @@ export function deriveStudioPrimaryCta(input: DeriveStudioPrimaryCtaInput): Stud
   const serverCta = activeReq?.primaryCta?.trim();
   if (serverCta) {
     if (serverCta === 'none') return { kind: 'none' };
+    if (serverCta === 'running') return { kind: 'running' };
     if (serverCta === 'finalize') return { kind: 'finalize' };
     if (serverCta === 'deep-acceptance') return { kind: 'deep-acceptance' };
     if (serverCta === 'generate-architecture') return { kind: 'generate-architecture' };
     if (serverCta === 'generate-code') {
-      return activeReq && isS0ConfirmedForCodegen(activeReq)
+      return activeReq && canOfferCodegenForServerCta(activeReq)
         ? { kind: 'generate-code' }
         : { kind: 'none' };
     }

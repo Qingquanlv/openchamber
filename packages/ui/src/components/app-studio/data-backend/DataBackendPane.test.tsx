@@ -6000,4 +6000,104 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
       Object.values(useAppStudioStageStore.getState().diagramRoleByWorkspace).some((c) => c?.pendingPreviewActorId),
     ).toBe(false);
   });
+
+  test('FeatureDiagramHubView shows clear architecture phase banner for Gate 2 ready and running states', async () => {
+    const { FeatureDiagramHubView } = await import('./FeatureDiagramHubView');
+    const { appStudioApi } = await import('@/lib/app-studio/apiClient');
+    const { runInsightsSchema } = await import('@/lib/app-studio/apiSchemas');
+    const dir = '/workspace/.worktrees/shop-app/arch-banner';
+    let mode: 'running' | 'ready' = 'running';
+    const insightsSpy = spyOn(appStudioApi, 'getInsights').mockImplementation(async () =>
+      runInsightsSchema.parse({
+        schema_version: '1',
+        slice_id: 'arch-banner',
+        lifecycle: 'clarifying',
+        workflow_steps:
+          mode === 'running'
+            ? [
+                {
+                  step_number: 1,
+                  stage: 'clarify',
+                  label_zh: '需求与原型架构',
+                  label_en: 'Design & clarify',
+                  execution_kind: 'agent',
+                  status: 'passed',
+                  attempt_count: 1,
+                  summary: 'clarify_ok',
+                  output_refs: [],
+                },
+                {
+                  step_number: 4,
+                  stage: 'spec',
+                  label_zh: '生成契约与用例',
+                  label_en: 'Contract & cases',
+                  execution_kind: 'agent',
+                  status: 'running',
+                  attempt_count: 1,
+                  summary: '',
+                  output_refs: [],
+                },
+              ]
+            : [
+                {
+                  step_number: 1,
+                  stage: 'clarify',
+                  label_zh: '需求与原型架构',
+                  label_en: 'Design & clarify',
+                  execution_kind: 'agent',
+                  status: 'passed',
+                  attempt_count: 1,
+                  summary: 'clarify_ok',
+                  output_refs: [],
+                },
+                {
+                  step_number: 4,
+                  stage: 'spec',
+                  label_zh: '生成契约与用例',
+                  label_en: 'Contract & cases',
+                  execution_kind: 'agent',
+                  status: 'waiting',
+                  attempt_count: 1,
+                  summary: '架构与契约评审已通过，请审阅后点击「确认架构并生成代码」。',
+                  output_refs: [],
+                },
+                {
+                  step_number: 5,
+                  stage: 'spec-review',
+                  label_zh: '契约评审',
+                  label_en: 'Contract review',
+                  execution_kind: 'agent',
+                  status: 'passed',
+                  attempt_count: 1,
+                  summary: '',
+                  output_refs: [],
+                },
+              ],
+        attempts: [],
+        eval_summary: null,
+        quality_report: null,
+        quality_report_summary: null,
+        retro_ledger: {},
+        retro_items: [],
+        retro_counts_by_layer: {},
+      }),
+    );
+
+    try {
+      mount(<FeatureDiagramHubView key="run" targetDirectory={dir} sliceId="arch-banner" previewMode="draft" />);
+      await waitForCondition(() => Boolean(container?.querySelector('[data-architecture-phase-banner="running"]')));
+      expect(container?.querySelector('[data-architecture-phase-banner="running"]')?.textContent).toContain(
+        '架构与契约生成中',
+      );
+
+      mode = 'ready';
+      mount(<FeatureDiagramHubView key="ready" targetDirectory={`${dir}-2`} sliceId="arch-banner" previewMode="draft" />);
+      await waitForCondition(() => Boolean(container?.querySelector('[data-architecture-phase-banner="ready"]')));
+      expect(container?.querySelector('[data-architecture-phase-banner="ready"]')?.textContent).toContain(
+        '架构与契约设计已完成',
+      );
+    } finally {
+      insightsSpy.mockRestore();
+    }
+  });
 });
