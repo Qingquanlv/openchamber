@@ -61,7 +61,6 @@ import { titlebarControlsWidthReaderRef } from './titlebarControlsWidth';
 import { useLayoutAnimationMs } from '@/hooks/useLayoutAnimationMs';
 import { LAYOUT_ANIMATION_EASING } from '@/lib/layoutAnimation';
 import { findWorktreeHoldingDirectory } from '@/lib/worktrees/worktreePaths';
-import { AppStudioHeaderSlot, useActiveProjectLayoutMode } from '@/components/app-studio/host';
 import { useHostCapabilities } from '@/lib/app-studio/hostCapabilities';
 
 const normalize = (value: string): string => {
@@ -80,7 +79,6 @@ type HeaderSessionSnapshot = {
 export const Header: React.FC = () => {
   streamPerfCount('ui.header.render');
   const { t, direction } = useI18n();
-  const { isAppStudioMode } = useActiveProjectLayoutMode();
   const { isHostedStudio } = useHostCapabilities();
   const isSidebarOpen = useUIStore((state) => state.isSidebarOpen);
   const layoutAnimationMs = useLayoutAnimationMs();
@@ -790,24 +788,20 @@ export const Header: React.FC = () => {
           <div className="app-region-no-drag me-3 flex min-w-0 max-w-full items-center gap-0.5 py-0.5 -my-0.5 text-start">
             {isCurrentSessionAiRenaming ? <Icon name="loader-4" className="me-1 size-3 shrink-0 animate-spin text-primary" aria-label={t('sessions.aiRename.generating')} /> : null}
             {!isSidebarOpen ? (
-              isAppStudioMode && !isVSCode ? (
-                <AppStudioHeaderSlot />
-              ) : (
-                <Tooltip>
-                <SessionSwitcherDropdown align="start">
-                  <TooltipTrigger asChild>
-                  <button
-                    type="button"
-                    className={desktopHeaderIconButtonClass}
-                    aria-label={t('sessions.switcher.openAria')}
-                  >
-                    <Icon name="history" className="h-4 w-4" />
-                  </button>
-                  </TooltipTrigger>
-                </SessionSwitcherDropdown>
-                <TooltipContent side="bottom"><TooltipLabelWithShortcut label={t('sessions.switcher.openAria')} shortcut={formatShortcutForDisplay(getEffectiveShortcutCombo('open_session_list', shortcutOverrides), '')} /></TooltipContent>
-                </Tooltip>
-              )
+              <Tooltip>
+              <SessionSwitcherDropdown align="start">
+                <TooltipTrigger asChild>
+                <button
+                  type="button"
+                  className={desktopHeaderIconButtonClass}
+                  aria-label={t('sessions.switcher.openAria')}
+                >
+                  <Icon name="history" className="h-4 w-4" />
+                </button>
+                </TooltipTrigger>
+              </SessionSwitcherDropdown>
+              <TooltipContent side="bottom"><TooltipLabelWithShortcut label={t('sessions.switcher.openAria')} shortcut={formatShortcutForDisplay(getEffectiveShortcutCombo('open_session_list', shortcutOverrides), '')} /></TooltipContent>
+              </Tooltip>
             ) : null}
             <div className="flex min-w-0 flex-col justify-center px-1">
               {isRenamingHeaderSession ? (
@@ -911,7 +905,6 @@ export const Header: React.FC = () => {
           </div>
         ) : (
           <div className="flex h-full min-w-0 flex-1 items-center gap-0.5 text-start">
-            <AppStudioHeaderSlot visible={!isSidebarOpen} className="me-1.5" />
             <SessionTabsStrip
               renderMenu={renderSessionTabMenu}
               suppressActiveTabControls={isRenamingHeaderSession}

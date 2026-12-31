@@ -20,41 +20,18 @@ import {
   type SwitcherItem,
 } from '@/components/session/sidebar/shell/useSwitcherItems';
 import { useUIStore } from '@/stores/useUIStore';
-import { refreshGlobalSessions, refreshRecentGlobalSessions, resolveGlobalSessionDirectory, useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
+import { refreshGlobalSessions, refreshRecentGlobalSessions, resolveGlobalSessionDirectory } from '@/stores/useGlobalSessionsStore';
 import { formatSessionCompactDateLabel } from './sidebar/utils';
 import type { SessionNode } from './sidebar/types';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
-import { Command, CommandInput, CommandItem, CommandList } from '@/components/ui/command';
-import { handleDropdownNavigationKey, shouldDismissDropdown } from '@/components/ui/dropdown-navigation';
-import { isIMECompositionEvent } from '@/lib/ime';
 
 type SecondaryMeta = SwitcherItem['secondaryMeta'];
 
-type SwitcherVariant = 'default' | 'compact' | 'studio';
+type SwitcherVariant = 'default' | 'compact';
 const NEW_SESSION_SWITCHER_TARGET = 'new-session';
 const RECENT_SESSIONS_LIMIT = 10;
-const SEARCH_RESULTS_LIMIT = 50;
-
-function searchHistory(items: SwitcherItem[], query: string, untitled: string) {
-  const matches: SwitcherItem[] = [];
-  const visit = (node: SessionNode, root: SwitcherItem) => {
-    const title = node.session.title?.trim() || untitled;
-    if (title.toLowerCase().includes(query)) {
-      matches.push({ ...root, node: { ...node, children: [] } });
-    }
-    for (const child of node.children) {
-      if (matches.length > SEARCH_RESULTS_LIMIT) break;
-      visit(child, root);
-    }
-  };
-  for (const item of items) {
-    if (matches.length > SEARCH_RESULTS_LIMIT) break;
-    visit(item.node, item);
-  }
-  return matches;
-}
 
 type SessionSwitcherDropdownProps = {
   children: React.ReactNode;
@@ -83,7 +60,6 @@ export function SessionSwitcherDropdown({
         className={cn(
           'overflow-hidden p-1 max-w-[calc(100vw-32px)]',
           variant === 'compact' ? 'w-[280px]' : 'w-[360px]',
-          variant === 'studio' && 'flex max-h-[min(var(--available-height),28rem)] flex-col p-0',
         )}
       >
         {isOpen ? (
@@ -109,13 +85,7 @@ type SwitcherContentProps = {
 function SwitcherContent({ onSelect, variant, scopeProjectId, recentOnly }: SwitcherContentProps): React.ReactElement {
   const currentSessionId = useSessionUIStore((state) => state.currentSessionId);
   const isNewSessionDraftOpen = useSessionUIStore((state) => state.newSessionDraft.open === true);
-  const [query, setQuery] = React.useState('');
-  const search = query.trim().toLowerCase();
-  const items = useSwitcherItems(true, {
-    scopeProjectId, currentSessionId,
-    maxParents: search ? Infinity : RECENT_SESSIONS_LIMIT,
-    ignorePins: true,
-  });
+  const items = useSwitcherItems(true, { scopeProjectId, currentSessionId, maxParents: RECENT_SESSIONS_LIMIT, ignorePins: true });
 
   React.useEffect(() => {
     void (recentOnly ? refreshRecentGlobalSessions() : refreshGlobalSessions());
@@ -145,7 +115,7 @@ function SwitcherContent({ onSelect, variant, scopeProjectId, recentOnly }: Swit
   }, []);
 
   React.useLayoutEffect(() => {
-    if (initialFocusCompleteRef.current || !initialTarget || search) return;
+    if (initialFocusCompleteRef.current || !initialTarget) return;
 
     const ancestorIds = initialTarget === NEW_SESSION_SWITCHER_TARGET
       ? []
@@ -154,11 +124,6 @@ function SwitcherContent({ onSelect, variant, scopeProjectId, recentOnly }: Swit
 
     if (ancestorIds.some((id) => !expandedParents.has(id))) {
       setExpandedParents((previous) => new Set([...previous, ...ancestorIds]));
-      return;
-    }
-
-    if (variant === 'studio') {
-      initialFocusCompleteRef.current = true;
       return;
     }
 
@@ -172,59 +137,7 @@ function SwitcherContent({ onSelect, variant, scopeProjectId, recentOnly }: Swit
       initialFocusCompleteRef.current = true;
     });
     return () => cancelAnimationFrame(animationFrame);
-  }, [expandedParents, initialTarget, items, search, variant]);
-
-  if (variant === 'studio') {
-    const matches = search ? searchHistory(items, search, t('sessions.sidebar.session.untitled')) : items;
-    const label = t('sessions.sidebar.header.actions.searchSessions');
-    return (
-      <Command
-        label={label}
-        shouldFilter={false}
-        vimBindings={false}
-        defaultValue={initialTarget ?? undefined}
-        onKeyDown={(event) => {
-          if (shouldDismissDropdown(event)) return;
-          if (isIMECompositionEvent(event)) {
-            event.stopPropagation();
-            return;
-          }
-          const list = event.currentTarget;
-          handleDropdownNavigationKey(event, (key) => {
-            list.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
-          });
-          event.stopPropagation();
-        }}
-      >
-        <CommandInput autoFocus placeholder={label} value={query} onValueChange={setQuery} />
-        <CommandList className="p-1" label={label}>
-          {!search ? (
-            <CommandItem value={NEW_SESSION_SWITCHER_TARGET} onSelect={handleNewSession}>
-              <Icon name="chat-new" />
-              <span className="typography-ui-label">{t('sessions.sidebar.header.actions.newSession')}</span>
-            </CommandItem>
-          ) : null}
-          <StudioHistoryStatus empty={!matches.length} searching={Boolean(search)} />
-          {matches.slice(0, SEARCH_RESULTS_LIMIT).map((item) => (
-            <SwitcherNode
-              key={item.node.session.id}
-              item={item}
-              depth={0}
-              variant={variant}
-              expandedParents={expandedParents}
-              toggleParent={toggleParent}
-              closeDropdown={onSelect}
-            />
-          ))}
-          {matches.length > SEARCH_RESULTS_LIMIT ? (
-            <div className="p-2 text-center typography-meta text-muted-foreground">
-              {t('sessions.scheduledTasks.editor.target.keepTyping')}
-            </div>
-          ) : null}
-        </CommandList>
-      </Command>
-    );
-  }
+  }, [expandedParents, initialTarget, items]);
 
   return (
     <ScrollableOverlay
@@ -265,19 +178,6 @@ function SwitcherContent({ onSelect, variant, scopeProjectId, recentOnly }: Swit
         )}
       </div>
     </ScrollableOverlay>
-  );
-}
-
-function StudioHistoryStatus({ empty, searching }: { empty: boolean; searching: boolean }) {
-  const { t } = useI18n();
-  const status = useGlobalSessionsStore((state) => state.status);
-  if (status !== 'error' && !empty) return null;
-  return (
-    <div role="status" className="px-2 py-4 text-center typography-meta text-muted-foreground">
-      {status === 'error' ? t('sessions.sidebar.group.empty.loadFailed')
-        : status !== 'ready' ? t('common.loading')
-          : searching ? t('sessions.sidebar.empty.noMatches.title') : t('sessions.switcher.empty')}
-    </div>
   );
 }
 
@@ -368,50 +268,6 @@ function SwitcherRow({ session, depth, variant, secondaryMeta, hasChildren, isEx
     closeDropdown();
   }, [closeDropdown, isActive, session, setCurrentSession]);
 
-  const activity = isStreaming || showUnreadDot ? (
-    <SessionActivityIndicator
-      state={turnActivity ?? 'unread'}
-      runningClassName={cn('h-2 w-2', runningBlink)}
-    />
-  ) : null;
-
-  if (variant === 'studio') {
-    return (
-      <CommandItem
-        value={session.id}
-        data-switcher-item-id={session.id}
-        onSelect={handleSelect}
-        aria-current={isActive ? 'page' : undefined}
-        style={{ paddingInlineStart: 8 + depth * 12 }}
-        className="min-w-0 pointer-coarse:min-h-11"
-      >
-        {hasChildren ? (
-          <button
-            type="button"
-            tabIndex={-1}
-            aria-expanded={isExpanded}
-            aria-label={isExpanded ? t('sessions.sidebar.session.subsessions.collapse') : t('sessions.sidebar.session.subsessions.expand')}
-            onClick={(event) => { event.stopPropagation(); onToggleExpand?.(); }}
-            className="shrink-0 rounded text-muted-foreground hover:text-foreground"
-          >
-            <Icon name={isExpanded ? 'arrow-down-s' : 'arrow-right-s'} className={cn('size-4', !isExpanded && 'rtl:rotate-180')} />
-          </button>
-        ) : <Icon name="chat-3" />}
-        <span className="flex min-w-0 flex-1 flex-col">
-          <span dir="auto" title={sessionTitle} className="oc-ui-start-align truncate typography-ui-label">
-            {sessionTitle}
-          </span>
-          {branchLabel ? (
-            <span dir="auto" className="oc-ui-start-align truncate typography-micro text-muted-foreground">{branchLabel}</span>
-          ) : null}
-        </span>
-        {activity}
-        {isActive ? <Icon name="check" /> : null}
-        <span className="shrink-0 typography-micro text-muted-foreground tabular-nums">{timeLabel}</span>
-      </CommandItem>
-    );
-  }
-
   return (
     <BaseMenu.Item
       onClick={(event) => {
@@ -485,9 +341,12 @@ function SwitcherRow({ session, depth, variant, secondaryMeta, hasChildren, isEx
         ) : null}
       </div>
 
-      {activity ? (
+      {isStreaming || showUnreadDot ? (
         <span className="flex h-3 w-3 flex-shrink-0 items-center justify-center self-center">
-          {activity}
+          <SessionActivityIndicator
+            state={turnActivity ?? 'unread'}
+            runningClassName={cn('h-2 w-2', runningBlink)}
+          />
         </span>
       ) : null}
       {variant === 'compact' ? (

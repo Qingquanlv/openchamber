@@ -8,6 +8,7 @@ export { useActiveProjectLayoutMode } from '@/hooks/useAppStudioSync';
 export {
   AppStudioChatCardsSlot,
   AppStudioComposerSuggestionsSlot,
+  AppStudioEmptyWelcome,
   AppStudioHeaderSlot,
   AppStudioHostedComposerSlot,
   AppStudioLayoutProvider,

@@ -91,7 +91,6 @@ const LeftSidebar = React.memo<{ isMobile: boolean }>(({ isMobile }) => {
     const sidebarEdgePeekEnabled = useUIStore((state) => state.sidebarEdgePeekEnabled);
     const peek = useSidebarPeek({ enabled: sidebarEdgePeekEnabled && !isSidebarOpen && !isMobile, layoutAnimationMs: useLayoutAnimationMs() });
     const [listControlsSlot, setListControlsSlot] = React.useState<HTMLDivElement | null>(null);
-    const { allowDirectoryControls } = useHostCapabilities();
     return (
         <Sidebar
             isOpen={isSidebarOpen}
@@ -100,11 +99,7 @@ const LeftSidebar = React.memo<{ isMobile: boolean }>(({ isMobile }) => {
             topBar={<SidebarTopBar actionsSlotRef={setListControlsSlot} />}
             peek={peek}
         >
-            <SessionSidebar
-                isVisible={isSidebarOpen || peek.state !== false}
-                hideDirectoryControls={!allowDirectoryControls}
-                listControlsSlot={listControlsSlot}
-            />
+            <SessionSidebar isVisible={isSidebarOpen || peek.state !== false} listControlsSlot={listControlsSlot} />
         </Sidebar>
     );
 });

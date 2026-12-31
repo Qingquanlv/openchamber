@@ -8,12 +8,14 @@ import {
 import { AppStudioRequirementSwitcher } from '@/components/app-studio/sidebar/AppStudioHeaderControls';
 import { RequirementTreeSidebar } from '@/components/app-studio/sidebar/RequirementTreeSidebar';
 import { setComposerFocusForwarder } from '@/components/chat/composer/editor/dom';
+import { Icon } from '@/components/icon/Icon';
 import {
   AppStudioSyncHostContext,
   useActiveProjectLayoutMode,
   useAppStudioSync,
 } from '@/hooks/useAppStudioSync';
 import { isVSCodeRuntime } from '@/lib/desktop';
+import { useI18n } from '@/lib/i18n';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useSessionStatus } from '@/sync/sync-context';
 import './app-studio-overrides.css';
@@ -80,6 +82,21 @@ export const AppStudioHostedComposerSlot: React.FC<HostedComposerProps> = (props
   return (
     <div ref={containerRef} className="contents">
       <HostedComposer {...props} />
+    </div>
+  );
+};
+
+export const AppStudioEmptyWelcome: React.FC = () => {
+  const { t } = useI18n();
+  return (
+    <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-hidden px-6 text-center">
+      <div className="oc-tile mb-4 flex size-11 shrink-0 items-center justify-center rounded-2xl">
+        <Icon name="sparkling-2" className="size-6 text-[var(--primary-text)]" />
+      </div>
+      <h2 className="typography-ui-header font-semibold text-foreground">{t('studio.start.changeTitle')}</h2>
+      <p className="mt-2 max-w-60 text-balance typography-ui-label leading-relaxed text-muted-foreground">
+        {t('studio.start.changeHint')}
+      </p>
     </div>
   );
 };
