@@ -1,5 +1,5 @@
 {
-  "upstreamBase": "85e99ca0",
+  "upstreamBase": "v2.12.1",
   "forbiddenGlobs": [
     "packages/ui/src/lib/i18n/messages/*.ts",
     "packages/ui/src/components/chat/composer/**",
@@ -101,8 +101,14 @@
     "packages/ui/src/components/chat/message/body/UserMessageBody.tsx": {
       "maxChangedLines": 12
     },
+    "packages/ui/src/components/chat/message/parts/toolRow/useOpenSubtask.test.ts": {
+      "maxChangedLines": 2
+    },
     "packages/ui/src/components/chat/message/parts/UserContextPart.tsx": {
       "maxChangedLines": 3
+    },
+    "packages/ui/src/components/chat/mobileControlsUtils.test.ts": {
+      "maxChangedLines": 2
     },
     "packages/ui/src/components/chat/SessionErrorNotice.tsx": {
       "maxChangedLines": 18
@@ -110,7 +116,7 @@
     "packages/ui/src/components/chat/sharePages/received/receivedPagesStore.ts": {
       "maxChangedLines": 5
     },
-    "packages/ui/src/components/chat/sharePages/waitingAnswersStore.ts": {
+    "packages/ui/src/components/chat/sharePages/sentPagesStore.ts": {
       "maxChangedLines": 5
     },
     "packages/ui/src/components/chat/useFolderGoneMove.tsx": {
@@ -123,7 +129,7 @@
       "maxChangedLines": 20
     },
     "packages/ui/src/components/layout/MainLayout.tsx": {
-      "maxChangedLines": 105
+      "maxChangedLines": 135
     },
     "packages/ui/src/components/layout/SidebarFilesTree.tsx": {
       "maxChangedLines": 41
@@ -147,13 +153,10 @@
       "maxChangedLines": 1
     },
     "packages/ui/src/components/views/files/view/useFileScope.tsx": {
-      "maxChangedLines": 9
+      "maxChangedLines": 7
     },
     "packages/ui/src/components/views/FilesView.tsx": {
       "maxChangedLines": 4
-    },
-    "packages/ui/src/contexts/ThemeSystemContext.tsx": {
-      "maxChangedLines": 22
     },
     "packages/ui/src/hooks/useAccountConsentRequest.ts": {
       "maxChangedLines": 2
@@ -189,7 +192,7 @@
       "maxChangedLines": 8
     },
     "packages/ui/src/lib/settings/search.test.ts": {
-      "maxChangedLines": 6
+      "maxChangedLines": 10
     },
     "packages/ui/src/lib/source-control/changeRequestCopy.test.ts": {
       "maxChangedLines": 4
@@ -202,9 +205,6 @@
     },
     "packages/ui/src/lib/source-control/repository-binding.ts": {
       "maxChangedLines": 2
-    },
-    "packages/ui/src/main.tsx": {
-      "maxChangedLines": 101
     },
     "packages/ui/src/stores/DOCUMENTATION.md": {
       "maxChangedLines": 6
@@ -222,7 +222,7 @@
       "maxChangedLines": 67
     },
     "packages/ui/src/sync/last-session-restore.ts": {
-      "maxChangedLines": 19
+      "maxChangedLines": 21
     },
     "packages/ui/src/sync/session-message-loader.test.ts": {
       "maxChangedLines": 27
@@ -243,25 +243,22 @@
       "maxChangedLines": 2
     },
     "packages/web/DOCUMENTATION.md": {
-      "maxChangedLines": 4
+      "maxChangedLines": 3
     },
     "packages/web/index.html": {
       "maxChangedLines": 146
     },
     "packages/web/opencode-server/DOCUMENTATION.md": {
-      "maxChangedLines": 8
-    },
-    "packages/web/opencode-server/http1-fetch.test.mjs": {
-      "maxChangedLines": 7
+      "maxChangedLines": 4
     },
     "packages/web/package.json": {
       "maxChangedLines": 4
     },
     "packages/web/scripts/check-packed-install.mjs": {
-      "maxChangedLines": 25
+      "maxChangedLines": 23
     },
     "packages/web/scripts/prepare-opencode-server.mjs": {
-      "maxChangedLines": 30
+      "maxChangedLines": 31
     },
     "packages/web/server/lib/dev-servers/DOCUMENTATION.md": {
       "maxChangedLines": 25
@@ -278,14 +275,8 @@
     "packages/web/server/lib/relay/tunnel-abort.test.js": {
       "maxChangedLines": 3
     },
-    "packages/web/server/lib/spaces/gatekeeper-program.test.js": {
-      "maxChangedLines": 8
-    },
-    "packages/web/server/lib/ui-auth/account-login.test.js": {
-      "maxChangedLines": 3
-    },
     "packages/web/server/runtime.ts": {
-      "maxChangedLines": 15
+      "maxChangedLines": 9
     },
     "packages/web/src/main.tsx": {
       "maxChangedLines": 22
@@ -294,7 +285,7 @@
       "maxChangedLines": 14
     },
     "scripts/lib/install-electron-script.test.mjs": {
-      "maxChangedLines": 15
+      "maxChangedLines": 17
     }
   }
 }

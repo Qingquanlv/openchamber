@@ -122,7 +122,6 @@ get_install_command() {
     yarn) echo "yarn global add $PACKAGE_NAME" ;;
     bun) echo "bun add -g $PACKAGE_NAME" ;;
     npm) echo "npm install -g $PACKAGE_NAME" ;;
-    *) echo "" ;;
   esac
 }
 
@@ -181,7 +180,7 @@ main() {
   echo "  ╭───────────────────────────────────╮"
   echo "  │                                   │"
   echo "  │   OpenChamber Installer           │"
-  echo "  │   Web interface for OpenCode      │"
+  echo "  │   The home for coding agents      │"
   echo "  │                                   │"
   echo "  ╰───────────────────────────────────╯"
   echo ""
@@ -232,11 +231,6 @@ main() {
 
   # Get install command
   INSTALL_CMD=$(get_install_command "$PM")
-  
-  if [ -z "$INSTALL_CMD" ]; then
-    error "Could not determine install command"
-    exit 1
-  fi
 
   # Install
   echo ""
@@ -287,8 +281,7 @@ EOF
       fi
     fi
     echo ""
-    echo "  Prerequisites:"
-    echo "    Make sure OpenCode is running: opencode serve"
+    echo "  OpenCode is included and starts with OpenChamber."
     echo ""
   else
     echo ""

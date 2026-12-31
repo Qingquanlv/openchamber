@@ -1,6 +1,6 @@
 import React, { act } from 'react';
 import { readFileSync } from 'node:fs';
-import { afterEach, beforeAll, beforeEach, expect, test } from 'bun:test';
+import { afterEach, beforeAll, beforeEach, expect, spyOn, test } from 'bun:test';
 import { createRoot, type Root } from 'react-dom/client';
 import { OpenCode } from '@opencode/client';
 import { Window } from 'happy-dom';
@@ -12,6 +12,7 @@ import type { WorkflowRun } from '@/lib/workflows/model';
 import { I18nProvider } from '@/lib/i18n';
 import { getDefaultTheme } from '@/lib/theme/themes';
 import type { AssistantMessage, Part, ToolPart } from '@/lib/opencode/model';
+import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { SyncProvider } from '@/sync/sync-context';
 import { ChatColumnSessionContext } from '../../../chatColumnSession';
@@ -23,10 +24,11 @@ import { createLiveTailStore } from '../../../timeline/liveTailStore';
 import type { TimelineRowContextValue } from '../../../timeline/timelineRowContext';
 import type { RenderRow, TurnEntry } from '../../../timeline/types';
 import { canonicalChildren } from '../canonicalHtml';
-import { dropTooltipWiring } from '../testing/parity';
+import { dropTooltipWiring, withLiveButtons } from '../testing/parity';
 import { IslandHost } from '../IslandHost';
 import { TranscriptSelectionMenu } from '../TranscriptSelectionMenu';
 import { IslandHub } from '../islandHub';
+import { NativeRowRenderer } from '../nativeRowRenderer';
 import { useNativeContext } from '../useNativeContext';
 import { RowView } from './rowView';
 
@@ -37,7 +39,6 @@ const runtime: RuntimeAPIs = {
     get git() { return unavailable(); },
     files: { listDirectory: unavailable, search: unavailable, createDirectory: unavailable },
     get settings() { return unavailable(); },
-    get permissions() { return unavailable(); },
     get notifications() { return unavailable(); },
     get sourceControl() { return unavailable(); },
 };
@@ -45,7 +46,7 @@ const theme = getDefaultTheme(false);
 const themeContext: ThemeContextValue = {
     currentTheme: theme, availableThemes: [theme], customThemeIds: [], customThemesLoading: false,
     setTheme: unavailable, reloadCustomThemes: unavailable, importTheme: unavailable,
-    deleteImportedTheme: unavailable, isSystemPreference: false, setSystemPreference: unavailable,
+    deleteImportedTheme: unavailable,
     themeMode: 'light', setThemeMode: unavailable, lightThemeId: theme.metadata.id, darkThemeId: getDefaultTheme(true).metadata.id,
     setLightThemePreference: unavailable, setDarkThemePreference: unavailable,
 };
@@ -153,20 +154,24 @@ afterEach(async () => {
 });
 
 let readContext: (() => ReturnType<typeof useNativeContext>) | undefined;
+let conversationOnlyRewind: boolean | undefined = true;
 function CaptureContext() {
-    const context = useNativeContext(hub, sessionId, directory);
+    const nativeContext = useNativeContext(hub, sessionId, directory);
+    const context = { ...nativeContext, conversationOnlyRewind };
     readContext = () => context;
     return <IslandHost hub={hub} />;
 }
 
-type DrawOptions = { expansion?: boolean; onToggle?: (id: string) => void };
+type DrawOptions = { expansion?: boolean; onToggle?: (id: string) => void; conversationOnlyRewind?: boolean | null };
+const rowEnvironment = (options: DrawOptions = {}, streamingTailKey: string | null = null): TimelineRowContextValue => ({
+    turnExpansion: new Map(options.expansion === undefined ? [] : [['prompt', options.expansion]]),
+    onToggleTurnActivity: options.onToggle ?? noop, shouldAnimateUserMessage: () => false, onUserAnimationConsumed: noop,
+    streamingTailKey, liveTail: createLiveTailStore(), sessionIsWorking: false,
+    activeStreamingMessageId: null, activeStreamingPhase: null,
+});
 async function drawRows(rows: RenderRow[], options: DrawOptions = {}) {
-    const env: TimelineRowContextValue = {
-        turnExpansion: new Map(options.expansion === undefined ? [] : [['prompt', options.expansion]]),
-        onToggleTurnActivity: options.onToggle ?? noop, shouldAnimateUserMessage: () => false, onUserAnimationConsumed: noop,
-        streamingTailKey: null, liveTail: createLiveTailStore(), sessionIsWorking: false,
-        activeStreamingMessageId: null, activeStreamingPhase: null,
-    };
+    conversationOnlyRewind = options.conversationOnlyRewind === null ? undefined : options.conversationOnlyRewind ?? true;
+    const env = rowEnvironment(options);
     await act(async () => root.render(
         <RuntimeAPIContext.Provider value={runtime}>
             <SyncProvider sdk={sdk} directory={directory}>
@@ -233,17 +238,16 @@ function compareMarkup(slug: string) {
     const expected = fixture.slice(fixture.indexOf('\n') + 1, -1);
     const actual = document.createElement('div');
     for (const row of native.children) actual.append(...[...row.childNodes].map((node) => node.cloneNode(true)));
-    expect(normalized(actual).replaceAll('><', '>\n<')).toBe(expected);
+    expect(normalized(actual).replaceAll('><', '>\n<')).toBe(withLiveButtons(expected));
 }
 
 for (const callCount of [1, 4]) test(`a script keeps its summary with ${callCount} nested calls`, async () => {
     const messageId = 'script';
     const id = 'execute-call';
     const actions = ['session.send', 'session.send', 'lead.brief', 'wait.start'];
-    const summaries = ['session.send', 'session.send ×2', 'session.send ×2, lead.brief', 'session.send ×2, lead.brief, wait.start'];
+    const summaries = ['Sent a prompt', 'Sent a prompt ×2', 'Sent a prompt ×2, Lead brief', 'Sent a prompt ×2, Lead brief, Waiting'];
     let original: Element | undefined;
     let headerClass: string | null | undefined;
-    let icon: string | null | undefined;
     for (let step = 1; step <= callCount + 1; step++) {
         const done = step > callCount;
         const count = Math.min(step, callCount);
@@ -251,6 +255,7 @@ for (const callCount of [1, 4]) test(`a script keeps its summary with ${callCoun
         const metadata = { toolCalls: actions.slice(0, count).map((action, index) => ({
             tool: 'openchamber', status: done || index < count - 1 ? 'completed' : 'running',
             input: { action, parameters: { prompt: 'A nested call argument' } },
+            ...(done || index < count - 1 ? { metadata: { openchamber: { schemaVersion: 1, action, ok: true } } } : {}),
         })) };
         const part: ToolPart = {
             type: 'tool', tool: 'execute', id, callID: id, sessionID: sessionId, messageID: messageId,
@@ -263,14 +268,40 @@ for (const callCount of [1, 4]) test(`a script keeps its summary with ${callCoun
         expect(rows).toHaveLength(1);
         original ??= rows[0];
         headerClass ??= rows[0].getAttribute('class');
-        icon ??= rows[0].querySelector('use')?.getAttribute('href');
         expect(rows[0]).toBe(original);
         expect(rows[0].getAttribute('class')).toBe(headerClass);
-        expect(rows[0].querySelector('use')?.getAttribute('href')).toBe(icon);
-        expect(rows[0].querySelector('[title="OpenChamber"]')?.textContent).toBe('OpenChamber');
-        expect(rows[0].querySelector('[title^="session.send"]')?.textContent).toBe(summaries[count - 1]);
+        expect(rows[0].textContent).toContain(count === 1 ? 'OpenChamber' : 'Actions');
+        if (!done && count > 1) expect(rows[0].textContent).toContain('Running');
+        expect(rows[0].querySelector('[title^="Sent a prompt"]')?.textContent).toBe(summaries[count - 1]);
         expect(rows[0].textContent).not.toContain('A nested call argument');
+        expect(rows[0].getAttribute('aria-expanded')).toBe('false');
     }
+});
+
+test('a running script names its current call and stays open only when the reader opened it', async () => {
+    const id = 'execute-opened';
+    const draw = async (done: boolean) => {
+        const tools = ['alpha', 'beta', 'gamma', 'delta', 'epsilon', 'zeta'];
+        const input = { code: '/* Code Mode script */' };
+        const metadata = { toolCalls: tools.map((tool, index) => ({ tool, status: done || index < tools.length - 1 ? 'completed' : 'running', input: {} })) };
+        const part: ToolPart = {
+            type: 'tool', tool: 'execute', id, callID: id, sessionID: sessionId, messageID: id,
+            state: done
+                ? { status: 'completed', input, metadata, output: 'Done', time: { start: created, end: completed } }
+                : { status: 'running', input, metadata, time: { start: created } },
+        };
+        await drawRows(rowsOf(entryOf([assistant(id, [part])]), undefined, !done));
+        const row = native.querySelector<HTMLElement>('[role="button"][aria-expanded]');
+        if (!row) throw new Error('No script row');
+        return row;
+    };
+    const row = await draw(false);
+    expect(row.getAttribute('aria-expanded')).toBe('false');
+    expect(row.textContent).toContain('Alpha, Beta, Gamma, Zeta, +2 more');
+    await act(async () => row.click());
+    expect(row.getAttribute('aria-expanded')).toBe('true');
+    expect((await draw(true)).getAttribute('aria-expanded')).toBe('true');
+    expect(row.textContent).toContain('Alpha, Beta, Gamma, Delta, +2 more');
 });
 
 
@@ -321,13 +352,16 @@ test('a session notice waiting before the first step stays in the turn head', as
 test('updating a sticky prompt keeps focus inside it', async () => {
     useUIStore.setState({ stickyUserHeader: true });
     const first = { kind: 'turn' as const, key: 'turn', isLastTurn: true, turn: projectTurnRecords([prompt, step(0)]).turns[0] };
-    await drawRows(headRows(first));
-    const target = native.querySelector<HTMLElement>('[data-turn-sticky-header] button');
+    await drawRows(headRows(first), { conversationOnlyRewind: null });
+    const disabledRewind = native.querySelector<HTMLButtonElement>('[data-turn-sticky-header] button[aria-label="Revert to this message"]');
+    expect(disabledRewind?.disabled).toBe(true);
+    const target = native.querySelector<HTMLElement>('[data-turn-sticky-header] button:not(:disabled)');
     expect(target !== null).toBe(true);
+    expect(target).not.toBe(disabledRewind);
     target?.focus();
     expect(document.activeElement === target).toBe(true);
     const next = { kind: 'turn' as const, key: 'turn', isLastTurn: true, turn: projectTurnRecords([prompt, step(0), step(1)]).turns[0] };
-    await drawRows(headRows(next));
+    await drawRows(headRows(next), { conversationOnlyRewind: null });
     expect(document.activeElement === target).toBe(true);
 });
 
@@ -475,4 +509,150 @@ test('the Activity summary keeps its file counts through settlement and reopenin
     }
     await drawRows(rowsOf(entryOf([progress, { ...final, parts: [...final.parts] }]), true), { expansion: true });
     expect(header()?.getAttribute('aria-expanded')).toBe('true');
+});
+
+const runningShell = {
+    timers: 1,
+    name: 'a running shell row that is not the live tail',
+    row: (): RenderRow => {
+        const message: ChatMessageEntry = {
+            info: { id: 'shell', sessionID: sessionId, role: 'assistant', agent: 'build', providerID: 'provider', modelID: 'model', time: { created } },
+            parts: [{ type: 'tool', tool: 'shell', id: 'shell-run', callID: 'shell-run', sessionID: sessionId, messageID: 'shell', state: {
+                status: 'running', input: { command: 'sleep 600', description: 'Sleeping' }, time: { start: created },
+            } }],
+        };
+        return { kind: 'ungrouped', key: 'msg:shell', entry: { kind: 'ungrouped', key: 'msg:shell', message } };
+    },
+    env: () => rowEnvironment({}, 'msg:later'),
+};
+
+const liveScenarios = [
+    {
+        name: 'the live fold head',
+        timers: 0,
+        row: (): RenderRow => {
+            const fold = rowsOf(entryOf([step(0), step(1)]), undefined, true).find((row) => row.kind === 'turn-fold');
+            if (!fold) throw new Error('Expected a live fold row');
+            return fold;
+        },
+        env: () => rowEnvironment(),
+    },
+    {
+        name: 'a streaming reasoning title',
+        timers: 1,
+        row: (): RenderRow => {
+            const message: ChatMessageEntry = {
+                info: { id: 'think', sessionID: sessionId, role: 'assistant', agent: 'build', providerID: 'provider', modelID: 'model', time: { created } },
+                parts: [{ type: 'reasoning', id: 'think-reasoning', sessionID: sessionId, messageID: 'think', text: 'Weighing the options.', time: { start: created } }],
+            };
+            return { kind: 'ungrouped', key: 'msg:think', entry: { kind: 'ungrouped', key: 'msg:think', message } };
+        },
+        env: (): TimelineRowContextValue => ({
+            ...rowEnvironment({}, 'msg:think'), sessionIsWorking: true, activeStreamingMessageId: 'think', activeStreamingPhase: 'streaming',
+        }),
+    },
+    runningShell,
+];
+
+async function mountLive(scenario: (typeof liveScenarios)[number], animatedIndicators = true) {
+    const animated = useSessionDisplayStore.getState().animatedActivityIndicators;
+    useSessionDisplayStore.setState({ animatedActivityIndicators: animatedIndicators });
+    await drawRows([]);
+    const context = readContext?.();
+    if (!context) throw new Error('Test context did not mount');
+    const renderer = new NativeRowRenderer(hub, scenario.env(), context);
+    const node = document.createElement('div');
+    native.append(node);
+    const waiting: IdleRequestCallback[] = [];
+    const idle = Object.getOwnPropertyDescriptor(window, 'requestIdleCallback');
+    Object.defineProperty(window, 'requestIdleCallback', { configurable: true, value: (run: IdleRequestCallback) => waiting.push(run) });
+    return {
+        renderer,
+        context,
+        setSuspended: (suspended: boolean) => act(async () => {
+            renderer.setSuspended(suspended);
+            for (let run = waiting.shift(); run; run = waiting.shift()) run({ didTimeout: false, timeRemaining: () => 1000 });
+        }),
+        slot: { key: 'live', row: scenario.row(), node },
+        marks: () => node.querySelectorAll('[data-oc-shimmer]').length,
+        async release() {
+            await act(async () => renderer.dispose());
+            if (idle) Object.defineProperty(window, 'requestIdleCallback', idle);
+            else Reflect.deleteProperty(window, 'requestIdleCallback');
+            useSessionDisplayStore.setState({ animatedActivityIndicators: animated });
+        },
+    };
+}
+
+for (const scenario of liveScenarios) {
+    test(`${scenario.name} stops shimmering and beating while its transcript is hidden, and resumes when shown`, async () => {
+        const live = await mountLive(scenario);
+        const setInterval = spyOn(window, 'setInterval');
+        const clearInterval = spyOn(window, 'clearInterval');
+        const running = () => setInterval.mock.calls.length - clearInterval.mock.calls.length;
+        try {
+            await act(async () => {
+                live.renderer.build(live.slot);
+                live.renderer.commit();
+            });
+            expect(live.marks()).toBe(1);
+            expect(running()).toBe(scenario.timers);
+            await live.setSuspended(true);
+            expect(live.marks()).toBe(0);
+            expect(running()).toBe(0);
+            await live.setSuspended(false);
+            expect(live.marks()).toBe(1);
+            expect(running()).toBe(scenario.timers);
+        } finally {
+            setInterval.mockRestore();
+            clearInterval.mockRestore();
+            await live.release();
+        }
+    });
+
+    test(`${scenario.name} stays paused through a new row, an update and a new context while its transcript is hidden`, async () => {
+        const live = await mountLive(scenario);
+        try {
+            await live.setSuspended(true);
+            await act(async () => {
+                live.renderer.build(live.slot);
+                live.renderer.commit();
+            });
+            expect(live.marks()).toBe(0);
+            await act(async () => {
+                live.renderer.update({ ...live.slot, row: scenario.row() });
+                live.renderer.commit();
+            });
+            expect(live.marks()).toBe(0);
+            await act(async () => live.renderer.setEnvironment(scenario.env(), { ...live.context }));
+            expect(live.marks()).toBe(0);
+            await live.setSuspended(false);
+            expect(live.marks()).toBe(1);
+        } finally {
+            await live.release();
+        }
+    });
+}
+
+test(`${runningShell.name} releases its duration ticker while its transcript is hidden, with animated indicators off`, async () => {
+    const live = await mountLive(runningShell, false);
+    const setInterval = spyOn(window, 'setInterval');
+    const clearInterval = spyOn(window, 'clearInterval');
+    const running = () => setInterval.mock.calls.length - clearInterval.mock.calls.length;
+    try {
+        await act(async () => {
+            live.renderer.build(live.slot);
+            live.renderer.commit();
+        });
+        expect(live.marks()).toBe(0);
+        expect(running()).toBe(1);
+        await live.setSuspended(true);
+        expect(running()).toBe(0);
+        await live.setSuspended(false);
+        expect(running()).toBe(1);
+    } finally {
+        setInterval.mockRestore();
+        clearInterval.mockRestore();
+        await live.release();
+    }
 });

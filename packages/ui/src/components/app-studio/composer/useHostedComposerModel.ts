@@ -35,7 +35,7 @@ import {
   useInlineCommentDraftStore,
 } from '@/stores/useInlineCommentDraftStore';
 import {
-  MAX_ATTACHMENT_BYTES,
+  MAX_SAVED_ATTACHMENT_BYTES,
   MAX_INLINE_ATTACHMENT_BYTES,
   prepareLocalAttachments,
   useInputStore,
@@ -502,8 +502,8 @@ export function useHostedComposerModel({
 
     for (const file of files) {
       if (file.size > MAX_INLINE_ATTACHMENT_BYTES) {
-        const limitBytes = file.size > MAX_ATTACHMENT_BYTES
-          ? MAX_ATTACHMENT_BYTES
+        const limitBytes = file.size > MAX_SAVED_ATTACHMENT_BYTES
+          ? MAX_SAVED_ATTACHMENT_BYTES
           : MAX_INLINE_ATTACHMENT_BYTES;
         toast.error(t('chat.fileAttachment.toast.overSendLimit', {
           name: file.name,

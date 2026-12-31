@@ -7,20 +7,23 @@ import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { useDraftRemoteTarget } from '@/lib/locations/useDraftRemoteTarget';
 import { panelContentDirectory } from '@/lib/spaces/space-creation-requests';
 import { normalizePath } from './fileViewPaths';
+import { type FilesViewProps } from './fileViewTypes';
 
-export function useFileScope({ isMobile, visible, directoryOverride }: {
+export function useFileScope({ isMobile, visible, place, parked, directoryOverride }: Pick<FilesViewProps, 'place' | 'directoryOverride'> & {
   isMobile: boolean;
   visible: boolean;
-  directoryOverride?: string;
+  parked: boolean;
 }) {
   const showHidden = useDirectoryShowHidden();
   const showGitignored = useFilesViewShowGitignored();
   const zoneInteractive = useZoneInteractive();
 
-  const effectiveDirectory = useEffectiveDirectory() ?? '';
-  const draftRemoteTarget = useDraftRemoteTarget();
-  const panelDirectory = directoryOverride?.trim() || effectiveDirectory;
-  const currentDirectory = directoryOverride?.trim() || (panelContentDirectory(draftRemoteTarget, panelDirectory) ?? '');
+  const followedDirectory = useEffectiveDirectory() ?? '';
+  const followedContent = panelContentDirectory(useDraftRemoteTarget(), followedDirectory) ?? '';
+  const base = place ?? { panelDirectory: followedDirectory, contentDirectory: followedContent };
+  const override = directoryOverride?.trim();
+  const panelDirectory = override || base.panelDirectory;
+  const currentDirectory = override || base.contentDirectory;
   const root = normalizePath(currentDirectory.trim());
   const panelRoot = normalizePath(panelDirectory.trim());
   const treeEnabled = isMobile;
@@ -34,5 +37,5 @@ export function useFileScope({ isMobile, visible, directoryOverride }: {
   treeScopeRef.current = treeScope;
   const gitStatus = useGitStatus(treeActive ? currentDirectory : null);
 
-  return { showHidden, showGitignored, zoneInteractive, currentDirectory, root, panelRoot, treeEnabled, treeActive, runtimeKey, fileScope, fileScopeRef, treeScope, treeScopeRef, gitStatus };
+  return { parked, showHidden, showGitignored, zoneInteractive, currentDirectory, root, panelRoot, treeEnabled, treeActive, runtimeKey, fileScope, fileScopeRef, treeScope, treeScopeRef, gitStatus };
 }

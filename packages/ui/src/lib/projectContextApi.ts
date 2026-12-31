@@ -2,6 +2,7 @@
 import { z } from 'zod';
 
 import { createProjectIdFromPath } from './projectId';
+import { locationOf } from './locations/location';
 import { runtimeFetch } from './runtime-fetch';
 
 export interface ProjectTodoItem {
@@ -37,6 +38,10 @@ export interface ProjectPlanSession {
 const planProgressSchema = z.object({ done: z.number().int().min(0), total: z.number().int().min(1) })
   .refine((value) => value.done <= value.total);
 const planSessionSchema = z.object({ sessionId: z.string().min(1), linkedAt: z.number() });
+const machinePlansSchema = z.object({
+  plans: z.array(z.object({ session: planSessionSchema.optional() })),
+  sharedPlansError: z.null().optional(),
+});
 
 const toPlanLink = (plan: ProjectPlanLink): ProjectPlanLink => {
   const { progress, session, ...link } = plan;
@@ -169,18 +174,29 @@ const parseContext = (payload: unknown): ProjectContextData => {
   };
 };
 
-export const fetchProjectContext = async (
-  project: ProjectRef,
-  options: { signal?: AbortSignal } = {},
-): Promise<ProjectContextData> => {
-  const response = await runtimeFetch(basePath(requireProjectId(project)), {
-    cache: 'no-store',
-    signal: options.signal,
-  });
+export const fetchProjectContext = async (project: ProjectRef): Promise<ProjectContextData> => {
+  const response = await runtimeFetch(basePath(requireProjectId(project)), { cache: 'no-store' });
   if (!response.ok) {
     throw new Error(await readErrorMessage(response, 'Failed to load project context'));
   }
   return parseContext(await response.json());
+};
+
+export const fetchMachineProjectPlanSessions = async (
+  project: ProjectRef,
+  signal: AbortSignal,
+): Promise<ReadonlySet<string>> => {
+  const location = locationOf(project.path);
+  if (location.kind !== 'node') throw new Error('Expected a machine project');
+  const projectId = requireProjectId({ id: project.id, path: location.path });
+  const response = await runtimeFetch(basePath(projectId), {
+    query: { directory: location.directory },
+    cache: 'no-store',
+    signal,
+  });
+  if (!response.ok) throw new Error('Failed to load machine project plans');
+  const { plans } = machinePlansSchema.parse(await response.json());
+  return new Set(plans.flatMap((plan) => plan.session ? [plan.session.sessionId] : []));
 };
 
 export const saveProjectTodos = async (
@@ -330,11 +346,7 @@ export const createProjectPlan = async (
   if (!response.ok) {
     throw new Error(await readErrorMessage(response, 'Failed to create plan'));
   }
-  const payload = await response.json() as { plan?: ProjectPlanLink; context?: unknown };
-  if (!payload?.plan) {
-    throw new Error('Malformed plan create response');
-  }
-  return { plan: toPlanLink(payload.plan), context: parseContext(payload.context) };
+  return readPlanWithContext(response, 'Malformed plan create response');
 };
 
 export const fetchProjectPlan = async (

@@ -5,10 +5,12 @@ import { useMobileAppActions } from '@/apps/mobileAppContext';
 import { openAppLinkWithConfirmation } from '@/components/chat/appLinkConfirmation';
 import { isBuiltInLink, runGuestLink } from '@/components/chat/markdown/guestLinkClick';
 import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
-import { guestsInScope, useGuestScopeStore } from '@/lib/guests/folders';
+import { isGuestInFolders, useGuestScopeStore } from '@/lib/guests/folders';
 import { claimGuestUrl, guestLinkRulesOf } from '@/lib/guests/links';
-import { useGuestsStore } from '@/lib/guests/store';
+import { guestsOn } from '@/lib/guests/machine-store';
+import { useChatGuestScope } from '@/lib/guests/machine-scope-context';
 import { formatMessage, useI18nStore } from '@/lib/i18n/store';
+import { nodeIdOfLocation } from '@/lib/locations/location';
 import { resolveEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import type { RepositoryReferenceKind } from '@/lib/api/types';
 import { isVSCodeRuntime } from '@/lib/desktop';
@@ -23,6 +25,7 @@ import { useSourceBoardStore } from '@/stores/useSourceBoardStore';
 import { normalizeContextPanelDirectoryKey, useUIStore } from '@/stores/useUIStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { joinProjectPath } from '@/lib/source-control/projectPath';
+import { getZoneView, isZoneShown, zoneOfMode, type ContextZone } from '@/lib/workspace/zones';
 
 type TrackerTarget =
     | { source: 'repository'; kind: RepositoryReferenceKind }
@@ -70,11 +73,21 @@ export const trackerItemLabel = (url: string, urls: RepositoryUrlMatcher, tracke
         : `${descriptor.terminology.issuePrefix}${item.number}`;
 };
 
-const requestedTabs = new Set<string>();
+const requestedTabs = new Map<string, { openedZone: ContextZone | null }>();
 const requestKey = (panelDirectory: string, tabId: string) => `${normalizeContextPanelDirectoryKey(panelDirectory)}\u0000${tabId}`;
 export const wasTrackerItemRequested = (panelDirectory: string, tabId: string): boolean => requestedTabs.has(requestKey(panelDirectory, tabId));
 export const settleTrackerItemRequest = (panelDirectory: string, tabId: string): void => {
     requestedTabs.delete(requestKey(panelDirectory, tabId));
+};
+
+export const closeUnavailableTrackerItem = (panelDirectory: string, tabId: string): void => {
+    const openedZone = requestedTabs.get(requestKey(panelDirectory, tabId))?.openedZone ?? null;
+    const ui = useUIStore.getState();
+    const panel = ui.contextPanelByDirectory[normalizeContextPanelDirectoryKey(panelDirectory)];
+    const onScreen = openedZone !== null && panel !== undefined && getZoneView(panel, openedZone).activeTabId === tabId;
+    settleTrackerItemRequest(panelDirectory, tabId);
+    ui.closeContextPanelTab(panelDirectory, tabId);
+    if (onScreen) ui.closeContextZone(panelDirectory, openedZone);
 };
 
 export function useShowTrackerItem() {
@@ -99,7 +112,10 @@ export function useShowTrackerItem() {
         const panelDirectory = mobile ? undefined : resolveEffectiveDirectory();
         if (panelDirectory) {
             const panelProject = resolveProjectForSessionDirectory(projects, worktreesByProject, panelDirectory);
-            const tabId = useUIStore.getState().openTrackerItem(panelDirectory, {
+            const ui = useUIStore.getState();
+            const zone = zoneOfMode(ui.contextSurfaceZones, 'pr');
+            const wasOpen = isZoneShown(ui.contextPanelByDirectory[normalizeContextPanelDirectoryKey(panelDirectory)], ui.contextSurfaceZones, zone);
+            const tabId = ui.openTrackerItem(panelDirectory, {
                 url,
                 key: target.source === 'tracker'
                     ? `${target.provider}:${target.instance.toLowerCase()}:${target.identifier}`
@@ -107,7 +123,7 @@ export function useShowTrackerItem() {
                 label: trackerItemLabel(url, urls, trackerUrls) ?? url,
                 targetDirectory: project && project.id !== panelProject?.id ? normalizeProjectPath(project.path) : null,
             });
-            if (tabId) requestedTabs.add(requestKey(panelDirectory, tabId));
+            if (tabId) requestedTabs.set(requestKey(panelDirectory, tabId), { openedZone: wasOpen ? null : zone });
             return true;
         }
 
@@ -138,14 +154,16 @@ export type TrackerItemEvent = { metaKey: boolean; ctrlKey: boolean; shiftKey?: 
 
 export function useOpenTrackerItem() {
     const showTrackerItem = useShowTrackerItem();
+    const chatScope = useChatGuestScope();
 
     return React.useCallback((url: string, directory: string | null | undefined, event?: TrackerItemEvent): TrackerItemOpened => {
         if (!event?.metaKey && !event?.ctrlKey) {
             if (showTrackerItem(url, directory)) return 'app';
             const plain = !event?.shiftKey && !event?.altKey;
-            const guests = guestsInScope(useGuestsStore.getState().guests, useGuestScopeStore.getState().paths);
+            const paths = chatScope ? chatScope.paths : useGuestScopeStore.getState().paths;
+            const guests = guestsOn(chatScope ? chatScope.nodeId : nodeIdOfLocation(directory)).filter((guest) => isGuestInFolders(guest, paths));
             const claim = plain && !isBuiltInLink(url) ? claimGuestUrl(guestLinkRulesOf(guests), url) : null;
-            if (claim?.action === 'open' && runGuestLink(claim, 'link', resolveEffectiveDirectory() ?? '', t)) {
+            if (claim?.action === 'open' && runGuestLink(claim, 'link', t)) {
                 const guest = guests.find((entry) => entry.id === claim.guestId);
                 return guest && resolveAttachMode(guest.attach) !== 'dialog' ? 'guest-panel' : 'app';
             }
@@ -153,5 +171,5 @@ export function useOpenTrackerItem() {
         if (isAppLinkUrl(url)) void openAppLinkWithConfirmation(url);
         else void openExternalUrl(url);
         return 'browser';
-    }, [showTrackerItem]);
+    }, [chatScope, showTrackerItem]);
 }

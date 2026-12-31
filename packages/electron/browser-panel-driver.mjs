@@ -55,8 +55,11 @@ const US_PUNCTUATION_KEYS = {
 const EDITING_COMMANDS = { a: 'selectAll', c: 'copy', v: 'paste', x: 'cut', z: 'undo' };
 
 export const keyEventsFor = (combo, platform = process.platform) => {
-  const parts = String(combo || '').split('+').map((part) => part.trim());
-  const keyName = parts.pop() ?? '';
+  const name = String(combo || '').trim();
+  // The plus sign is also a key of its own: `+`, `Control++`.
+  const pressesPlus = name === '+' || name.endsWith('++');
+  const parts = (pressesPlus ? name.slice(0, -1) : name).split('+').map((part) => part.trim());
+  const keyName = parts.pop() || (pressesPlus ? '+' : '');
   let modifiers = 0;
   for (const part of parts) {
     const bit = MODIFIER_BITS[part];
@@ -154,12 +157,13 @@ const OWNER_CONTENT_ORIGIN = `function () {
   };
 }`;
 
-export const createBrowserPanelDriver = () => {
+/** @param {{ measureCapture?: (base64: string) => { width: number; height: number } }} options */
+export const createBrowserPanelDriver = ({ measureCapture } = {}) => {
   /** @type {WeakMap<Electron.WebContents, Promise<DriverState>>} */
   const states = new WeakMap();
 
   /**
-   * @typedef {{ sessionId: string | undefined, parentSessionId: string | undefined }} TargetSession
+   * @typedef {{ sessionId: string | undefined }} TargetSession
    * @typedef {{
    *   contents: Electron.WebContents,
    *   sessions: Map<string, TargetSession>,
@@ -217,7 +221,7 @@ export const createBrowserPanelDriver = () => {
     if (method === 'Target.attachedToTarget') {
       const childId = params.sessionId;
       if (params.targetInfo?.type !== 'iframe') return;
-      state.sessions.set(childId, { sessionId: childId, parentSessionId: fromSession });
+      state.sessions.set(childId, { sessionId: childId });
       void prepareSession(state, childId).catch(() => {});
       return;
     }
@@ -754,19 +758,22 @@ export const createBrowserPanelDriver = () => {
   };
 
   /** @param {Electron.WebContents} contents */
-  const captureViewport = async (contents) => {
-    try {
-      const image = await contents.capturePage();
-      if (!image.isEmpty()) return { mime: 'image/jpeg', base64: image.toJPEG(82).toString('base64'), ...image.getSize() };
-    } catch (error) {
-      if (!String(error).includes('UnknownVizError')) throw error;
+  const captureViewport = async (contents, fullViewport = false) => {
+    if (!fullViewport) {
+      try {
+        const image = await contents.capturePage();
+        if (!image.isEmpty()) return { mime: 'image/jpeg', base64: image.toJPEG(82).toString('base64'), ...image.getSize() };
+      } catch (error) {
+        if (!String(error).includes('UnknownVizError')) throw error;
+      }
     }
     const state = await stateFor(contents);
     await state.ready;
     const { cssVisualViewport: viewport } = await send(state, 'Page.getLayoutMetrics');
     const clip = { x: viewport.pageX, y: viewport.pageY, width: viewport.clientWidth, height: viewport.clientHeight, scale: 1 };
     const { data } = await send(state, 'Page.captureScreenshot', { format: 'jpeg', quality: 82, captureBeyondViewport: true, clip });
-    return { mime: 'image/jpeg', base64: data, width: clip.width, height: clip.height };
+    const size = fullViewport && measureCapture ? measureCapture(data) : { width: clip.width, height: clip.height };
+    return { mime: 'image/jpeg', base64: data, ...size };
   };
   return { run, captureViewport };
 };

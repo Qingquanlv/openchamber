@@ -55,7 +55,7 @@ const { useConfigStore } = await import('@/stores/useConfigStore');
 const { useInlineCommentDraftStore } = await import('@/stores/useInlineCommentDraftStore');
 const sessionActions = await import('@/sync/session-actions');
 const inputStore = await import('@/sync/input-store');
-const { MAX_ATTACHMENT_BYTES, MAX_INLINE_ATTACHMENT_BYTES, useInputStore } = inputStore;
+const { MAX_SAVED_ATTACHMENT_BYTES, MAX_INLINE_ATTACHMENT_BYTES, useInputStore } = inputStore;
 const uiComponents = await import('@/components/ui');
 const { useSessionUIStore } = await import('@/sync/session-ui-store');
 const { HostedComposer } = await import('./HostedComposer');
@@ -830,7 +830,7 @@ describe('HostedComposer', () => {
       Object.defineProperty(overInline, 'size', { value: MAX_INLINE_ATTACHMENT_BYTES + 1 });
 
       const overMax = new File(['y'], 'huge-archive.zip', { type: 'application/zip' });
-      Object.defineProperty(overMax, 'size', { value: MAX_ATTACHMENT_BYTES + 1 });
+      Object.defineProperty(overMax, 'size', { value: MAX_SAVED_ATTACHMENT_BYTES + 1 });
 
       Object.defineProperty(fileInput!, 'files', {
         configurable: true,
@@ -852,7 +852,7 @@ describe('HostedComposer', () => {
       expect(toastErrorSpy.mock.calls[1]?.[0]).toBe(
         t('chat.fileAttachment.toast.overSendLimit')
           .replace('{name}', 'huge-archive.zip')
-          .replace('{size}', '20.0 MB'),
+          .replace('{size}', '100.0 MB'),
       );
     } finally {
       prepareSpy.mockRestore();

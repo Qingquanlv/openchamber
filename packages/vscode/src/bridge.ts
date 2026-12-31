@@ -4,7 +4,9 @@ import { handleStandardGitBridgeMessage } from './bridge-git-runtime';
 import { handleSmallModelBridgeMessage, readOpenCodeSmallModelCatalog } from './bridge-small-model-runtime';
 import { handleFsBridgeMessage } from './bridge-fs-runtime';
 import { handleConfigBridgeMessage } from './bridge-config-runtime';
+import { withMcpWriteTrust } from './bridge-mcp-trust-runtime';
 import { handleExperimentalFlagBridgeMessage } from './bridge-experimental-flag-runtime';
+import { handleCapabilityBridgeMessage } from './bridge-capability-runtime';
 import { handleSystemBridgeMessage } from './bridge-system-runtime';
 import { handleProxyBridgeMessage } from './bridge-proxy-runtime';
 import { waitForWorktreeRemoval } from './gitService';
@@ -23,10 +25,10 @@ import {
 } from './bridge-settings-runtime';
 import { execGit } from './bridge-git-process-runtime';
 import {
-  parseDroppedFileReference,
   readUriAsAttachment,
   resolveUserPath,
   listDirectoryEntries,
+  listGitIgnored,
   normalizeFsPath,
   searchDirectory,
   resolveFileReadPath,
@@ -55,6 +57,7 @@ export interface BridgeResponse {
   code?: string;
   status?: number;
   directory?: string;
+  activation?: boolean;
 }
 
 export interface BridgeContext {
@@ -99,6 +102,10 @@ export async function handleBridgeMessage(message: BridgeRequest, ctx?: BridgeCo
     if (experimentalFlagResponse) {
       return experimentalFlagResponse;
     }
+    const capabilityResponse = await handleCapabilityBridgeMessage({ id, type }, ctx);
+    if (capabilityResponse) {
+      return capabilityResponse;
+    }
     const projectSetupResponse = await handleProjectSetupBridgeMessage({ id, type, payload }, projectSetupStore);
     if (projectSetupResponse) {
       return projectSetupResponse;
@@ -106,20 +113,21 @@ export async function handleBridgeMessage(message: BridgeRequest, ctx?: BridgeCo
     const fsResponse = await handleFsBridgeMessage(
       { id, type, payload },
       {
+        getOpenCodeConnection: () => ctx?.manager?.getDebugInfo(),
         resolveUserPath,
         listDirectoryEntries,
         normalizeFsPath,
         execGit,
+        listGitIgnored,
         searchDirectory,
         resolveFileReadPath,
-        parseDroppedFileReference,
         readUriAsAttachment,
       }
     );
     if (fsResponse) {
       return fsResponse;
     }
-    const configResponse = await handleConfigBridgeMessage(
+    const configResponse = await withMcpWriteTrust({ id, type, payload }, ctx, openCodeTrust, () => handleConfigBridgeMessage(
       { id, type, payload },
       ctx,
       {
@@ -130,7 +138,7 @@ export async function handleBridgeMessage(message: BridgeRequest, ctx?: BridgeCo
         loadSkillBody,
         clientReloadDelayMs: CLIENT_RELOAD_DELAY_MS,
       },
-    );
+    ));
     if (configResponse) {
       return type === 'api:config/settings:get' ? withSetAsideSettingsFiles(configResponse) : configResponse;
     }
@@ -166,10 +174,7 @@ export async function handleBridgeMessage(message: BridgeRequest, ctx?: BridgeCo
       return proxyResponse;
     }
 
-    switch (type) {
-      default:
-        return { id, type, success: false, error: `Unknown message type: ${type}` };
-    }
+    return { id, type, success: false, error: `Unknown message type: ${type}` };
   } catch (err) {
     const errorMessage = err instanceof Error ? err.message : String(err);
     const code = err instanceof Error && 'code' in err ? String(err.code) : undefined;

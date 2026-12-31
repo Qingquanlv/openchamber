@@ -31,7 +31,7 @@ import type {
 } from "@opencode/client"
 
 
-export type Agent = Omit<AgentInfo, "name"> & { name: string; displayName: string }
+export type Agent = Omit<AgentInfo, "name"> & { name: string; displayName: string; native?: boolean }
 export type Command = CommandInfo
 export type Skill = SkillInfo
 export type Provider = ProviderInfo
@@ -113,6 +113,7 @@ export type Session = {
     created: number
     updated: number
     idle?: number
+    busy?: number
     viewed?: number
     archived?: number
   }

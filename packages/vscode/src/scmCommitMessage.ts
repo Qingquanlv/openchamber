@@ -65,6 +65,7 @@ const waitForOpenCodeApiUrl = async (manager: OpenCodeManager): Promise<string> 
 
   const ready = manager.getApiUrl();
   if (manager.getStatus() === 'connected' && ready) return ready;
+  if (manager.getStatus() === 'error') throw new Error(manager.getDebugInfo().lastError || localize('OpenChamber: OpenCode is not ready'));
 
   return new Promise((resolve, reject) => {
     const timeout = setTimeout(() => {
@@ -119,7 +120,7 @@ export const registerGenerateCommitMessageCommand = (
 
           await repo.status();
           const directory = commitRepositoryDirectory(repo.rootUri.fsPath);
-          const status = await getGitStatus(directory, { mode: 'light' });
+          const status = await getGitStatus(directory);
           const files = selectCommitFilePaths(status.files);
           if (files.length === 0) {
             vscode.window.showInformationMessage(localize('OpenChamber: No changes to generate a commit message for'));

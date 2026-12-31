@@ -3,16 +3,12 @@ import { cancelWhenLayoutSettled, isLayoutAnimating, runWhenLayoutSettled } from
 
 
 export type ScrollShadowOrientation = "vertical" | "horizontal";
-export type ScrollShadowVisibility = "both" | "none" | "top" | "bottom" | "left" | "right";
 
 type UseScrollShadowOptions = {
   orientation?: ScrollShadowOrientation;
-  offset?: number;
-  isEnabled?: boolean;
   hideTopShadow?: boolean;
   hideBottomShadow?: boolean;
   observeMutations?: boolean;
-  onVisibilityChange?: (state: ScrollShadowVisibility) => void;
 };
 
 const SCROLL_SHADOW_ATTRIBUTES = [
@@ -54,34 +50,30 @@ export const useScrollShadow = (
   elementRef: React.RefObject<HTMLElement | null>,
   {
     orientation = "vertical",
-    offset = 0,
-    isEnabled = true,
     hideTopShadow = false,
     hideBottomShadow = false,
     observeMutations = true,
-    onVisibilityChange,
   }: UseScrollShadowOptions = {},
 ): void => {
-  const visibleRef = React.useRef<ScrollShadowVisibility>("none");
+  const appliedRef = React.useRef<{ initialized: boolean; before: boolean; after: boolean }>({
+    initialized: false,
+    before: false,
+    after: false,
+  });
 
   const checkOverflow = React.useCallback(() => {
     const el = elementRef.current;
     if (!el) return;
 
-    if (!isEnabled) {
-      clearScrollShadowAttributes(el);
-      return;
-    }
-
     const SUBPIXEL_TOLERANCE = 1;
     const hasBefore =
       orientation === "vertical"
-        ? el.scrollTop > offset + SUBPIXEL_TOLERANCE
-        : Math.abs(el.scrollLeft) > offset + SUBPIXEL_TOLERANCE;
+        ? el.scrollTop > SUBPIXEL_TOLERANCE
+        : Math.abs(el.scrollLeft) > SUBPIXEL_TOLERANCE;
     let hasAfter =
       orientation === "vertical"
-        ? el.scrollHeight - (el.scrollTop + el.clientHeight) > offset + SUBPIXEL_TOLERANCE
-        : el.scrollWidth - (Math.abs(el.scrollLeft) + el.clientWidth) > offset + SUBPIXEL_TOLERANCE;
+        ? el.scrollHeight - (el.scrollTop + el.clientHeight) > SUBPIXEL_TOLERANCE
+        : el.scrollWidth - (Math.abs(el.scrollLeft) + el.clientWidth) > SUBPIXEL_TOLERANCE;
 
     const effectiveHasBefore = hideTopShadow && orientation === "vertical" ? false : hasBefore;
 
@@ -89,26 +81,21 @@ export const useScrollShadow = (
       hasAfter = false;
     }
 
-    setScrollShadowAttributes(
-      el,
-      effectiveHasBefore,
-      hasAfter,
-      orientation === "vertical" ? "top" : "left",
-      orientation === "vertical" ? "bottom" : "right",
-    );
-
-    const next: ScrollShadowVisibility = effectiveHasBefore && hasAfter
-      ? "both"
-      : effectiveHasBefore
-        ? (orientation === "vertical" ? "top" : "left")
-        : hasAfter
-          ? (orientation === "vertical" ? "bottom" : "right")
-          : "none";
-    if (next !== visibleRef.current) {
-      visibleRef.current = next;
-      onVisibilityChange?.(next);
+    if (
+      !appliedRef.current.initialized
+      || appliedRef.current.before !== effectiveHasBefore
+      || appliedRef.current.after !== hasAfter
+    ) {
+      setScrollShadowAttributes(
+        el,
+        effectiveHasBefore,
+        hasAfter,
+        orientation === "vertical" ? "top" : "left",
+        orientation === "vertical" ? "bottom" : "right",
+      );
+      appliedRef.current = { initialized: true, before: effectiveHasBefore, after: hasAfter };
     }
-  }, [elementRef, hideTopShadow, hideBottomShadow, isEnabled, offset, onVisibilityChange, orientation]);
+  }, [elementRef, hideTopShadow, hideBottomShadow, orientation]);
 
   React.useEffect(() => {
     const el = elementRef.current;
@@ -132,7 +119,11 @@ export const useScrollShadow = (
     const mutationObserver =
       observeMutations && typeof MutationObserver !== "undefined" ? new MutationObserver(throttledCheck) : null;
 
-    checkOverflow();
+    if (isLayoutAnimating()) {
+      runWhenLayoutSettled(throttledCheck);
+    } else {
+      checkOverflow();
+    }
 
     el.addEventListener("scroll", handleScroll, { passive: true });
     resizeObserver?.observe(el);
@@ -149,6 +140,7 @@ export const useScrollShadow = (
       resizeObserver?.disconnect();
       mutationObserver?.disconnect();
       clearScrollShadowAttributes(el);
+      appliedRef.current = { initialized: false, before: false, after: false };
     };
   }, [checkOverflow, elementRef, observeMutations]);
 };

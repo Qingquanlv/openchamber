@@ -23,13 +23,22 @@ const getAndroidPlugin = (capacitor: CapacitorGlobal): FileSharePlugin | null =>
   return androidPlugin;
 };
 
-const readAsBase64 = async (blob: Blob): Promise<string> => {
+export const readAsBase64 = async (blob: Blob): Promise<string> => {
   const bytes = new Uint8Array(await blob.arrayBuffer());
   let binary = '';
   for (let offset = 0; offset < bytes.length; offset += 0x8000) {
     binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
   }
   return btoa(binary);
+};
+
+export const base64ToBytes = (data: string): Uint8Array<ArrayBuffer> => {
+  const binary = atob(data);
+  const bytes = new Uint8Array(new ArrayBuffer(binary.length));
+  for (let index = 0; index < binary.length; index += 1) {
+    bytes[index] = binary.charCodeAt(index);
+  }
+  return bytes;
 };
 
 export const shareFileFromNativeApp = async (file: File): Promise<void> => {

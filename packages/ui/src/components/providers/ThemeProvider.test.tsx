@@ -3,6 +3,7 @@ import { expect, test } from 'bun:test';
 import { Window } from 'happy-dom';
 import { ThemeProvider } from './ThemeProvider';
 import { useUIStore } from '@/stores/useUIStore';
+import { claimZoomCommands } from '@/lib/zoomCommands';
 
 test('zoom works without App menu listeners and routes by focused content', async () => {
   const dom = new Window({ url: 'http://localhost' });
@@ -36,6 +37,11 @@ test('zoom works without App menu listeners and routes by focused content', asyn
     expect(useUIStore.getState().fontSize).toBe(120);
     await act(async () => zoom('zoom-reset'));
     expect(useUIStore.getState().terminalFontSize).toBe(14);
+    useUIStore.setState({ terminalFontSize: 32 });
+    await act(async () => zoom('zoom-in'));
+    expect(useUIStore.getState().terminalFontSize).toBe(32);
+    await act(async () => zoom('zoom-out'));
+    expect(useUIStore.getState().terminalFontSize).toBe(31);
 
     const editor = document.createElement('div');
     editor.className = 'cm-editor';
@@ -69,6 +75,13 @@ test('zoom works without App menu listeners and routes by focused content', asyn
     await act(async () => zoom('zoom-in'));
     expect(useUIStore.getState().fontSize).toBe(110);
     expect(useUIStore.getState().editorFontSize).toBe(12);
+
+    const pictureCommands: string[] = [];
+    const release = claimZoomCommands((command) => { pictureCommands.push(command); });
+    await act(async () => { zoom('zoom-in'); zoom('zoom-reset'); });
+    release();
+    expect(pictureCommands).toEqual(['zoom-in', 'zoom-reset']);
+    expect(useUIStore.getState().fontSize).toBe(110);
     await act(async () => zoom('zoom-reset'));
     await act(async () => root.unmount());
     zoom('zoom-in');

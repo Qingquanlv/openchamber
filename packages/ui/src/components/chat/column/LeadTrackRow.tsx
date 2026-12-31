@@ -78,10 +78,9 @@ export const LeadTrackRow: React.FC<{
       <span className="flex h-5 w-3 shrink-0 items-center justify-center">
         {child && state ? <TrackMark sessionId={child.session.id} state={state} /> : null}
       </span>
-      <span dir="auto" className="min-w-0 flex-1 truncate oc-ui-start-align" title={[title, line].filter(Boolean).join('\n')}>
+      <span dir="auto" className="min-w-0 flex-1 oc-ui-start-align">
         {title ? <span className="text-foreground">{title}</span> : null}
-        {title && line ? ' ' : null}
-        {line ? <span className={title ? 'text-muted-foreground' : 'text-foreground'}>{line}</span> : null}
+        {line ? <span className={title ? 'block text-muted-foreground' : 'text-foreground'}>{line}</span> : null}
       </span>
       {child && state ? (
         <span className="flex max-w-[45%] shrink-0 items-center text-muted-foreground tabular-nums">
@@ -94,7 +93,7 @@ export const LeadTrackRow: React.FC<{
   return (
     <li data-lead-track="" data-lead-track-state={state?.kind}>
       {child ? (
-        <button type="button" className={cn(rowClass, 'hover:bg-interactive-hover focus-visible:bg-interactive-hover focus-visible:outline-none')} onClick={() => onOpen(child)}>
+        <button type="button" className={cn(rowClass, 'hover:bg-interactive-hover focus-visible:bg-interactive-hover')} onClick={() => onOpen(child)}>
           {content}
         </button>
       ) : <div className={rowClass}>{content}</div>}

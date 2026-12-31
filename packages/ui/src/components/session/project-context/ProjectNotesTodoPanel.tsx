@@ -32,6 +32,7 @@ import { matchesRankQuery } from '@/lib/search/fuzzySearch';
 import { useSessionKnowledgePins } from './useSessionKnowledgePins';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { lazyWithChunkRecovery } from '@/lib/chunkLoadRecovery';
+import { useKnowledgeNoteRequest } from '@/hooks/useKnowledgeNoteRequest';
 
 const ROW_TOOLTIP_CLASS = 'transition-none data-[starting-style]:opacity-100 data-[starting-style]:scale-100 data-[ending-style]:opacity-100 data-[ending-style]:scale-100';
 
@@ -44,8 +45,8 @@ interface ProjectNotesTodoPanelProps {
   projectLabel?: string | null;
   canCreateWorktree?: boolean;
   onActionComplete?: () => void;
+  onNavigatedToChat?: () => void;
   onOpenPlan?: (plan: { id: string; title: string; projectRef: ProjectRef }) => void;
-  className?: string;
 }
 
 const TAB_ORDER = [...PROJECT_KNOWLEDGE_TABS, 'memory'] as const;
@@ -60,8 +61,8 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
   projectLabel,
   canCreateWorktree = false,
   onActionComplete,
+  onNavigatedToChat,
   onOpenPlan,
-  className,
 }) => {
   const inPanelHeader = useInContextPanelHeader();
   const { t } = useI18n();
@@ -270,6 +271,13 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
     setOpenEntry((current) => (current && current.section !== activeTab ? null : current));
   }, [activeTab]);
 
+  const heldNoteIds = React.useMemo(() => new Set(contextEntry.notes.map((note) => note.id)), [contextEntry.notes]);
+  const openRequestedNote = React.useCallback((noteId: string) => {
+    closeSearch();
+    openEntryIn('notes', noteId);
+  }, [closeSearch, openEntryIn]);
+  useKnowledgeNoteRequest({ projectRef, visible, notesShown: activeTab === 'notes', heldNoteIds, openNote: openRequestedNote });
+
   const planRequest = useUIStore((state) => state.projectKnowledgePlanRequest);
   React.useEffect(() => {
     if (!planRequest || planRequest.projectContextId !== projectContextId || activeTab !== 'plans') return;
@@ -326,7 +334,7 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
 
   if (!projectRef) {
     return (
-      <div className={cn('w-full min-w-0 p-3', className)}>
+      <div className="w-full min-w-0 p-3">
         <p className="typography-meta text-muted-foreground">
           {t('rightSidebar.contextNotesTodo.empty.selectProject')}
         </p>
@@ -355,7 +363,7 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
         aria-current={isActive ? 'page' : undefined}
         className={cn(
           'flex h-7 flex-shrink-0 items-center gap-1.5 rounded-md px-2 transition-colors',
-          'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+          'oc-control-focus outline-none',
           isActive
             ? 'bg-interactive-selection text-interactive-selection-foreground'
             : 'text-muted-foreground hover:text-foreground',
@@ -363,7 +371,7 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
       >
         <Icon name={section.icon} className="h-3.5 w-3.5 flex-shrink-0" />
         <span className={showLabel ? 'whitespace-nowrap typography-meta' : 'sr-only'}>{section.label}</span>
-        <span className="typography-micro opacity-70">{section.count}</span>
+        <span className="typography-micro tabular-nums opacity-70">{section.count}</span>
         {section.unseen > 0 ? (
           <span
             className="rounded-full bg-[var(--status-success)]/15 px-1 typography-micro font-medium leading-4 text-[var(--status-success-text)]"
@@ -462,7 +470,7 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
   );
 
   return (
-    <div ref={attachRoot} className={cn('flex h-full min-h-0 w-full min-w-0 flex-col', className)}>
+    <div ref={attachRoot} className="flex h-full min-h-0 w-full min-w-0 flex-col">
       {inPanelHeader ? (
         <ContextPanelHeaderToolbar>{toolbar}</ContextPanelHeaderToolbar>
       ) : (
@@ -499,6 +507,7 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
             openNoteId={openIdIn('notes')}
             onOpenNote={openNote}
             split={split}
+            onNavigatedToChat={onNavigatedToChat}
           />
         ) : null}
 

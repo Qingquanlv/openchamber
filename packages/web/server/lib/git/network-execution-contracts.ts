@@ -6,7 +6,6 @@ import type { Stats } from 'node:fs';
 import type { createNetworkOperationPlanner } from './network-operation-plan.js';
 import type { createGitCredentialResolver } from './credential-resolver.js';
 import type { createGitCredentialBroker } from './credential-broker.js';
-import type { createNetworkOperationRegistry } from './network-operation-registry.js';
 import type { createGitNetworkOperationStore } from './network-operation-storage.js';
 import type { createSourceControlAuditStore } from '../source-control/audit-storage.js';
 import type { createBindingService } from '../source-control/binding-service.js';
@@ -146,7 +145,22 @@ export type CheckoutActionsPlan = Omit<CheckoutTrustInput, 'digest' | 'decision'
   auditRepositoryId: string;
   target: { operation: string };
 };
-export type ExecutionPlan = PlannerInternal | HydrationPlan | ContributorPlan | CheckoutActionsPlan;
+export type CheckoutObjectsPlan = {
+  operationId: string;
+  directory: string;
+  remoteName: string;
+  rawEndpoint: string;
+  endpointFingerprint: string;
+  protocol: string;
+  objectIds: readonly string[];
+  repositoryAuthority: RepositoryAuthority;
+  transportMode: TransportMode;
+  transportRevision: string;
+  credentialId?: string | undefined;
+  confirm: () => Promise<void>;
+  target: { operation: string };
+};
+export type ExecutionPlan = PlannerInternal | HydrationPlan | ContributorPlan | CheckoutActionsPlan | CheckoutObjectsPlan;
 export type TransportPlan = {
   operationId: string;
   directory?: string | undefined;
@@ -214,14 +228,11 @@ export type NetworkOperationsOptions = Omit<PlannerOptions, 'resolveRef' | 'reso
   resolveRemoteFetchMapping?: (directory: string, remote: string, options?: PhaseOptions) => Promise<string>;
   credentialResolver?: ReturnType<typeof createGitCredentialResolver>;
   credentialBroker?: ReturnType<typeof createGitCredentialBroker>;
-  registry?: ReturnType<typeof createNetworkOperationRegistry>;
   spawnImpl?: StartGit;
   gitBinary?: string;
   inheritedEnv?: NodeJS.ProcessEnv;
   platform?: NodeJS.Platform;
   timeoutMs?: number;
-  outputLimitBytes?: number;
-  escalationMs?: number;
   validateGitIdentity?: (id: string) => Promise<{ userName: string; userEmail: string }>;
   resolveGitIdentity?: (id: string) => Promise<{ userName: string; userEmail: string } | null>;
   applyGitIdentity?: (directory: string, id: string) => Promise<void>;

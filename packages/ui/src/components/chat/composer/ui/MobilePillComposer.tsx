@@ -1,6 +1,7 @@
 
 import React, { useState } from 'react';
 import { useChatActionUnavailable } from '@/components/connection/connectionRecovery';
+import { mobileSendTarget } from './ComposerActionButtons';
 import type { SourceControlProvider } from '@/lib/api/types';
 import { Icon } from '@/components/icon/Icon';
 import { StopIcon } from '@/components/icons/StopIcon';
@@ -122,7 +123,7 @@ export function MobilePillComposer(props: MobilePillComposerProps) {
                     <span
                         className={cn(
                             'truncate typography-ui-label',
-                            message.trim() ? 'text-foreground' : 'text-muted-foreground/40',
+                            message.trim() ? 'text-foreground' : 'text-muted-foreground',
                         )}
                     >
                         {message.trim()
@@ -179,7 +180,7 @@ export function MobilePillComposer(props: MobilePillComposerProps) {
                 {canPrimaryAction ? (
                     <button
                         type="button"
-                        className={cn(footerIconButtonClass, 'justify-end')}
+                        className={cn(footerIconButtonClass, mobileSendTarget)}
                         disabled={offline}
                         onClick={onPrimaryAction}
                         title={sendLabel}

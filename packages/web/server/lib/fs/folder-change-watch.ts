@@ -1,4 +1,5 @@
 import { watch } from 'node:fs';
+import path from 'node:path';
 
 export interface FolderWatchTimer {
   unref?: () => void;
@@ -18,6 +19,8 @@ interface FolderWatcher {
 
 interface FolderChangeWatchOptions {
   root: string;
+  additionalRoots?: readonly string[];
+  resolveAdditionalRoots?: (() => Promise<readonly string[]>) | undefined;
   fingerprint: () => Promise<string>;
   onChange: () => void;
   pollMs: number;
@@ -33,10 +36,13 @@ const hasWatchErrorMessage = (error: unknown): error is { message?: unknown } =>
 const SAFETY_POLL_MS = 30_000;
 
 const watchFolder = <Timer extends FolderWatchTimer>({
-  root, fingerprint, onChange, pollMs, recursive = false, fsWatch = watch,
+  root, additionalRoots = [], resolveAdditionalRoots, fingerprint, onChange, pollMs, recursive = false, fsWatch = watch,
   logger = console,
 }: FolderChangeWatchOptions, timers: FolderWatchTimers<Timer>) => {
-  let watcher: FolderWatcher | null = null;
+  let extraRoots = [...new Set(additionalRoots)].filter((watchedRoot) => watchedRoot !== root);
+  const watchedRoots = () => [root, ...extraRoots];
+  const watchers = new Map<string, FolderWatcher>();
+  const parentWatchers = new Map<string, FolderWatcher>();
   let pending: Timer | null = null;
   let running: Promise<void> | null = null;
   let stopped = false;
@@ -52,6 +58,98 @@ const watchFolder = <Timer extends FolderWatchTimer>({
     pending.unref?.();
   };
 
+  const closeParentWatcher = (watchedRoot: string) => {
+    const previous = parentWatchers.get(watchedRoot);
+    parentWatchers.delete(watchedRoot);
+    previous?.close();
+  };
+
+  const closeWatcher = (watchedRoot: string) => {
+    const previous = watchers.get(watchedRoot);
+    watchers.delete(watchedRoot);
+    previous?.close();
+    closeParentWatcher(watchedRoot);
+  };
+
+  const closeWatchers = () => {
+    for (const watchedRoot of new Set([...watchers.keys(), ...parentWatchers.keys()])) closeWatcher(watchedRoot);
+  };
+
+  const isWatched = (watchedRoot: string) => watchers.has(watchedRoot) || parentWatchers.has(watchedRoot);
+
+  const watchClosestParent = (watchedRoot: string) => {
+    if (parentWatchers.has(watchedRoot)) return;
+    for (let folder = watchedRoot, parent = path.dirname(folder); parent !== folder; folder = parent, parent = path.dirname(folder)) {
+      try {
+        const next = fsWatch(parent, { recursive: false, persistent: false }, schedule);
+        parentWatchers.set(watchedRoot, next);
+        const lost = () => {
+          if (parentWatchers.get(watchedRoot) !== next) return;
+          closeParentWatcher(watchedRoot);
+          schedule();
+        };
+        next.on('error', lost);
+        next.on('close', lost);
+        return;
+      } catch (error) {
+        if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) return;
+      }
+    }
+  };
+
+  const openFolderWatcher = (watchedRoot: string) => {
+    const next = fsWatch(watchedRoot, { recursive, persistent: false }, schedule);
+    watchers.set(watchedRoot, next);
+    closeParentWatcher(watchedRoot);
+    next.on('error', () => {
+      if (watchers.get(watchedRoot) !== next) return;
+      closeWatcher(watchedRoot);
+      schedule();
+    });
+    next.on('close', () => {
+      if (watchers.get(watchedRoot) !== next) return;
+      watchers.delete(watchedRoot);
+      schedule();
+    });
+  };
+
+  const openWatcher = (watchedRoot: string) => {
+    if (stopped || watchers.has(watchedRoot)) return;
+    try {
+      openFolderWatcher(watchedRoot);
+      return;
+    } catch (error) {
+      if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) {
+        schedule();
+        return;
+      }
+    }
+    closeParentWatcher(watchedRoot);
+    watchClosestParent(watchedRoot);
+    try {
+      openFolderWatcher(watchedRoot);
+      schedule();
+    } catch {
+      if (!isWatched(watchedRoot)) schedule();
+    }
+  };
+
+  const syncExtraRoots = (nextRoots: readonly string[]) => {
+    const normalized = [...new Set(nextRoots)].filter((watchedRoot) => watchedRoot !== root);
+    const nextSet = new Set(normalized);
+    for (const watchedRoot of [...extraRoots]) {
+      if (!nextSet.has(watchedRoot)) closeWatcher(watchedRoot);
+    }
+    extraRoots = normalized;
+    for (const watchedRoot of extraRoots) openWatcher(watchedRoot);
+  };
+
+  const arm = () => {
+    closeWatchers();
+    if (stopped) return;
+    for (const watchedRoot of watchedRoots()) openWatcher(watchedRoot);
+  };
+
   const check = (): Promise<void> => {
     if (stopped) return Promise.resolve();
     if (running) {
@@ -60,6 +158,14 @@ const watchFolder = <Timer extends FolderWatchTimer>({
     }
     running = (async () => {
       try {
+        if (resolveAdditionalRoots) {
+          try {
+            syncExtraRoots(await resolveAdditionalRoots());
+          } catch (error) {
+            logger.warn('Failed to resolve a watched folder:', (hasWatchErrorMessage(error) ? error.message : undefined) ?? error);
+          }
+        }
+        for (const watchedRoot of [...parentWatchers.keys()]) openWatcher(watchedRoot);
         const current = await fingerprint();
         if (stopped) return;
         if (reported === null) {
@@ -77,37 +183,10 @@ const watchFolder = <Timer extends FolderWatchTimer>({
         logger.warn('Failed to check a watched folder:', (hasWatchErrorMessage(error) ? error.message : undefined) ?? error);
       } finally {
         running = null;
-        if (!watcher) schedule();
+        if (watchedRoots().some((watchedRoot) => !isWatched(watchedRoot))) schedule();
       }
     })();
     return running;
-  };
-
-  const closeWatcher = () => {
-    const previous = watcher;
-    watcher = null;
-    previous?.close();
-  };
-
-  const arm = () => {
-    closeWatcher();
-    if (stopped) return;
-    try {
-      const next = fsWatch(root, { recursive, persistent: false }, schedule);
-      watcher = next;
-      next.on('error', () => {
-        if (watcher !== next) return;
-        closeWatcher();
-        schedule();
-      });
-      next.on('close', () => {
-        if (watcher !== next) return;
-        watcher = null;
-        schedule();
-      });
-    } catch {
-      schedule();
-    }
   };
 
   arm();
@@ -123,7 +202,7 @@ const watchFolder = <Timer extends FolderWatchTimer>({
     check,
     stop: () => {
       stopped = true;
-      closeWatcher();
+      closeWatchers();
       timers.clearTimeout(pending ?? undefined);
       pending = null;
       timers.clearInterval(safety);

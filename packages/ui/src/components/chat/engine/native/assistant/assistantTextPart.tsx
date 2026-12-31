@@ -3,7 +3,7 @@ import type { ReasoningPart, TextPart } from '@/lib/opencode/model';
 import { isInvisibleText } from '@/lib/invisibleText';
 import { onNextFrame } from '@/lib/timing/onNextFrame';
 import { cn } from '@/lib/utils';
-import { GROW_DURATION_S, HeightMotion, prefersReducedMotion } from '../../heightMotion';
+import { GROW_DURATION_S, HeightMotion, isUnseen, prefersReducedMotion } from '../../heightMotion';
 import { getStreamingThrottleText } from '../../../hooks/useStreamingTextThrottle';
 import { GeneratedJsonResultCard } from '../../../message/parts/GeneratedJsonResultCard';
 import { parseGeneratedJsonResult } from '../../../message/parts/generatedJsonResult';
@@ -53,23 +53,63 @@ export function createAssistantTextPart(anchor: Comment, onShowPopup: (content: 
     let resultCard: IslandHandle | undefined;
     let markdownDirectory: string | undefined;
     let markdownLinks: NonNullable<NativeContext['assistant']>['guestLinks'] | null | undefined;
+    let markdownWidgets: NonNullable<NativeContext['assistant']>['inlineWidgets'] | null | undefined;
     let growth: HeightMotion | null = null;
+    let growthTarget: HTMLElement | null = null;
+
+    function computeDisplay(): string | undefined {
+        if (!input) return undefined;
+        const committed = resolveAssistantDisplayText({ textContent: source, throttledTextContent: revealed, isStreaming: streaming });
+        return streaming && display !== undefined && committed.length < display.length ? display : committed;
+    }
 
     function paintGrowing(force = false) {
-        const shown = !growth && element.isConnected && display !== undefined && !isInvisibleText(display) && !prefersReducedMotion();
-        const before = shown ? element.getBoundingClientRect().height : 0;
+        const nextDisplay = computeDisplay();
+        if (nextDisplay === undefined || (!force && nextDisplay === display)) return;
+        const canAnimate = !prefersReducedMotion() && !isUnseen(element) && element.closest('[data-timeline-reveal="pending"]') === null;
+        const shown = element.isConnected && display !== undefined && !isInvisibleText(display);
+        const prevLast = markdown?.lastBlock ?? null;
+        const measured = canAnimate && shown;
+        const prevLastHeight = measured && prevLast ? prevLast.getBoundingClientRect().height : 0;
+        const before = measured ? element.getBoundingClientRect().height : 0;
         const shownBefore = display;
-        paint(force);
-        if (!shown || before <= 0 || display === shownBefore || !element.isConnected) return;
+        if (isUnseen(element)) growth?.finish();
+        paint(force, nextDisplay);
+        if (!canAnimate || display === shownBefore || !element.isConnected) return;
+        const nextLast = markdown?.lastBlock ?? null;
+        if (growth && (growthTarget === element || growthTarget === nextLast)) {
+            growth.keepChasing();
+            return;
+        }
+        if (shown && before <= 0) return;
+        const velocity = growth?.velocity ?? 0;
+        growth?.finish();
+        if (markdown?.awaitsIslands) {
+            startGrowth(element, before, velocity);
+            return;
+        }
+        const grown = element.scrollHeight - before;
+        const lastFrom = nextLast === prevLast ? prevLastHeight : 0;
+        const onlyLastGrew = shown && nextLast !== null && Math.abs(nextLast.scrollHeight - lastFrom - grown) < 1;
+        if (grown < 1) return;
+        startGrowth(onlyLastGrew ? nextLast : element, onlyLastGrew ? lastFrom : before, velocity);
+    }
+
+    function startGrowth(target: HTMLElement, from: number, velocity: number) {
+        growthTarget = target;
         growth = new HeightMotion({
-            element,
-            from: before,
+            element: target,
+            from,
+            velocity,
             open: true,
             durationS: GROW_DURATION_S,
             fold: false,
-            natural: () => element.scrollHeight,
+            natural: () => target.scrollHeight,
             viewport: () => element.closest('[data-transcript]')?.getBoundingClientRect() ?? null,
-            onRest: () => { growth = null; },
+            onRest: () => {
+                growth = null;
+                growthTarget = null;
+            },
         });
     }
 
@@ -86,10 +126,10 @@ export function createAssistantTextPart(anchor: Comment, onShowPopup: (content: 
         resultCard = undefined;
     }
 
-    function paint(force = false) {
+    function paint(force = false, precomputed?: string) {
         if (!input) return;
-        const committed = resolveAssistantDisplayText({ textContent: source, throttledTextContent: revealed, isStreaming: streaming });
-        const nextDisplay = streaming && display !== undefined && committed.length < display.length ? display : committed;
+        const nextDisplay = precomputed ?? computeDisplay();
+        if (nextDisplay === undefined) return;
         if (!force && nextDisplay === display) return;
         display = nextDisplay;
         if (isInvisibleText(display)) {
@@ -123,15 +163,17 @@ export function createAssistantTextPart(anchor: Comment, onShowPopup: (content: 
             syncAttribute(element, 'data-reasoning-block-id', reasoning ? part.id || `${messageId}-reasoning` : undefined);
             syncAttribute(element, 'data-streaming-reply', streaming && !reasoning ? '' : undefined);
             const links = reasoning ? null : context.assistant?.guestLinks;
-            if (!markdown || markdownDirectory !== context.directory || markdownLinks !== links) {
+            const widgets = reasoning ? null : context.assistant?.inlineWidgets;
+            if (!markdown || markdownDirectory !== context.directory || markdownLinks !== links || markdownWidgets !== widgets) {
                 markdown?.dispose();
                 markdown?.element.remove();
                 markdownDirectory = context.directory;
                 markdownLinks = links;
+                markdownWidgets = widgets;
                 markdown = new NativeMarkdownView({
                     messageId, directory: context.directory, variant: reasoning ? 'reasoning' : 'assistant',
                     get sessionId() { return finalized ? input?.part.sessionID : undefined; },
-                    unsettledPart: !finalized, enableFileReferences: finalized, onShowPopup, guestLinks: links,
+                    unsettledPart: !finalized, enableFileReferences: finalized, onShowPopup, guestLinks: links, inlineWidgets: widgets,
                     theme: context.assistant?.theme,
                     onAsyncUpdate: () => context.islands.requestCommit?.(),
                 }, context.islands);
@@ -177,6 +219,8 @@ export function createAssistantTextPart(anchor: Comment, onShowPopup: (content: 
                 return;
             }
             if (force) paint(true);
+            const unseen = isUnseen(element);
+            if (unseen) clearTimer();
             if (revealed === source || cancelReveal) return;
             const emit = () => {
                 const pending = cancelReveal;
@@ -193,7 +237,7 @@ export function createAssistantTextPart(anchor: Comment, onShowPopup: (content: 
                 paintGrowing();
                 context.islands.requestCommit?.();
             };
-            if (display !== undefined && !isInvisibleText(display)) cancelReveal = onNextFrame(emit);
+            if (!unseen && display !== undefined && !isInvisibleText(display)) cancelReveal = onNextFrame(emit);
             else emit();
         },
         dispose() {

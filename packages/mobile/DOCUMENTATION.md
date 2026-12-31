@@ -9,6 +9,7 @@
 ### Invariants
 
 - The simulator build restores the original Podfile and reinstalls its pods in `finally` so device and TestFlight builds retain the barcode scanner, including after a build failure.
+- Android Canary syncs from the same verified web build as desktop Canary. Gradle and signing still run on the Android runner. Standalone mobile releases and iOS build their web assets locally.
 
 ### Why the simulator build omits the scanner and not the device build
 
@@ -25,6 +26,25 @@ The simulator build uses `cap copy ios` to update bundled web assets without reg
 ### Why the simulator loop adds the package bin directory to PATH
 
 `ios-sim-dev.mjs` resolves the package-local `serve-sim` executable even when invoked outside `bun run`, where the package bin directory is absent from PATH.
+
+## iPad window buttons
+
+### Ownership
+
+`BridgeViewController` (`AppDelegate.swift`) measures the buttons iPadOS draws over a windowed app and sets `--oc-window-controls-left/right` on the page's root. Which rows step aside is the web layer's (`packages/ui/src/apps/DOCUMENTATION.md`).
+
+### Invariants
+
+- Both values are 0 in full screen. On iPhone, and before iPadOS 26, they are never set and the page falls back to 0.
+- The web view fills its window. The status bar plugin lowers it after every resize by the status bar's height minus its own top inset, which in a window below the status bar left an empty strip over the page, so `viewDidLayoutSubviews` puts it back.
+
+### Why two corner-adapted regions and not the horizontal one alone
+
+The horizontal safe area also avoids rounded corners: 9 pt on both sides of an 11-inch iPad in full screen, where no buttons show. Only the buttons push the top of the vertical region down, so a lowered top says they are there and the horizontal region says how wide they are. `UIWindowScene.isFullScreen` answers only on Mac Catalyst.
+
+### Why a constrained probe view and not a layout callback
+
+In a window as large as the screen the buttons come and go without the web view changing size, so `viewDidLayoutSubviews` does not run. A hidden view pinned to the region lays out whenever the region changes.
 
 ## Android keyboard and window insets
 
@@ -44,6 +64,39 @@ With a WebView 140 or newer and `viewport-fit=cover` (`mobile.html`), `SystemBar
 ### Smoke test after a Capacitor upgrade
 
 `keepKeyboardFromPaddingTheWebView` replaces a private `SystemBars` listener, so an upgrade that moves it still compiles and the gap silently returns. After bumping `@capacitor/android`, check where `SystemBars.java` installs its insets listener, then run the app on Android 10 with a WebView 140 or newer: with the keyboard open the WebView stays flush with the keyboard, and dismissing the keyboard restores the full height.
+
+## Android launch and window background
+
+### Ownership
+
+`WindowBackground` (`WindowBackground.java`) owns the color the app paints behind its page: the window, the WebView's blank canvas and the Android 12 splash screen. The page reports its theme mode and the backgrounds of its light and dark themes through `WindowLayout.setBackground`, sent by `nativeWindowBackground.ts` and described in `packages/ui/src/apps/DOCUMENTATION.md`. `WindowLayoutPlugin` saves them in the `window_background` preferences and paints the one in use, and `MainActivity.load` paints from the saved ones at the next launch, before the page runs. Below, the saved color is the one the mode picks: the mode's own in `light` and `dark`, and in `system` the one for the system's night mode at that moment.
+
+### Invariants
+
+- In `system` mode the color is chosen when it is painted, from the current `uiMode` at launch and from the new configuration on a change. The system can switch between day and night while the app is closed, so a color resolved at save time would be stale.
+- A saved color is an opaque `#rrggbb`. The plugin rejects any other text. The page leaves out a background that is not one, such as a translucent theme's. When the mode picks a missing color, the splash theme is reset, the window and the bar icons go back to the system's colors and the WebView to its default white, so nothing of the theme before it stays.
+- The page sends nothing during a QR scan. The scanner makes `body` transparent because the camera preview sits behind the WebView, and an opaque WebView would hide it. The scanner puts a white canvas back when it stops and the page's color returns when the overlay unmounts, so the page sends the color again then.
+- A configuration change repaints the window and leaves the WebView alone, for the same reason.
+- Every window paint asks for the insets again. `Window.setBackgroundDrawable` resets the decor view's padding, where `SystemBars` keeps the bar and keyboard insets, and nothing else would restore it until the next inset change: the page would slide under the bars or the keyboard.
+- Android 12 and newer take the splash screen's background from `AppTheme.SplashDark` or `AppTheme.SplashLight`, chosen by the brightness of the saved color and used from the next cold start. In `system` mode the choice is reset with `Resources.ID_NULL`, and the manifest's theme follows the system's night mode again. The first launch after an install has no saved color and shows the system's night mode colors. Android 11 and older keep drawing `drawable/splash`.
+- Android 15 and newer draw edge to edge. With a WebView older than 140 the decor view pads the WebView by the bar heights and the window's background shows in the strips behind the status and navigation bars, so the saved color covers them. A WebView 140 or newer draws the page under the bars and the page's own background shows there. Measured on Android 17 with WebView 145, the strips are the page's background with or without the saved color.
+- The icons of both bars take their tint from the brightness of the saved color, so they stay readable when the app's theme differs from the system's. `SystemBars` resets the tint to the system's night mode at launch and on every configuration change, and the paint queued after it sets the tint again. Gesture navigation's handle follows the pixels under it. Three-button navigation drawn by the system follows the tint, and so does the Pixel launcher on Android 16 and 17. The Pixel and AOSP launchers of the Android 15 builds measured here draw the buttons themselves and color them from the system's night mode whatever the tint says. The last entry has the numbers.
+
+### Why the saved in-app color and not a values-night style
+
+Android picks the splash screen, the window and the WebView's blank canvas from the system's night mode. A `values-night` style would follow that mode, and an app set to dark on a light system, or the reverse, would still flash the other color. Only the page knows the in-app theme, so the page reports it and the app saves it. Only the `system` mode follows the night mode.
+
+### Why the paint is queued and not run in onCreate
+
+Capacitor's `SystemBars` posts a `setStyle` while the bridge loads and calls it again on every configuration change. Each call sets the decor view's background, which is the window's background, back to the system theme's color. `MainActivity.load` and `WindowLayoutPlugin.handleOnConfigurationChanged` queue the paint with `executeOnMainThread`, which runs after that call. A paint made earlier is overwritten.
+
+### Why two splash themes and not one per color
+
+Android keeps the theme chosen with `setSplashScreenTheme` by its resource name, and a theme cannot take a color at run time. Two fixed themes, picked by the brightness of the saved color, are the nearest a custom theme can get.
+
+### Why the strips keep the app's color in three-button navigation and not the system's
+
+The strips take the saved color in every navigation mode. The one place this lowers contrast is three-button navigation on the Pixel and AOSP launchers of the Android 15 builds AE3A.240806.043 and AE3A.240806.046.B2 with a WebView older than 140. Those launchers draw the three buttons and tint them from the system's night mode whatever tint the app sets: their taskbar dump keeps `mOnTaskbarBackgroundNavButtonColorOverride` at 1.0 while `mTaskbarNavButtonDarkIntensity` follows the app. With the app's theme different from the system's and a WebView 124, the buttons measured 1.66 and about 2 against the app-colored strips, where the system-colored strips of the old window gave 7.77 and 9.00. With a WebView 145 the strips are the page's background before and after this change, and the buttons measured the same 1.66 and 2.04 on both. The launcher source of Android 15 QPR2 and Android 16 skips that override in phone mode. The Android 16 image follows the tint, and so does the Android 17 image, where the old window left the buttons at 1.03 and 3.32 against the page-colored strips and the saved color gives 5.60 and 19.08. Painting the strips in the system's color would keep the WebView 124 buttons readable and bring the mismatched bands back on every device whose system draws the buttons. `Window.setNavigationBarColor` does not help: Capacitor's decor inset listener replaces `DecorView.onApplyWindowInsets`, the platform's navigation color view is never sized, and the call paints nothing.
 
 ## Dev-server preview
 
@@ -134,11 +187,17 @@ When another device asks to join the account, the account backend itself sends a
 
 It has the same protection as the v1 key next to it. On iOS the notification service extension runs in its own process and reads the App Group, as it already does for v1. On Android, ECDH with a Keystore key needs API 31 and the app's minimum is 24, so the key stays in app-private preferences like v1's. The device-id list is not secret; it sits beside the key so the extension and the messaging service can read it without the app running.
 
+# Android notification settings
+
+`SealedPushMessagingService` creates one channel, `openchamber_sealed_push`, on the first push it shows. Vibration, sound, importance and blocking then belong to the user in Android settings. `PushSettingsPlugin` only opens that page from Settings → Notifications; it never creates or changes a channel. Before the first push the channel does not exist and Android closes its page at once, so the app's notification page opens instead; Android 7 has no channels and gets the app details page.
+
+An in-app vibration switch was rejected: an app cannot change a channel's vibration after creating it, so a switch needs replacement channels, which lose the user's block, sound and importance.
+
 # Checking push handling without a device
 
 What the shells do with a push (sealed text, clearing handled notifications, see the server's `packages/web/server/lib/notifications/DOCUMENTATION.md`) can be checked locally, within limits:
 
-- **iOS Simulator.** `xcrun simctl push <udid> com.openchamber.app payload.json` delivers visible pushes, but it refuses a background push ("no user visible content") and does not run the notification service extension. Call the background handler through lldb instead: `[(id)[[UIApplication sharedApplication] delegate] application:... didReceiveRemoteNotification:@{...} fetchCompletionHandler:^(unsigned long r){}]`, and read `getDeliveredNotificationsWithCompletionHandler:` the same way. A simulator build has no `aps-environment`, so the push plugin's own calls fail; the notification permission prompt comes from `PushNotifications.requestPermissions()` evaluated in the WebView. The extension's path needs a device. What Notification Center holds can be read without lldb: the simulator keeps it in `data/Library/UserNotifications/<id>/DeliveredNotifications.plist` under the device folder (`plutil -p`). Attach lldb only while the app is in front: on a backgrounded app the attach hangs, and stopping that lldb kills the app.
+- **iOS Simulator.** `xcrun simctl push <udid> com.openchamber.app payload.json` delivers visible pushes, but it refuses a background push ("no user visible content") and does not run the notification service extension. Call the background handler through lldb instead: `[(id)[[UIApplication sharedApplication] delegate] application:... didReceiveRemoteNotification:@{...} fetchCompletionHandler:^(unsigned long r){}]`, and read `getDeliveredNotificationsWithCompletionHandler:` the same way. The notification permission prompt comes from `PushNotifications.requestPermissions()` evaluated in the WebView. The extension's path needs a device. What Notification Center holds can be read without lldb: the simulator keeps it in `data/Library/UserNotifications/<id>/DeliveredNotifications.plist` under the device folder (`plutil -p`). Attach lldb only while the app is in front: on a backgrounded app the attach hangs, and stopping that lldb kills the app.
 - **Android emulator.** `am startservice` cannot hand a message to the messaging service: Firebase takes messages from its own queue, which only Google Play services fills. A temporary `Instrumentation` class (declared in the manifest, run with `am instrument -w`) can build a `RemoteMessage` from a `Bundle` and call `onMessageReceived` on the service in the app's process. `notify` and `cancel` reach the system asynchronously, so wait before reading `getActiveNotifications()`. A debug build cannot replace an installed release build; use a separate AVD.
 
 # Android home-screen widgets
@@ -287,8 +346,63 @@ SpringBoard builds the menu before the app runs, so only iOS can translate the t
 
 ### Testing on the simulator
 
-The stock simulator build is unsigned, and the Keychain refuses it with -34018. Build it ad-hoc signed (`CODE_SIGN_IDENTITY=-`, `CODE_SIGNING_ALLOWED=YES`, no team) into its own `-derivedDataPath`: a shared DerivedData lets another worktree's build replace the app. Target the simulator by UDID, never `booted`, when more than one is running. The scanner is stripped from simulator builds; an add-device or join-account QR is "scanned" with `xcrun simctl openurl <udid> '<openchamber://… link>'`, which opens the app the way the system camera does.
+The Keychain refuses an unsigned app with -34018, so `scripts/ios-sim-build.mjs` signs the simulator build ad-hoc (`CODE_SIGN_IDENTITY=-`, `CODE_SIGNING_ALLOWED=YES`, `CODE_SIGN_STYLE=Manual`, no team). Unsigned, a pairing is redeemed on the server but never saved, and the app stays on the welcome screen. A build made outside the script needs the same settings, and its own `-derivedDataPath`: a shared DerivedData lets another worktree's build replace the app. Target the simulator by UDID, never `booted`, when more than one is running. The scanner is stripped from simulator builds, so a QR code's link goes in by hand, and the way depends on the link:
+
+- A server's add-device dialog gives a pairing link. Type its copyable `openchamber://connect?v=2&p=…` form into Connect by address → Server URL on the welcome screen (commands in the `serve-sim` skill, *Pairing and Notifications*). The app's deep links have no `connect` route, so `simctl openurl` pairs nothing.
+- Account storage has links of its own, `openchamber://join-account` and `openchamber://add-device`, which do have a route: `xcrun simctl openurl <udid> '<link>'` opens Settings → Account with the link, the way the system camera does.
 
 ### Why a Capacitor plugin is never the value a promise resolves to
 
 A Capacitor plugin object is a proxy that answers every property, `then` included, so a promise that resolves to the plugin itself treats it as a thenable, calls its `then` and never settles. Code that loads a plugin lazily destructures it inside the `then` callback or wraps it (`{ plugin }`) before returning it (`packages/ui/src/lib/account/phoneNotifications.ts`).
+
+# Saving a picture to Photos and the Gallery
+
+## Ownership
+
+Two native pieces save a picture the page already holds. On iOS it is the `PictureSave` plugin (`ios/App/App/PictureSave.swift`), with the byte checks in `PictureBytes.swift`. On Android it is `PictureSaveChannel.java`, a web message listener that gives the app's document `window.ocPictureSave`, with the byte checks in `PictureBytes.java`. `packages/ui` decides when the picture viewer offers the save and what each result's toast says.
+
+The contract the page uses:
+
+- iOS: `PictureSave.save({ data, name })`, where `data` is the picture in standard base64 and `name` its display name. It resolves `{ status: "saved" }`; any other result rejects with the result as the error `code`.
+- Android: the page posts the JSON text `{"id": <number>, "name": <string>, "data": <standard base64>}` to `window.ocPictureSave` and gets `{"id": <same number>, "status": <result>}` back as a message on that object. A malformed message gets `"failed"` with its id, or -1 when it had none. Without web message listener support the object does not exist and the page offers no save.
+
+The results are `saved`, `denied` (access refused), `denied-permanently` (Android only: refused with "don't ask again"), `storage-full`, `unsupported` (not a supported picture, over a limit, or it does not decode), `busy` and `failed`.
+
+## Invariants
+
+- Only the app's own document can save. On iOS the plugin is reached through Capacitor's bridge, which `MainFrameBridgeHandler` already limits to the main frame. On Android WebView injects the channel only into documents of the app's origin (`Bridge.getLocalUrl()`, `https://localhost`), and the channel ignores any message that is not from the main frame of that origin.
+- The bytes say what the picture is: PNG, JPEG, GIF, WebP, or HEIC/HEIF by the major brand of its `ftyp` box. SVG and everything else is `unsupported`, whatever the name says. The saved name takes the extension of the detected format.
+- Limits: a 50 MB picture file and 100 million pixels. The size comes from the header, and only a picture within the pixel limit is decoded, at about 256 px on its long side; one that does not decode is `unsupported`. BitmapFactory reads HEIC from Android 9, so on Android 7 and 8 HEIC is `unsupported`.
+- Every check runs before any permission prompt.
+- The saved name is the last path segment of the page's name, without control characters (U+0000 to U+001F, U+007F to U+009F) and bidi controls (U+200E, U+200F, U+061C, U+202A to U+202E, U+2066 to U+2069), with `"*:<>?|` replaced by `_`, a trailing extension of 1 to 5 ASCII letters or digits and any leading dots removed, and at most 100 characters before the detected extension. An empty result is `image`.
+- One save at a time. A request while a save runs, Android's storage prompt included, gets `busy`.
+- `saved` comes only after the system confirms the write: the Photos change completes on iOS; on Android 10 and later the MediaStore row is published (`IS_PENDING` 0); on Android 7 to 9 the complete temporary file is renamed into place.
+- Nothing partial stays behind. Photos applies a change whole or not at all. On Android a failed write deletes its pending MediaStore row or its temporary file. A process killed mid-write leaves a pending row, which the Gallery never shows and MediaStore deletes after a week, or a hidden `.openchamber-save-*` file, which the next save on Android 7 to 9 deletes once it is ten minutes old.
+- Nothing is overwritten. Android saves into `Pictures/OpenChamber` and gives a taken name a number, `name (1).ext`, `name (2).ext` and so on, comparing names case-insensitively; from Android 10 MediaStore also refuses to overwrite.
+- Nothing is logged: neither the bytes nor the name nor the message.
+
+## Decisions
+
+### Why Android uses its own message channel and not a Capacitor plugin
+
+A Capacitor plugin call does not say which frame sent it. Capacitor falls back to a JavaScript interface every frame can call when the WebView has no web message listener or installing one fails (`MessageHandler.java`), and its bridge logs each call's data (`methodData`) when logging is on. The channel's listener gets the frame and origin of every message, accepts only the app's main frame, has no fallback, and logs nothing.
+
+### Why add-only Photos access on iOS
+
+Saving only adds an asset. Add-only access is what the existing `NSPhotoLibraryAddUsageDescription` covers, the prompt asks for nothing more, and the app never reads the library.
+
+### Why storage access only up to API 28, and both READ and WRITE
+
+From Android 10 an app adds pictures through MediaStore without any permission. The manifest declares the permissions with `maxSdkVersion="28"`, so the prompt appears only on Android 7 to 9, at the first save. The channel asks for `READ_EXTERNAL_STORAGE` and `WRITE_EXTERNAL_STORAGE` together: Android 7 to 9 mount shared storage writable for a process only when both are granted, and from Android 8 a prompt grants only what it asked for. Asking for write access alone left the app with a read-only `Pictures` folder, and every save failed after the user allowed it.
+
+### Why the decode check trusts the platform decoder and not a format validator
+
+The check refuses what the platform cannot read: a header it cannot parse, image data far too short for the size it claims, no image data at all. Like a browser, ImageIO decodes a PNG whose pixel data is damaged and fills in the rest, so such a picture is saved as the viewer showed it. A validator of each format's structure would refuse pictures the chat displays.
+
+## Testing
+
+Run `node --test scripts/picture-bytes.test.mjs` from `packages/mobile` on macOS for the iOS checks, and `./gradlew :app:testDebugUnitTest --tests com.openchamber.app.PictureBytesTest` from `packages/mobile/android` for Android's (Gradle needs a `cap sync` first). Photos access, MediaStore and the storage prompt need a simulator, emulator or device.
+
+### Smoke test after a Capacitor or WebView upgrade
+
+The Android channel depends on `Bridge.getLocalUrl()` matching the origin WebView reports for the app's document. After bumping `@capacitor/android` or `androidx.webkit`, save a chat picture on Android 10 or later and on Android 9 or older, there once with storage access allowed and once after denying it with "don't ask again" (`denied-permanently`), and check that a page in the Browser tab has no `window.ocPictureSave`. After bumping `@capacitor/ios`, save a picture and check that `MainFrameBridgeHandler` still replaces the `bridge` message handler.

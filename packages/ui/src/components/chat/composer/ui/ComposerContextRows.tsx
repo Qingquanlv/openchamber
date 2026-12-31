@@ -3,6 +3,8 @@ import React from 'react';
 import { flushSync } from 'react-dom';
 
 import { CommentTextEditor } from '@/components/comments/CommentTextEditor';
+import { reportEmptyCommentEdit } from '@/components/comments/openCommentEdits';
+import { useCommentEditorSave } from '@/hooks/useCommentEditorSave';
 import { useCommentImagePaste } from '@/components/comments/useCommentImagePaste';
 import { opensDiff, useOpenCommentSource } from '@/components/comments/useOpenCommentSource';
 import { Icon } from '@/components/icon/Icon';
@@ -15,6 +17,7 @@ import { legacyChatQuoteAnchor } from '@/lib/chatQuoteAnchor';
 import { chatQuoteExcerpt, quoteDisplayText } from '@/lib/messages/quoteDisplayText';
 import { ChatQuoteBody } from '../../ChatQuoteBody';
 import { fileWithDiffCommentOrigin } from '@/lib/diffCommentOrigin';
+import { useLatestRef } from '@/hooks/useLatestRef';
 import { useI18n } from '@/lib/i18n';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { changeRequestCopy } from '@/lib/source-control/changeRequestCopy';
@@ -27,13 +30,16 @@ import { isWholeFileComment } from '@/components/comments/wholeFileComment';
 import {
     EMPTY_INLINE_COMMENT_DRAFTS,
     getInlineCommentDraftKey,
+    isUnresolvedDiffDraft,
     useInlineCommentDraftStore,
     type InlineCommentDraft,
     type InlineCommentDraftTarget,
 } from '@/stores/useInlineCommentDraftStore';
+import { usePublishedChatQuoteMarks } from '@/hooks/usePublishedChatQuoteMarks';
 import { useInputStore } from '@/sync/input-store';
 import { useChatQuoteHighlightApi, type ChatQuoteMark } from '../../hooks/chatQuoteHighlightStore';
 import { withAttachmentChips } from '../../message/parts/attachmentCitationChips';
+import { ChatQuoteNumberCapsule } from '../../message/parts/ChatQuoteNumberCapsule';
 import { useMobileCommentComposerController } from '../comment/MobileCommentComposerContext';
 import { foldContextRows } from './contextRowFold';
 import { useRevealOnOpen } from './useRevealOnOpen';
@@ -52,7 +58,7 @@ const QUOTE_BAR_CLASS = 'border-s-3 border-primary/45 ps-2.5';
 const LEADING_TEXT_STYLE: React.CSSProperties = { flexShrink: 0, maxWidth: '60%', whiteSpace: 'pre' };
 const TEXT_RUN_STYLE: React.CSSProperties = { whiteSpace: 'pre' };
 
-const ROW_ACTION_CLASS = 'inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-interactive-hover hover:text-foreground';
+const ROW_ACTION_CLASS = 'oc-control-focus inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[calc(5px*var(--oc-corners,1))] text-muted-foreground outline-none hover:text-foreground';
 
 type RowView = {
     icon: IconName;
@@ -79,7 +85,13 @@ const location = (file: string, start: number, end: number): string => {
     return start === end ? `${file}:${start}` : `${file}:${start}-${end}`;
 };
 
+type FinishEdit = (forSend?: boolean) => boolean | Promise<boolean>;
+
+const NEEDS_COMMENT_TEXT = new Set<InlineCommentDraft['source']>(['diff', 'plan', 'file']);
+
 const DraftRow: React.FC<{
+    finishEditRef: React.RefObject<FinishEdit | null>;
+    draftTarget: InlineCommentDraftTarget;
     draft: InlineCommentDraft;
     view: RowView;
     open: boolean;
@@ -100,7 +112,8 @@ const DraftRow: React.FC<{
     attachmentFilenames: readonly string[];
     onOpenScreenshot: (() => void) | null;
     onRemoveScreenshot: () => void;
-}> = ({ draft, view, open, editsInPlace, phoneLayout, onToggle, onClose, onRemove, onSaveComment, composing, onComposeText, onComposeFinish, onComposeCancel, onFocusQuote, onRevealQuote, onOpenSource, openSourceLabel, attachmentFilenames, onOpenScreenshot, onRemoveScreenshot }) => {
+    quoteNumber: number | null;
+}> = ({ finishEditRef, draftTarget, draft, view, open, editsInPlace, phoneLayout, onToggle, onClose, onRemove, onSaveComment, composing, onComposeText, onComposeFinish, onComposeCancel, onFocusQuote, onRevealQuote, onOpenSource, openSourceLabel, attachmentFilenames, onOpenScreenshot, onRemoveScreenshot, quoteNumber }) => {
     const { t } = useI18n();
     const [typedText, setTypedText] = React.useState<string | null>(null);
     const editText = typedText ?? view.comment;
@@ -115,15 +128,27 @@ const DraftRow: React.FC<{
         setTypedText(null);
     }, [editing]);
 
-    const commitEdit = () => {
-        if (settledRef.current) return;
+    const finishAfterLanding = (landing: Promise<boolean>, forSend?: boolean): Promise<boolean> => landing.then((landed) => {
+        if (settledRef.current) return true;
+        if (landed) return finishRef.current(forSend);
+        if (!openRowRef.current) onSaveComment(finishRef.current.text);
+        return false;
+    });
+    const commitEdit: FinishEdit = (forSend) => {
+        if (settledRef.current) return true;
+        if (!editText.trim() && view.comment.trim() && NEEDS_COMMENT_TEXT.has(draft.source)) {
+            if (forSend) reportEmptyCommentEdit(t, draft.fileLabel);
+            return false;
+        }
+        const landing = imagePaste.landCitedImages(editText);
+        if (landing) return finishAfterLanding(landing, forSend);
         if (editText !== view.comment && !onSaveComment(editText)) {
             toast.error(t('inlineComment.toast.noRoom'));
-            return;
+            return false;
         }
         settledRef.current = true;
-        void imagePaste.attachCitedImages(editText);
         onClose();
+        return true;
     };
     const cancelEdit = () => {
         settledRef.current = true;
@@ -141,15 +166,17 @@ const DraftRow: React.FC<{
         if (!composeRejectedRef.current) toast.error(t('inlineComment.toast.noRoom'));
         composeRejectedRef.current = true;
     };
-    const finishComposing = () => {
-        if (settledRef.current) return;
+    const finishComposing: FinishEdit = () => {
+        if (settledRef.current) return true;
+        const landing = imagePaste.landCitedImages(editText);
+        if (landing) return finishAfterLanding(landing);
         if (editText !== view.comment && !onComposeText(editText)) {
             toast.error(t('inlineComment.toast.noRoom'));
-            return;
+            return false;
         }
         settledRef.current = true;
-        void imagePaste.attachCitedImages(editText);
         onComposeFinish();
+        return true;
     };
     const cancelComposing = () => {
         settledRef.current = true;
@@ -158,6 +185,10 @@ const DraftRow: React.FC<{
     };
     const finish = writeThrough ? finishComposing : commitEdit;
     const cancel = writeThrough ? cancelComposing : cancelEdit;
+    const finishRef = useLatestRef(Object.assign((forSend?: boolean) => finish(forSend), { text: editText }));
+    const saveForSendRef = useLatestRef(() => finish(true));
+    useCommentEditorSave(editing ? draftTarget : null, saveForSendRef);
+    React.useImperativeHandle(editing ? finishEditRef : null, () => () => finishRef.current(), [finishRef]);
     const openRowRef = React.useRef<HTMLDivElement>(null);
     const fieldRef = React.useRef<HTMLDivElement>(null);
     useRevealOnOpen(fieldRef, writeThrough);
@@ -165,7 +196,7 @@ const DraftRow: React.FC<{
         const row = openRowRef.current;
         window.setTimeout(() => {
             if (row?.isConnected && row.contains(document.activeElement)) return;
-            finish();
+            void finishRef.current();
         }, 0);
     };
     const keepEditorFocus = (event: React.PointerEvent) => {
@@ -233,7 +264,7 @@ const DraftRow: React.FC<{
         const hasComment = view.comment.trim().length > 0;
         return (
             <div
-                className="group/row flex h-7 min-w-0 cursor-pointer items-center gap-2 rounded-lg px-1.5 text-sm hover:bg-interactive-hover pointer-coarse:h-9"
+                className="oc-control-focus group/row flex h-7 min-w-0 cursor-pointer items-center gap-2 rounded-md px-1.5 outline-none typography-meta hover:bg-interactive-hover pointer-coarse:h-9"
                 role="button"
                 tabIndex={0}
                 aria-expanded={false}
@@ -242,8 +273,9 @@ const DraftRow: React.FC<{
                 onKeyDown={handleRowKeyDown}
                 {...focusHandlers}
             >
+                {quoteNumber !== null ? <ChatQuoteNumberCapsule number={quoteNumber} /> : null}
                 <span aria-hidden="true" className="h-4 w-[3px] shrink-0 rounded-full bg-primary/45" />
-                <Icon name={view.icon} className={cn('h-3.5 w-3.5 shrink-0 text-muted-foreground', view.iconClassName)} />
+                {quoteNumber === null ? <Icon name={view.icon} className={cn('h-3.5 w-3.5 shrink-0 text-muted-foreground', view.iconClassName)} /> : null}
                 {phoneLayout && onOpenSource ? (
                     <button
                         type="button"
@@ -297,26 +329,28 @@ const DraftRow: React.FC<{
     return (
         <div
             ref={openRowRef}
-            className="oc-tile rounded-lg px-1.5 py-1.5"
+            className="oc-tile rounded-[var(--oc-radius-tile)] px-1.5 py-1.5"
             onBlur={editing ? handleRowBlur : undefined}
             {...focusHandlers}
         >
             <div
-                className="flex min-w-0 cursor-pointer items-center gap-1.5 text-xs text-muted-foreground"
+                className="oc-control-focus flex min-w-0 cursor-pointer items-center gap-1.5 rounded-sm text-xs text-muted-foreground outline-none"
                 role="button"
                 tabIndex={0}
                 aria-expanded
                 onPointerDown={keepEditorFocus}
-                onClick={editing ? finish : onToggle}
+                onClick={editing ? () => void finish() : onToggle}
                 onKeyDown={(event) => {
                     if (event.target !== event.currentTarget) return;
                     if (event.key !== 'Enter' && event.key !== ' ') return;
                     event.preventDefault();
-                    if (editing) finish();
+                    if (editing) void finish();
                     else onToggle();
                 }}
             >
-                <Icon name={view.icon} className={cn('ms-1.5 h-3.5 w-3.5 shrink-0', view.iconClassName)} />
+                {quoteNumber !== null
+                    ? <ChatQuoteNumberCapsule number={quoteNumber} className="ms-1.5" />
+                    : <Icon name={view.icon} className={cn('ms-1.5 h-3.5 w-3.5 shrink-0', view.iconClassName)} />}
                 {onOpenSource ? (
                     <button
                         type="button"
@@ -344,7 +378,7 @@ const DraftRow: React.FC<{
                     className={cn(
                         'mx-1.5 mt-1 max-h-60 overflow-y-auto whitespace-pre-wrap break-words text-muted-foreground',
                         QUOTE_BAR_CLASS,
-                        view.mono ? 'font-mono text-xs leading-5' : 'text-sm',
+                        view.mono ? 'font-mono text-xs leading-5' : 'typography-meta',
                         onRevealQuote && 'cursor-pointer hover:text-foreground',
                     )}
                     onPointerDown={keepEditorFocus}
@@ -389,17 +423,16 @@ const DraftRow: React.FC<{
                     <CommentTextEditor
                         value={editText}
                         onChange={writeThrough ? composeText : setTypedText}
-                        onSubmit={finish}
+                        onSubmit={() => void finish()}
                         onCancel={cancel}
-                        enterSubmits
                         imagePaste={imagePaste}
                         placeholder={t('chat.textSelection.comment.placeholder')}
                         aria-label={view.title}
-                        className="text-sm leading-5 text-foreground"
+                        className="typography-meta leading-5 text-foreground"
                     />
                 </div>
             ) : view.comment.trim() ? (
-                <div dir="auto" className="mx-1.5 mt-1.5 whitespace-pre-wrap break-words text-sm text-foreground">
+                <div dir="auto" className="mx-1.5 mt-1.5 whitespace-pre-wrap break-words typography-meta text-foreground">
                     {withAttachmentChips(view.comment, attachmentFilenames, `row-${draft.id}`)}
                 </div>
             ) : null}
@@ -421,7 +454,6 @@ function ComposerContextRowsView({ draftTarget, isMobile, onOpenAttachment, surf
     const removeDraft = useInlineCommentDraftStore((state) => state.removeDraft);
     const updateDraft = useInlineCommentDraftStore((state) => state.updateDraft);
     const quoteHighlights = useChatQuoteHighlightApi();
-    const quotePublisher = React.useId();
     const attachedFiles = useInputStore((state) => state.attachedFiles);
     const removeAttachedFile = useInputStore((state) => state.removeAttachedFile);
     const attachmentFilenames = React.useMemo(() => attachedFiles.map((file) => file.filename), [attachedFiles]);
@@ -430,6 +462,7 @@ function ComposerContextRowsView({ draftTarget, isMobile, onOpenAttachment, surf
     const [openId, setOpenId] = React.useState<string | null>(null);
     const [showAll, setShowAll] = React.useState(false);
     const openRowEditsRef = React.useRef(false);
+    const finishEditRef = React.useRef<FinishEdit | null>(null);
     const listRef = React.useRef<HTMLDivElement>(null);
 
     const descriptorOf = useSourceControlDescriptorOf();
@@ -509,26 +542,29 @@ function ComposerContextRowsView({ draftTarget, isMobile, onOpenAttachment, surf
         }
     }, [t, termOf]);
 
-    const quoteMarks = React.useMemo<ChatQuoteMark[]>(() => {
-        if (!draftTarget) return [];
-        return drafts.flatMap((draft) => (
-            draft.source === 'chat-quote' && draft.fileLabel
-                ? [{
-                    id: draft.id,
-                    messageId: draft.fileLabel,
-                    anchor: draft.anchor ?? legacyChatQuoteAnchor(draft.code),
-                    comment: draft.text,
-                    updateComment: (text: string) => updateDraft(draftTarget, draft.id, { text }),
-                    remove: () => removeDraft(draftTarget, draft.id),
-                }]
-                : []
-        ));
-    }, [draftTarget, drafts, removeDraft, updateDraft]);
-    React.useEffect(() => {
-        if (!quoteHighlights) return;
-        quoteHighlights.publishMarks(quotePublisher, quoteMarks);
-        return () => quoteHighlights.publishMarks(quotePublisher, []);
-    }, [quoteHighlights, quoteMarks, quotePublisher]);
+    const { quoteNumbers, quoteMarks } = React.useMemo(() => {
+        const numbers = new Map<string, number>();
+        const marks: ChatQuoteMark[] = [];
+        if (!draftTarget || !quoteHighlights) return { quoteNumbers: numbers, quoteMarks: marks };
+        for (const draft of drafts) {
+            if (draft.source !== 'chat-quote' || !draft.fileLabel) continue;
+            const number = marks.length + 1;
+            numbers.set(draft.id, number);
+            marks.push({
+                id: draft.id,
+                messageId: draft.fileLabel,
+                anchor: draft.anchor ?? legacyChatQuoteAnchor(draft.code),
+                comment: draft.text,
+                number,
+                readOnly: false,
+                draftTarget,
+                updateComment: (text: string) => updateDraft(draftTarget, draft.id, { text }),
+                remove: () => removeDraft(draftTarget, draft.id),
+            });
+        }
+        return { quoteNumbers: numbers, quoteMarks: marks };
+    }, [draftTarget, drafts, quoteHighlights, removeDraft, updateDraft]);
+    usePublishedChatQuoteMarks(quoteHighlights, quoteMarks);
 
     const composingDraftId = surfaceActive
         ? drafts.filter((draft) => draft.composing).at(-1)?.id ?? null
@@ -555,7 +591,8 @@ function ComposerContextRowsView({ draftTarget, isMobile, onOpenAttachment, surf
             // SAFETY: a pointer event target inside the document is always a Node; `contains` only needs that.
             if (listRef.current?.contains(event.target as Node)) return;
             if (openRowEditsRef.current && listRef.current?.contains(document.activeElement)) return;
-            setOpenId(null);
+            if (finishEditRef.current) void finishEditRef.current();
+            else setOpenId(null);
         };
         document.addEventListener('pointerdown', handlePointerDown);
         return () => document.removeEventListener('pointerdown', handlePointerDown);
@@ -580,6 +617,7 @@ function ComposerContextRowsView({ draftTarget, isMobile, onOpenAttachment, surf
             setOpenId(null);
             return;
         }
+        if (finishEditRef.current && finishEditRef.current() !== true) return;
         if (isMobile && mobileComment && view.editable) {
             if (draft.source === 'preview-annotation' && !draft.text && readBrowserAnnotationPrompt(draft.code).comment !== null) {
                 saveComment(draft, view.comment);
@@ -605,6 +643,8 @@ function ComposerContextRowsView({ draftTarget, isMobile, onOpenAttachment, surf
         return (
             <DraftRow
                 key={draft.id}
+                finishEditRef={finishEditRef}
+                draftTarget={draftTarget}
                 draft={draft}
                 view={view}
                 open={openDraftId === draft.id}
@@ -636,10 +676,11 @@ function ComposerContextRowsView({ draftTarget, isMobile, onOpenAttachment, surf
                 onRevealQuote={revealable
                     ? () => quoteHighlights.reveal(draft.fileLabel, draft.anchor ?? legacyChatQuoteAnchor(draft.code))
                     : null}
-                onOpenSource={openCommentSource.canOpen(draft) ? () => openCommentSource.open(draft) : null}
+                onOpenSource={!isUnresolvedDiffDraft(draft) && openCommentSource.canOpen(draft) ? () => openCommentSource.open(draft) : null}
                 openSourceLabel={t(opensDiff(draft.origin) ? 'chat.toolPart.openFileDiff' : 'chat.toolPart.openFile')}
                 attachmentFilenames={attachmentFilenames}
                 onOpenScreenshot={draft.screenshot && attachmentFilenames.includes(draft.screenshot) ? () => onOpenAttachment(draft.screenshot ?? '') : null}
+                quoteNumber={quoteNumbers.get(draft.id) ?? null}
             />
         );
     });

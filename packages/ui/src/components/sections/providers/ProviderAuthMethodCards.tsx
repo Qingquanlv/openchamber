@@ -9,9 +9,10 @@ import {
 } from '@/components/sections/integrations/IntegrationCatalogCard';
 import { useI18n } from '@/lib/i18n';
 import { ProviderAccounts } from './ProviderAccounts';
+import { useClaudeAgentLogin } from './claudeAgentLogin';
 import { ProviderApiKeyForm, type IntegrationKeyRequest } from './ProviderApiKeyForm';
 import { ProviderOAuthMethods } from './ProviderOAuthMethods';
-import { connectionNeedsAuth, type AccountRenewState, type CredentialConnection, type SignInMethod } from './providerAuth';
+import { canRenewSignIn, connectionNeedsAuth, type AccountRenewState, type CredentialConnection, type SignInMethod } from './providerAuth';
 
 type CredentialMethod = CredentialConnection['method'];
 
@@ -60,7 +61,7 @@ export const ProviderAuthMethodCards: React.FC<ProviderAuthMethodCardsProps> = (
   keyMethod,
   signInIntegrationId,
   signInMethods,
-  credentials,
+  credentials: storedCredentials,
   accounts,
   inUseWithoutCredential = null,
   canAdd,
@@ -70,6 +71,7 @@ export const ProviderAuthMethodCards: React.FC<ProviderAuthMethodCardsProps> = (
   onSignedIn,
 }) => {
   const { t } = useI18n();
+  const { credentials, terminalSignIn } = useClaudeAgentLogin(storedCredentials, signInIntegrationId, directory);
   const oauthMethods = signInMethods.filter((method) => method.type === 'oauth');
   const externalMethods = signInMethods.filter((method) => method.type === 'external');
   const kinds = ([
@@ -139,8 +141,8 @@ export const ProviderAuthMethodCards: React.FC<ProviderAuthMethodCardsProps> = (
             {methods.length > 1 && !replaceFlowActive ? (
               <Button
                 variant="ghost"
-                size="xs"
-                className="!font-normal shrink-0"
+                size="sm"
+                className="shrink-0"
                 onClick={() => setReplacingAccount(null)}
               >
                 {t('settings.providers.page.actions.cancel')}
@@ -179,8 +181,7 @@ export const ProviderAuthMethodCards: React.FC<ProviderAuthMethodCardsProps> = (
       return (
         <Button
           variant="outline"
-          size="xs"
-          className="!font-normal"
+          size="sm"
           onClick={() => {
             if (kind === 'oauth') setReplacingAccount(null);
             setAddingKinds((previous) => new Set(previous).add(kind));
@@ -264,7 +265,8 @@ export const ProviderAuthMethodCards: React.FC<ProviderAuthMethodCardsProps> = (
                   onActivate={accounts.onActivate}
                   onRename={accounts.onRename}
                   onRemove={accounts.onRemove}
-                  onRenew={kind === 'oauth' && canAdd ? accounts.onRenew : undefined}
+                  onRenew={kind === 'oauth' && canAdd && canRenewSignIn(oauthMethods) ? accounts.onRenew : undefined}
+                  terminalSignIn={canAdd ? terminalSignIn : null}
                   onReauthenticate={kind === 'oauth' && canAdd && oauthMethods.length > 0
                     ? (account, methodID) => {
                       stopAdding('oauth');

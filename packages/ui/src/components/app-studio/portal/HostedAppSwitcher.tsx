@@ -263,7 +263,7 @@ export const HostedStudioTitlebarControls: React.FC<HostedAppSwitcherProps> = ({
           align="start"
           className="w-72 max-w-[calc(100vw-2rem)]"
         >
-          <DropdownMenuLabel>{t('mobile.sessions.section.projects')}</DropdownMenuLabel>
+          <DropdownMenuLabel>{t('sessions.sidebar.activity.projectsTitle')}</DropdownMenuLabel>
           {switcherApps.map((item) => {
             const project = (
               <>

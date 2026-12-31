@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // The pre-commit gate for agent work: type-check, lint, dead code, a ratchet
-// over the files the change touches, and a size limit on them. `--fast` skips
-// dead code, the slow and memory-heavy step, for commits whose full checks run
-// on CI before they land in main.
+// over the files the change touches, and a size limit on them. The steps run at
+// the same time. `--fast` skips dead code, for commits whose full checks run on
+// CI before they land in main.
 //
 // The ratcheted rules (`oxlint.anti-slop.config.ts`) have a backlog older than
 // the rules, so a blanket oxlint run is never clean. The ratchet compares the changed files with their versions at the
@@ -23,8 +23,8 @@
 // `--ratchet-only` skips workspace type-check, lint and dead code. Server
 // TypeScript lint and declaration pairs still fail outright in that mode.
 
-import { execFileSync, spawnSync } from 'node:child_process';
-import { constants, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { execFile, execFileSync, spawn } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -40,7 +40,8 @@ const SIZE_EXEMPT = /(\.(test|spec|vitest|fixture|test-support|bench)\.|\/(__tes
 // Checked-in SDK example bundles are build output of the `.ts` beside them; `scripts/examples.test.ts` keeps them in step.
 const SIZE_EXEMPT_BUILT = /^packages\/sdk\/examples\/.*\.js$/;
 
-const git = (args) => execFileSync('git', args, {
+// Git quotes a name with non-ASCII letters by default, and a quoted name ends in no known extension.
+const git = (args) => execFileSync('git', ['-c', 'core.quotePath=false', ...args], {
   cwd: REPO_ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'],
 });
 
@@ -78,13 +79,37 @@ const listRenames = (base) => parseRenames(git(['diff', '--break-rewrites', '--f
 const listDeletedFiles = (base) => git(['diff', '--name-only', '--diff-filter=D', base])
   .split('\n').filter((file) => LINTABLE_FILE.test(file));
 
-const readAtBase = (base, file) => {
+function* baseSources(base, files) {
+  if (!files.length) return;
+  const specs = files.map((file) => `${base}:${file}`);
+  let data;
   try {
-    return git(['show', `${base}:${file}`]);
-  } catch {
-    return null;
+    data = execFileSync('git', ['cat-file', '--batch'], {
+      cwd: REPO_ROOT, input: `${specs.join('\n')}\n`, maxBuffer: 64 * 1024 * 1024,
+    });
+  } catch (error) {
+    if (error.code !== 'ENOBUFS' || files.length === 1) throw error;
+    const middle = Math.floor(files.length / 2);
+    yield* baseSources(base, files.slice(0, middle));
+    yield* baseSources(base, files.slice(middle));
+    return;
   }
-};
+  // Git reports byte lengths. Decode each blob separately so a multibyte
+  // character cannot shift the start of the next response.
+  let offset = 0;
+  for (const [index, file] of files.entries()) {
+    const newline = data.indexOf(10, offset);
+    const header = data.toString('utf8', offset, newline);
+    offset = newline + 1;
+    if (header === `${specs[index]} missing`) continue;
+    const match = /^[0-9a-f]+ blob (\d+)$/.exec(header);
+    if (!match || newline < 0) throw new Error(`Unexpected git cat-file response for ${file}: ${header}`);
+    const end = offset + Number(match[1]);
+    if (data[end] !== 10) throw new Error(`Incomplete git cat-file response for ${file}`);
+    yield [file, data.toString('utf8', offset, end)];
+    offset = end + 1;
+  }
+}
 
 const countLines = (content) => (content === '' ? 0 : content.replace(/\n$/, '').split('\n').length);
 
@@ -112,13 +137,12 @@ export const findOversizedGrowth = (sizes) => sizes.filter((size) => {
     && currentLines > SIZE_LIMIT && (baseLines === null || currentLines > baseLines);
 });
 
-const checkFileSizes = (base, files, renames) => findOversizedGrowth(files.map((file) => {
+const checkFileSizes = (baseSizes, files, renames) => findOversizedGrowth(files.map((file) => {
   const basePath = renames.get(file) ?? file;
-  const baseContent = readAtBase(base, basePath);
   return {
     file,
     basePath,
-    baseLines: baseContent === null ? null : countLines(baseContent),
+    baseLines: baseSizes.get(basePath) ?? null,
     currentLines: countLines(readFileSync(path.join(REPO_ROOT, file), 'utf8')),
   };
 }));
@@ -177,84 +201,91 @@ export const parseOxlintReport = (stdout) => {
   return JSON.parse(stdout.slice(start)).diagnostics;
 };
 
-const runOxlint = (bun, files, cwd) => {
+const runOxlint = async (bun, files, cwd) => {
   if (files.length === 0) return [];
-  const result = spawnSync(bun, ['x', 'oxlint', '-c', OXLINT_CONFIG, '-f', 'json', ...files], {
-    cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, windowsHide: true,
+  // Findings make oxlint exit with 1, so the report decides, not the status.
+  const { error, stdout, stderr } = await new Promise((resolve) => {
+    execFile(bun, ['x', 'oxlint', '-c', OXLINT_CONFIG, '-f', 'json', ...files], {
+      cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, windowsHide: true,
+    }, (error, stdout, stderr) => resolve({ error, stdout, stderr }));
   });
-  if (result.error) throw result.error;
-  if (!result.stdout) throw new Error(`oxlint produced no report: ${result.stderr?.trim() || result.signal || `exit code ${result.status}`}`);
-  return parseOxlintReport(result.stdout);
+  if (error && !Number.isInteger(error.code)) throw error;
+  if (!stdout) throw new Error(`oxlint produced no report: ${stderr.trim() || `exit code ${error?.code ?? 0}`}`);
+  return parseOxlintReport(stdout);
 };
 
-const checkRatchet = (bun, base, files, renames, deleted) => {
-  const current = countFindings(runOxlint(bun, files, REPO_ROOT), (file) => path.relative(REPO_ROOT, path.resolve(REPO_ROOT, file)));
-
+const checkRatchet = async (bun, base, files, renames, deleted) => {
   const baseDir = mkdtempSync(path.join(tmpdir(), 'oc-check-changed-'));
   try {
     const baseFiles = [];
-    for (const file of new Set([...files.map((changed) => renames.get(changed) ?? changed), ...deleted])) {
-      const content = readAtBase(base, file);
-      if (content === null) continue; // Added since the base: every finding in it is new.
+    const baseSizes = new Map();
+    const paths = new Set([...files.map((changed) => renames.get(changed) ?? changed), ...deleted]);
+    for (const [file, content] of baseSources(base, [...paths])) {
+      baseSizes.set(file, countLines(content));
       const target = path.join(baseDir, file);
       mkdirSync(path.dirname(target), { recursive: true });
       writeFileSync(target, content);
       baseFiles.push(target);
     }
-    const baseCounts = countFindings(runOxlint(bun, baseFiles, baseDir), (file) => path.relative(baseDir, path.resolve(baseDir, file)));
-    return findRatchetViolations(baseCounts, current);
+    const count = async (list, dir) => countFindings(await runOxlint(bun, list, dir), (file) => path.relative(dir, path.resolve(dir, file)));
+    const [current, baseCounts] = await Promise.all([count(files, REPO_ROOT), count(baseFiles, baseDir)]);
+    return { violations: findRatchetViolations(baseCounts, current), baseSizes };
   } finally {
     rmSync(baseDir, { recursive: true, force: true });
   }
 };
 
-/**
- * Knip 5.80 applies gitignore patterns to absolute package-entry paths:
- * `*.local` then matches the .local ancestor of an OpenCode worktree.
- * Analyze an independent source snapshot so ignores stay inside the checkout.
- * A root symlink is insufficient: resolvers canonicalize it back to .local.
- */
-export const withKnipSnapshot = (root, analyze) => {
-  if (!path.resolve(root).split(path.sep).some((segment) => segment.startsWith('.'))) return analyze(root);
-  const files = [...new Set(execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '-z'], {
-    cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
-  }).split('\0').filter(Boolean))];
-  const tempRoot = process.platform === 'win32' ? tmpdir() : '/tmp';
-  const temp = mkdtempSync(path.join(tempRoot, 'oc-check-dead-code-'));
-  const snapshot = path.join(temp, 'repo');
-  try {
-    mkdirSync(snapshot);
-    for (const file of files) {
-      const source = path.join(root, file);
-      const stat = lstatSync(source, { throwIfNoEntry: false });
-      if (!stat || (!stat.isFile() && !stat.isSymbolicLink())) continue;
-      const target = path.join(snapshot, file);
-      mkdirSync(path.dirname(target), { recursive: true });
-      cpSync(source, target, { recursive: true, mode: constants.COPYFILE_FICLONE, verbatimSymlinks: true });
-    }
-    const packageDirs = new Set(['.', ...files.filter((file) => path.basename(file) === 'package.json').map((file) => path.dirname(file))]);
-    for (const dir of packageDirs) {
-      const modules = path.join(root, dir, 'node_modules');
-      if (existsSync(modules)) {
-        const target = path.join(snapshot, dir, 'node_modules');
-        mkdirSync(path.dirname(target), { recursive: true });
-        symlinkSync(modules, target, process.platform === 'win32' ? 'junction' : 'dir');
+export function typeCheckEnvironment(fast, platform, env) {
+  if (!fast || platform !== 'darwin' || env.CI || env.GITHUB_ACTIONS) return env;
+  return { ...env, OPENCHAMBER_FAST_GATE: '1' };
+}
+
+// Steps run together and report in turn: output is held until the step's turn
+// comes, then passed on as it arrives, unless the whole text gets summarized.
+const startStep = (label, command, args, { env = process.env, summarize } = {}) => {
+  const child = spawn(command, args, { cwd: REPO_ROOT, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+  let output = [];
+  let live = false;
+  const receive = (data) => { if (live) process.stdout.write(data); else output.push(data); };
+  child.stdout.on('data', receive);
+  child.stderr.on('data', receive);
+  const finished = new Promise((resolve) => {
+    child.once('error', (error) => { receive(`${error.message}\n`); resolve(false); });
+    child.once('close', (code) => resolve(code === 0));
+  });
+  return {
+    label,
+    async report() {
+      console.log(`\n▶ ${label}`);
+      if (summarize) {
+        const passed = await finished;
+        const text = Buffer.concat(output.map((data) => Buffer.from(data))).toString();
+        process.stdout.write(passed ? summarize(text) : text);
+        return passed;
       }
-    }
-    return analyze(snapshot);
-  } finally {
-    rmSync(temp, { recursive: true, force: true });
-  }
+      live = true;
+      for (const data of output) process.stdout.write(data);
+      output = [];
+      return finished;
+    },
+  };
 };
 
-const runStep = (label, command, args, cwd = REPO_ROOT) => {
-  console.log(`\n▶ ${label}`);
-  const result = spawnSync(command, args, { cwd, stdio: 'inherit', windowsHide: true });
-  if (result.error) console.error(result.error.message);
-  return result.status === 0;
+/** Lint warnings do not fail the gate: list those in changed files, count the rest. */
+export const summarizeUiWarnings = (text, files) => {
+  const changed = new Set(files);
+  let hidden = 0;
+  const lines = text.split('\n').filter((line) => {
+    const file = /^@openchamber\/ui lint: (src\/.+?):\d+:\d+: warning /.exec(line)?.[1];
+    if (!file || changed.has(`packages/ui/${file}`)) return true;
+    hidden += 1;
+    return false;
+  });
+  if (hidden) lines.splice(-1, 0, `${hidden} warning(s) in UI files this change does not touch. \`bun run lint:ui\` lists them.`);
+  return lines.join('\n');
 };
 
-const main = () => {
+export const runChangedChecks = async () => {
   const argv = process.argv.slice(2);
   const base = readBase(argv);
   const ratchetOnly = argv.includes('--ratchet-only');
@@ -264,19 +295,24 @@ const main = () => {
   const bun = resolveBunExecutable();
   console.log(`Base ${base.slice(0, 9)}; ${files.length} changed source file(s)${fast ? '; --fast: no dead code' : ''}.`);
 
+  const steps = [startStep('i18n key parity', bun, ['scripts/check-i18n-keys.mjs'])];
+  if (ratchetOnly) {
+    steps.push(startStep('server TypeScript lint and declaration pairs', bun, ['run', '--cwd', 'packages/web', 'lint:server']));
+  } else {
+    steps.push(startStep('type-check', bun, ['run', 'type-check'], { env: typeCheckEnvironment(fast, process.platform, process.env) }));
+    steps.push(startStep('lint', process.execPath, ['scripts/lib/gate-lint.mjs'], { summarize: (text) => summarizeUiWarnings(text, files) }));
+    if (!fast) steps.push(startStep('dead code', bun, ['run', 'dead-code']));
+  }
+  // Settled so that a ratchet error waits for the steps to report.
+  const ratcheting = Promise.allSettled([checkRatchet(bun, base, files, renames, listDeletedFiles(base))]);
+
   const failed = [];
-  if (!runStep('i18n key parity', bun, ['scripts/check-i18n-keys.mjs'])) failed.push('i18n key parity');
-  if (!ratchetOnly) {
-    if (!runStep('type-check', bun, ['run', 'type-check'])) failed.push('type-check');
-    if (!runStep('lint', bun, ['run', 'lint'])) failed.push('lint');
-    if (!fast && !withKnipSnapshot(REPO_ROOT, (cwd) => runStep('dead code', bun, ['run', 'dead-code'], cwd))) failed.push('dead code');
-  }
-  if (ratchetOnly && !runStep('server TypeScript lint and declaration pairs', bun, ['run', '--cwd', 'packages/web', 'lint:server'])) {
-    failed.push('server TypeScript lint and declaration pairs');
-  }
+  for (const step of steps) if (!await step.report()) failed.push(step.label);
 
   console.log('\n▶ ratchet');
-  const violations = checkRatchet(bun, base, files, renames, listDeletedFiles(base));
+  const [ratchet] = await ratcheting;
+  if (ratchet.status === 'rejected') throw ratchet.reason;
+  const { violations, baseSizes } = ratchet.value;
   for (const { rule, base: before, current, files: grown } of violations) {
     console.log(`  ${rule}: ${before} → ${current} (grew in ${grown.join(', ')})`);
   }
@@ -288,7 +324,7 @@ const main = () => {
   }
 
   console.log('\n▶ file size');
-  const oversized = checkFileSizes(base, files, renames);
+  const oversized = checkFileSizes(baseSizes, files, renames);
   for (const { file, baseLines, currentLines } of oversized) {
     console.log(`  ${file}: ${baseLines === null ? 'new file' : baseLines} → ${currentLines} lines (limit ${SIZE_LIMIT})`);
   }
@@ -301,9 +337,19 @@ const main = () => {
 
   if (failed.length > 0) {
     console.log(`\n✗ Failed: ${failed.join(', ')}`);
-    process.exit(1);
+    process.exitCode = 1;
+    return;
   }
   console.log('\n✓ All checks passed.');
 };
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) main();
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const args = process.argv.slice(2);
+  if (args.includes('--fast') && !args.includes('--ratchet-only') && process.platform === 'darwin'
+    && !process.env.CI && !process.env.GITHUB_ACTIONS) {
+    const { queueFastCheck } = await import('./lib/fast-queue.mjs');
+    process.exitCode = await queueFastCheck();
+  } else {
+    await runChangedChecks();
+  }
+}

@@ -13,11 +13,16 @@ export interface GitOptions {
   stallTimeoutMs?: number;
   optionalLocks?: boolean;
   extraEnv?: NodeJS.ProcessEnv;
+  network?: boolean;
 }
 export interface GitCommandOptions {
   env?: NodeJS.ProcessEnv;
   timeoutMs?: number;
-  input?: string;
+  input?: string | Uint8Array;
+  indexFile?: string;
+  local?: boolean;
+  network?: boolean;
+  signal?: AbortSignal;
 }
 export interface GitCommandResult {
   success: boolean;
@@ -61,9 +66,12 @@ export interface BootstrapStore {
   read(directory: string): Promise<WorktreeBootstrapState | null>;
   remove(directory: string, options?: { ifMissingFailed?: boolean }): Promise<boolean>;
   completeHydration(directory: string): Promise<WorktreeBootstrapState | null>;
+  recoverFailure?(directory: string, expected: WorktreeBootstrapState, ready: WorktreeBootstrapState): Promise<WorktreeBootstrapState | null>;
 }
 export interface BootstrapOptions {
   bootstrapStore?: BootstrapStore | undefined;
+  disposeInstance?: WorktreeRemovalInput['disposeInstance'];
+  recover?: boolean | undefined;
 }
 export const RESOLVED_WORKTREE_START_COMMIT = Symbol('resolvedWorktreeStartCommit');
 
@@ -132,7 +140,6 @@ export interface WorktreeServerOptions extends BootstrapOptions {
     read?(directory: string): Promise<{ revision: number; provenance: Omit<ContributorProvenanceInput, 'sourceSha'> & { sourceSha: unknown } | null }>;
   } | undefined;
   changeRequestLocalBranch?: ChangeRequestLocalBranch;
-  disposeInstance?: WorktreeRemovalInput['disposeInstance'];
   hydrateCheckout?: ((input: { directory: string; parentRemoteName: string }) => Promise<CheckoutHydration | null | undefined>) | undefined;
 }
 export interface WorktreeCandidate {
@@ -143,7 +150,6 @@ export interface WorktreeCandidate {
 export interface WorktreeProjectContext {
   projectID: string;
   requestedDirectory: string;
-  sandbox: string;
   primaryWorktree: string;
   worktreeRoot: string;
   legacyWorktreeRoot: string;
@@ -165,7 +171,6 @@ export interface UpstreamConfiguration {
   primaryWorktree: string;
   worktreeDirectory: string;
   localBranch: string;
-  setUpstream: boolean;
   upstreamRemote: string;
   upstreamBranch: string;
   ensureRemoteName: string;
@@ -192,7 +197,6 @@ export interface WorktreeRemovalInput {
   keepUncommittedChanges?: boolean;
   registeredOnly?: boolean;
   deleteLocalBranch?: boolean;
-  createdBranch?: string;
   cancelSetup?: boolean;
   teardownCommand?: string | undefined;
   disposeInstance?: ((directory: string) => Promise<void>) | undefined;

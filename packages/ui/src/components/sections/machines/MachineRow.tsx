@@ -2,19 +2,23 @@ import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { SETTINGS_NUMBER_INPUT_CLASS } from '@/components/sections/shared/SettingsSection';
 import { Button } from '@/components/ui/button';
+import { BusyButton } from '@/components/sections/BusyButton';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { machineGuestChatPermissions, setMachineGuestChatPermission } from '@/lib/guests/machine-client';
 import { Input } from '@/components/ui/input';
 import { NumberInput } from '@/components/ui/number-input';
 import { toast } from '@/components/ui';
 import { useDeviceInfo } from '@/lib/device';
 import { useI18n } from '@/lib/i18n';
 import { removeMachine, retryMachine, updateMachine, type Machine } from '@/lib/locations/nodes-api';
-import { captureRuntimeInstance } from '@/lib/runtime-switch';
+import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
 import { openExternalUrl } from '@/lib/url';
 import { cn } from '@/lib/utils';
 import { locationOf, machinePathOf } from '@/lib/locations/location';
-import { useNodesStore } from '@/lib/locations/nodes-store';
+import { noteMachineIcon, useNodesStore } from '@/lib/locations/nodes-store';
+import { MachineIconPicker } from './MachineIconPicker';
+import { machineGlyphs } from '@/lib/locations/machine-icons';
 import { normalizePath } from '@/lib/pathNormalization';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { matchSidebarHubProject } from '@/components/session/sidebar/list/machineProjects';
@@ -69,11 +73,26 @@ interface MachineRowProps {
 export function MachineRow({ machine, controls = [], listedOnOtherServer, onChange, onSetUpAccount, onPairAgain, accountWindow, accountLink, account, accountPending = false }: MachineRowProps) {
   const { t } = useI18n();
   const { isMobile } = useDeviceInfo();
+  const addressLabelId = React.useId();
   const [dialog, setDialog] = React.useState<'rename' | 'remove' | 'remove-connection' | 'slots' | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [name, setName] = React.useState('');
   const [slotCount, setSlotCount] = React.useState(1);
+  const menuRead = React.useRef(0);
+  const [chatPermissions, setChatPermissions] = React.useState<Awaited<ReturnType<typeof machineGuestChatPermissions>>>({});
   const hub = machine?.linked ? machine : null;
+  const hubId = listedOnOtherServer === undefined ? hub?.id : null;
+  const onMenuOpen = (open: boolean) => {
+    const read = ++menuRead.current;
+    setChatPermissions({});
+    if (!open || !hubId) return;
+    const runtime = getRuntimeKey();
+    void machineGuestChatPermissions(hubId).then((permissions) => {
+      if (read === menuRead.current && getRuntimeKey() === runtime) setChatPermissions(permissions);
+    }, () => {
+      if (read === menuRead.current && getRuntimeKey() === runtime) toast.error(t('settings.machines.requestFailed'));
+    });
+  };
   const node = useNodesStore((state) => hub ? state.nodes.get(hub.id) : undefined);
   const registeredProjects = useProjectsStore((state) => state.projects);
   const activeProjectId = useProjectsStore((state) => state.activeProjectId);
@@ -205,11 +224,21 @@ export function MachineRow({ machine, controls = [], listedOnOtherServer, onChan
   };
 
   return (
-    <div className="oc-tile flex min-w-0 flex-col gap-3 rounded-xl p-3.5">
+    <div className="oc-tile flex min-w-0 flex-col gap-3 rounded-[var(--oc-radius-tile)] p-3.5">
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1 space-y-0.5">
           <div className="flex min-h-7 min-w-0 items-center gap-1.5">
-            <Icon name="server" className="size-4 shrink-0 text-muted-foreground" />
+            {hub && online ? (
+              <MachineIconPicker value={node?.icon ?? hub.icon ?? 'server'} disabled={busy} onSelect={icon => void run(async () => {
+                const current = captureRuntimeInstance();
+                await updateMachine(hub.id, { icon });
+                if (current()) noteMachineIcon(hub.id, hub.serverId, icon);
+                return previous => {
+                  if (previous?.serverId !== hub.serverId) return previous;
+                  return { ...previous, icon };
+                };
+              })} />
+            ) : <Icon name={machineGlyphs[node?.icon ?? machine?.icon ?? 'server']} className="size-4 shrink-0 text-muted-foreground" />}
             <span dir="auto" className="truncate typography-ui-label font-medium" title={displayName}>{displayName}</span>
             <span className={cn('size-1.5 shrink-0 rounded-full', reachDot[reach])} title={reachText} role="img" aria-label={reachText} />
             {currentWindow && <span className="shrink-0 typography-micro text-muted-foreground">{t('desktopHostSwitcher.header.current')}</span>}
@@ -240,7 +269,7 @@ export function MachineRow({ machine, controls = [], listedOnOtherServer, onChan
         </div>
         {accountLink && <AccountMachineConnect {...accountLink} />}
         {hub && <MachineUpdateAction machine={hub} variant="row" className="mt-0.5" onMachineChange={(next) => onChange(hub.id, () => next)} />}
-        <DropdownMenu>
+        <DropdownMenu onOpenChange={onMenuOpen}>
           <DropdownMenuTrigger asChild>
             <Button type="button" size={isMobile ? 'icon' : 'xs'} variant="ghost" className="-me-1.5 shrink-0" disabled={busy} aria-label={t('settings.machines.actions', { name: displayName })}>
               <Icon name="more" className="size-4" />
@@ -248,7 +277,7 @@ export function MachineRow({ machine, controls = [], listedOnOtherServer, onChan
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
             {firstCheckout ? (
-              <DropdownMenuItem onClick={() => revealMachineCheckout(firstCheckout[1].id)}>{openLabel}</DropdownMenuItem>
+              <DropdownMenuItem onClick={() => revealMachineCheckout(firstCheckout[1], firstCheckout[0])}>{openLabel}</DropdownMenuItem>
             ) : canOfferAddProject && (
               localProjects.length <= 1 ? (
                 <DropdownMenuItem disabled={localProjects.length === 0} onClick={() => { if (localProjects[0]) addProject(localProjects[0]); }}>{addLabel}</DropdownMenuItem>
@@ -261,10 +290,15 @@ export function MachineRow({ machine, controls = [], listedOnOtherServer, onChan
                 </DropdownMenuSub>
               )
             )}
-            {controls.map((entry) => (
+            {controls.map((entry, index) => (
               <React.Fragment key={entry.address}>
-                {controls.length > 1 && <DropdownMenuLabel dir="ltr" className="truncate typography-micro text-muted-foreground">{entry.address}</DropdownMenuLabel>}
-                <DropdownMenuItem onClick={entry.switchTo}>{t('settings.machines.window.switch')}</DropdownMenuItem>
+                {controls.length > 1 && (
+                  <DropdownMenuLabel id={`${addressLabelId}-${index}`} dir="ltr" className="flex min-w-0 items-center gap-2 typography-micro text-muted-foreground">
+                    <span className="min-w-0 truncate" title={entry.address}>{entry.address}</span>
+                    {entry.isCurrent && <span dir="auto" className="shrink-0 text-foreground">{' '}{t('desktopHostSwitcher.header.current')}</span>}
+                  </DropdownMenuLabel>
+                )}
+                <DropdownMenuItem onClick={entry.switchTo} aria-describedby={controls.length > 1 ? `${addressLabelId}-${index}` : undefined}>{t('settings.machines.window.switch')}</DropdownMenuItem>
                 <DropdownMenuItem onClick={entry.openWindow}>{t('settings.machines.open')}</DropdownMenuItem>
                 {entry.connection && (
                   <DropdownMenuItem onClick={entry.connection.toggle}>
@@ -313,6 +347,22 @@ export function MachineRow({ machine, controls = [], listedOnOtherServer, onChan
             {hub && (
               <DropdownMenuItem disabled={!online || !hub.slots} onClick={() => { setSlotCount(hub.slots?.total ?? 1); setDialog('slots'); }}>{t('settings.machines.slotsEdit')}</DropdownMenuItem>
             )}
+            {hubId && Object.keys(chatPermissions).length > 0 && (
+              <DropdownMenuSub>
+                <DropdownMenuSubTrigger>{t('chat.modelControls.permissions')}</DropdownMenuSubTrigger>
+                <DropdownMenuSubContent>
+                  {Object.entries(chatPermissions).map(([id, { allowed }]) => (
+                    <DropdownMenuItem key={id} onClick={() => {
+                      void setMachineGuestChatPermission(hubId, id, null).then((saved) => {
+                        if (!saved) toast.error(t('settings.machines.requestFailed'));
+                      }, () => toast.error(t('settings.machines.requestFailed')));
+                    }}>
+                      {id} · {t(allowed ? 'settings.common.permission.allow' : 'settings.common.permission.deny')} · {t('settings.common.actions.reset')}
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuSubContent>
+              </DropdownMenuSub>
+            )}
             {machine && !online && (
               <DropdownMenuItem onClick={retry}>{t('settings.machines.retry')}</DropdownMenuItem>
             )}
@@ -323,11 +373,11 @@ export function MachineRow({ machine, controls = [], listedOnOtherServer, onChan
             <MachineAccountMenuItems account={account} />
             <DropdownMenuSeparator />
             {listedOnOtherServer !== undefined && (
-              <DropdownMenuItem className="text-destructive focus:text-destructive" onClick={() => setDialog('remove-connection')}>
+              <DropdownMenuItem variant="destructive" onClick={() => setDialog('remove-connection')}>
                 {t('settings.machines.window.remove')}
               </DropdownMenuItem>
             )}
-            <DropdownMenuItem className="text-destructive focus:text-destructive" onClick={() => setDialog('remove')}>
+            <DropdownMenuItem variant="destructive" onClick={() => setDialog('remove')}>
               {listedOnOtherServer === undefined ? t('settings.machines.remove') : t('settings.machines.removeFrom', { computer: listedOnOtherServer })}
             </DropdownMenuItem>
           </DropdownMenuContent>
@@ -341,12 +391,12 @@ export function MachineRow({ machine, controls = [], listedOnOtherServer, onChan
               : t(noticeKey, { name: displayName })}
           </span>
           {notice === 'revoked' && !fromAccount && onPairAgain && (
-            <Button type="button" size="xs" variant="outline" onClick={onPairAgain}>{t('settings.machines.pairAgain')}</Button>
+            <Button type="button" size="sm" variant="outline" onClick={onPairAgain}>{t('settings.machines.pairAgain')}</Button>
           )}
           {(notice === 'offline' || fromAccount) && (
-            <Button type="button" size="xs" variant="outline" disabled={busy} onClick={retry}>
+            <BusyButton type="button" size="sm" variant="outline" busy={busy} onClick={retry}>
               {t(notice === 'offline' ? 'settings.machines.checkAgain' : 'settings.machines.retry')}
-            </Button>
+            </BusyButton>
           )}
         </div>
       )}
@@ -357,8 +407,8 @@ export function MachineRow({ machine, controls = [], listedOnOtherServer, onChan
             <button
               key={directory}
               type="button"
-              className="oc-tile-inset inline-flex h-6 max-w-full cursor-pointer items-center gap-1.5 rounded-md px-2 typography-meta text-foreground hover:text-foreground/80"
-              onClick={() => revealMachineCheckout(project.id)}
+              className="oc-tile-inset inline-flex h-6 max-w-full cursor-pointer items-center gap-1.5 rounded-md px-2 typography-meta text-foreground oc-control-focus outline-none"
+              onClick={() => revealMachineCheckout(project, directory)}
             >
               <Icon name="folder" className="size-3.5 shrink-0 text-muted-foreground" />
               <span dir="auto" className="truncate">{getProjectLabel(project, null)}</span>
@@ -394,10 +444,10 @@ export function MachineRow({ machine, controls = [], listedOnOtherServer, onChan
               <Input value={name} onChange={(event) => setName(event.target.value)} aria-label={t('settings.machines.name')} maxLength={80} required disabled={busy} />
             )}
             <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setDialog(null)} disabled={busy}>{t('settings.machines.cancel')}</Button>
-              <Button type="submit" variant={removing ? 'destructive' : 'default'} disabled={busy || (dialog === 'rename' && !name.trim())}>
+              <Button type="button" variant="ghost" onClick={() => setDialog(null)} disabled={busy}>{t('settings.machines.cancel')}</Button>
+              <BusyButton type="submit" variant={removing ? 'destructive-confirm' : 'default'} busy={busy} pending={busy} disabled={dialog === 'rename' && !name.trim()}>
                 {t(removing ? 'settings.machines.remove' : 'settings.machines.save')}
-              </Button>
+              </BusyButton>
             </DialogFooter>
           </form>
         </DialogContent>

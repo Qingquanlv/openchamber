@@ -1,7 +1,10 @@
 import { describe, expect, spyOn, test, vi } from 'bun:test';
 
 import { createGitHubResources, gitHubRefusalMessage, responseError } from './resources.js';
-import { isGitHubRateLimitError } from './rate-limit.js';
+import * as rateLimit from './rate-limit.js';
+import { isGraphqlRateLimitError } from './pr-summaries.js';
+
+const { isGitHubRateLimitError } = rateLimit;
 
 const openPull = {
   number: 42,
@@ -279,8 +282,27 @@ test('issue search on an enterprise instance reads results from that instance AP
   await expect(resourcesOn('acme.ghe.com', 'https://api.other.ghe.com')).rejects.toThrow('invalid repository URL');
 });
 
+test('pull request search finds the repository of a remote spelled in another case', async () => {
+  const pull = { number: 4, title: 'Fix', html_url: 'https://github.com/acme/app/pull/4', state: 'open', draft: false,
+    user: { id: 1, login: 'octocat' }, labels: [], created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
+    head: { ref: 'fix', sha: 'a'.repeat(40), repo: null }, base: { ref: 'main', sha: 'b'.repeat(40) } };
+  const get = vi.fn(async () => ({ data: pull }));
+  await createGitHubResources({
+    load: async () => ({ rateLimit: { isGitHubRateLimited: () => false, noteIfGitHubRateLimit: () => false, isGitHubRateLimitError } }),
+    accountOf: () => ({ user: { login: 'octocat' }, octokit: { rest: { pulls: { get }, search: {
+      issuesAndPullRequests: async () => ({ data: { total_count: 1, items: [{ number: 4, repository_url: 'https://api.github.com/repos/acme/app' }] } }),
+    } } } }),
+    resolveRepo: async () => ({ repo: { owner: 'ACME', repo: 'App', host: 'github.com' } }),
+    resolveNetwork: async () => null,
+    resolvePrStatus: async () => ({ repo: null }),
+  }).listChangeRequests({ session, directory: '/repo', page: 1, query: 'fix', remote: 'origin' }).catch((error) => {
+    expect(error.message).not.toContain('outside the bound repository network');
+  });
+  expect(get).toHaveBeenCalledWith(expect.objectContaining({ pull_number: 4 }));
+});
+
 describe('listChangeRequests filters', () => {
-  const makeListResources = () => {
+  const makeListResources = (network = null) => {
     const list = vi.fn(async () => ({ data: [], headers: {} }));
     const search = vi.fn(async () => ({ data: { total_count: 0, items: [] } }));
     const resources = createGitHubResources({
@@ -296,7 +318,7 @@ describe('listChangeRequests filters', () => {
         octokit: { rest: { pulls: { list, get: async () => ({ data: openPull }) }, search: { issuesAndPullRequests: search } } },
       }),
       resolveRepo: async () => ({ repo: { owner: 'acme', repo: 'app', host: 'github.com' } }),
-      resolveNetwork: async () => null,
+      resolveNetwork: async () => network,
       resolvePrStatus: async () => ({ repo: null }),
       readContributorProvenance: undefined,
       invalidateAccount: () => {},
@@ -381,6 +403,16 @@ describe('listChangeRequests filters', () => {
       per_page: 50,
       page: 1,
     }));
+  });
+
+  test('a failed list of a repository renamed on GitHub fails the read even when its upstream answers', async () => {
+    const renamed = { owner: 'acme', repo: 'app-renamed', host: 'github.com', source: 'origin', renamedFrom: { owner: 'acme', repo: 'app' } };
+    const fork = makeListResources([renamed, { owner: 'upstream', repo: 'app', host: 'github.com', source: 'upstream' }]);
+    fork.list.mockImplementation(async ({ repo }) => {
+      if (repo === 'app-renamed') throw httpError(500, 'Server error');
+      return { data: [], headers: {} };
+    });
+    await expect(read(fork.resources)).rejects.toThrow('Server error');
   });
 });
 
@@ -698,5 +730,122 @@ describe('resolveChangeRequestSource classification', () => {
 
   test('a head in another repository is a contributor fork', async () => {
     expect(await resolveSource({ owner: 'someone', name: 'app' })).toMatchObject({ classification: 'contributor-fork' });
+  });
+});
+
+describe('renamed repository with an old-name remote', () => {
+  const headSha = 'b'.repeat(40);
+  const network = [{
+    owner: 'acme', repo: 'app-renamed', host: 'github.com', url: 'https://github.com/acme/app-renamed',
+    source: 'origin', renamedFrom: { owner: 'acme', repo: 'app' },
+  }];
+  const pull = {
+    ...openPull,
+    base: { ref: 'main', repo: { owner: { login: 'acme' }, name: 'app-renamed', html_url: 'https://github.com/acme/app-renamed' } },
+    head: { ref: 'feature', sha: headSha, repo: {
+      owner: { login: 'acme' }, name: 'app-renamed',
+      html_url: 'https://github.com/acme/app-renamed',
+      clone_url: 'https://github.com/acme/app-renamed.git',
+      ssh_url: 'git@github.com:acme/app-renamed.git',
+    } },
+  };
+
+  test('reads the pull request head and classifies its source under the name GitHub answers', async () => {
+    const pullsGet = vi.fn(async () => ({ data: pull }));
+    const resources = createGitHubResources({
+      load: async () => ({ rateLimit: { isGitHubRateLimited: () => false } }),
+      accountOf: () => ({ octokit: { rest: { pulls: { get: pullsGet } } } }),
+      resolveRepo: async () => ({ repo: { owner: 'acme', repo: 'app', host: 'github.com' } }),
+      resolveNetwork: async () => network,
+    });
+
+    const head = await resources.readChangeRequestHead({ session, directory: '/repo', remote: 'origin', number: 42 });
+    expect(head).toEqual({
+      project: { id: 'acme/app-renamed', owner: 'acme', name: 'app-renamed' },
+      headSha,
+      headBranch: 'feature',
+      headOwner: 'acme',
+    });
+    expect(pullsGet).toHaveBeenLastCalledWith({ owner: 'acme', repo: 'app-renamed', pull_number: 42 });
+
+    const source = await resources.resolveChangeRequestSource({
+      session,
+      context: { directory: '/repo', primaryRemote: 'origin' },
+      project: { id: 'acme/app-renamed', owner: 'acme', name: 'app-renamed' },
+      number: 42,
+      expectedHeadSha: headSha,
+      requestedRemoteName: 'origin',
+    });
+    expect(source).toMatchObject({
+      sourceProject: { id: 'acme/app-renamed', owner: 'acme', name: 'app-renamed' },
+      targetProject: { id: 'acme/app-renamed', owner: 'acme', name: 'app-renamed' },
+      classification: 'same-repository',
+    });
+  });
+});
+
+describe('a rate limit GraphQL reports without a request URL', () => {
+  const limited = () => Object.assign(new Error('API rate limit exceeded'), {
+    name: 'GraphqlResponseError', errors: [{ type: 'RATE_LIMITED', message: 'API rate limit exceeded' }], request: { query: '{}' }, headers: {},
+  });
+  const limitedOn = (instance) => {
+    const octokit = { graphql: async () => { throw limited(); } };
+    return createGitHubResources({
+      load: async () => ({
+        rateLimit,
+        summaries: { isGraphqlRateLimitError, fetchPrSummaries: async () => { throw limited(); } },
+        octokit: { getOctokitOrNull: async () => octokit },
+      }),
+      accountOf: () => ({ octokit }),
+      resolveRepo: async () => ({ repo: { owner: 'acme', repo: 'app', host: instance } }),
+      resolveNetwork: async () => null,
+      invalidateAccount: async () => true,
+    });
+  };
+  const project = { owner: 'acme', name: 'app' };
+  const at = (instance) => ({ session: { ...session, instance }, directory: '/repo', remote: 'origin' });
+  const across = (instance) => {
+    const context = {
+      directory: '/repo', repositoryId: 'repo-1', provider: 'github', instance, accountId: 'acct', bindingRevision: 1, primaryRemote: 'origin',
+    };
+    return limitedOn(instance).referencesAcross({
+      body: { contexts: [context], kind: 'issue' },
+      validateReadContext: async (value) => value,
+      resolveSession: async () => ({ ...session, instance }),
+    });
+  };
+  const responseStatus = (read) => read.then(() => 200, (error) => error.sourceControlResponse?.status);
+
+  test.each([
+    ['search', (host) => limitedOn(host).references({ ...at(host), kind: 'issue' })],
+    ['detail', (host) => limitedOn(host).referenceDetail({ ...at(host), project, number: 1, kind: 'discussion' })],
+    ['review state', (host) => limitedOn(host).reviewState({ ...at(host), project, number: 1 })],
+    ['search across repositories', across],
+  ])('%s pauses the instance that hit it and leaves github.com alone', async (name, read) => {
+    const host = `${name.replaceAll(' ', '-')}.ghe.com`;
+    spyOn(console, 'warn').mockImplementation(() => {});
+    expect(await responseStatus(read(host))).toBe(503);
+    expect(rateLimit.isGitHubRateLimited(host)).toBe(true);
+    expect(rateLimit.isGitHubRateLimited('github.com')).toBe(false);
+  });
+
+  test('pull request statuses pause the instance that hit it', async () => {
+    const host = 'statuses.ghe.com';
+    await limitedOn(host).referenceStatuses({ directory: '/repo', remote: 'origin', pulls: `acme/app#1@${host}` });
+    expect(rateLimit.isGitHubRateLimited(host)).toBe(true);
+    expect(rateLimit.isGitHubRateLimited('github.com')).toBe(false);
+  });
+
+  test('a paused instance is not asked again by a search across repositories', async () => {
+    const host = 'paused.ghe.com';
+    expect(await responseStatus(across(host))).toBe(503);
+    const resolveSession = vi.fn();
+    const context = {
+      directory: '/repo', repositoryId: 'repo-1', provider: 'github', instance: host, accountId: 'acct', bindingRevision: 1, primaryRemote: 'origin',
+    };
+    expect(await responseStatus(limitedOn(host).referencesAcross({
+      body: { contexts: [context], kind: 'issue' }, validateReadContext: async (value) => value, resolveSession,
+    }))).toBe(503);
+    expect(resolveSession).not.toHaveBeenCalled();
   });
 });

@@ -1,8 +1,10 @@
 
 import * as React from 'react';
+import { z } from 'zod';
 
 import { useMinuteTickerNow } from '@/hooks/useDurationTicker';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
+import { useSourceControlAuthEntry } from '@/hooks/useSourceControlAuthEntry';
 import type {
     SourceControlBindingRead,
     RepositoryItemRef,
@@ -26,8 +28,15 @@ import { useSourceControlProvider, useSourceControlProviderRegistry, useSourceCo
 import { useRepositoryUrlMatcher } from '@/lib/source-control/repositoryUrlMatcher';
 import { getSourceControlAuthKey, hasConnectedSourceControlAccount, useSourceControlAuthStore } from '@/stores/useSourceControlAuthStore';
 import { useRepositoryBinding, useRepositoryBindings } from '@/lib/source-control/repository-binding';
-import { currentTrackerAccountId, useTrackerAuthStore } from '@/stores/useTrackerAuthStore';
+import {
+    didLoseSiteLessTrackerAccount,
+    hasValidTrackerAccount,
+    isTrackerInstanceConnected,
+    trackerAccountIdOn,
+    useTrackerAuthStore,
+} from '@/stores/useTrackerAuthStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
+import { useIsGitRepo } from '@/stores/useGitStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { normalizeProjectPath, resolveProjectForSessionDirectory } from '@/lib/projectResolution';
 import { useSpaceProjectDirectory } from '@/lib/spaces/spaces-store';
@@ -223,8 +232,8 @@ export function useRepositorySourceStatus(directory: string | null): ReferenceSo
     return hosts.length > 0 || (defaultChecked && !anyConnected) ? 'disconnected' : 'ready';
 }
 
-export const useTrackerAccountId = (provider: string | null): string => useTrackerAuthStore((state) => (
-    provider ? currentTrackerAccountId(state.entries[provider]) : ''
+export const useTrackerAccountId = (provider: string | null, instance?: string | null): string => useTrackerAuthStore((state) => (
+    provider ? trackerAccountIdOn(state.entries[provider], instance) : ''
 ));
 
 const readContextCacheKey = (context: SourceControlReadContext): unknown[] => [
@@ -238,12 +247,31 @@ const readContextCacheKey = (context: SourceControlReadContext): unknown[] => [
     context.linked === true,
 ];
 
-const useReferenceReadContext = (context: SourceControlReadContext | 'missing' | null, linked: boolean): SourceControlReadContext | null => (
-    React.useMemo(() => {
-        if (!context || context === 'missing') return null;
-        return linked ? { ...context, linked: true } : context;
-    }, [context, linked])
-);
+export function useReferenceReadContext(directory: string | null, linkedUrl: string | null): SourceControlReadContext | 'missing' | null {
+    const bound = useRepositoryReadContext(directory);
+    const { binding } = useRepositoryHosts(directory);
+    const isGitRepo = useIsGitRepo(directory);
+    const link = useRepositoryUrlMatcher().match(linkedUrl ?? '');
+    const provider = link?.provider ?? null;
+    const instance = link?.instance ?? null;
+    const remoteless = bound === 'missing' && (isGitRepo === false || binding.read?.repository.remotes.length === 0);
+    const host = React.useMemo(
+        () => (remoteless && directory && provider && instance ? { provider, instance, directory } : null),
+        [directory, instance, provider, remoteless],
+    );
+    const auth = useSourceControlAuthEntry(host);
+    const authChecked = auth?.hasChecked === true;
+    const accountId = auth?.status?.status === 'connected' ? auth.status.accounts.find((account) => account.current)?.id ?? null : null;
+    return React.useMemo(() => {
+        if (linkedUrl === null || !bound) return bound;
+        if (bound !== 'missing') return { ...bound, linked: true };
+        if (!host) return 'missing';
+        if (!authChecked) return null;
+        return accountId ? { ...host, repositoryId: '', accountId, bindingRevision: 0, primaryRemote: '', linked: true } : 'missing';
+    }, [accountId, authChecked, bound, host, linkedUrl]);
+}
+
+const readableContext = (context: SourceControlReadContext | 'missing' | null): SourceControlReadContext | null => (context === 'missing' ? null : context);
 
 export function useRepositoryReferenceList(options: {
     enabled: boolean;
@@ -256,11 +284,11 @@ export function useRepositoryReferenceList(options: {
     const { sourceControl } = useRuntimeAPIs();
     const { enabled, directory, kind, filter, query, linked = false } = options;
     const { state, people, labels } = filter;
-    const context = useRepositoryReadContext(enabled ? directory : null);
-    const readable = useReferenceReadContext(context, linked);
+    const text = query.trim();
+    const context = useReferenceReadContext(enabled ? directory : null, linked ? text : null);
+    const readable = readableContext(context);
     const descriptor = useSourceControlProvider(readable?.provider);
     const urls = useRepositoryUrlMatcher();
-    const text = query.trim();
     const scope = readable ? readContextCacheKey(readable) : 'missing';
     const key = enabled && directory && context
         ? JSON.stringify([getRuntimeKey(), scope, directory, kind, filter.state, filter.people, labels, text])
@@ -422,8 +450,7 @@ export function useRepositoryReferenceDetail(
     crossReferences = false,
 ) {
     const { sourceControl } = useRuntimeAPIs();
-    const context = useRepositoryReadContext(reference ? directory : null);
-    const readable = useReferenceReadContext(context, reference?.linked === true);
+    const readable = readableContext(useReferenceReadContext(reference ? directory : null, reference?.linked ? reference.url : null));
     const features = useSourceControlProvider(readable?.provider).features;
     const detailed = features.referenceDetail;
     const owner = reference?.sourceRepo.owner ?? '';
@@ -523,8 +550,7 @@ const newerStatus = (asked: AskedPullStatus, live: LivePullStatus | null): Cache
 };
 
 export function useRepositoryPullStatuses(directory: string | null, references: readonly RepositoryReference[]) {
-    const context = useRepositoryReadContext(directory);
-    const readable = useReferenceReadContext(context, references.some((reference) => reference.linked));
+    const readable = readableContext(useReferenceReadContext(directory, references.find((reference) => reference.linked)?.url ?? null));
     const listed = useSourceControlProvider(readable?.provider).features.listStatuses;
     const asked = listed ? readable : null;
     const groups = React.useMemo(
@@ -561,6 +587,30 @@ const trackerDetailKey = (provider: string, account: string, itemId: string, ins
     JSON.stringify([getRuntimeKey(), provider, account, instance?.toLowerCase() ?? '', itemId])
 );
 
+const trackerAccountKeySchema = z.tuple([z.string(), z.string(), z.string()]).rest(z.unknown());
+const trackerDetailKeySchema = z.tuple([z.string(), z.string(), z.string(), z.string(), z.string()]);
+
+useTrackerAuthStore.subscribe((next, previous) => {
+    if (next.entries === previous.entries) return;
+    const activeRuntime = getRuntimeKey();
+    const lostAccount = (runtimeKey: string, provider: string, account: string, instance?: string): boolean => {
+        const entry = next.entries[provider];
+        if (runtimeKey !== activeRuntime || !entry?.hasChecked) return false;
+        if (!isTrackerInstanceConnected(entry, instance)) return true;
+        return account ? !hasValidTrackerAccount(entry, account) : didLoseSiteLessTrackerAccount(previous.entries[provider], entry);
+    };
+    const isStaleAccountKey = (key: string): boolean => {
+        const [runtimeKey, provider, account] = trackerAccountKeySchema.parse(JSON.parse(key));
+        return lostAccount(runtimeKey, provider, account);
+    };
+    trackerDetails.forget((key) => {
+        const [runtimeKey, provider, account, instance] = trackerDetailKeySchema.parse(JSON.parse(key));
+        return lostAccount(runtimeKey, provider, account, instance);
+    });
+    trackerLists.forget(isStaleAccountKey);
+    trackerSavedFilterLists.forget(isStaleAccountKey);
+});
+
 const fetchTrackerItem = async (trackers: TrackerAPI, provider: string, itemId: string, instance?: string): Promise<TrackerItem> => {
     const result = await trackers.get(provider, itemId, instance);
     if (result.connected === false) throw new Error(`${provider} is not connected`);
@@ -569,7 +619,7 @@ const fetchTrackerItem = async (trackers: TrackerAPI, provider: string, itemId: 
 };
 
 export function readTrackerItemDetail(trackers: TrackerAPI, provider: string, itemId: string, instance?: string): Promise<TrackerItem> {
-    const account = currentTrackerAccountId(useTrackerAuthStore.getState().entries[provider]);
+    const account = trackerAccountIdOn(useTrackerAuthStore.getState().entries[provider], instance);
     return trackerDetails.ensure(trackerDetailKey(provider, account, itemId, instance), () => fetchTrackerItem(trackers, provider, itemId, instance));
 }
 
@@ -578,7 +628,7 @@ export function useTrackerItemDetail(item: { provider: string; id: string; ident
     const provider = item?.provider ?? null;
     const itemId = item?.id ?? null;
     const instance = item?.instance;
-    const account = useTrackerAccountId(provider);
+    const account = useTrackerAccountId(provider, instance);
     const key = provider && itemId && trackers ? trackerDetailKey(provider, account, itemId, instance) : null;
     const fetch = React.useCallback(async () => {
         if (!trackers || !provider || !itemId) throw new Error('Trackers are not available here');

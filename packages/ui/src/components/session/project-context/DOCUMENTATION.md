@@ -11,14 +11,14 @@ drawer.
 | `ProjectNotesTodoPanel.tsx` | container: store subscription, visible-owner observation, failure toast, header tabs and search toggle, open entry, the todo write |
 | `KnowledgeSearchBar.tsx` | the floating search bar |
 | `NotesSection.tsx` | note list, per-note title/preview, the open note, pin, delete |
-| `NoteEditor.tsx` | the note editor: Markdown that reads formatted while you type |
+| `NoteEditor.tsx` | the note editor: Markdown that reads formatted while you type, redrawn when CodeMirror finishes parsing in the background |
 | `TodosSection.tsx` | todo list, add/toggle/edit/delete/clear, drag reorder, the plan a todo belongs to |
 | `todoList.ts` | todo list order: completed last, check and uncheck, what a todo waits for |
 | `PlansSection.tsx` | plan list, create, import, pin, open; the progress mark |
 | `usePlanActions.ts` | a plan's menu actions, shared by its row and the open plan: open session, share, delete |
 | `PlanTodos.tsx` | the todos filed under a plan, under the open plan's text |
 | `openPlanViews.ts` | the plans open in a `PlanView`, held and saved before a move |
-| `useSessionKnowledgePins.ts` | the current session's pins, one store for the lists and the open plan |
+| `useSessionKnowledgePins.ts` | the current session's pins for the lists and the open plan, read from the store Work status and the phone's pinned row share |
 | `MemorySection.tsx` | agent memory list, project/global scope switch, new/changed badges, edit, forget, the Tidy up button |
 | `memoryTidy.ts` | starting the tidy-up session: the store as prompt text, the default model, the send |
 | `KnowledgeCard.tsx` | the list card for notes and memory: fixed height, opens on click |
@@ -213,7 +213,9 @@ text is plain Markdown either way. The editor loads lazily, since it brings
 CodeMirror and most visits never open a note.
 
 An open memory has its title and text as plain fields that save on blur and
-when the entry is left. The toolbar shows the new/changed badge, the scope and
+when the entry is left. A save carries the project the memory was opened in,
+because switching to a session of another project is one way to leave it.
+The toolbar shows the new/changed badge, the scope and
 the type. `MemorySection` stays mounted while one is open, so the "last looked"
 mark is not advanced by opening a single entry.
 
@@ -240,9 +242,11 @@ project and that plan. Offering the move inside the view would have it
 saving to the plan it just moved away. Improve and Implement were two icons
 that each opened the same menu, and neither said what it did without a hover.
 Pins come from `useSessionKnowledgePins`, so pinning in the open plan and in the
-list beside it shows in both at once. It keeps pins per session with a count of
-toggles: a read that started before a toggle is dropped, and a toggle that ends
-after a session switch lands on its own session.
+list beside it shows in both at once. It reads `useSessionKnowledgeStore`, the
+store Work status and the phone's pinned row read too, and writes through that
+store's one writer, so an unpin in any of them shows in the others at once. The
+store keeps pins per session: a read that started before a toggle is read
+again, and a toggle that ends after a session switch lands on its own session.
 
 Clicking a plan replaces the list with its editor, and the back control starts
 PlanView's own title row, as for every entry. A plan belongs to the project this
@@ -297,6 +301,32 @@ worktree the directory lookup missed, and for plan tabs restored after a
 reload. The context panel has no plan surface anymore: OpenCode 2.x dropped
 plan mode, and saved plans open here. Persisted `plan` tabs from older builds
 are dropped on rehydrate as an unknown mode.
+
+## A note opened by request
+
+The phone's pinned row opens a note here (`projectKnowledgeNoteRequest` in
+`stores/ui`, set by `requestProjectKnowledgeNote`). The panel completes the
+request only while it is visible and shows the request's project on the same
+host. A note it already holds opens at once, over an open search and another
+open entry; leaving an open note saves what was typed in it. A note it does not
+hold earns one forced read first: a cold Notes tab is still loading, and
+`NotesSection` drops an open id it cannot find. After that read a note still
+absent is reported as gone, and a read that failed is reported as failed, never
+as a missing note. The request is dropped when it names another project or
+host, and when the panel is hidden after it was visible (the drawer closed, or
+another tab was chosen), so it cannot open on a later visit. A request that
+arrives while the panel is still hidden waits: the row asks only once the drawer
+agreed to open. The opened note stays open in the drawer, as one opened by hand.
+
+Only the phone's row asks. The desktop has no caller and the request is not
+routed to a detached context window.
+
+"From chat" on a note calls `onNavigatedToChat` when a chat is selected for it
+(`onArrive` of `openSession`): at once for a known chat, after admission for one
+the list does not hold, or at the new id of a chat that moved. A chat that could
+not be opened, or one another choice overtook, never calls it. The phone's drawer
+covers the chat and closes on it; the tablet's side panel sits beside the chat
+and passes nothing, so it stays open.
 
 ## Pins belong to one session
 

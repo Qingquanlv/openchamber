@@ -19,6 +19,7 @@ type BrowserControlRequest = {
   readonly parameters: Record<string, unknown>;
   readonly context: BrowserControlRequestContext;
   readonly preferredConnectionId: string | null;
+  readonly expiresAt: number | null;
 };
 
 type BrowserTabOwnership = {
@@ -30,7 +31,12 @@ type BrowserController = BrowserTabOwnership & {
   readonly tabId: string;
   readonly describe: () => { title: string; url: string };
   readonly visible?: boolean;
-  readonly run: (action: string, parameters: Record<string, unknown>, actingSessionId: string | null) => Promise<unknown>;
+  readonly run: (
+    action: string,
+    parameters: Record<string, unknown>,
+    actingSessionId: string | null,
+    expiresAt: number | null,
+  ) => Promise<unknown>;
 };
 
 type SleepingBrowserTab = BrowserTabOwnership & {
@@ -96,17 +102,30 @@ const claimRequest = async ({ requestId, context, action }: BrowserControlReques
   }
 };
 
-const postResult = async ({ requestId, context, action }: BrowserControlRequest, outcome: { ok: boolean; data?: unknown; error?: string }): Promise<void> => {
+type ActionOutcome = { ok: boolean; data?: unknown; error?: string };
+
+const postResult = async ({ requestId, context, action }: BrowserControlRequest, outcome: ActionOutcome): Promise<void> => {
   try {
     const remote = nodeIdOfLocation(context.directory) !== null;
-    const capturesOnMachine = action === 'browser.capture' && remote;
-    const response = await runtimeFetch(capturesOnMachine ? '/api/browser-control/capture-result' : '/api/browser-control/result', {
+    const captureRoute = action === 'browser.capture' && (outcome.ok || remote);
+    const post = (path: string, result: ActionOutcome) => runtimeFetch(path, {
       method: 'POST',
       directory: remote ? context.directory : null,
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(remote ? { requestId, sessionId: context.sessionId, action, ...outcome } : { requestId, ...outcome }),
+      body: JSON.stringify(remote ? { requestId, sessionId: context.sessionId, action, ...result } : { requestId, ...result }),
     });
-    if (!response.ok) {
+    let response = await post(captureRoute ? '/api/browser-control/capture-result' : '/api/browser-control/result', outcome).catch((error: unknown) => {
+      if (!captureRoute) throw error;
+      return null;
+    });
+    if (!response?.ok && captureRoute) {
+      const deliveryError = response
+        ? `The server rejected the browser screenshot (HTTP ${response.status}). No screenshot was saved.`
+        : 'The browser screenshot could not be delivered.';
+      const error = outcome.ok ? deliveryError : outcome.error ?? deliveryError;
+      response = await post('/api/browser-control/result', { ok: false, error });
+    }
+    if (response && !response.ok) {
       console.warn(
         `[browser-control] the server rejected the result for ${requestId} (HTTP ${response.status}); `
         + 'the agent will see this action time out',
@@ -239,7 +258,12 @@ const noSessionCloseError = (): string => (
   'This browser.close did not come from a session, so there is no tab it opened to close. Nothing was closed.'
 );
 
-const answer = (request: BrowserControlRequest, outcome: { ok: boolean; data?: unknown; error?: string }): Promise<void> => (
+const displayOnlyViewportNote = (
+  'This client can display a page but cannot drive one, so the viewport was not applied. '
+  + 'browser.resize is not available here.'
+);
+
+const answer = (request: BrowserControlRequest, outcome: ActionOutcome): Promise<void> => (
   postResult(request, request.action === 'browser.open' && outcome.ok
     ? { ...outcome, data: Object.assign({}, outcome.data, { drivable: canDriveBrowserPage() }) }
     : outcome)
@@ -384,20 +408,26 @@ const handleRequest = async (request: BrowserControlRequest): Promise<void> => {
             opened: true,
             tabId: openedTabId,
             viewportApplied: false,
-            note: 'The panel had no browser view yet, so the viewport was not applied. Call browser.resize now that one exists.',
+            note: settle
+              ? 'The panel had no browser view yet, so the viewport was not applied. Call browser.resize now that one exists.'
+              : displayOnlyViewportNote,
           },
         });
         return;
       }
 
-      const resized = resize ? await attached.run('browser.resize', { viewport: requestedViewport }, caller.sessionId) : null;
+      const resized = resize
+        ? await attached.run('browser.resize', { viewport: requestedViewport }, caller.sessionId, request.expiresAt)
+        : null;
       const viewport = resized && typeof resized === 'object'
         ? (resized as { viewport?: unknown }).viewport ?? null
         : null;
       const budgetMs = Math.max(0, OPEN_ANSWER_BUDGET_MS - (Date.now() - openStartedAt));
       const settleParameters = request.parameters.dialog === 'accept' ? { budgetMs, dialog: 'accept' } : { budgetMs };
       const page = settle
-        ? settledPageSchema.safeParse(await attached.run('browser.settle', settleParameters, caller.sessionId).catch(() => null))
+        ? settledPageSchema.safeParse(
+          await attached.run('browser.settle', settleParameters, caller.sessionId, request.expiresAt).catch(() => null),
+        )
         : null;
       await answer(request, {
         ok: true,
@@ -435,7 +465,7 @@ const answerFromTab = async (
   }
   const view = await viewForTab(tab);
   await answer(request, view
-    ? await runAction(view, caller, request.action, parameters)
+    ? await runAction(view, caller, request.action, parameters, request.expiresAt)
     : { ok: false, error: unloadableTabError(tab.tabId) });
 };
 
@@ -444,10 +474,11 @@ const runAction = async (
   caller: Caller,
   action: string,
   parameters: BrowserControlRequest['parameters'],
-): Promise<{ ok: boolean; data?: unknown; error?: string }> => {
+  expiresAt: number | null,
+): Promise<ActionOutcome> => {
   activityListener?.(controller.directory, controller.tabId);
   try {
-    const data = await controller.run(action, parameters, caller.sessionId);
+    const data = await controller.run(action, parameters, caller.sessionId, expiresAt);
     if (action === 'browser.snapshot' && Object(data) === data) {
       return { ok: true, data: { ...Object(data), tabs: listTabs(caller) } };
     }
@@ -476,6 +507,7 @@ const ensureSubscribed = (): void => {
       parameters: event.parameters,
       context: event.context,
       preferredConnectionId: event.preferredConnectionId,
+      expiresAt: event.timeoutMs === null ? null : Date.now() + event.timeoutMs,
     });
   });
 };

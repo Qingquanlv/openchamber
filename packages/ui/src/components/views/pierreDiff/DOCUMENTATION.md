@@ -45,7 +45,9 @@ comment anchoring, live in [the views documentation](../DOCUMENTATION.md).
   before offset writes to avoid repeated layout, and positions stay inside the
   code column because its clipping can hide the controls.
 - Find navigation aligns the active mark when available so a wide row does not
-  scroll its match sideways under the line numbers. Virtual scrolling refreshes
+  scroll its match sideways under the line numbers. Pierre checks and reveals
+  collapsed full-file context using the target's own side and line number.
+  Partial patches can only align rows from their hunks. Virtual scrolling refreshes
   its clamping geometry after expansion; `scrollToLine` returns false until a
   rendered row can be aligned, so callers retry on a later frame.
 
@@ -62,6 +64,8 @@ identity: equal-length edits confined to the middle can share a key.
 A context reload keeps the partial diff visible while the worker primes the full
 diff, avoiding a flash of unhighlighted text. A missing worker or a 2-second
 timeout permits an immediate replacement so highlighting cannot block display.
+Expand controls show as busy only when an expansion waits for that swap. A swap
+for colors alone leaves them clickable, or a click in that window would be lost.
 
 ### Why injected CSS and not application utility classes
 
@@ -81,3 +85,11 @@ Stacked diffs keep each row's height while hidden so the shared scroller keeps
 its position. Pierre's recyclable cleanup drops the rendered DOM while
 preserving expanded context. The React viewer keeps the line selection and
 restores it, along with the code scroll offset, when Pierre renders again.
+
+### Why a diff in a closed panel keeps its rows
+
+Pierre drops the rows of a diff that leaves its scroller, and a closed panel
+reports every diff as having left. `KeptFileDiff` ignores that report while the
+diff itself is not rendered (`checkVisibility`), so opening the panel does not
+build and tint the same rows again. The panel frees them 30 seconds after it
+closes. A diff scrolled away in an open panel is still dropped.

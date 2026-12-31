@@ -268,7 +268,7 @@ export const isKnownMergeMethod = (value: string): value is MergeMethod => MERGE
 
 export interface SourceControlAuthMethodCapability {
   available: boolean;
-  reason?: 'not-gitlab' | 'unsupported' | 'invalid-client' | 'cli-unavailable' | 'provider-error' | 'runtime-unsupported';
+  reason?: 'not-gitlab' | 'unsupported' | 'invalid-client' | 'cli-unavailable' | 'provider-error' | 'runtime-unsupported' | 'not-checked';
 }
 
 export interface Project extends SourceControlIdentity {
@@ -669,9 +669,19 @@ export interface UpdateDiscussionInput extends SourceControlMutationContext<Sour
   body?: string;
 }
 
+export type MergeBypassHold =
+  | { kind: 'review' | 'changes_requested' | 'conversations' | 'behind' | 'queue' | 'unknown' }
+  | { kind: 'checks'; names: string[] };
+
+export interface MergeBypass {
+  headSha: string;
+  holds: MergeBypassHold[];
+}
+
 export interface MergeChangeRequestInput extends SourceControlMutationContext<SourceControlExistingMutationTarget> {
   method: MergeMethod;
   cancel?: boolean;
+  bypassRules?: boolean;
 }
 
 export type ReadyChangeRequestInput = SourceControlMutationContext<SourceControlExistingMutationTarget>;

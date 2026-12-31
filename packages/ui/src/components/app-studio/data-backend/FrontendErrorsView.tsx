@@ -1,6 +1,7 @@
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
+import { DisclosureSummary } from '@/components/ui/disclosure-summary';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { normalizePreviewSourcePath } from '@/lib/app-studio/urlSanitizer';
 import { useI18n, type I18nKey } from '@/lib/i18n';
@@ -236,9 +237,9 @@ const FrontendErrorsContent: React.FC<FrontendErrorsViewProps> = ({ targetDirect
 
                 {err.stack ? (
                   <details className="pt-0.5">
-                    <summary className="cursor-pointer typography-micro text-muted-foreground hover:text-foreground">
+                    <DisclosureSummary className="typography-micro text-muted-foreground hover:text-foreground">
                       {t('studio.appMgmt.errors.stackTrace')}
-                    </summary>
+                    </DisclosureSummary>
                     <pre dir="ltr" className="mt-1.5 max-h-48 overflow-auto rounded-lg bg-background p-2.5 font-mono typography-micro text-foreground">
                       {err.stack}
                     </pre>

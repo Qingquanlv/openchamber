@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from "node:child_process"
+import { execFileSync, spawn, spawnSync } from "node:child_process"
 import { existsSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
@@ -6,6 +6,15 @@ import process from "node:process"
 import { fileURLToPath } from "node:url"
 
 const wait = (ms) => new Promise((done) => setTimeout(done, ms))
+/** Whether `settled` came within `ms`. The timer goes with the answer, or it would hold the process open. */
+export const settledWithin = async (settled, ms) => {
+  let timer
+  try {
+    return await Promise.race([settled.then(() => true), new Promise((done) => { timer = setTimeout(done, ms, false) })])
+  } finally {
+    clearTimeout(timer)
+  }
+}
 const pathOf = (path) => String(path ?? "").replace(/ \(deleted\)$/, "").replaceAll("\\", "/")
 const inside = (path, root) => pathOf(path) === root || pathOf(path).startsWith(`${root}/`)
 const keyOf = (record) => `${record.pid}:${record.started}`
@@ -25,17 +34,21 @@ const saveOwner = (file, owner) => {
 }
 
 /** OS identities, including birth time: a reused PID never inherits ownership. */
-export const readProcesses = () => {
+export const readProcesses = ({ paths = true } = {}) => {
   if (process.platform === "win32") {
     const script = "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; @(Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -gt 0 -and $_.CreationDate } | ForEach-Object { @{pid=$_.ProcessId;parent=$_.ParentProcessId;started=$_.CreationDate.ToUniversalTime().ToString('o');command=$_.CommandLine} }) | ConvertTo-Json -Compress"
     const text = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { encoding: "utf8", windowsHide: true, timeout: 15_000, maxBuffer: 16 * 1024 * 1024 })
     return JSON.parse(text).map((record) => ({ ...record, command: record.command ?? "" }))
   }
-  const text = execFileSync("ps", ["-axo", "pid=,ppid=,pgid=,stat=,lstart=,command="], { encoding: "utf8", env: { ...process.env, LC_ALL: "C", LANG: "C" }, maxBuffer: 16 * 1024 * 1024 })
-  const records = text.split("\n").flatMap((line) => {
+  const snapshot = spawnSync("ps", ["-axo", `pid=,ppid=,pgid=,stat=,lstart=,${paths ? "command" : "comm"}=`], { encoding: "utf8", env: { ...process.env, LC_ALL: "C", LANG: "C" }, maxBuffer: 16 * 1024 * 1024 })
+  if (snapshot.status !== 0) throw snapshot.error ?? new Error(`ps failed: ${snapshot.stderr}`)
+  const records = snapshot.stdout.split("\n").flatMap((line) => {
     const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(\w+\s+\w+\s+\d+\s+[\d:]+\s+\d+)\s+(.*)$/.exec(line)
+    // The snapshot command itself belongs to the monitor's group until it exits.
+    if (match && +match[1] === snapshot.pid) return []
     return match ? [{ pid: +match[1], parent: +match[2], group: +match[3], state: match[4], started: match[5], command: match[6] }] : []
   })
+  if (!paths) return records
   if (process.platform === "linux") {
     for (const record of records) {
       try { record.cwd = pathOf(readlinkSync(`/proc/${record.pid}/cwd`)) } catch {}
@@ -113,8 +126,9 @@ const owned = (records, owner, { trees = owner.trees, rootPaths = true, members 
 
 const terminate = async (owner, save, options) => {
   options = { ...options, members: options?.trees ? [] : owner.members }
+  const targetsNow = () => owned(readProcesses({ paths: options.rootPaths }), owner, options)
   for (const [signal, budget] of [["SIGTERM", 1500], ["SIGKILL", 4000]]) {
-    let targets = owned(readProcesses(), owner, options)
+    let targets = targetsNow()
     if (!targets.length) return
     options.members.push(...targets)
     owner.members = [...new Map([...owner.members, ...targets].map((record) => [keyOf(record), { pid: record.pid, started: record.started }])).values()]
@@ -130,12 +144,21 @@ const terminate = async (owner, save, options) => {
     const deadline = Date.now() + budget
     do {
       await wait(100)
-      targets = owned(readProcesses(), owner, options)
+      targets = targetsNow()
       if (!targets.length) return
     } while (Date.now() < deadline)
   }
-  const remaining = owned(readProcesses(), owner, options)
+  const remaining = targetsNow()
   if (remaining.length) throw new Error(`Stand processes did not stop: ${remaining.map((record) => record.pid).join(", ")}; ownership retained for the next run`)
+}
+
+// A detached monitor stays the leader until cleanup finishes. Identify its
+// descendants before sending TERM, including children in separate groups.
+export const stopMonitoredGroup = async () => {
+  const leader = readProcesses({ paths: false }).find(record => record.pid === process.pid)
+  if (leader?.group !== process.pid) throw new Error("The monitor needs its own process group")
+  const owner = { trees: [{ pid: process.pid, started: leader.started, group: true }], members: [] }
+  await terminate(owner, () => {}, { rootPaths: false })
 }
 
 const registryAt = (checkout) => join(checkout, "tmp/verify/owners")
@@ -156,7 +179,7 @@ export const createStandProcesses = ({ checkout, root }) => {
   const file = join(registry, `${basename(root)}.json`)
   const runner = readProcesses().find((record) => record.pid === process.pid)
   if (!runner) throw new Error("Could not identify the verification runner")
-  const owner = { checkout: pathOf(realpathSync(checkout)), root: pathOf(realpathSync(root)), runner: { pid: runner.pid, started: runner.started }, trees: [], members: [], uiPort: null, profiles: [] }
+  const owner = { checkout: pathOf(realpathSync(checkout)), root: pathOf(realpathSync(root)), runner: { pid: runner.pid, started: runner.started }, trees: [], members: [], profiles: [] }
   const save = () => saveOwner(file, owner)
   save()
   // Windows TerminateProcess cannot run a JS signal handler. EOF on this pipe
@@ -175,7 +198,7 @@ export const createStandProcesses = ({ checkout, root }) => {
   if (guardRecord) owner.guardian = { pid: guardRecord.pid, started: guardRecord.started }
   save()
   return {
-    launch(executable, args, { label, ...options }) {
+    launch(executable, args, options) {
       const child = spawn(process.execPath, [fileURLToPath(new URL("./launch-process.mjs", import.meta.url)), join(owner.root, "process"), executable, ...args], {
         ...options,
         detached: true,
@@ -184,10 +207,10 @@ export const createStandProcesses = ({ checkout, root }) => {
       })
       child.on("error", () => {})
       child.on("message", (message) => { if (message.type === "target.exit") child.targetExitCode = message.code })
-      this.track(child, { label })
+      this.track(child)
       return child
     },
-    track(child, { label, group = true, profile } = {}) {
+    track(child, { group = true, profile } = {}) {
       let record
       let records
       try {
@@ -197,12 +220,11 @@ export const createStandProcesses = ({ checkout, root }) => {
         child.kill("SIGKILL")
         throw error
       }
-      if (record) owner.trees.push({ pid: record.pid, started: record.started, group, label })
+      if (record) owner.trees.push({ pid: record.pid, started: record.started, group })
       if (profile) owner.profiles.push(profile)
       owner.members = owned(records, owner).map((member) => ({ pid: member.pid, started: member.started }))
       save()
     },
-    setUiPort(port) { owner.uiPort = port; save() },
     remember() {
       const members = owned(readProcesses(), owner)
       owner.members = members.map((record) => ({ pid: record.pid, started: record.started }))
@@ -216,8 +238,7 @@ export const createStandProcesses = ({ checkout, root }) => {
     async release() {
       rmSync(file, { force: true })
       guardian.stdin.end()
-      const done = await Promise.race([guardianExit.then(() => true), wait(2000).then(() => false)])
-      if (!done) {
+      if (!await settledWithin(guardianExit, 2000)) {
         guardian.kill("SIGKILL")
         await guardianExit
       }

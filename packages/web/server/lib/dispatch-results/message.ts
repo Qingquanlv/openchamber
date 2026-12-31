@@ -1,5 +1,6 @@
 import { outcomeBody } from './result-text.js';
-import type { SessionReport } from './report.js';
+import type { SessionReport, WaitNote } from './report.js';
+import type { measureAssignment } from './assignment.js';
 
 export const DISPATCH_RESULT_SOURCE = 'openchamber-session';
 
@@ -23,12 +24,14 @@ export interface DispatchResultMessage {
   metadata: {
     source: typeof DISPATCH_RESULT_SOURCE;
     sessionID: string;
+    assignment?: ReturnType<typeof measureAssignment>;
     state: DispatchOutcome['state'];
     status?: SessionReport['state'] | undefined;
     title?: string | undefined;
     origin?: ResultOrigin | undefined;
     chosenByAuto?: true | undefined;
     wakesLead?: true | undefined;
+    wait?: WaitNote | undefined;
   };
 }
 
@@ -48,6 +51,8 @@ export const escapeAttribute = (value: string) => value
 const ENVELOPE = /^<openchamber-session\b[^>]*>\n([\s\S]*)\n<\/openchamber-session>$/;
 
 export const dispatchResultBody = (text: string) => ENVELOPE.exec(text)?.[1] ?? text;
+
+const keepInside = (body: string) => body.replace(/<(?=\s*(?:\/\s*)?openchamber-session(?![\w-]))/gi, '<\\');
 
 export const buildDispatchResultMessage = ({ sessionId, title, outcome, body = outcomeBody(outcome, sessionId), status, origin, chosenByAuto, wakesLead }: {
   sessionId: string;
@@ -69,7 +74,7 @@ export const buildDispatchResultMessage = ({ sessionId, title, outcome, body = o
   if (chosenByAuto) metadata.chosenByAuto = true;
   if (wakesLead) metadata.wakesLead = true;
   return {
-    text: `<openchamber-session ${attributes}>\n${body}\n</openchamber-session>`,
+    text: `<openchamber-session ${attributes}>\n${keepInside(body)}\n</openchamber-session>`,
     description: label,
     metadata,
   };

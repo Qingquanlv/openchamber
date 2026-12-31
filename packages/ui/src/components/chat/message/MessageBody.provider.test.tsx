@@ -1,5 +1,5 @@
 import React, { act } from 'react';
-import { afterAll, afterEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { createRoot, type Root } from 'react-dom/client';
 import { Window } from 'happy-dom';
 import { OpenCode } from '@opencode/client';
@@ -31,7 +31,7 @@ const runtimeApis: RuntimeAPIs = {
   runtime: { platform: 'web', isDesktop: false, isVSCode: false },
   get terminal() { return unavailable(); }, get git() { return unavailable(); },
   get files() { return unavailable(); }, get settings() { return unavailable(); },
-  get permissions() { return unavailable(); }, get notifications() { return unavailable(); },
+  get notifications() { return unavailable(); },
   get sourceControl() { return unavailable(); },
 };
 const sdk = OpenCode.make({ baseUrl: 'http://localhost', fetch: async () => Response.json([]) });
@@ -39,7 +39,7 @@ const theme = getDefaultTheme(true);
 const themeContext: ThemeContextValue = {
   currentTheme: theme, availableThemes: [theme], customThemeIds: [], customThemesLoading: false,
   setTheme: unavailable, reloadCustomThemes: unavailable, importTheme: unavailable,
-  deleteImportedTheme: unavailable, isSystemPreference: false, setSystemPreference: unavailable,
+  deleteImportedTheme: unavailable,
   themeMode: 'dark', setThemeMode: unavailable, lightThemeId: getDefaultTheme(false).metadata.id,
   darkThemeId: theme.metadata.id, setLightThemePreference: unavailable, setDarkThemePreference: unavailable,
 };
@@ -99,11 +99,18 @@ describe('message footer provider mark', () => {
 
   test('shows the agent icon when the provider logo fails', async () => {
     useUIStore.setState({ customProviderIcons: {} });
-    const footer = await renderMessage();
-    const image = footer?.querySelector('img');
-    expect(image?.getAttribute('alt')).toBe('');
-    await act(async () => { image?.dispatchEvent(new Event('error')); });
-    expect(footer?.querySelector('img')).toBeNull();
-    expect(footer?.querySelector('use')?.getAttribute('href')).toBe('#oc-brain-ai-3');
+    const fetch = globalThis.fetch;
+    const unavailableLogo = spyOn(globalThis, 'fetch').mockImplementation((input, init) => (
+      String(input) === 'https://models.dev/logos/sharellm.svg'
+        ? Promise.resolve(new Response(null, { status: 503 }))
+        : fetch(input, init)
+    ));
+    try {
+      const footer = await renderMessage();
+      expect(footer?.querySelector('img, [role="img"]')).toBeNull();
+      expect(footer?.querySelector('use')?.getAttribute('href')).toBe('#oc-brain-ai-3');
+    } finally {
+      unavailableLogo.mockRestore();
+    }
   });
 });

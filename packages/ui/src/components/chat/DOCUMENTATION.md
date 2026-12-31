@@ -10,6 +10,9 @@ OpenCode access.
 
 ## Invariants
 
+- Video tiles share the 64 px attachment row with square images. The 16:10
+  poster, play icon and duration replace the file label when a frame is
+  available. The compact two-line file tile remains clickable on decode failure.
 - A column's composer and transcript follow the same shown session. Pinned
   columns keep navigation, selection, draft input and focus local; app-wide
   pending input belongs to the main chat unless explicitly addressed.
@@ -53,8 +56,11 @@ OpenCode access.
 - Reasoning shown inside an answer is its own hit and never part of the
   answer's matches, also when it is drawn as plain text with collapsible
   thinking off. Hoisted step text is a copy and never a row of its step.
-- A match inside a box with its own scroll scrolls that box first; a match a
-  collapsed prompt clips brings the prompt into view.
+- A match inside a box with its own scroll scrolls that box first. Vertically
+  the match is centred; sideways (a wide table, unwrapped code) the box moves
+  only when the match is not fully visible, so a column the reader already
+  sees stays in place. A match a collapsed prompt clips brings the prompt into
+  view.
 - Presses that arrive while the chat is still moving to a match wait and apply
   one at a time as each lands. An input of the reader (wheel, also inside an
   embedded page, touch, any press or key outside the search bar) ends the
@@ -174,9 +180,14 @@ OpenCode access.
   already supplies bounds, and downward-growing lists would feed their changed
   bottom back into measurement. Bounds include visual-viewport panning, with a
   minimum visible height during transient keyboard geometry.
-- Only the expanded `/btw` panel is bounded by the lead digest row
-  (`belowLeadDigest`); autocompletes, the form and permission docks and prompt
-  history search keep the `<main>` top as their bound.
+- The expanded `/btw` panel and the form and permission docks use the measured
+  floating frame. Only `/btw` stays below the strips above the transcript (the
+  lead strip and the phone's pinned row, whichever ends lowest) and reconstructs
+  the body's bottom from the frame anchor. Both measurements give the same bottom
+  while the body has height. The docks, autocompletes, and prompt history search
+  still measure their own bottom edge against `<main>` and the visual viewport.
+  VS Code mounts `/btw`, but its layout has no `<main>` ancestor, so the clamp
+  does not run there.
 - Snippet creation always opens its dialog before writing. An unmatched token
   such as `#42` cannot save a snippet through an accidental Enter.
 - Starter fit sums fractional rendered widths without rounding individual chips.
@@ -217,8 +228,14 @@ OpenCode access.
   checked asynchronously only on desktop, whose bridge can open a fallback
   after the click gesture; a web popup after that read can be blocked.
 - Permission shortcuts run in capture so the composer cannot consume Alt+Enter
-  as a newline. The newest pending request owns its column's keys, and Always
-  requires save patterns because an unsavable rule behaves like Allow once.
+  as a newline. The newest pending request owns its column's keys. When the dock
+  and Subagents show that same request, the focused actions answer with their
+  own draft. Always requires save patterns because an unsavable rule behaves
+  like Allow once.
+- A denial note opens on request and stays with that permission until answered
+  or unmounted. Failed replies leave the draft available for retry. The field
+  owns its keys: permission shortcuts skip it in capture, Enter leaves the
+  request and composer alone, and Escape clears the note before `/btw` can exit.
 - A permission card never shows a bare `*` as a folder: OpenCode asks for `*`
   when it cannot tell which folders a shell command touches, and the card
   names that in words. A non-shell request raised by a shell call shows the
@@ -235,12 +252,37 @@ OpenCode access.
 
 ## Decisions
 
+### Why a copy confirms in the pressed control
+
+`useCopyConfirmation` keeps the copied value for two seconds after the last
+success, so a second click restarts the wait and a changed value drops the
+check. The check takes the copy icon's place and a live region announces it;
+only a failure opens a toast. In the model picker the wrapper of
+`CopyModelIdButton` hides together with its button, because an empty slot would
+keep a gap in the row. In `FormFieldControl` and the workflow question the whole
+row is the button, so its checkbox or radio is `inert`: it takes no focus or
+click of its own.
+
+`PermissionActions` and `WebSearchConsent` get the answer that is on its way,
+not only a busy flag, so the button that gave it shows the progress.
+
 ### Why effort keeps its own menu beside the model and not only the picker chip
 
 The model trigger once carried "/ medium" inside it, and effort changed only by
 clicking the chip on a row of the model picker. People missed the direct pick:
 a click on the level now opens a menu of levels, while the chip in the picker
 still cycles. Settings' `ModelSelector` draws the same pair of triggers.
+
+### Why chat line height is its own rule set and not a variable in the default ones
+
+Chat line height (Settings → Appearance) puts `data-chat-line-height` and
+`--chat-line-height-scale` on the chat column only while it is not 100%. The
+default rules stay literal: a `var()` inside them turns invalid at computed time
+in an engine without `round()` (VS Code 1.85), which drops the line height to the
+inherited one even at 100%. Each text scales from its own default, so a plain
+prompt starts from `--markdown-body-line-height` and replies from 1.625em.
+Markdown outside the chat column never matches. The check is
+`scripts/perf/chat-line-height.browser.test.mjs`.
 
 ### Why composer highlighting uses positional emphasis and not every delimiter
 

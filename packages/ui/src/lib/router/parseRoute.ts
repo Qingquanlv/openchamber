@@ -2,10 +2,10 @@ import {
   type RouteState,
   type RouteTab,
   VALID_TABS,
-  VALID_SETTINGS_SECTIONS,
   ROUTE_PARAMS,
 } from './types';
 import { isLinkIdentifier } from './messageFocus';
+import { isGuestExtensionId } from '@/lib/guests/extension-id';
 
 export function parseRoute(searchParams?: URLSearchParams): RouteState {
   const params = searchParams ?? getSearchParams();
@@ -19,7 +19,13 @@ export function parseRoute(searchParams?: URLSearchParams): RouteState {
     trackerItem: parseTrackerItem(params),
     workflowRunId: parseSessionId(params) || parseWorkflowDirectory(params) ? params.get(ROUTE_PARAMS.WORKFLOW_RUN)?.trim() || null : null,
     workflowRunDirectory: parseSessionId(params) ? null : parseWorkflowDirectory(params),
+    extensionId: parseExtensionId(params),
   };
+}
+
+function parseExtensionId(params: URLSearchParams): string | null {
+  const value = params.get(ROUTE_PARAMS.EXTENSION)?.trim() ?? '';
+  return isGuestExtensionId(value) ? value : null;
 }
 
 function parseTrackerItem(params: URLSearchParams): RouteState['trackerItem'] {
@@ -96,10 +102,6 @@ function parseSettingsPath(params: URLSearchParams): string | null {
     return 'home';
   }
 
-  if ((VALID_SETTINGS_SECTIONS as readonly string[]).includes(normalized)) {
-    return normalized;
-  }
-
   return normalized;
 }
 
@@ -129,7 +131,8 @@ export function hasRouteParams(): boolean {
       params.has(ROUTE_PARAMS.TAB) ||
       params.has(ROUTE_PARAMS.SETTINGS) ||
       params.has(ROUTE_PARAMS.FILE) ||
-      params.has(ROUTE_PARAMS.ITEM)
+      params.has(ROUTE_PARAMS.ITEM) ||
+      params.has(ROUTE_PARAMS.EXTENSION)
     );
   } catch {
     return false;

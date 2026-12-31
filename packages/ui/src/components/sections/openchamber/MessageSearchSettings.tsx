@@ -1,6 +1,6 @@
 import React from 'react';
 
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import {
   SETTINGS_HELPER_CLASS,
   SettingsCheckboxRow,
@@ -9,7 +9,7 @@ import {
   SettingsSection,
 } from '@/components/sections/shared/SettingsSection';
 import { useI18n } from '@/lib/i18n';
-import { getCurrentIntlLocale } from '@/lib/i18n/intl';
+import { formatCount, getCurrentIntlLocale } from '@/lib/i18n/intl';
 import {
   deleteMessageSearchIndex,
   readMessageSearchStatus,
@@ -27,7 +27,7 @@ type StatusView =
 const isSettled = (status: MessageSearchServerStatus, enabled: boolean): boolean => {
   if (status.state === 'unsupported' || status.state === 'failed') return true;
   if (!enabled) return status.state === 'off';
-  return status.state === 'on' && status.index?.backfill.state !== 'running';
+  return status.state === 'on' && status.index?.backfill.state === 'done';
 };
 
 const formatSize = (bytes: number): string => {
@@ -45,6 +45,7 @@ export const MessageSearchSettings: React.FC = () => {
   const setEnabled = useUIStore((state) => state.setMessageSearchEnabled);
   const [view, setView] = React.useState<StatusView>({ kind: 'loading' });
   const [working, setWorking] = React.useState(false);
+  const [rebuilds, setRebuilds] = React.useState(0);
 
   React.useEffect(() => {
     const controller = new AbortController();
@@ -65,12 +66,15 @@ export const MessageSearchSettings: React.FC = () => {
       controller.abort();
       clearTimeout(timer);
     };
-  }, [enabled]);
+  }, [enabled, rebuilds]);
 
   const handleDelete = React.useCallback(() => {
     setWorking(true);
     deleteMessageSearchIndex()
-      .then((status) => setView({ kind: 'ready', status }))
+      .then((status) => {
+        setView({ kind: 'ready', status });
+        setRebuilds((count) => count + 1);
+      })
       .catch(() => setView({ kind: 'error' }))
       .finally(() => setWorking(false));
   }, []);
@@ -90,14 +94,14 @@ export const MessageSearchSettings: React.FC = () => {
   } else if (view.status.state === 'failed') statusText = t('settings.openchamber.messageSearch.status.failed');
   else if (view.status.state === 'on' && view.status.index?.backfill.state === 'running') {
     statusText = t('settings.openchamber.messageSearch.status.indexing', {
-      done: view.status.index.backfill.done,
-      total: view.status.index.backfill.total,
+      done: formatCount(view.status.index.backfill.done),
+      total: formatCount(view.status.index.backfill.total),
       size,
     });
   } else if (view.status.state === 'on' && view.status.index) {
     statusText = t('settings.openchamber.messageSearch.status.ready', {
-      sessions: view.status.index.sessions,
-      messages: view.status.index.messages,
+      sessions: formatCount(view.status.index.sessions),
+      messages: formatCount(view.status.index.messages),
       size,
     });
   } else {
@@ -121,23 +125,21 @@ export const MessageSearchSettings: React.FC = () => {
             <Button
               type="button"
               variant="outline"
-              size="xs"
-              className="!font-normal"
               onClick={handleDelete}
+              aria-busy={working}
               disabled={working || (status?.state !== 'on' && status?.state !== 'failed')}
             >
-              {working ? t('settings.openchamber.messageSearch.actions.working') : t('settings.openchamber.messageSearch.actions.rebuild')}
+              <ButtonFeedback state={working ? 'pending' : null}>{t('settings.openchamber.messageSearch.actions.rebuild')}</ButtonFeedback>
             </Button>
           ) : (
             <Button
               type="button"
-              variant="outline"
-              size="xs"
-              className="!font-normal"
+              variant="destructive"
               onClick={handleDelete}
+              aria-busy={working}
               disabled={working || !status || status.state === 'on' || status.sizeBytes === 0}
             >
-              {working ? t('settings.openchamber.messageSearch.actions.working') : t('settings.openchamber.messageSearch.actions.delete')}
+              <ButtonFeedback state={working ? 'pending' : null}>{t('settings.openchamber.messageSearch.actions.delete')}</ButtonFeedback>
             </Button>
           )}
         </SettingsFieldRow>

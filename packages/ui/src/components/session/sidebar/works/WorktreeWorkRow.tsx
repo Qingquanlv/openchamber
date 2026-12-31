@@ -1,3 +1,4 @@
+import { MachineIcon } from '@/components/icon/MachineIcon';
 import React from 'react';
 import { PinToMenu } from '../sections/PinToMenu';
 import { TakeOverWorktreeItem } from './TakeOverWorktreeItem';
@@ -26,6 +27,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { LeadAvatarIcon } from '@/components/session/LeadAvatarIcon';
 import { LeadAppearanceMenuItem } from '../sessions/HandToLeadMenu';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
+import { DeferredTooltip } from '@/components/ui/row-tooltip';
 import { FileTreeChevron } from '@/components/views/files/FileTreeRowParts';
 import { handleSessionRenameKeyDown } from '@/components/session/sessionRenameKeyboard';
 import { useOpenTrackerItem } from '@/components/sourceBoard/openTrackerItem';
@@ -60,6 +62,7 @@ import { worktreeFolderMemberId } from './sidebarWorks';
 import { SpaceMenuItems } from '@/components/session/spaces/SpaceActions';
 import { SpaceStatusLines, SpaceStatusMark } from '@/components/session/spaces/SpaceStatus';
 import { MachineStatusLines, MachineStatusMark } from './MachineStatus';
+import { UnderMachineContext } from './underMachine';
 import { MenuAvailability } from '@/components/ui/menu-availability';
 
 const NO_FOLDERS: never[] = [];
@@ -217,8 +220,10 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
   const stateMark = worktreeRemoving || finishing
     ? <Spinner className="h-3 w-3" />
     : activityState ? <CollapsedActivityIndicator state={activityState} /> : null;
-  const machineMark = (className: string) => machineLocation ? (
-    <Icon name="server" className={cn(className, 'flex-shrink-0 text-muted-foreground')} aria-hidden={false} role="img" aria-label={t('sessions.sidebar.group.machineNamed', { machine: machineLocation.name })} />
+  const underMachine = React.useContext(UnderMachineContext);
+  const markedMachine = underMachine ? null : machineLocation;
+  const machineMark = (className: string) => markedMachine ? (
+    <MachineIcon nodeId={markedMachine.nodeId} className={cn(className, 'flex-shrink-0 text-muted-foreground')} aria-hidden={false} role="img" aria-label={t('sessions.sidebar.group.machineNamed', { machine: markedMachine.name })} />
   ) : null;
   const workMark = (className: string) => space ? (
     <Icon name="instance" className={cn(className, 'flex-shrink-0 text-muted-foreground')} aria-hidden={false} role="img" aria-label={t('sessions.sidebar.group.space')} />
@@ -232,14 +237,18 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
       aria-label={t('sessions.sidebar.work.worktreeMark')}
     />
   );
-  const slotMark = machineMark('h-3.5 w-3.5') ?? workMark('h-3.5 w-3.5');
+  const leadFace = workLead
+    ? <LeadAvatarIcon sessionId={workLead.session.id} avatar={workLead.avatar} className="size-3 flex-shrink-0" role="img" aria-hidden={false} aria-label={t('sessions.sidebar.session.leadMark')} />
+    : null;
+  const markBox = (key: string, mark: React.ReactNode) => mark ? <span key={key} className="inline-flex size-3.5 flex-shrink-0 items-center justify-center">{mark}</span> : null;
+  const [slotMark = null, ...marksAfterSlot] = [markBox('lead', leadFace), markBox('machine', machineMark('size-3')), markBox('work', workMark('size-3'))].filter((mark) => mark !== null);
   const chevron = expandable ? (
     <span
       role="button"
       tabIndex={0}
       className={cn(
-        'inline-flex h-3.5 w-3.5 items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-        !alwaysShowActions && 'absolute inset-0 opacity-0 group-hover/work:opacity-100 group-has-[:focus-visible]/work:opacity-100',
+        'absolute inset-0 inline-flex items-center justify-center rounded-md text-muted-foreground opacity-0 hover:text-foreground oc-control-focus outline-none',
+        !alwaysShowActions && 'group-hover/work:opacity-100 group-has-[:focus-visible]/work:opacity-100',
       )}
       aria-label={expanded ? t('sessions.sidebar.group.collapseAria', { label }) : t('sessions.sidebar.group.expandAria', { label })}
       aria-expanded={expanded}
@@ -267,7 +276,7 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
         role="button"
         tabIndex={0}
         className={cn(
-          'absolute inset-0 inline-flex items-center justify-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none',
+          'absolute inset-0 inline-flex items-center justify-center rounded-sm text-muted-foreground hover:text-foreground oc-control-focus outline-none',
           !alwaysShowActions && 'opacity-0 group-hover/work:opacity-100 group-has-[:focus-visible]/work:opacity-100',
         )}
         aria-label={expanded ? t('sessions.sidebar.group.collapseAria', { label }) : t('sessions.sidebar.group.expandAria', { label })}
@@ -289,10 +298,8 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
   ) : leadIcon;
   const slot = (
     <span className="relative inline-flex size-3.5 flex-shrink-0 items-center justify-center">
-      {alwaysShowActions ? chevron ?? slotMark : <>
-        <span className={cn('inline-flex items-center justify-center', expandable && 'group-hover/work:opacity-0 group-has-[:focus-visible]/work:opacity-0')}>{slotMark}</span>
-        {chevron}
-      </>}
+      <span className={cn('inline-flex items-center justify-center', expandable && !alwaysShowActions && 'group-hover/work:opacity-0 group-has-[:focus-visible]/work:opacity-0')}>{slotMark}</span>
+      {chevron}
     </span>
   );
   const refMark = refs.prSummary
@@ -304,7 +311,7 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
     <RowMarkTooltip label={refMark.label}>
       <button
         type="button"
-        className="inline-flex flex-shrink-0 items-center gap-0.5 rounded typography-micro text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default"
+        className="inline-flex flex-shrink-0 items-center gap-0.5 rounded typography-micro text-muted-foreground oc-control-focus outline-none disabled:cursor-default"
         disabled={!refMark.url}
         aria-label={refMark.label}
         onPointerDown={(event) => event.stopPropagation()}
@@ -327,7 +334,7 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
   const hideOnHover = alwaysShowActions || hoverButtons === 0 ? undefined : 'group-hover/work:opacity-0 group-has-[:focus-visible]/work:opacity-0';
   const maskOnHover = alwaysShowActions || hoverButtons === 0 ? undefined : 'group-hover/work:oc-actions-mask group-has-[:focus-visible]/work:oc-actions-mask';
   const actionButtonClass = cn(
-    'inline-flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+    'inline-flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground oc-control-focus outline-none',
     alwaysShowActions ? 'h-6 w-6' : 'h-4 w-4',
   );
   const actionIconClass = alwaysShowActions ? 'h-3.5 w-3.5' : 'h-2.5 w-2.5';
@@ -354,6 +361,7 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
       {canPin ? (
         <PinToMenu
           slots={Slots}
+          unpinLabel={t('sessions.sidebar.work.menu.unpin')}
           current={work.pinList}
           onPin={(list) => { void work.setPin(true, list); }}
           onUnpin={() => { void work.setPin(false); }}
@@ -371,7 +379,7 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
             {projectFolders.map((folder) => (
               <Slots.Item key={folder.id} onClick={() => moveToFolder(folder.id)} className="flex items-center justify-between">
                 <span dir="auto" className="min-w-0 truncate">{folder.name}</span>
-                {folder.id === currentFolderId ? <Icon name="check" className="h-4 w-4 text-primary" /> : null}
+                {folder.id === currentFolderId ? <Icon name="check" className="h-4 w-4 text-foreground" /> : null}
               </Slots.Item>
             ))}
             {projectFolders.length > 0 ? <Slots.Separator /> : null}
@@ -449,19 +457,15 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
       </button>
     </form>
   ) : (<>
-    {workLead ? (
-      <span className="inline-flex size-3 flex-shrink-0 items-center justify-center">
-        <LeadAvatarIcon sessionId={workLead.session.id} avatar={workLead.avatar} className="size-3" role="img" aria-hidden={false} aria-label={t('sessions.sidebar.session.leadMark')} />
-      </span>
-    ) : null}
+    {detailed ? leadFace : null}
     <span
       dir="auto"
       className={cn(
         'oc-ui-start-align min-w-0 flex-1 truncate',
         'typography-ui-label',
-        workLead && '[--oc-actions-inset:1rem]',
+        detailed && workLead && '[--oc-actions-inset:1rem]',
         selected
-          ? 'text-interactive-selection-foreground'
+          ? 'font-medium text-interactive-selection-foreground'
           : activityState === 'unread' || activityState === 'permission' || activityState === 'form'
             ? 'font-semibold text-foreground'
             : activityState === 'active' ? 'text-foreground' : 'oc-title-rest',
@@ -488,15 +492,16 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
         )}
       >
         <div className={cn('flex w-full min-w-0 flex-1 items-center gap-1.5', detailed && 'h-5')}>
-        {detailed ? null : slot}
-        {!detailed && machineLocation && expandable && alwaysShowActions ? <span className="inline-flex size-3.5 flex-shrink-0 items-center justify-center">{machineMark('h-3.5 w-3.5')}</span> : null}
-        {!detailed && machineLocation ? <span className="inline-flex size-3.5 flex-shrink-0 items-center justify-center">{workMark('h-3.5 w-3.5')}</span> : null}
+        {detailed ? null : <>
+          {slot}
+          {marksAfterSlot}
+        </>}
         <Tooltip>
           <TooltipTrigger asChild closeDelay={SIDEBAR_REF_TOOLTIP_CLOSE_DELAY_MS}>
             <div
               role="button"
               tabIndex={0}
-              className={cn('@container relative flex h-5 min-w-0 flex-1 items-center gap-1 focus-visible:outline-none', actionsReserve)}
+              className={cn('@container relative flex h-5 min-w-0 flex-1 items-center gap-1 oc-control-focus outline-none', actionsReserve)}
               aria-label={t('sessions.sidebar.work.openAria', { label })}
               onClick={openWork}
               onDoubleClick={(event) => {
@@ -552,7 +557,7 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
               ) : null}
               {machineLocation ? (
                 <div className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
-                  <Icon name="server" className="h-3 w-3 flex-shrink-0" />
+                  <MachineIcon nodeId={machineLocation.nodeId} className="h-3 w-3 flex-shrink-0" />
                   <span dir="auto" className="min-w-0 truncate">{machineLocation.name}</span>
                 </div>
               ) : null}
@@ -566,7 +571,7 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
         </div>
         {detailed ? (
           <div className="flex h-4 w-full min-w-0 items-center gap-1">
-            {machineLocation ? <RowMarkTooltip label={t('sessions.sidebar.group.machineNamed', { machine: machineLocation.name })}>
+            {markedMachine ? <RowMarkTooltip label={t('sessions.sidebar.group.machineNamed', { machine: markedMachine.name })}>
               <span className="inline-flex size-3 flex-shrink-0 items-center justify-center">{machineMark('h-3 w-3')}</span>
             </RowMarkTooltip> : null}
             {lead}
@@ -587,64 +592,53 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
         )}>
           <TooltipProvider delayDuration={400}>
             {workAction ? (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <button
-                    type="button"
-                    className={cn(actionButtonClass, inWork && 'text-status-success hover:text-status-success')}
-                    aria-label={inWork ? t('sessions.sidebar.session.work.markDone') : t('sessions.sidebar.session.work.track')}
-                    disabled={Boolean(work.unavailable) || finishing || worktreeRemoving}
-                    onPointerDown={(event) => event.stopPropagation()}
-                    onClick={toggleWork}
-                    onKeyDown={(event) => event.stopPropagation()}
-                  >
-                    <Icon name={inWork ? 'check' : 'eye'} className={inWork ? (alwaysShowActions ? 'h-4 w-4' : 'h-3 w-3') : actionIconClass} />
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent side="top" sideOffset={6}>
-                  {inWork ? t('sessions.sidebar.session.work.markDone') : t('sessions.sidebar.session.work.track')}
-                </TooltipContent>
-              </Tooltip>
+              <DeferredTooltip label={inWork ? t('sessions.sidebar.session.work.markDone') : t('sessions.sidebar.session.work.track')}>
+                <button
+                  type="button"
+                  className={cn(actionButtonClass, inWork && 'text-status-success hover:text-status-success')}
+                  aria-label={inWork ? t('sessions.sidebar.session.work.markDone') : t('sessions.sidebar.session.work.track')}
+                  disabled={Boolean(work.unavailable) || finishing || worktreeRemoving}
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onClick={toggleWork}
+                  onKeyDown={(event) => event.stopPropagation()}
+                >
+                  <Icon name={inWork ? 'check' : 'eye'} className={inWork ? (alwaysShowActions ? 'h-4 w-4' : 'h-3 w-3') : actionIconClass} />
+                </button>
+              </DeferredTooltip>
             ) : null}
             {shiftArchive ? (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <button
-                    type="button"
-                    className={actionButtonClass}
-                    aria-label={t('sessions.sidebar.work.menu.archive')}
-                    disabled={Boolean(work.unavailable) || finishing}
-                    onPointerDown={(event) => event.stopPropagation()}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      void finish(true);
-                    }}
-                    onKeyDown={(event) => event.stopPropagation()}
-                  >
-                    <Icon name="archive" className={alwaysShowActions ? 'h-4 w-4' : 'h-3 w-3'} />
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent side="top" sideOffset={6}>{t('sessions.sidebar.work.menu.archive')}</TooltipContent>
-              </Tooltip>
+              <DeferredTooltip label={t('sessions.sidebar.work.menu.archive')}>
+                <button
+                  type="button"
+                  className={actionButtonClass}
+                  aria-label={t('sessions.sidebar.work.menu.archive')}
+                  disabled={Boolean(work.unavailable) || finishing}
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    void finish(true);
+                  }}
+                  onKeyDown={(event) => event.stopPropagation()}
+                >
+                  <Icon name="archive" className={alwaysShowActions ? 'h-4 w-4' : 'h-3 w-3'} />
+                </button>
+              </DeferredTooltip>
             ) : canNewChat ? (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <button
-                    type="button"
-                    className={actionButtonClass}
-                    aria-label={t('sessions.sidebar.group.actions.newDraftInGroupAria', { label })}
-                    onPointerDown={(event) => event.stopPropagation()}
-                    onClick={newChat}
-                    onKeyDown={(event) => event.stopPropagation()}
-                  >
-                    <Icon name="add" className={alwaysShowActions ? 'h-4 w-4' : 'h-3 w-3'} />
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent side="top" sideOffset={6}>{t('sessions.sidebar.project.actions.newDraftSession')}</TooltipContent>
-              </Tooltip>
+              <DeferredTooltip label={t('sessions.sidebar.project.actions.newDraftSession')}>
+                <button
+                  type="button"
+                  className={actionButtonClass}
+                  aria-label={t('sessions.sidebar.group.actions.newDraftInGroupAria', { label })}
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onClick={newChat}
+                  onKeyDown={(event) => event.stopPropagation()}
+                >
+                  <Icon name="add" className={alwaysShowActions ? 'h-4 w-4' : 'h-3 w-3'} />
+                </button>
+              </DeferredTooltip>
             ) : null}
             {(
-              <DropdownMenu>
+              <DropdownMenu deferred>
                 <DropdownMenuTrigger asChild>
                   <button
                     type="button"

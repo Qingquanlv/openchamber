@@ -6,6 +6,7 @@ import { createMutationExecutor, digestMutationInput, mutationReceipt } from './
 import { createMutationStore } from './mutation-storage.js';
 import { createSourceControlAuditStore } from './audit-storage.js';
 import { storageProcess } from './storage-process.test-support.js';
+import { startStorageFixturePair } from './storage-read-hold.test-support.js';
 import { withSourceControlFileLock } from './file-lock.js';
 
 const directories = [];
@@ -83,7 +84,7 @@ const deferred = () => {
 describe('source-control mutation executor', () => {
   it.each(['failed', 'outcome-unknown'])('releases settled %s execution ownership without permitting another provider write', async (outcome) => {
     const { mutationPath } = await persistedExecutors();
-    const pair = await Promise.all([storageProcess('executor', mutationPath), storageProcess('executor', mutationPath)]);
+    const pair = await startStorageFixturePair(storageProcess('executor', mutationPath), storageProcess('executor', mutationPath));
     children.push(...pair);
     const first = await pair[0].call('execute', [mutation()], { outcome }).result;
     const second = await pair[1].call('execute', [mutation()]).result;
@@ -121,7 +122,7 @@ describe('source-control mutation executor', () => {
 
   it('holds a per-key lock across provider work and completion while unrelated entities progress', async () => {
     const { mutationPath, recreate } = await persistedExecutors();
-    const pair = await Promise.all([storageProcess('executor', mutationPath), storageProcess('executor', mutationPath)]);
+    const pair = await startStorageFixturePair(storageProcess('executor', mutationPath), storageProcess('executor', mutationPath));
     children.push(...pair);
     const owner = pair[0].call('execute', [mutation()], { hold: true });
     await expect.poll(() => pair[0].events.some((event) => event.event === 'perform')).toBe(true);
@@ -141,7 +142,7 @@ describe('source-control mutation executor', () => {
 
   it('a waiting daemon replays after the owner releases instead of reconciling live work', async () => {
     const { mutationPath } = await persistedExecutors();
-    const pair = await Promise.all([storageProcess('executor', mutationPath), storageProcess('executor', mutationPath)]);
+    const pair = await startStorageFixturePair(storageProcess('executor', mutationPath), storageProcess('executor', mutationPath));
     children.push(...pair);
     const owner = pair[0].call('execute', [mutation()], { hold: true });
     await expect.poll(() => pair[0].events.some((event) => event.event === 'perform')).toBe(true);
@@ -568,16 +569,6 @@ describe('source-control mutation executor', () => {
     expect(reconcile).toHaveBeenCalledOnce();
     expect(store.complete).toHaveBeenCalledOnce();
     expect(store.records.get('request-one')?.state).toBe(reconciliation.state);
-  });
-
-  it('marks restart reconciliation exceptions and unproved outcomes as outcome unknown', async () => {
-    for (const reconcile of [vi.fn(async () => { throw new Error('private provider failure'); }), vi.fn(async () => ({ state: 'maybe' }))]) {
-      const running = { ...mutation(), state: 'running' };
-      const store = makeStore([running]);
-      await expect(createMutationExecutor({ store }).execute({ record: mutation(), perform: vi.fn(), reconcile }))
-        .rejects.toMatchObject({ code: 'SOURCE_CONTROL_MUTATION_OUTCOME_UNKNOWN' });
-      expect(store.records.get('request-one')?.state).toBe('outcome-unknown');
-    }
   });
 
   it('persists compact definite failure metadata before rethrow and replays it stably', async () => {

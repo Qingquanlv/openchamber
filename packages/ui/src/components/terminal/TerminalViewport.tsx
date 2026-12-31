@@ -4,12 +4,12 @@ import { toast } from 'sonner';
 import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem } from '@/components/ui/context-menu';
 import type { ClipboardAPI } from '@/lib/api/types';
 import { copyTextToClipboard, readClipboardText } from '@/lib/clipboard';
-import { cn } from '@/lib/utils';
 import { loadMonoFont } from '@/lib/fontLoader';
 import type { MonoFontOption } from '@/lib/fontOptions';
 import type { TerminalTheme } from '@/lib/terminalTheme';
 import { toGhosttyTheme } from '@/lib/terminalTheme';
 import { openExternalUrl } from '@/lib/url';
+import { messageBoxKeepsFocus } from '@/components/layout/zoneInteractiveContext';
 import { useI18n } from '@/lib/i18n';
 import type { TerminalChunk } from '@/stores/useTerminalStore';
 
@@ -34,6 +34,7 @@ export type TerminalSurface = Pick<
   | 'scrollLines'
   | 'selectWordAt'
   | 'extendSelectionTo'
+  | 'linkAt'
   | 'dispose'
 >;
 
@@ -99,17 +100,15 @@ type Props = {
   monoFont: MonoFontOption;
   fontFamily: string;
   fontSize: number;
-  className?: string;
   enableTouchScroll?: boolean;
-  autoFocus?: boolean;
   isVisible?: boolean;
   clipboard?: ClipboardAPI;
   createSurface?: TerminalSurfaceFactory;
 };
 
 const TerminalViewport = React.forwardRef<TerminalController, Props>(({
-  sessionKey, chunks, onInput, onResize, onProvisionalSize, theme, monoFont, fontFamily, fontSize, className,
-  enableTouchScroll = false, autoFocus = true, isVisible = true, clipboard, createSurface = createGhosttySurface,
+  sessionKey, chunks, onInput, onResize, onProvisionalSize, theme, monoFont, fontFamily, fontSize,
+  enableTouchScroll = false, isVisible = true, clipboard, createSurface = createGhosttySurface,
 }, ref) => {
   const { t } = useI18n();
   const containerRef = React.useRef<HTMLDivElement>(null);
@@ -309,10 +308,12 @@ const TerminalViewport = React.forwardRef<TerminalController, Props>(({
   }, [chunks, ready]);
 
   React.useEffect(() => {
-    if (!autoFocus || !isVisible) return;
-    const frame = requestAnimationFrame(() => surfaceRef.current?.focus());
+    if (!isVisible) return;
+    const frame = requestAnimationFrame(() => {
+      if (!messageBoxKeepsFocus()) surfaceRef.current?.focus();
+    });
     return () => cancelAnimationFrame(frame);
-  }, [autoFocus, isVisible, ready, sessionKey]);
+  }, [isVisible, ready, sessionKey]);
 
   React.useEffect(() => {
     const container = containerRef.current;
@@ -386,7 +387,11 @@ const TerminalViewport = React.forwardRef<TerminalController, Props>(({
       if (container.hasPointerCapture(event.pointerId)) container.releasePointerCapture(event.pointerId);
       pointerId = null;
       gesture = 'idle';
-      if (shouldFocus) {
+      if (!shouldFocus) return;
+      const link = surface.linkAt(event.clientX, event.clientY);
+      if (link) {
+        void openExternalUrl(link.text);
+      } else {
         surface.focus();
         showAndroidSoftKeyboard();
       }
@@ -443,7 +448,7 @@ const TerminalViewport = React.forwardRef<TerminalController, Props>(({
         render={<div
           ref={containerRef}
           data-terminal-owner="main"
-          className={cn('terminal-viewport-container relative h-full w-full overflow-hidden touch-none', className)}
+          className="terminal-viewport-container relative h-full w-full overflow-hidden touch-none"
         />}
       />
       <ContextMenuContent finalFocus={() => {

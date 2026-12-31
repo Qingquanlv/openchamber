@@ -46,11 +46,11 @@ const redactUrl = (value: string) => {
   }
 };
 
-const addEncodedVariants = (raw: string, variants: Set<string | null>) => {
+const addEncodedVariants = (raw: string, variants: Set<string>) => {
   try {
     variants.add(encodeURI(raw));
     variants.add(encodeURIComponent(raw));
-    variants.add(new URLSearchParams({ value: raw }).get('value'));
+    variants.add(new URLSearchParams({ value: raw }).toString().slice('value='.length));
   } catch {
     return;
   }
@@ -59,9 +59,9 @@ const addEncodedVariants = (raw: string, variants: Set<string | null>) => {
 const secretVariants = (secret: string | undefined) => {
   const raw = String(secret ?? '');
   if (!raw) return [];
-  const variants = new Set<string | null>([raw]);
+  const variants = new Set<string>([raw]);
   addEncodedVariants(raw, variants);
-  return [...variants].filter((value): value is string => Boolean(value)).sort((left, right) => right.length - left.length);
+  return [...variants].filter(Boolean).sort((left, right) => right.length - left.length);
 };
 
 export function redactGitText<Value>(value: Value, { secrets = [], maxChars = DEFAULT_MAX_CHARS }: RedactionOptions = {}) {
@@ -84,12 +84,6 @@ export function redactGitText<Value>(value: Value, { secrets = [], maxChars = DE
 export function createGitRedactor({ secrets = [], maxChars = DEFAULT_MAX_CHARS }: RedactionOptions = {}) {
   const options = { secrets: [...secrets], maxChars };
   return Object.freeze({
-    text: <Value>(value: Value) => redactGitText(value, options),
-    result: (result: GitOutput = {}) => Object.freeze({
-      stdout: redactGitText(result.stdout, options),
-      stderr: redactGitText(result.stderr, options),
-      message: redactGitText(result.message, options),
-    }),
     error: <Value>(error: Value, fallback = 'Git operation failed') => redactGitText(error, options).trim() || fallback,
   });
 }

@@ -44,7 +44,6 @@ const generate = (options = {}) => generateBridgeCommitMessage({
   authHeaders: {},
   settings: {},
   promptOverrides: {},
-  payloadModel: {},
   execGit: mock(),
   ...options,
 });
@@ -83,6 +82,18 @@ describe('bridge git commit message generator', () => {
     expect(message).toEqual({ subject: 'feat: add a line', highlights: ['adds a line'] });
     expect(sdkClient.experimental.generate.text).toHaveBeenCalledTimes(1);
     expect(sdkClient.experimental.generate.text.mock.calls[0][0].prompt).toContain('+new line');
+  });
+
+  it('puts the diff of the selected file in the prompt, not the diff of the file without its trailing space', async () => {
+    gitService.getGitLog.mockImplementation(async () => ({ all: [] }));
+    gitService.getGitDiff.mockImplementation(async (_directory, filePath) => ({ kind: 'diff', diff: `diff --git a/${filePath} b/${filePath}\n+${filePath === 'note ' ? 'spaced' : 'plain'} line`, submodule: null }));
+    sdkClient.experimental.generate.text.mockImplementation(async () => ({ text: '{"subject":"feat: add a note","highlights":[]}' }));
+
+    await generate({ files: ['note '] });
+
+    const prompt = sdkClient.experimental.generate.text.mock.calls[0][0].prompt;
+    expect(prompt).toContain('+spaced line');
+    expect(prompt).not.toContain('+plain line');
   });
 
   it('reads the prompts of the directory it commits in and uses an empty instructions override as written', async () => {
@@ -220,7 +231,7 @@ describe('bridge git commit message generator', () => {
   it('scopes the catalog, agent, and generate reads to the flow directory', async () => {
     sdkClient.experimental.generate.text.mockImplementation(async () => ({ text: '{"subject":"feat: add a line","highlights":["adds a line"]}' }));
 
-    await generate({ directory: '/repo', authHeaders: { Authorization: 'Bearer test' }, payloadModel: {} });
+    await generate({ directory: '/repo', authHeaders: { Authorization: 'Bearer test' } });
 
     expect(make.mock.calls.length).toBeGreaterThan(0);
     expect(make.mock.calls.every((call) => call[0].headers['x-opencode-directory'] === encodeURIComponent('/repo'))).toBe(true);
@@ -250,7 +261,7 @@ describe('bridge git commit message generator', () => {
       modelID: 'claude-sonnet-4-5',
       message: 'Model not found: anthropic/claude-sonnet-4-5',
     };
-    const request = () => generate({ payloadModel: { providerId: 'anthropic', modelId: 'claude-sonnet-4-5' } });
+    const request = () => generate({ settings: { smallModelUseDefault: false, smallModelOverride: 'anthropic/claude-sonnet-4-5' } });
 
     beforeEach(() => setUnavailableRetryDelaysForTest([1, 1]));
 

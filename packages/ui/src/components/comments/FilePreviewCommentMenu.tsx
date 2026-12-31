@@ -7,6 +7,7 @@ import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { useComposerDraftTarget } from '@/hooks/useComposerAddress';
 import { useInlineCommentDraftStore } from '@/stores/useInlineCommentDraftStore';
 import { focusChatInput } from '@/components/chat/composer/editor/dom';
+import { rangeWithinContainer } from '@/components/chat/message/selectionOwner';
 import { collectSelectionOverlayRects } from '@/lib/selectionOverlayRects';
 import { getTypeToCommentText } from '@/lib/typeToComment';
 import { InlineCommentInput } from './InlineCommentInput';
@@ -52,13 +53,13 @@ export function FilePreviewCommentMenu({ containerRef, filePath, fileContent }: 
     const handleSelectionChange = () => {
       if (commentModeRef.current) return;
       const selection = window.getSelection();
-      const text = selection?.toString().trim() ?? '';
-      if (!selection || !text || selection.rangeCount === 0) {
+      if (!selection || selection.rangeCount === 0) {
         hide();
         return;
       }
-      const range = selection.getRangeAt(0);
-      if (!container.contains(range.commonAncestorContainer)) {
+      const range = rangeWithinContainer(container, selection.getRangeAt(0));
+      const text = range?.toString().trim() ?? '';
+      if (!range || !text) {
         hide();
         return;
       }
@@ -197,20 +198,6 @@ export function FilePreviewCommentMenu({ containerRef, filePath, fileContent }: 
 
   const lineRange = commentMode ? resolveLineRange(selectedText) : null;
 
-  const highlightOverlay = commentMode && highlightRects && highlightRects.length > 0
-    ? (
-      <div className="pointer-events-none fixed inset-0 z-40">
-        {highlightRects.map((rect, index) => (
-          <div
-            key={index}
-            className="oc-chat-comment-rect absolute"
-            style={{ left: rect.left, top: rect.top, width: rect.width, height: rect.height }}
-          />
-        ))}
-      </div>
-    )
-    : null;
-
   const commentInput = (
     <InlineCommentInput
       initialText={initialCommentText}
@@ -228,7 +215,7 @@ export function FilePreviewCommentMenu({ containerRef, filePath, fileContent }: 
       anchor={anchor}
       commentMode={commentMode}
       commentInput={commentInput}
-      highlightOverlay={highlightOverlay}
+      highlightRects={highlightRects}
       menuRef={menuRef}
       onComment={() => openComment('')}
     />

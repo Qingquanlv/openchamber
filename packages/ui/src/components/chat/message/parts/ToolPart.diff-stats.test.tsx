@@ -23,8 +23,6 @@ const themeContext: ThemeContextValue = {
   importTheme: unexpectedThemeChange,
   deleteImportedTheme: unexpectedThemeChange,
   customThemeIds: [],
-  isSystemPreference: false,
-  setSystemPreference: unexpectedThemeChange,
   themeMode: 'light',
   setThemeMode: unexpectedThemeChange,
   lightThemeId: theme.metadata.id,
@@ -109,6 +107,8 @@ test('edit and patch headers render v2 file diff counts as results arrive', asyn
     expect(container.textContent).toContain('−3');
     expect(container.textContent).toContain('+2');
 
+    await render('edit', { diff: '@@ -1 +1 @@\n---counter\n+++counter' });
+    expect(container.textContent).toContain('+1 −1');
     await render('edit', { diff: '@@ -1 +1 @@\n-old\n+new\n+another' });
     expect(container.textContent).toContain('+2 −1');
     await render('write', {}, { path: 'new.ts', content: 'one\ntwo' });

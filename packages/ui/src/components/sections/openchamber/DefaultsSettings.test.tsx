@@ -51,10 +51,7 @@ const configState: ConfigState = {
   currentAgentName: undefined,
 };
 
-const settingsState = {
-  showDeletionDialog: false,
-  setShowDeletionDialog: () => undefined,
-};
+const settingsState = { requestSettingsJump: () => undefined };
 
 const selectionState = {
   getSessionModelSelection: () => undefined,
@@ -87,12 +84,16 @@ mock.module('@/stores/useDirectoryStore', () => ({
     selector({ currentDirectory: '/test/project' }),
 }));
 const runtimeFetchCalls: string[] = [];
+let pluginDelivery = 'file';
 const runtimeFetchModule = await import('@/lib/runtime-fetch');
 mock.module('@/lib/runtime-fetch', () => ({
   ...runtimeFetchModule,
   runtimeFetch: async (url: string) => {
     runtimeFetchCalls.push(url);
-    return new Response(JSON.stringify({ authenticatedProviders: [] }), {
+    const body = url === '/api/config/external-opencode-plugin'
+      ? { delivery: pluginDelivery, pluginPath: null, globalConfigPath: null, inGlobalConfig: false, bridgeActive: false }
+      : { authenticatedProviders: [] };
+    return new Response(JSON.stringify(body), {
       headers: { 'Content-Type': 'application/json' },
     });
   },
@@ -129,7 +130,9 @@ mock.module('@/components/sections/agents/ModelSelector', () => ({
     onChange,
     variant,
     onVariantChange,
+    placeholder,
   }: {
+    placeholder?: string;
     providerId: string;
     modelId: string;
     onChange: (providerId: string, modelId: string) => void;
@@ -152,7 +155,7 @@ mock.module('@/components/sections/agents/ModelSelector', () => ({
           type="button"
           onClick={() => onChange(providerId, modelId === 'small' ? 'other' : modelId)}
         >
-          {providerId}/{modelId}
+          {providerId ? `${providerId}/${modelId}` : placeholder}
         </button>
         {onVariantChange && displayVariants.length > 0 ? (
           <div data-select-value={variant ?? '__default__'}>
@@ -186,11 +189,14 @@ mock.module('@/components/sections/shared/SettingsSection', () => ({
   SettingsSection: ({ description, children }: { description?: React.ReactNode; children: React.ReactNode }) => (
     <section>{description}{children}</section>
   ),
-  SettingsFieldRow: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  SettingsFieldRow: ({ description, children }: { description?: React.ReactNode; children: React.ReactNode }) => (
+    <div>{description}{children}</div>
+  ),
   SettingsCheckboxRow: ({ children, label }: { children?: React.ReactNode; label?: React.ReactNode }) => (
     <div>{label}{children}</div>
   ),
   SETTINGS_HELPER_CLASS: '',
+  SETTINGS_NUMBER_UNIT_CLASS: '',
   SETTINGS_SELECT_ROW_TRIGGER_CLASS: '',
   SETTINGS_OPTION_STACK_CLASS: '',
   SettingsChipGroup: () => null,
@@ -215,6 +221,7 @@ mock.module('@/components/ui/select', () => ({
   ),
   SelectContent: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   SelectItem: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  SelectSeparator: () => null,
   SelectTrigger: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
   SelectValue: ({ children }: { children: React.ReactNode }) => <span>{children}</span>,
 }));
@@ -392,6 +399,18 @@ describe('DefaultsSettings', () => {
     expect(host.textContent).toContain('Low');
   });
 
+  test('says OpenChamber picks the small model while none is chosen', async () => {
+    savedSettings = { smallModelUseDefault: false };
+
+    await act(async () => {
+      root.render(<DefaultsSettings />);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(host.textContent).toContain('settings.openchamber.defaults.smallModel.default');
+  });
+
   test('hides the small-model thinking row while the default small model is used', async () => {
     savedSettings = {
       defaultModel: 'sidecar/model',
@@ -529,5 +548,30 @@ describe('DefaultsSettings', () => {
     expect(updateCalls.some((call) => (
       call.walkthroughModelOverride === 'sidecar/other' && call.walkthroughModelVariant === ''
     ))).toBe(true);
+  });
+
+  test('saves the session title model as an OpenChamber setting and says when new sessions cannot use it', async () => {
+    savedSettings = { smallModelUseDefault: true, titleModelOverride: 'sidecar/small', titleModelVariant: 'low' };
+    configState.providers = [{ id: 'sidecar', models: [{ id: 'small', variants: [{ id: 'low' }] }, { id: 'other' }] }];
+    const renderPage = async () => {
+      await act(async () => { root.render(<DefaultsSettings />); });
+      for (let turn = 0; turn < 5; turn += 1) await act(async () => { await Promise.resolve(); });
+    };
+    const note = 'settings.openchamber.defaults.titleModel.renameOnly';
+
+    await renderPage();
+    expect(host.textContent).not.toContain(note);
+    await act(async () => {
+      Array.from(host.querySelectorAll<HTMLButtonElement>('button'))
+        .find((button) => button.textContent === 'sidecar/small')
+        ?.click();
+    });
+    expect(updateCalls.at(-1)).toEqual({ titleModelOverride: 'sidecar/other', titleModelVariant: '' });
+
+    pluginDelivery = 'none';
+    await act(async () => { root.render(null); });
+    await renderPage();
+    pluginDelivery = 'file';
+    expect(host.textContent).toContain(note);
   });
 });

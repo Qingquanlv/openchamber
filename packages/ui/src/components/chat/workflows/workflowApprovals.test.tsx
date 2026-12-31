@@ -8,6 +8,8 @@ import { installDom, type TestDom } from '../engine/native/testing/dom';
 
 const moduleDom = installDom();
 const { useUIStore } = await import('@/stores/useUIStore');
+const { useGlobalSessionsStore } = await import('@/stores/useGlobalSessionsStore');
+const { OperatorChildWorkflowApprovals } = await import('./OperatorChildWorkflowApprovals');
 const { useSessionUIStore } = await import('@/sync/session-ui-store');
 const { getSyncChildStores } = await import('@/sync/sync-refs');
 const { opencodeClient } = await import('@/lib/opencode/client');
@@ -16,8 +18,10 @@ const { ParityProviders } = await import('../engine/native/testing/ParityProvide
 const { PendingWorkflowApprovals } = await import('./PendingWorkflowApprovals');
 const { WorkflowLiveColumn } = await import('./WorkflowLiveColumn');
 const { WorkflowAgentsView } = await import('./WorkflowAgentsView');
+const { WorkflowQuestionBlock } = await import('./WorkflowQuestionBlock');
 const { applyGlobalBlockingRequestEvents, resetGlobalBlockingRequests } = await import('@/sync/global-blocking-requests');
 const { WorkflowsPanel } = await import('./WorkflowsPanel');
+const { WorkflowRunDialog } = await import('./WorkflowRunDialog');
 const { useWorkflowAgentModel } = await import('./workflowRunPresentation');
 const { WorkStatusWorkflowsSection } = await import('../work-status/WorkStatusWorkflowsSection');
 const { default: MessageList } = await import('../MessageList');
@@ -298,6 +302,68 @@ test('opening a workflow agent from its status row passes the agent directory', 
     expect(opened).toEqual([{ id: 'ses_machine', directory: machineDirectory }]);
 });
 
+const operator = (id: string, parentID: string) => ({
+    id, parentID, title: id, directory, projectID: 'project', time: { created: 1, updated: 2 },
+    cost: 0, tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    metadata: { openchamber: { kind: 'operator-child', parentID } },
+});
+
+test('approval discovery stays linear even with hundreds of operator children', async () => {
+    const saved = useGlobalSessionsStore.getState();
+    let reads = 0;
+    const sessions = Array.from({ length: 9171 }, (_, i) => ({
+        ...operator(`child-${i}`, i < 200 ? sessionId : 'elsewhere'),
+        get parentID() { reads++; return i < 200 ? sessionId : 'elsewhere'; },
+    }));
+    try {
+        saved.applySnapshot(sessions, []);
+        useWorkflowRunsStore.setState({ bySession: Object.fromEntries(sessions.slice(0, 200).map(({ id }) =>
+            [id, { status: 'ready', runs: id === 'child-199' ? [{ ...runOf('last'), parentSessionId: id }] : [] }])) });
+        reads = 0;
+        await act(async () => root.render(
+            <ParityProviders sessionId={sessionId} directory={directory}>
+                <OperatorChildWorkflowApprovals sessionId={sessionId} />
+            </ParityProviders>,
+        ));
+        expect(host.querySelector('[data-operator-child-workflow="child-199"]')).not.toBeNull();
+        expect(reads).toBeLessThanOrEqual(sessions.length * 2);
+    } finally {
+        await act(async () => useGlobalSessionsStore.setState(saved));
+    }
+});
+
+test('operator approvals follow active sibling order, ancestry, titles and run state', async () => {
+    const saved = useGlobalSessionsStore.getState();
+    const a = operator('a', sessionId);
+    const b = operator('b', sessionId);
+    const c = operator('c', 'a');
+    const run = (id: string) => ({ ...runOf(`run-${id}`), parentSessionId: id });
+    const order = () => Array.from(host.querySelectorAll('[data-operator-child-workflow]'),
+        el => el.getAttribute('data-operator-child-workflow'));
+    try {
+        saved.applySnapshot([c, a, b], []);
+        useWorkflowRunsStore.setState({ bySession: Object.fromEntries([a, b, c].map(({ id }) =>
+            [id, { status: 'ready', runs: [run(id)] }])) });
+        await act(async () => root.render(
+            <ParityProviders sessionId={sessionId} directory={directory}>
+                <OperatorChildWorkflowApprovals sessionId={sessionId} />
+            </ParityProviders>,
+        ));
+        expect(order()).toEqual(['a', 'b', 'c']);
+        await act(async () => saved.upsertSession(operator('b', 'elsewhere')));
+        expect(order()).toEqual(['a', 'c']);
+        await act(async () => saved.upsertSession({ ...b, title: 'Renamed' }));
+        expect(order()).toEqual(['a', 'b', 'c']);
+        expect(host.textContent).toContain('Renamed');
+        await act(async () => saved.removeSessions(['a']));
+        expect(order()).toEqual(['b']);
+        await act(async () => useWorkflowRunsStore.getState().apply({ ...run('b'), state: 'declined' }));
+        expect(order()).toEqual([]);
+    } finally {
+        await act(async () => useGlobalSessionsStore.setState(saved));
+    }
+});
+
 test('the footer shows each missing approval and cedes it once the call loads', async () => {
     const runs = [runOf('first'), runOf('second')];
     seedRuns(runs);
@@ -377,6 +443,112 @@ test('the panel uses the decline endpoint and disables both buttons until it res
         finish();
         fetchSpy.mockRestore();
     }
+});
+
+test('each status row keeps its own progress on the action that started it', async () => {
+    seedRuns([runOf('one'), runOf('two')]);
+    const originalFetch = globalThis.fetch;
+    const finish = new Map<string, () => void>();
+    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+        const id = /workflows\/(one|two)\/(?:approve|decline)$/.exec(String(input))?.[1];
+        if (!id) return originalFetch(input, init);
+        await new Promise<void>((resolve) => { finish.set(id, resolve); });
+        return Response.json({});
+    });
+    try {
+        await act(async () => root.render(<ParityProviders sessionId={sessionId} directory={directory}>
+            <WorkStatusWorkflowsSection sessionId={sessionId} directory={directory} />
+        </ParityProviders>));
+        const actions = (label: string) => Array.from(host.querySelectorAll('button')).filter((button) => button.textContent === label);
+        const busy = (label: string) => actions(label).map((button) => button.getAttribute('aria-busy'));
+        // The newest run, two, is listed first.
+        await act(async () => actions("Don't run")[0]?.click());
+        await act(async () => actions('Run workflow')[1]?.click());
+        expect(busy("Don't run")).toEqual(['true', 'false']);
+        expect(busy('Run workflow')).toEqual(['false', 'true']);
+        await act(async () => finish.get('one')?.());
+        expect(busy("Don't run")).toEqual(['true', 'false']);
+        expect(busy('Run workflow')).toEqual(['false', 'false']);
+        expect(actions('Run workflow').map((button) => button.disabled)).toEqual([true, false]);
+    } finally {
+        finish.forEach((resolve) => resolve());
+        fetchSpy.mockRestore();
+    }
+});
+
+test('an open workflow question renders its markdown and keeps its line breaks', async () => {
+    const { loadMarkdownRendererModule } = await import('@/components/chat/markdownRendererLoader');
+    await loadMarkdownRendererModule();
+    const run: WorkflowRun = {
+        ...runOf('markdown-question'),
+        state: 'waiting',
+        questions: [{
+            key: 'lines', phase: null, askedAt: 1, choices: null,
+            question: 'First line\nSecond line',
+        }, {
+            key: 'table', phase: null, askedAt: 2,
+            question: 'Pick **one**\n\n| Verdict | Reason |\n| --- | --- |\n| delete | old |\n| keep | new |',
+            choices: ['Run the report', 'Skip this round'],
+        }],
+    };
+    await act(async () => root.render(<ParityProviders sessionId={sessionId} directory={directory}>
+        <WorkflowQuestionBlock run={run} />
+    </ParityProviders>));
+    const lines = [...host.querySelectorAll('p')].find((paragraph) => paragraph.textContent?.includes('First line'));
+    expect(lines?.querySelectorAll('br')).toHaveLength(1);
+    expect(lines?.textContent).toContain('Second line');
+    expect(host.querySelector('strong')?.textContent).toBe('one');
+    expect(host.querySelector('table')).not.toBeNull();
+    expect(host.querySelector('td')?.textContent).toBe('delete');
+    expect(host.textContent).not.toContain('| Verdict | Reason |');
+});
+
+test('the fields of a workflow question are corrected by the keyboard on a phone only', async () => {
+    const run: WorkflowRun = {
+        ...runOf('asking'),
+        state: 'waiting',
+        questions: [
+            { key: 'open', phase: null, askedAt: 1, question: 'Which files first?', choices: null },
+            { key: 'pick', phase: null, askedAt: 2, question: 'Run the report?', choices: ['Run it', 'Skip it'] },
+        ],
+    };
+    const keyboards = () => Array.from(host.querySelectorAll('input'), (field) => (
+        ['aria-label', 'autocorrect', 'autocapitalize', 'spellcheck'].map((name) => field.getAttribute(name))
+    ));
+    useUIStore.setState({ isMobile: false });
+    await act(async () => root.render(<ParityProviders sessionId={sessionId} directory={directory}>
+        <WorkflowQuestionBlock run={run} />
+    </ParityProviders>));
+    expect(keyboards()).toEqual([
+        ['Your answer', 'off', 'off', 'false'],
+        ['Add a note (optional)', 'off', 'off', 'false'],
+    ]);
+    await act(async () => useUIStore.setState({ isMobile: true }));
+    expect(keyboards()).toEqual([
+        ['Your answer', 'on', 'sentences', 'false'],
+        ['Add a note (optional)', 'on', 'sentences', 'false'],
+    ]);
+});
+
+test('on a phone the keyboard corrects only the text arguments of a run, since a string can be a branch or a path', async () => {
+    const request: React.ComponentProps<typeof WorkflowRunDialog>['request'] = {
+        title: 'Audit', notes: [], run: async () => {},
+        spec: {
+            branch: { type: 'string' }, brief: { type: 'text' },
+            paths: { type: 'array' }, ports: { type: 'array', items: 'integer' },
+            ratio: { type: 'number' }, limit: { type: 'integer' },
+        },
+    };
+    const autocorrect = () => Object.fromEntries(Array.from(document.querySelectorAll('[id^="workflow-arg-"]'), (field) => (
+        [field.id.replace('workflow-arg-', ''), field.getAttribute('autocorrect')]
+    )));
+    useUIStore.setState({ isMobile: false });
+    await act(async () => root.render(<ParityProviders sessionId={sessionId} directory={directory}>
+        <WorkflowRunDialog request={request} onClose={() => {}} />
+    </ParityProviders>));
+    expect(autocorrect()).toEqual({ branch: 'off', brief: 'off', paths: 'off', ports: 'off', ratio: 'off', limit: 'off' });
+    await act(async () => useUIStore.setState({ isMobile: true }));
+    expect(autocorrect()).toEqual({ branch: 'off', brief: 'on', paths: 'off', ports: 'off', ratio: 'off', limit: 'off' });
 });
 
 test('opening a run brings the panel back to its question view, even on the run already shown', async () => {

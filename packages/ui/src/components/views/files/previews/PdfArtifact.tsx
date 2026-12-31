@@ -1,10 +1,13 @@
 import React from 'react';
 
 import { Icon } from '@/components/icon/Icon';
+import { Banner } from '@/components/ui/banner';
 import { Button } from '@/components/ui/button';
 import { ButtonTooltip } from '@/components/ui/action-toolbar';
+import { ContentLoadingState, ContentState } from '@/components/ui/content-state';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { usePdfZoom } from '@/hooks/usePdfZoom';
+import { useFilePreviewScrollPosition } from '@/components/views/useFilePreviewScrollPosition';
 import { useI18n } from '@/lib/i18n';
 import { ArtifactMetaBar } from './ArtifactMetaBar';
 import { formatArtifactSize } from './artifactMeta';
@@ -17,13 +20,11 @@ import {
   stepPdfZoom,
 } from './pdfZoom';
 import type { OpenedPdf, PdfDocument, PdfPage } from './pdfjs';
+import { hasBuiltInPdfViewer } from './pdfViewerSupport';
 
 type OpenPdf = (url: string) => Promise<OpenedPdf>;
 
 const openWithPdfJs: OpenPdf = async (url) => (await import('./pdfjs')).openPdf(url);
-
-// external: #5823 Android WebView and Chrome report no built-in PDF viewer and leave PDF frames empty.
-const hasBuiltInPdfViewer = (): boolean => navigator.pdfViewerEnabled !== false;
 
 const UNREADABLE_PDF_ERRORS = new Set(['InvalidPDFException', 'PasswordException']);
 
@@ -34,9 +35,10 @@ const PdfPageCanvas: React.FC<{
   pageNumber: number;
   size: PageSize;
   width: number;
+  rasterWidth: number;
   scroller: HTMLElement | null;
   label: string;
-}> = ({ doc, pageNumber, size, width, scroller, label }) => {
+}> = ({ doc, pageNumber, size, width, rasterWidth, scroller, label }) => {
   const boxRef = React.useRef<HTMLDivElement | null>(null);
   const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
   const [near, setNear] = React.useState(false);
@@ -55,7 +57,7 @@ const PdfPageCanvas: React.FC<{
   React.useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    if (!near || width <= 0) {
+    if (!near || rasterWidth <= 0) {
       canvas.width = 0;
       canvas.height = 0;
       return;
@@ -66,7 +68,7 @@ const PdfPageCanvas: React.FC<{
     void doc.getPage(pageNumber).then((page) => {
       if (cancelled) return;
       const ratio = window.devicePixelRatio || 1;
-      const viewport = page.getViewport({ scale: pageRenderScale(width, size, ratio) });
+      const viewport = page.getViewport({ scale: pageRenderScale(rasterWidth, size, ratio) });
       buffer.width = Math.floor(viewport.width);
       buffer.height = Math.floor(viewport.height);
       task = page.render({ canvas: buffer, viewport });
@@ -81,7 +83,7 @@ const PdfPageCanvas: React.FC<{
       cancelled = true;
       task?.cancel();
     };
-  }, [doc, pageNumber, near, width, size]);
+  }, [doc, pageNumber, near, rasterWidth, size]);
 
   return (
     <div
@@ -102,7 +104,8 @@ const PdfPages: React.FC<{
   sizeBytes: number | null;
   download?: React.ReactNode;
   openPdf: OpenPdf;
-}> = ({ src, name, sizeBytes, download, openPdf }) => {
+  positionKey: string | null;
+}> = ({ src, name, sizeBytes, download, openPdf, positionKey }) => {
   const { t } = useI18n();
   const [state, setState] = React.useState<
     | { status: 'loading' }
@@ -111,6 +114,14 @@ const PdfPages: React.FC<{
   >({ status: 'loading' });
   const [scroller, setScroller] = React.useState<HTMLElement | null>(null);
   const [fitWidth, setFitWidth] = React.useState(0);
+  const pdfPositionKey = positionKey ? `${positionKey}:pdf` : null;
+  const sizes = state.status === 'ready' ? state.sizes : null;
+  const { zoom, pageWidth, rasterWidth, referenceWidth, ceiling, zoomAtCenter } = usePdfZoom(scroller, sizes, fitWidth, pdfPositionKey);
+  const { setScroller: rememberScroller } = useFilePreviewScrollPosition(pdfPositionKey, sizes !== null && pageWidth > 0);
+  const bindScroller = React.useCallback((node: HTMLElement | null) => {
+    setScroller(node);
+    rememberScroller(node);
+  }, [rememberScroller]);
 
   React.useEffect(() => {
     if (!src) return;
@@ -149,9 +160,6 @@ const PdfPages: React.FC<{
     observer.observe(scroller);
     return () => observer.disconnect();
   }, [scroller]);
-
-  const sizes = state.status === 'ready' ? state.sizes : null;
-  const { zoom, pageWidth, referenceWidth, ceiling, zoomAtCenter } = usePdfZoom(scroller, sizes, fitWidth);
 
   const pageCount = sizes?.length ?? null;
   const pages = pageCount === null
@@ -215,18 +223,16 @@ const PdfPages: React.FC<{
         )}
       />
       {state.status === 'failed' ? (
-        <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
-          <div className="max-w-md typography-ui text-muted-foreground">{t(state.unreadable ? 'filesView.artifact.pdf.loadFailed' : 'filesView.error.readFileFailed')}</div>
-          {download}
-        </div>
+        <ContentState
+          icon={<Icon name="error-warning" className="size-10 text-[var(--status-error)]" />}
+          title={t(state.unreadable ? 'filesView.artifact.pdf.loadFailed' : 'filesView.error.readFileFailed')}
+          actions={download}
+        />
       ) : state.status === 'loading' ? (
-        <div className="flex items-center gap-2 p-3 typography-ui text-muted-foreground">
-          <Icon name="loader-4" className="size-4 animate-spin" />
-          {t('common.loading')}
-        </div>
+        <ContentLoadingState label={t('common.loading')} />
       ) : (
         <ScrollableOverlay
-          ref={setScroller}
+          ref={bindScroller}
           outerClassName="min-h-0 flex-1 bg-[var(--surface-background)]"
           style={{ padding: PDF_PAGE_GAP_PX }}
         >
@@ -238,6 +244,7 @@ const PdfPages: React.FC<{
                 pageNumber={index + 1}
                 size={size}
                 width={pageWidth}
+                rasterWidth={rasterWidth}
                 scroller={scroller}
                 label={t('filesView.artifact.pdf.pageLabel', { page: index + 1, name })}
               />
@@ -255,13 +262,49 @@ export const PdfArtifact: React.FC<{
   sizeBytes: number | null;
   download?: React.ReactNode;
   openPdf?: OpenPdf;
-}> = ({ src, name, sizeBytes, download, openPdf = openWithPdfJs }) => {
+  positionKey?: string | null;
+  updateAvailable?: boolean;
+  onReload?: () => void;
+}> = ({
+  src,
+  name,
+  sizeBytes,
+  download,
+  openPdf = openWithPdfJs,
+  positionKey = null,
+  updateAvailable = false,
+  onReload,
+}) => {
+  const { t } = useI18n();
   if (hasBuiltInPdfViewer()) {
     return (
-      <div className="h-full overflow-hidden bg-[var(--surface-background)]">
-        <iframe src={src} className="h-full w-full border-0" title={name} />
+      <div className="flex h-full min-h-0 flex-col overflow-hidden bg-[var(--surface-background)]">
+        {updateAvailable && onReload ? (
+          <Banner
+            tone="info"
+            className="shrink-0 rounded-none py-1"
+            action={(
+              <Button type="button" variant="outline" size="xs" className="min-h-9 shrink-0" onClick={onReload}>
+                {t('filesView.artifact.pdf.reload')}
+              </Button>
+            )}
+          >
+            <span role="status">{t('filesView.artifact.pdf.updated')}</span>
+          </Banner>
+        ) : null}
+        <iframe key="viewer" src={src} className="min-h-0 w-full flex-1 border-0" title={name} />
       </div>
     );
   }
-  return <PdfPages key={src} src={src} name={name} sizeBytes={sizeBytes} download={download} openPdf={openPdf} />;
+  return (
+    <PdfPages
+      key={JSON.stringify([positionKey, src])}
+      src={src}
+      name={name}
+      sizeBytes={sizeBytes}
+      download={download}
+      openPdf={openPdf}
+      positionKey={positionKey}
+    />
+  );
 };

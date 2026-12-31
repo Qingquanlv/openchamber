@@ -5,7 +5,8 @@
 The index holds one compact entry for every session OpenCode has, archived and
 hidden ones included: id, parent, link kind (`metadata.openchamber.kind`),
 directory, title, the creation, update, idle and archive times, the pin (time and
-list), whether the session is in work or hidden, and its own permission mode
+list), whether the session is in work or hidden, its model
+(`provider/model#variant`) and its own permission mode
 (`metadata.permissions.mode`). Eligible leads also have their directory
 in a lead-only lookup. The index never
 holds a session record. It owns the answers that need the complete set and
@@ -14,6 +15,11 @@ walk the whole list for (the hidden-session registry, message search's root
 sessions, the chat-folder cleanup's inventory, the lead sleep scheduler
 on connect and the permission modes an app older than the server reads,
 `../permission-auto-accept/legacy-clients.ts`).
+
+Publish the lead lookup before notifying listeners: the first lead after an
+empty snapshot starts live recovery inside that notification. The index
+passes hidden review candidates to the lead service as each page arrives;
+the service checks the current record again before cleanup.
 
 `index.ts` keeps the entries; `runtime.ts` connects it to OpenCode and the global
 event stream and hands its answers to the consumers; `routes.ts` serves them to
@@ -86,6 +92,13 @@ the directory to resolve only the active children in its own scope (`packages/ui
 
 ## Decisions
 
+### Why usage has a separate listener
+
+Overview needs a worker's latest usage, idle boundary and squad membership
+even when none of the listed fields changed. `onUsage` invalidates only
+those projections. Publishing a general list change on every step would
+wake unrelated consumers such as folder sync.
+
 ### Why the sleep scheduler uses the index
 
 OpenCode's session list cannot filter by the lead mark. The index maintains
@@ -110,6 +123,13 @@ Event payloads carry partial fields and their own clock (`created` of the event)
 while the client orders by the record's `time.idle`/`time.updated`. Reading the
 record by id keeps the index equal to what a client would list, at the cost of one
 primary-key read per changed session.
+
+### Why `currentWalkLink` can answer nothing
+
+Activity checks walk parent links to decide whether a session's work is over, so
+a stale link could end a wait early. The index answers only while it is ready
+and the session's record has no pending or running re-read. Otherwise the caller
+reads the record from OpenCode.
 
 ### Why the chat-folder cleanup uses the index only to seed
 

@@ -2043,9 +2043,6 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
       get settings() {
         return unavailable();
       },
-      get permissions() {
-        return unavailable();
-      },
       get notifications() {
         return unavailable();
       },
@@ -2518,9 +2515,6 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
       get settings() {
         return unavailable();
       },
-      get permissions() {
-        return unavailable();
-      },
       get notifications() {
         return unavailable();
       },
@@ -2846,7 +2840,6 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
       get git() { return unavailable(); },
       files: mockFiles,
       get settings() { return unavailable(); },
-      get permissions() { return unavailable(); },
       get notifications() { return unavailable(); },
       get sourceControl() { return unavailable(); },
     };

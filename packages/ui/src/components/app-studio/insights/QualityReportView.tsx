@@ -3,6 +3,7 @@ import { IssueCounts } from './IssueCounts';
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from '@/components/ui/dialog';
+import { DisclosureSummary } from '@/components/ui/disclosure-summary';
 import type { Review } from '@/stores/appStudioQualityAction';
 import { Button } from '@/components/ui/button';
 import {
@@ -303,7 +304,7 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
 
         <div className="flex flex-wrap items-center justify-between gap-2 typography-micro text-muted-foreground">
           <details className="min-w-0">
-            <summary className="cursor-pointer hover:text-foreground">{t('chat.permissionCard.showDetails')}</summary>
+            <DisclosureSummary className="hover:text-foreground">{t('chat.permissionCard.showDetails')}</DisclosureSummary>
             <div className="mt-1 flex flex-wrap items-center gap-2 font-mono" dir="ltr">
               <span>{report.slice_id}</span>
               <span>{report.track}</span>
@@ -778,7 +779,7 @@ export const QualityReportView: React.FC<QualityReportViewProps> = ({
                   ) : null}
 
                   <details className="typography-micro text-muted-foreground">
-                    <summary className="cursor-pointer hover:text-foreground">{t('chat.permissionCard.showDetails')}</summary>
+                    <DisclosureSummary className="hover:text-foreground">{t('chat.permissionCard.showDetails')}</DisclosureSummary>
                     <p dir="ltr" className="mt-1 font-mono">
                       {[issue.issue_id, issue.origin, issue.category, issue.route, issue.first_seen_anchor,
                         ...issue.sample_ids].filter(Boolean).join(' · ')}

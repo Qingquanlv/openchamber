@@ -1,7 +1,20 @@
+import { isIP } from 'node:net';
+
 const LOOPBACK_HOSTNAMES = new Set(['localhost', '127.0.0.1', '[::1]']);
 const CLIPBOARD_READ_HOSTNAME = 'localhost';
 const CLIPBOARD_WRITE_PERMISSION = 'clipboard-sanitized-write';
 const CLIPBOARD_READ_PERMISSION = 'clipboard-read';
+
+export const resolveBrowserPanelContents = (rawId, lookupContents, isPanelSession) => {
+  const id = Number.isFinite(rawId) ? Math.trunc(rawId) : null;
+  if (id === null || id < 0) throw new Error('webContentsId is required');
+  const target = lookupContents(id);
+  if (!target || target.isDestroyed()) throw new Error('WebContents not found');
+  if (!isPanelSession(target.session)) {
+    throw new Error('That view is not a browser panel page');
+  }
+  return target;
+};
 
 const isLocalhostHttpUrl = (url) => {
   try {
@@ -42,6 +55,26 @@ export const shouldAllowBrowserPanelCertificateError = ({ url, error }) => {
     return parsed.protocol === 'https:' && LOOPBACK_HOSTNAMES.has(parsed.hostname.toLowerCase());
   } catch {
     return false;
+  }
+};
+
+const OVERRIDABLE_CERTIFICATE_ERRORS = new Set([
+  'net::ERR_CERT_AUTHORITY_INVALID',
+  'net::ERR_CERT_COMMON_NAME_INVALID',
+  'net::ERR_CERT_DATE_INVALID',
+]);
+
+// external: https://www.rfc-editor.org/rfc/rfc6797#section-8.1.1 HSTS never applies to an IP literal, and Electron does not say whether a DNS name enforces HSTS, so only IP literals can be trusted.
+const isCertificateExceptionHost = (hostname) => isIP(hostname.startsWith('[') ? hostname.slice(1, -1) : hostname) !== 0;
+
+export const browserPanelCertificateExceptionSite = ({ url, error }) => {
+  if (!OVERRIDABLE_CERTIFICATE_ERRORS.has(error)) return null;
+  try {
+    const { protocol, hostname, port } = new URL(url);
+    if (protocol !== 'https:' || !isCertificateExceptionHost(hostname)) return null;
+    return `${hostname}:${port || '443'}`;
+  } catch {
+    return null;
   }
 };
 
@@ -186,7 +219,7 @@ export const electronUserAgent = (userAgent, electronVersion) => plainChromeUser
 
 export const browserPanelEmulationOverride = ({ url, userAgent, electronVersion, chromeVersion, platform, arch, platformVersion }) => {
   if (isBrowserPanelGoogleSignInUrl(url)) {
-    return { userAgent: electronUserAgent(plainChromeUserAgent(userAgent), electronVersion) };
+    return { userAgent: electronUserAgent(userAgent, electronVersion) };
   }
   return chromeUserAgentOverride({ userAgent, chromeVersion, platform, arch, platformVersion });
 };
@@ -198,8 +231,6 @@ export const browserPanelUserAgentOptions = (app) => ({
   ].filter(Boolean))],
   chromeVersion: process.versions.chrome,
   platform: process.platform,
-  arch: process.arch,
-  platformVersion: process.getSystemVersion?.() ?? '',
 });
 
 export const applyBrowserPanelUserAgent = (panelSession, electronVersion, options = {}) => {
@@ -215,8 +246,6 @@ export const applyBrowserPanelUserAgent = (panelSession, electronVersion, option
     userAgent: sessionAgent,
     chromeVersion: options.chromeVersion,
     platform: options.platform,
-    arch: options.arch,
-    platformVersion: options.platformVersion,
   });
   const signInUserAgent = electronUserAgent(userAgent, electronVersion);
   panelSession.webRequest.onBeforeSendHeaders({ urls: ['http://*/*', 'https://*/*'] }, (details, callback) => {

@@ -1,6 +1,7 @@
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
+import { DisclosureSummary } from '@/components/ui/disclosure-summary';
 import { Input } from '@/components/ui/input';
 import type { RetroDecisionError } from '@/hooks/appStudioRetroDecision';
 import type {
@@ -90,7 +91,7 @@ function Suggestion({
     ? displayText(item.event.module) : '';
   const decisionNote = displayText(item.note);
   const status = {
-    proposed: t('chat.todo.pending'),
+    proposed: t('studio.quality.pending'),
     applied_observing: t('studio.suggestions.observing'),
     verified_keep: t('studio.suggestions.kept'),
     ineffective: t('studio.suggestions.ineffective'),
@@ -258,7 +259,7 @@ export function RetroLedgerView({
           </section>
           {(patterns.length > 0 || hotspots.length > 0) && (
             <details className="space-y-2 typography-meta">
-              <summary className="cursor-pointer text-muted-foreground">{t('studio.suggestions.observations')}</summary>
+              <DisclosureSummary className="text-muted-foreground">{t('studio.suggestions.observations')}</DisclosureSummary>
               {patterns.map((pattern) => (
                 <p key={pattern.fingerprint} data-retro-pattern={pattern.fingerprint}>
                   {observationName(pattern.event.key, t)} · {pattern.distinct_slices.length}/2 · {t('studio.workflow.runs')} {pattern.occurrences}

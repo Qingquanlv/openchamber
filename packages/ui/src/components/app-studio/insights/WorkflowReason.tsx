@@ -1,4 +1,5 @@
 import React from 'react';
+import { DisclosureSummary } from '@/components/ui/disclosure-summary';
 import { useI18n } from '@/lib/i18n';
 
 export function WorkflowReason({ reason }: { reason: string }) {
@@ -14,9 +15,9 @@ export function WorkflowReason({ reason }: { reason: string }) {
         <p>{t('studio.workflow.missingSource')} <bdi className="font-mono">{missingSource}</bdi></p>
       ) : null}
       <details>
-        <summary className="cursor-pointer text-muted-foreground hover:text-foreground">
+        <DisclosureSummary className="text-muted-foreground hover:text-foreground">
           {t('chat.permissionCard.showDetails')}
-        </summary>
+        </DisclosureSummary>
         <p dir="auto" className="mt-1 max-h-32 overflow-y-auto whitespace-pre-wrap">{reason}</p>
       </details>
     </>

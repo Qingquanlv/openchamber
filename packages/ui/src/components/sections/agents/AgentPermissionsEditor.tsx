@@ -39,6 +39,7 @@ import {
   type KeyState,
   type PermissionModel,
 } from './agentPermissionModel';
+import type { WriteAgent } from './useAgentOverride';
 
 
 const formatKeyLabel = (key: string): string =>
@@ -70,6 +71,7 @@ export interface PermissionsSaveHandle {
 
 interface AgentPermissionsEditorProps {
   agent: AgentWithExtras;
+  writeAgent: WriteAgent;
   registerSave: (handle: PermissionsSaveHandle, mounted: boolean) => void;
   takeKeptChange: () => PermissionModel | null;
   requestSave: () => void;
@@ -77,17 +79,18 @@ interface AgentPermissionsEditorProps {
 
 export const AgentPermissionsEditor: React.FC<AgentPermissionsEditorProps> = ({
   agent,
+  writeAgent,
   registerSave,
   takeKeptChange,
   requestSave,
 }) => {
   const { t } = useI18n();
-  const updateAgent = useAgentsStore((state) => state.updateAgent);
   const fetchAgentPermissions = useAgentsStore((state) => state.fetchAgentPermissions);
 
   const [globalRules, setGlobalRules] = React.useState<PermissionRule[]>([]);
   const [baseline, setBaseline] = React.useState<PermissionModel>(emptyModel);
   const [model, setModel] = React.useState<PermissionModel>(emptyModel);
+  const [readRevision, setReadRevision] = React.useState<string | undefined>(undefined);
   const [isLoading, setIsLoading] = React.useState(true);
   const [loadFailed, setLoadFailed] = React.useState(false);
   const [expandedKeys, setExpandedKeys] = React.useState<Record<string, boolean>>({});
@@ -121,6 +124,7 @@ export const AgentPermissionsEditor: React.FC<AgentPermissionsEditorProps> = ({
       const parsed = parseRules(envelope.agent);
       const kept = takeKeptChange();
       setGlobalRules(envelope.global);
+      setReadRevision(envelope.revision);
       setBaseline(cloneModel(parsed));
       setModel(kept ? cloneModel(kept) : parsed);
       setExpandedKeys({});
@@ -133,13 +137,14 @@ export const AgentPermissionsEditor: React.FC<AgentPermissionsEditorProps> = ({
 
   const save = React.useCallback(async (): Promise<AutosaveResult> => {
     if (modelsEqual(model, baseline)) return AUTOSAVE_UNCHANGED;
-    const result = await updateAgent(agentName, { permissions: serializeRules(model) }, settingsDirectory);
+    const result = await writeAgent({ permissions: serializeRules(model) }, readRevision);
+    if (result.conflict) setReloadToken((token) => token + 1);
+    if (result.ok || result.written) setBaseline(cloneModel(model));
     if (!result.ok) {
       return autosaveFailed(t('settings.agents.page.permissionsEditor.toast.saveFailed'));
     }
-    setBaseline(cloneModel(model));
     return AUTOSAVE_SAVED;
-  }, [agentName, baseline, model, settingsDirectory, t, updateAgent]);
+  }, [baseline, model, readRevision, t, writeAgent]);
 
   const saveHandle = React.useRef<PermissionsSaveHandle>({ save, change: null }).current;
   saveHandle.save = save;
@@ -296,7 +301,7 @@ export const AgentPermissionsEditor: React.FC<AgentPermissionsEditorProps> = ({
           <p className="typography-meta text-[var(--status-error)]">
             {t('settings.agents.page.permissionsEditor.state.loadFailed')}
           </p>
-          <Button variant="outline" size="xs" onClick={() => setReloadToken((token) => token + 1)}>
+          <Button variant="outline" size="sm" onClick={() => setReloadToken((token) => token + 1)}>
             {t('settings.agents.page.permissionsEditor.actions.retry')}
           </Button>
         </div>
@@ -315,12 +320,12 @@ export const AgentPermissionsEditor: React.FC<AgentPermissionsEditorProps> = ({
           <button
             type="button"
             onClick={supportsPatterns ? () => setExpandedKeys((current) => ({ ...current, [key]: !isExpanded })) : undefined}
-            className={cn('flex min-w-0 items-center gap-1.5 text-start', !supportsPatterns && 'cursor-default')}
+            className={cn('oc-control-focus flex min-w-0 items-center gap-1.5 rounded text-start outline-none', !supportsPatterns && 'cursor-default')}
             aria-expanded={supportsPatterns ? isExpanded : undefined}
           >
             <Icon
-              name={isExpanded && supportsPatterns ? 'arrow-down-s' : 'arrow-right-s'}
-              className={cn('h-3.5 w-3.5 shrink-0 text-muted-foreground', !supportsPatterns && 'opacity-0')}
+              name="arrow-down-s"
+              className={cn('h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none', !isExpanded && '-rotate-90 rtl:rotate-90', !supportsPatterns && 'opacity-0')}
             />
             <span className={SETTINGS_FIELD_LABEL_CLASS}>{label}</span>
             <span className="typography-micro font-mono text-muted-foreground">{key}</span>
@@ -354,7 +359,7 @@ export const AgentPermissionsEditor: React.FC<AgentPermissionsEditorProps> = ({
                   onChange={(event) => setPattern(key, index, event.target.value, rule.effect, false)}
                   placeholder={t('settings.agents.page.permissionsEditor.patternPlaceholder')}
                   aria-label={t('settings.agents.page.permissionsEditor.patternActionAria', { key })}
-                  className="h-8 w-full max-w-[24rem] min-w-0 flex-1 font-mono text-xs"
+                  className="w-full max-w-[24rem] min-w-0 flex-1 font-mono text-xs"
                 />
                 <SettingsChipGroup
                   value={rule.effect}
@@ -365,9 +370,9 @@ export const AgentPermissionsEditor: React.FC<AgentPermissionsEditorProps> = ({
                   aria-label={t('settings.agents.page.permissionsEditor.patternActionAria', { key })}
                 />
                 <Button
-                  variant="ghost"
+                  variant="destructive"
                   size="icon"
-                  className="h-7 w-7 shrink-0 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                  className="size-7 shrink-0"
                   onClick={() => removePattern(key, index)}
                   aria-label={t('settings.agents.page.permissionsEditor.actions.removeRuleAria')}
                 >
@@ -375,7 +380,7 @@ export const AgentPermissionsEditor: React.FC<AgentPermissionsEditorProps> = ({
                 </Button>
               </div>
             ))}
-            <Button variant="outline" size="xs" className="!font-normal" onClick={() => addPattern(key)}>
+            <Button variant="outline" size="sm" onClick={() => addPattern(key)}>
               <Icon name="add" className="me-1 h-3.5 w-3.5" />
               {t('settings.agents.page.permissionsEditor.actions.addRule')}
             </Button>
@@ -431,9 +436,9 @@ export const AgentPermissionsEditor: React.FC<AgentPermissionsEditorProps> = ({
             }
           }}
           placeholder={t('settings.agents.page.permissionsEditor.customKeyPlaceholder')}
-          className="h-8 w-full max-w-[16rem] font-mono text-xs"
+          className="w-full max-w-[16rem] font-mono text-xs"
         />
-        <Button variant="outline" size="xs" className="!font-normal" onClick={addCustomKey} disabled={!customKeyDraft.trim()}>
+        <Button variant="outline" size="sm" onClick={addCustomKey} disabled={!customKeyDraft.trim()}>
           <Icon name="add" className="me-1 h-3.5 w-3.5" />
           {t('settings.agents.page.permissionsEditor.actions.addKey')}
         </Button>

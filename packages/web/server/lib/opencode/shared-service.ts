@@ -240,10 +240,8 @@ export interface SharedServiceLifecycleTarget {
   setOpenCodePort: (port: number) => void;
   recordDiagnostic: (event: string) => void;
   syncToHmrState: () => void;
-  killProcessOnPort: (port: number | null) => Promise<void>;
   waitForPortRelease: (port: number | null, timeoutMs: number) => Promise<boolean>;
   setupProxy: () => void;
-  ensureOpenCodeApiPrefix: () => void;
   onOpenCodeRestarted?: (() => void) | null;
 }
 
@@ -254,12 +252,11 @@ export const attachSharedService = async (
 ) => {
   const endpoint = await connector.connect();
   if (stopManaged && target.state.openCodeProcess) {
-    const portToKill = target.state.openCodePort;
+    const portToRelease = target.state.openCodePort;
     await target.state.openCodeProcess.close();
     target.state.openCodeProcess = null;
     target.syncToHmrState();
-    await target.killProcessOnPort(portToKill);
-    await target.waitForPortRelease(portToKill, 5000);
+    await target.waitForPortRelease(portToRelease, 5000);
   }
   console.log(`Connected to shared OpenCode service at ${endpoint.origin}`);
   connector.useEndpointAuth(endpoint);
@@ -271,10 +268,7 @@ export const attachSharedService = async (
   target.state.lastOpenCodeError = null;
   target.state.openCodeNotReadySince = 0;
   target.syncToHmrState();
-  if (target.state.expressApp) {
-    target.setupProxy();
-    target.ensureOpenCodeApiPrefix();
-  }
+  if (target.state.expressApp) target.setupProxy();
   if (stopManaged || endpoint.replaced) {
     target.onOpenCodeRestarted?.();
   }

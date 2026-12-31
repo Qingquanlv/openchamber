@@ -1,10 +1,12 @@
-import { DEFAULT_SESSION_GOAL_MAX_AUTO_TURNS } from '@/lib/sessionGoalTurnLimit';
+import { DEFAULT_SESSION_GOAL_AUDIT_TIMEOUT_SECONDS, DEFAULT_SESSION_GOAL_MAX_AUTO_TURNS } from '@/lib/sessionGoalTurnLimit';
 import { EMPTY_NOTIFICATION_TEMPLATES } from '../utils/notificationTemplates';
 import { DEFAULT_MONO_FONT, DEFAULT_UI_FONT, DEFAULT_UI_FONT_WEIGHT } from '@/lib/fontOptions';
 import { getStoredMobileKeyboardMode } from '@/lib/mobileKeyboardMode';
 import { LIVE_BROWSER_TABS_DEFAULT } from '@/lib/browser/liveTabs';
 import { sanitizeWorkStatusSectionOrder } from '@/components/chat/work-status/sections';
 import { DEFAULT_DOCUMENT_ATTACH_BEHAVIOR, DEFAULT_LARGE_TEXT_PASTE_BEHAVIOR, DEFAULT_EDITOR_FONT_SIZE, DEFAULT_CONTEXT_EDITOR_TREE_WIDTH, DEFAULT_GIT_SIDEBAR_WIDTH, DEFAULT_WORKFLOWS_SIDEBAR_WIDTH } from './preferences';
+import { DEFAULT_SELECTION_QUICK_REPLIES } from '@/lib/selectionQuickReplies';
+import { DEFAULT_CHAT_LINE_HEIGHT } from '@/lib/typography';
 import type { UIStore } from './types';
 
 const LEFT_SIDEBAR_DEFAULT_WIDTH = 280;
@@ -15,6 +17,7 @@ export const createInitialUIState = (): Pick<UIStore,
   | 'parallelComposerRequest'
   | 'isSidebarOpen'
   | 'sidebarFoldedForExpandedZone'
+  | 'sidebarFoldedForSide'
   | 'sidebarWidth'
   | 'contextPanelByDirectory'
   | 'contextZoneReturnStack'
@@ -24,6 +27,8 @@ export const createInitialUIState = (): Pick<UIStore,
   | 'mobileWorkspaceHiddenTabs'
   | 'mobileWorkStatusHiddenSections'
   | 'contextSurfaceZones'
+  | 'sharedContextPanels'
+  | 'sharedPanelsFollowedChat'
   | 'contextEditorTreeVisible'
   | 'fileTreeSide'
   | 'contextEditorVisible'
@@ -31,6 +36,7 @@ export const createInitialUIState = (): Pick<UIStore,
   | 'gitSidebarWidth'
   | 'workflowsSidebarWidth'
   | 'contextZoneSizes'
+  | 'expandedContextZone'
   | 'contextZoneExpandedChatSizes'
   | 'workStatusExpandedSections'
   | 'messageQueueExpanded'
@@ -88,6 +94,7 @@ export const createInitialUIState = (): Pick<UIStore,
   | 'eventStreamStatus'
   | 'eventStreamHint'
   | 'showReasoningTraces'
+  | 'leadModelApprovalEnabled'
   | 'sessionRecapEnabled'
   | 'sessionSuggestionEnabled'
   | 'sessionWorkEnabled'
@@ -97,6 +104,8 @@ export const createInitialUIState = (): Pick<UIStore,
   | 'sessionGoalEnabled'
   | 'sessionGoalChecker'
   | 'sessionGoalMaxAutoTurns'
+  | 'sessionGoalAuditTimeout'
+  | 'sessionGoalAuditTimeoutSeconds'
   | 'sessionGoalDefaultBudgetEnabled'
   | 'sessionGoalDefaultBudget'
   | 'collapsibleThinkingBlocks'
@@ -105,6 +114,7 @@ export const createInitialUIState = (): Pick<UIStore,
   | 'autoDeleteEnabled'
   | 'autoSaveEnabled'
   | 'fileEditorWrapLines'
+  | 'fileEditorLineBlame'
   | 'confirmFileTreeMove'
   | 'layoutAnimations'
   | 'sidebarEdgePeekEnabled'
@@ -122,6 +132,7 @@ export const createInitialUIState = (): Pick<UIStore,
   | 'messageLimit'
   | 'fontSize'
   | 'chatFontSize'
+  | 'chatLineHeight'
   | 'globalDraftStarters'
   | 'terminalFontSize'
   | 'terminalShell'
@@ -146,6 +157,7 @@ export const createInitialUIState = (): Pick<UIStore,
   | 'customProviderLogos'
   | 'recentModels'
   | 'lastSelectedModel'
+  | 'lastSelectedModelOrigin'
   | 'recentAgents'
   | 'favoriteAgents'
   | 'recentEfforts'
@@ -158,6 +170,7 @@ export const createInitialUIState = (): Pick<UIStore,
   | 'diffFileTreeWidth'
   | 'walkthroughTocWidth'
   | 'gitChangesViewMode'
+  | 'gitChangesViewModeExplicit'
   | 'gitShowAllRepositories'
   | 'lastGitPanelScope'
   | 'toolJsonViewMode'
@@ -166,6 +179,7 @@ export const createInitialUIState = (): Pick<UIStore,
   | 'isImagePreviewOpen'
   | 'nativeNotificationsEnabled'
   | 'notificationMode'
+  | 'suppressMobilePushWhileDesktopActive'
   | 'notifyOnSubtasks'
   | 'dockBadgeEnabled'
   | 'alwaysShowScrollbars'
@@ -176,6 +190,7 @@ export const createInitialUIState = (): Pick<UIStore,
   | 'notifyOnWaitingOnYou'
   | 'notifyOnPullRequests'
   | 'notifyOnError'
+  | 'notifyOnSubagentErrors'
   | 'notifyOnQuestion'
   | 'notificationTemplates'
   | 'summarizeLastMessage'
@@ -217,6 +232,7 @@ export const createInitialUIState = (): Pick<UIStore,
   | 'agentMemoryViewedAt'
   | 'projectContextTab'
   | 'projectKnowledgePlanRequest'
+  | 'projectKnowledgeNoteRequest'
   | 'inputSpellcheckEnabled'
   | 'largeTextPasteBehavior'
   | 'documentAttachBehavior'
@@ -227,7 +243,8 @@ export const createInitialUIState = (): Pick<UIStore,
   | 'codeBlockLineWrap'
   | 'tableCellWrap'
   | 'copyMessagesAsPlainText'
-  | 'selectionApprovalText'
+  | 'imageExportTarget'
+  | 'selectionQuickReplies'
   | 'showToolFileIcons'
   | 'showTurnChangedFiles'
   | 'keepEarlierReplies'
@@ -244,7 +261,7 @@ export const createInitialUIState = (): Pick<UIStore,
   | 'promptNavigatorEnabled'
   | 'showSplitAssistantMessageActions'
   | 'allowPromptingSubagentSessions'
-  | 'savePastedImagesAsFiles'
+  | 'attachmentSaveMode'
   | 'snippetPickerEnabled'
   | 'keepModelOnAgentSwitch'
   | 'draftStartersVisible'
@@ -259,6 +276,7 @@ export const createInitialUIState = (): Pick<UIStore,
   parallelComposerRequest: null,
   isSidebarOpen: true,
   sidebarFoldedForExpandedZone: false,
+  sidebarFoldedForSide: null,
   sidebarWidth: LEFT_SIDEBAR_DEFAULT_WIDTH,
   contextPanelByDirectory: {},
   contextZoneReturnStack: {},
@@ -268,6 +286,8 @@ export const createInitialUIState = (): Pick<UIStore,
   mobileWorkspaceHiddenTabs: [],
   mobileWorkStatusHiddenSections: ['subagents'],
   contextSurfaceZones: {},
+  sharedContextPanels: null,
+  sharedPanelsFollowedChat: false,
   contextEditorTreeVisible: true,
   fileTreeSide: 'right',
   contextEditorVisible: true,
@@ -275,6 +295,7 @@ export const createInitialUIState = (): Pick<UIStore,
   gitSidebarWidth: DEFAULT_GIT_SIDEBAR_WIDTH,
   workflowsSidebarWidth: DEFAULT_WORKFLOWS_SIDEBAR_WIDTH,
   contextZoneSizes: {},
+  expandedContextZone: null,
   contextZoneExpandedChatSizes: {},
   workStatusExpandedSections: {},
   messageQueueExpanded: false,
@@ -332,6 +353,7 @@ export const createInitialUIState = (): Pick<UIStore,
   eventStreamStatus: 'idle',
   eventStreamHint: null,
   showReasoningTraces: true,
+  leadModelApprovalEnabled: true,
   sessionRecapEnabled: true,
   sessionSuggestionEnabled: true,
   sessionWorkEnabled: true,
@@ -341,6 +363,8 @@ export const createInitialUIState = (): Pick<UIStore,
   sessionGoalEnabled: true,
   sessionGoalChecker: 'small-model',
   sessionGoalMaxAutoTurns: DEFAULT_SESSION_GOAL_MAX_AUTO_TURNS,
+  sessionGoalAuditTimeout: 'default',
+  sessionGoalAuditTimeoutSeconds: DEFAULT_SESSION_GOAL_AUDIT_TIMEOUT_SECONDS,
   sessionGoalDefaultBudgetEnabled: false,
   sessionGoalDefaultBudget: 200_000,
   collapsibleThinkingBlocks: true,
@@ -349,6 +373,7 @@ export const createInitialUIState = (): Pick<UIStore,
   autoDeleteEnabled: false,
   autoSaveEnabled: true,
   fileEditorWrapLines: true,
+  fileEditorLineBlame: false,
   confirmFileTreeMove: true,
   layoutAnimations: true,
   sidebarEdgePeekEnabled: true,
@@ -366,6 +391,7 @@ export const createInitialUIState = (): Pick<UIStore,
   messageLimit: 200,
   fontSize: 100,
   chatFontSize: 100,
+  chatLineHeight: DEFAULT_CHAT_LINE_HEIGHT,
   globalDraftStarters: null,
   terminalFontSize: 14,
   terminalShell: 'auto',
@@ -390,6 +416,7 @@ export const createInitialUIState = (): Pick<UIStore,
   customProviderLogos: {},
   recentModels: [],
   lastSelectedModel: undefined,
+  lastSelectedModelOrigin: undefined,
   recentAgents: [],
   favoriteAgents: [],
   recentEfforts: {},
@@ -401,7 +428,8 @@ export const createInitialUIState = (): Pick<UIStore,
   diffFileListMode: 'flat',
   diffFileTreeWidth: 240,
   walkthroughTocWidth: 224,
-  gitChangesViewMode: 'flat',
+  gitChangesViewMode: 'tree',
+  gitChangesViewModeExplicit: false,
   gitShowAllRepositories: true,
   lastGitPanelScope: 'working',
   toolJsonViewMode: 'summary',
@@ -410,6 +438,7 @@ export const createInitialUIState = (): Pick<UIStore,
   isImagePreviewOpen: false,
   nativeNotificationsEnabled: false,
   notificationMode: 'hidden-only',
+  suppressMobilePushWhileDesktopActive: false,
   notifyOnSubtasks: true,
   dockBadgeEnabled: true,
   alwaysShowScrollbars: false,
@@ -420,6 +449,7 @@ export const createInitialUIState = (): Pick<UIStore,
   notifyOnWaitingOnYou: false,
   notifyOnPullRequests: true,
   notifyOnError: true,
+  notifyOnSubagentErrors: false,
   notifyOnQuestion: true,
   notificationTemplates: {
     completion: { ...EMPTY_NOTIFICATION_TEMPLATES.completion },
@@ -468,6 +498,7 @@ export const createInitialUIState = (): Pick<UIStore,
   agentMemoryViewedAt: {},
   projectContextTab: 'notes',
   projectKnowledgePlanRequest: null,
+  projectKnowledgeNoteRequest: null,
   inputSpellcheckEnabled: false,
   largeTextPasteBehavior: DEFAULT_LARGE_TEXT_PASTE_BEHAVIOR,
   documentAttachBehavior: DEFAULT_DOCUMENT_ATTACH_BEHAVIOR,
@@ -478,7 +509,8 @@ export const createInitialUIState = (): Pick<UIStore,
   codeBlockLineWrap: true,
   tableCellWrap: true,
   copyMessagesAsPlainText: true,
-  selectionApprovalText: '',
+  imageExportTarget: 'file',
+  selectionQuickReplies: [...DEFAULT_SELECTION_QUICK_REPLIES],
   showToolFileIcons: true,
   showTurnChangedFiles: false,
   keepEarlierReplies: true,
@@ -495,7 +527,7 @@ export const createInitialUIState = (): Pick<UIStore,
   promptNavigatorEnabled: true,
   showSplitAssistantMessageActions: false,
   allowPromptingSubagentSessions: false,
-  savePastedImagesAsFiles: false,
+  attachmentSaveMode: 'none',
   snippetPickerEnabled: true,
   keepModelOnAgentSwitch: false,
   draftStartersVisible: true,

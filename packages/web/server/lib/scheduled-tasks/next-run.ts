@@ -54,13 +54,6 @@ const resolveScheduleTimes = (schedule: { times?: string[]; time?: string }) => 
   return Array.from(new Set(times)).sort((a, b) => a.localeCompare(b));
 };
 
-const weekdayAsZeroBased = (dateTime: DateTime | null) => {
-  if (!dateTime) {
-    return null;
-  }
-  return dateTime.weekday % 7;
-};
-
 export const computeNextRunAt = (task: { enabled: boolean; schedule?: ScheduleInput } | null | undefined, nowMs = Date.now()) => {
   if (!task?.enabled) {
     return null;
@@ -115,10 +108,7 @@ export const computeNextRunAt = (task: { enabled: boolean; schedule?: ScheduleIn
 
     for (let dayOffset = 0; dayOffset <= 14; dayOffset += 1) {
       const dayCandidate = now.plus({ days: dayOffset });
-      const zeroBasedWeekday = weekdayAsZeroBased(dayCandidate);
-      if (zeroBasedWeekday === null || !weekdaysSet.has(zeroBasedWeekday)) {
-        continue;
-      }
+      if (!weekdaysSet.has(dayCandidate.weekday % 7)) continue;
       for (const time of times) {
         const withTime = applyTimeToDate(dayCandidate, time);
         if (!withTime || !withTime.isValid) {
@@ -174,4 +164,10 @@ export const sameSchedule = (a: ScheduledTask, b: ScheduledTask) => JSON.stringi
 export const unstartedRunAt = (task: ScheduledTask, nowMs = Date.now()) => {
   const due = computeNextRunAt(task, nowMs - 2 * TASK_DUE_SLACK_MS);
   return due !== null && due > nowMs - TASK_DUE_SLACK_MS && due === task.state.nextRunAt && due !== task.state.lastScheduledFor ? due : null;
+};
+
+export const imminentFutureRunAt = (task: ScheduledTask, nowMs = Date.now()) => {
+  if (task.schedule.kind === 'cron') return null;
+  const due = computeNextRunAt(task, nowMs - TASK_DUE_SLACK_MS);
+  return due !== null && due > nowMs && due <= nowMs + TASK_DUE_SLACK_MS && due !== task.state.lastScheduledFor ? due : null;
 };

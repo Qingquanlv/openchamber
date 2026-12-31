@@ -316,6 +316,11 @@ not mutate the repository. No recovery path plans or executes an operation. This
 includes checkout hydration: a restored reference is queried by ID and never
 resumed automatically.
 
+The optional push in Commit and switch carries its original server visit through
+destination choice, planning, and the final pre-execute durability write. An
+execute request already sent can finish on its server. Its recorded reference
+remains available for read-only recovery if the old visit cannot settle it.
+
 The versioned `sessionStorage` record contains at most 64 references. Each holds
 the operation ID and kind, server runtime identity, repository ID, and SHA-256
 digests of the client runtime key and immutable public target. New records also
@@ -479,6 +484,11 @@ Invariants:
   without dropping the provider, and nothing renders the marker yet. VS Code
   has no OpenChamber event stream and an empty provider list, so it never
   shows extension providers.
+- On window focus, the hook rechecks registered service-login hosts that last
+  reported disconnected. If a status read is already pending, focus requests
+  one follow-up only when that read still reports disconnected. The auth store
+  drops the follow-up if the read or runtime was superseded, or the host was
+  removed. The pending read may have sampled the service before sign-in.
 - A refresh that answers the list already held keeps the held `ordered` and
   `byId` objects (and the auth store keeps an unchanged `identities` array), so
   a reconnect or resume does not rebuild every sidebar row's link matcher.
@@ -622,8 +632,8 @@ anywhere under `packages/ui/src`).
 - `terminology.changeRequest: 'change'` words every change-request message
   through `changeRequestCopy` and the term-suffixed key families.
 - `features.reviewModel`: `reviewLabelsOf(descriptor, context)`
-  (`reviewLabels.ts`) is what the board reviews on. A verdict host gets one
-  implicit `approval` label, so `SourceBoardReply` keeps its two buttons and
+  (`reviewLabels.ts`) is what the board reviews on. On a verdict host
+  `SourceBoardReply` keeps its two buttons and
   sends `{ verdict, body }`; a votes host gets the labels its change's context
   names (`voteLabels`), drawn by `SourceBoardVotes` with the values this
   account may cast, and sends `{ votes, body }`. Votes go on the latest
@@ -671,12 +681,12 @@ anywhere under `packages/ui/src`).
 - Settings field kinds `username` and `http-password`: the card asks for both
   and sends the username with the token (`authSetToken(…, { username })`).
 
-### Why the verdict hosts' review goes through an implicit label
+### Why verdicts and votes stay separate review models
 
 One label model for both kinds of host would have changed the buttons, the
-wire and the stored digests of every existing host. The implicit `approval`
-label keeps the verdict branch exactly as it was, and votes stay a branch of
-their own that only a votes host reaches.
+wire and the stored digests of every existing host. The verdict branch stays
+exactly as it was, and votes are a branch of their own that only a votes host
+reaches.
 
 ### Why votes go on the latest revision only
 

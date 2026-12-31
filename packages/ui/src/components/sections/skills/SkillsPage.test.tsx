@@ -1,5 +1,6 @@
 import { afterAll, afterEach, expect, spyOn, test } from 'bun:test';
 import { Window } from 'happy-dom';
+import { skillDeletionTarget } from './skillLocations';
 
 const browser = new Window({ url: 'http://localhost/' });
 Object.assign(globalThis, {
@@ -7,6 +8,7 @@ Object.assign(globalThis, {
   customElements: browser.customElements, localStorage: browser.localStorage, sessionStorage: browser.sessionStorage,
   HTMLTextAreaElement: browser.HTMLTextAreaElement, Text: browser.Text, NodeList: browser.NodeList,
   Event: browser.Event, FocusEvent: browser.FocusEvent, KeyboardEvent: browser.KeyboardEvent,
+  MouseEvent: browser.MouseEvent, PointerEvent: browser.PointerEvent, DOMRect: browser.DOMRect,
   Node: browser.Node, Element: browser.Element, HTMLElement: browser.HTMLElement,
   MutationObserver: browser.MutationObserver, ResizeObserver: browser.ResizeObserver,
   getComputedStyle: browser.getComputedStyle.bind(browser),
@@ -31,12 +33,13 @@ const { ThemeSystemContext } = await import('@/contexts/theme-system-context');
 const { getDefaultTheme } = await import('@/lib/theme/themes');
 const { EditorView } = await import('@codemirror/view');
 const { SkillsPage } = await import('./SkillsPage');
+const { SkillsSidebar } = await import('./SkillsSidebar');
 const theme = getDefaultTheme(false);
 const noThemeChange = (): never => { throw new Error('Unexpected theme change'); };
 const themeContext = {
   currentTheme: theme, availableThemes: [theme], customThemeIds: [], customThemesLoading: false,
   setTheme: noThemeChange, reloadCustomThemes: noThemeChange, importTheme: noThemeChange, deleteImportedTheme: noThemeChange,
-  isSystemPreference: false, setSystemPreference: noThemeChange, themeMode: 'light', setThemeMode: noThemeChange,
+  themeMode: 'light', setThemeMode: noThemeChange,
   lightThemeId: theme.metadata.id, darkThemeId: getDefaultTheme(true).metadata.id,
   setLightThemePreference: noThemeChange, setDarkThemePreference: noThemeChange,
 } satisfies import('@/contexts/theme-system-context').ThemeContextValue;
@@ -50,6 +53,17 @@ afterEach(async () => {
 afterAll(() => {
   fetchSpy.mockRestore();
   browser.close();
+});
+
+test('skill deletion addresses only the selected installation and rejects stale project rows', () => {
+  const skill = { id: 'one', name: 'one', path: '/repo/.agents/skills/one/SKILL.md', scope: 'project', source: 'agents' } as const;
+  expect(skillDeletionTarget(skill, '/repo')).toEqual({
+    name: 'one', directory: '/repo', location: { scope: 'project', source: 'agents' },
+  });
+  expect(skillDeletionTarget(skill, '/other')).toBeNull();
+  expect(skillDeletionTarget({ ...skill, name: 'other' }, '/repo')).toBeNull();
+  expect(skillDeletionTarget({ ...skill, scope: 'user', path: '/home/me/.agents/skills/one/SKILL.md' }, '/repo')?.location)
+    .toEqual({ scope: 'user', source: 'agents' });
 });
 
 test('skill refresh preserves newer editor text while a save is pending and switches entities', async () => {
@@ -249,4 +263,23 @@ test('Close writes a supporting file only after it loaded and was edited', async
   expect(dialog() === null).toBe(true);
   expect(writes.length).toBe(3);
   fetchSpy.mockImplementation(baseFetch);
+});
+
+test('duplicating a skill opens a draft with its description and instructions', async () => {
+  const skill = { id: 'one', name: 'one', path: '/test/one/SKILL.md', scope: 'user', source: 'opencode' } satisfies import('@/stores/useSkillsStore').DiscoveredSkill;
+  let opened = 0;
+  useSkillsStore.setState({ selectedSkillName: null, skillDraft: null, skills: [skill], skillsByDirectory: { __default__: [skill], '/test': [skill] },
+    loadSkills: async () => true,
+    getSkillDetail: async (name) => ({ name, sources: { md: { exists: true, path: skill.path, dir: '/test/one', fields: ['description', 'instructions'], supportingFiles: [], description: 'Original description', instructions: 'Original body' } } }),
+  });
+  await act(async () => root.render(<I18nProvider><ThemeSystemContext.Provider value={themeContext}><SkillsSidebar onItemSelect={() => { opened += 1; }} /></ThemeSystemContext.Provider></I18nProvider>));
+  const row = [...container.querySelectorAll<HTMLElement>('.group')].find((node) => node.textContent?.includes('one'));
+  if (!row) throw new Error('Skill row missing');
+  await act(async () => { row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })); });
+  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((node) => node.textContent?.includes('Duplicate'));
+  if (!item) throw new Error('Duplicate action missing');
+  await act(async () => { item.click(); });
+  expect(useSkillsStore.getState().skillDraft).toMatchObject({ name: 'one-copy', description: 'Original description', instructions: 'Original body' });
+  expect(useSkillsStore.getState().selectedSkillName).toBe('one-copy');
+  expect(opened).toBe(1);
 });

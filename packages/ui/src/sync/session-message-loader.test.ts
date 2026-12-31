@@ -560,6 +560,49 @@ describe("SessionMessageLoader", () => {
     childStores.disposeAll()
   })
 
+  test("seeks a human prompt across scheduled pages in one prepend and leaves the next cursor intact", async () => {
+    const target = { directory: "/repo", sessionID: "seek" }
+    const { childStores, loader } = createLoader(async ({ sessionID, cursor }) => {
+      const n = Number(cursor ?? 20)
+      return response(Array.from({ length: 10 }, (_, i) => createRecord(sessionID, `${n}:${i}`, n * 10 + i)), String(n - 1))
+    })
+    await loader.ensure(target)
+    const store = childStores.getChild(target.directory)!
+    let published = 0
+    const stop = store.subscribe((state, previous) => {
+      if (state.message.seek !== previous.message.seek) published++
+    })
+    await loader.loadOlder(target, (message) => message.id === "2:1")
+    stop()
+    expect(published).toBe(1)
+    expect(store.getState().message.seek?.length).toBe(190)
+    expect(store.getState().message.seek?.[0].id).toBe("2:0")
+    expect(loader.getSnapshot(target).cursor).toBe("1")
+    loader.dispose()
+    childStores.disposeAll()
+  })
+
+  test("a failed seek keeps aligned pages and retries from their cursor", async () => {
+    const target = { directory: "/repo", sessionID: "seek-retry" }
+    let offline = true
+    const { childStores, loader } = createLoader(async ({ sessionID, cursor }) => {
+      if (!cursor) return response(Array.from({ length: 10 }, (_, i) => createRecord(sessionID, `tail${i}`, i + 3)), "middle")
+      if (cursor === "middle") return response([createRecord(sessionID, "wake", 2)], "oldest")
+      if (offline) return failure(403, "access denied")
+      return response([createRecord(sessionID, "human", 1)])
+    })
+    await loader.ensure(target, { reason: "prefetch" })
+    const human = (message: Message) => message.id === "human"
+    await loader.loadOlder(target, human)
+    expect(loader.getSnapshot(target)).toMatchObject({ status: "error", cursor: "oldest", complete: false })
+    offline = false
+    await loader.loadOlder(target, human)
+    expect(childStores.getChild(target.directory)?.getState().message[target.sessionID]?.slice(0, 3).map((message) => message.id))
+      .toEqual(["human", "wake", "tail0"])
+    loader.dispose()
+    childStores.disposeAll()
+  })
+
   test("records only completed replies from older pages and retains their provenance after a trim", async () => {
     const target = { directory: "/repo", sessionID: "session-a" }
     const answer = (id: string, created: number) => ({
@@ -1408,6 +1451,31 @@ describe("cold history window", () => {
     expect(sparse.requests.map((request) => request.limit)).toEqual([200, 100])
     expect(sparse.held).toBe(250)
     expect(sparse.turns).toBe(10)
+  })
+
+  test("a first page that reaches a prompt shows while the rest of the window loads", async () => {
+    const target = { directory: "/repo", sessionID: "session-early" }
+    const server = createHistoryServer(target.sessionID)
+    server.append(600, 25)
+    let answerOlder = () => {}
+    const olderWaits = new Promise<void>((resolve) => { answerOlder = resolve })
+    let shownFirst: string[] = []
+    const { childStores, loader } = createLoader(async (options) => {
+      if (options.cursor) {
+        shownFirst = loader.coversHistory(target) ? messageIDs(childStores, target) : []
+        await olderWaits
+      }
+      return server.getPage(options)
+    })
+    const load = loader.ensure(target, { reason: "navigation" })
+    answerOlder()
+    await load
+    const held = messageIDs(childStores, target)
+    expect(shownFirst).toHaveLength(200)
+    expect(held).toHaveLength(250)
+    expect(held.slice(-200)).toEqual(shownFirst)
+    loader.dispose()
+    childStores.disposeAll()
   })
 
   test("ten turns within 200 records open after one request", async () => {

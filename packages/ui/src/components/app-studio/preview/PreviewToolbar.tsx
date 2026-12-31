@@ -147,8 +147,8 @@ export const PreviewToolbar: React.FC<PreviewToolbarProps> = ({
         <Button
           size="icon"
           variant="ghost"
-          aria-label={t('contextPanel.preview.actions.reload')}
-          title={t('contextPanel.preview.actions.reload')}
+          aria-label={t('contextPanel.browser.reload')}
+          title={t('contextPanel.browser.reload')}
           data-preview-refresh="true"
           onClick={onRefresh}
           className="oc-quiet-icon size-7 rounded-lg"

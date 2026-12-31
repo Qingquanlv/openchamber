@@ -16,7 +16,6 @@ import { fileURLToPath } from 'node:url';
 
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 
-const NEGATIVE_DNS = new URL('../../../test/negative-dns.mjs', import.meta.url).href;
 const PROGRAM = fileURLToPath(new URL('./gatekeeper-program.cjs', import.meta.url));
 const SECRET = 'sk-the-real-key-the-space-never-sees';
 // TEST-NET-3, reserved for documentation and not on our block list, so a decision can be `allow`
@@ -72,7 +71,7 @@ const freePort = () => new Promise((resolve) => {
 const startGatekeeper = async (tail) => {
   for (let attempt = 1; ; attempt += 1) {
     const ports = { corridor: await freePort(), window: await freePort(), control: await freePort() };
-    const child = spawn(process.execPath, ['--import', NEGATIVE_DNS, PROGRAM, '127.0.0.1', String(ports.corridor), String(ports.window), String(ports.control), ...tail], { stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(process.execPath, [PROGRAM, '127.0.0.1', String(ports.corridor), String(ports.window), String(ports.control), ...tail], { stdio: ['ignore', 'pipe', 'pipe'] });
     let output = '';
     const keep = (chunk) => { output = `${output}${chunk}`.slice(-4_000); };
     child.stdout.on('data', keep);
@@ -341,17 +340,11 @@ describe('gatekeeper program', () => {
       expect((await decisionFor('blocked.test')).decision).toMatch(/^deny:unresolved:/);
     });
 
-    it('resolves the name itself before it decides anything about the address', async () => {
+    it('allows port 443 only here too, so a space can attack nothing else from the user\'s address', async () => {
       // The two halves of the rebinding defence are covered apart: that a name passes the name
       // rules and is then resolved, and that the resolved address is judged. Both are below,
       // against the rules directly. The join, a public name that resolves to 127.0.0.1, needs a
       // resolver that answers, so it lives in the escape suite with `localtest.me`.
-      const at = await journalMark();
-      await tunnelTo('blocked.test:443');
-      expect(await decisionFor('blocked.test', at)).toMatchObject({ decision: expect.stringMatching(/^deny:unresolved:/) });
-    });
-
-    it('allows port 443 only here too, so a space can attack nothing else from the user\'s address', async () => {
       // `.test` never resolves, so 443 comes back as the decision after the name and port rules
       // have passed. Every other port is refused before any of that.
       const at = await journalMark();
@@ -983,15 +976,6 @@ describe('gatekeeper program', () => {
       expect((await control('POST', '/network')).status).toBe(400);
       expect((await control('GET', '/health')).status).toBe(200);
     });
-
-    it('records an unresolved name after the network policy permits the request', async () => {
-      await control('POST', '/network', { mode: 'open', domains: [] });
-      const at = await journalMark();
-      connect('CONNECT one.example.test:443 HTTP/1.1', { keepOpen: true, wait: 500 });
-      const decision = await decisionFor('one.example.test', at);
-      // The failure record is covered where a host does resolve: the escape suite.
-      expect(decision.decision).toMatch(/^deny:unresolved:/);
-    }, 30_000);
 
     it('keeps the journal readable however long the space makes its request targets', async () => {
       // A plain proxy request carries its target in the request line, up to the 16 KiB header cap.

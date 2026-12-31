@@ -10,8 +10,10 @@ import { isSessionInWork } from '@/lib/sessionWorkMetadata';
 import { sidebarOpensVSCodeSessionTabs } from '@/lib/vscodeBootstrap';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { isChatCoveredByPage, useUIStore } from '@/stores/useUIStore';
+import { guardGuestPageLeave } from '@/lib/guests/page-dirty';
 import { setSessionWorkState } from '@/sync/session-actions';
 import { settleRunningOperatorChildren } from '@/sync/operator-children-done';
+import { useHighlightedSession } from '@/sync/session-select';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import type { SessionNode } from '../types';
 import { normalizePath } from '../utils';
@@ -32,7 +34,7 @@ export function useRunWork(run: MultiRunSummary, laneNodes: readonly SessionNode
   const { t } = useI18n();
   const vscodeApi = React.useContext(RuntimeAPIContext)?.vscode;
   const overviewKey = useUIStore((state) => state.runOverviewKey);
-  const showsMember = useSessionUIStore((state) => state.currentSessionId !== null && run.memberIds.includes(state.currentSessionId));
+  const showsMember = useHighlightedSession((id) => id !== null && run.memberIds.includes(id));
   const chatCovered = useUIStore(isChatCoveredByPage);
   const isActive = overviewKey === run.key || (!chatCovered && showsMember);
   const sessionWorkEnabled = useUIStore((state) => state.sessionWorkEnabled);
@@ -62,9 +64,11 @@ export function useRunWork(run: MultiRunSummary, laneNodes: readonly SessionNode
       void vscodeApi.executeCommand('openchamber.openSessionInEditor', fusionId, title);
       return;
     }
-    useUIStore.getState().closeMainSurfaces();
-    useSessionUIStore.getState().setCurrentSession(fusionId, useGlobalSessionsStore.getState().entityById.get(fusionId)?.directory ?? null);
-    onNavigate();
+    guardGuestPageLeave(() => {
+      useUIStore.getState().closeMainSurfaces();
+      useSessionUIStore.getState().setCurrentSession(fusionId, useGlobalSessionsStore.getState().entityById.get(fusionId)?.directory ?? null);
+      onNavigate();
+    });
   };
   const toggleWork = async (): Promise<void> => {
     if (busy) return;

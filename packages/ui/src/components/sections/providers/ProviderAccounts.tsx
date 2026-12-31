@@ -1,7 +1,7 @@
 import React from 'react';
 import type { IntegrationConnection as ConnectionInfo } from '@/lib/opencode/model';
 import { SETTINGS_ICON_BUTTON_CLASS } from '@/components/sections/shared/SettingsSection';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
   DropdownMenu,
@@ -16,6 +16,8 @@ import { getCurrentIntlLocale, useI18n } from '@/lib/i18n';
 import { ascendingIdCreatedAt } from '@/lib/opencode/ids';
 import { openExternalUrl } from '@/lib/url';
 import { cn } from '@/lib/utils';
+import { ClaudeTerminalSignInButton } from './ClaudeTerminalSignInButton';
+import type { ClaudeTerminalSignIn } from './claudeAgentLogin';
 import { connectionNeedsAuth, type AccountRenewState, type CredentialConnection } from './providerAuth';
 
 interface ProviderAccountsProps {
@@ -33,6 +35,7 @@ interface ProviderAccountsProps {
   onRemove: (account: CredentialConnection) => void;
   onRenew?: (account: CredentialConnection) => void;
   onReauthenticate?: (account: CredentialConnection, methodID?: string) => void;
+  terminalSignIn?: ClaudeTerminalSignIn | null;
 }
 
 const METHOD_LABEL_KEYS = {
@@ -101,7 +104,7 @@ const SignInAgainButton: React.FC<{ connection: ConnectionInfo; account: string 
   return (
     <Button
       variant="outline"
-      size="xs"
+      size="sm"
       onClick={() => { void openExternalUrl(url); }}
       aria-label={t('settings.providers.accounts.signInAria', { account })}
     >
@@ -146,10 +149,10 @@ const RenameField: React.FC<{
           }
         }}
         aria-label={t('settings.providers.accounts.nameAria')}
-        className="h-8 max-w-[18rem]"
+        className="max-w-[18rem]"
       />
-      <Button type="submit" size="xs">{t('settings.providers.accounts.save')}</Button>
-      <Button type="button" variant="ghost" size="xs" onClick={onCancel}>
+      <Button type="submit" size="sm">{t('settings.providers.accounts.save')}</Button>
+      <Button type="button" variant="ghost" size="sm" onClick={onCancel}>
         {t('settings.providers.page.actions.cancel')}
       </Button>
     </form>
@@ -171,6 +174,7 @@ export const ProviderAccounts: React.FC<ProviderAccountsProps> = ({
   onRemove,
   onRenew,
   onReauthenticate,
+  terminalSignIn = null,
 }) => {
   const { t } = useI18n();
   const [renamingId, setRenamingId] = React.useState<string | null>(null);
@@ -203,7 +207,8 @@ export const ProviderAccounts: React.FC<ProviderAccountsProps> = ({
           && !hasExternalSignInUrl
           && replacingId !== connection.id
           && Boolean(onReauthenticate)
-          && (renewState?.status === 'needs_signin' || renewState?.status === 'unsupported');
+          && (renewState?.status === 'needs_signin' || renewState?.status === 'unsupported'
+            || (!onRenew && connectionNeedsAuth(connection)));
         const showCheckRenew = connection.method === 'oauth'
           && !hasExternalSignInUrl
           && replacingId !== connection.id
@@ -214,11 +219,12 @@ export const ProviderAccounts: React.FC<ProviderAccountsProps> = ({
         const methodLabel = unused
           ? t(labelKeys.unused)
           : added ? t(labelKeys.added, { date: added }) : t(labelKeys.plain);
+        const terminalSignInHere = terminalSignIn?.account.id === connection.id ? terminalSignIn : null;
         const methodIcon = connection.method === 'oauth' ? 'user-3' : connection.method === 'external' ? 'terminal-box' : 'key';
 
         return (
           <ContextMenu key={connection.id} disabled={busy || renamingId === connection.id}>
-          <ContextMenuTrigger render={<div className={cn('flex min-w-0 items-center gap-3 py-2.5', unused && 'opacity-60')} />}>
+          <ContextMenuTrigger render={<div className={cn('flex min-w-0 items-center gap-3 py-2.5', terminalSignInHere && 'max-sm:flex-wrap', unused && 'opacity-60')} />}>
             <AccountTile icon={methodIcon} />
             {renamingId === connection.id ? (
               <RenameField
@@ -231,7 +237,7 @@ export const ProviderAccounts: React.FC<ProviderAccountsProps> = ({
               />
             ) : (
               <>
-                <div className="min-w-0 flex-1">
+                <div className={cn('min-w-0 flex-1', terminalSignInHere && 'max-sm:basis-40')}>
                   <div className="flex min-w-0 items-center gap-2">
                     <span dir="auto" className="truncate typography-ui-label font-medium text-foreground">{connection.label}</span>
                     {showActive && active ? (
@@ -243,13 +249,14 @@ export const ProviderAccounts: React.FC<ProviderAccountsProps> = ({
                   <AccountSubtitle connection={connection} fallback={methodLabel} renewState={renewState} />
                 </div>
                 <SignInAgainButton connection={connection} account={connection.label} />
+                {terminalSignInHere ? <ClaudeTerminalSignInButton signIn={terminalSignInHere} disabled={busy} /> : null}
                 {showInPlaceSignIn && onReauthenticate ? (
                   <Button
                     variant="outline"
-                    size="xs"
+                    size="sm"
                     disabled={busy}
-                    className="!font-normal shrink-0"
-                    onClick={() => onReauthenticate(connection, renewState?.methodID)}
+                    className="shrink-0"
+                    onClick={() => onReauthenticate(connection, renewState && 'methodID' in renewState ? renewState.methodID : undefined)}
                     aria-label={t('settings.providers.accounts.signInAria', { account: connection.label })}
                   >
                     {t('settings.providers.accounts.signInAgain')}
@@ -258,27 +265,27 @@ export const ProviderAccounts: React.FC<ProviderAccountsProps> = ({
                 {showCheckRenew && onRenew ? (
                   <Button
                     variant="outline"
-                    size="xs"
+                    size="sm"
                     disabled={busy}
-                    className="!font-normal shrink-0"
+                    aria-busy={isRenewing}
+                    className="shrink-0"
                     onClick={() => onRenew(connection)}
                     aria-label={t('settings.providers.accounts.checkRenewAria', { account: connection.label })}
                   >
-                    {isRenewing ? <Icon name="loader-4" className="size-3.5 animate-spin" /> : null}
-                    {t('settings.providers.accounts.checkRenew')}
+                    <ButtonFeedback state={isRenewing ? 'pending' : null}>{t('settings.providers.accounts.checkRenew')}</ButtonFeedback>
                   </Button>
                 ) : null}
                 {canSwitch && !active && !unused ? (
                   <Button
                     variant="outline"
-                    size="xs"
+                    size="sm"
                     disabled={busy}
-                    className="!font-normal shrink-0"
+                    aria-busy={busyId === connection.id}
+                    className="shrink-0"
                     onClick={() => onActivate(connection)}
                     aria-label={t('settings.providers.accounts.useAria', { account: connection.label })}
                   >
-                    {busyId === connection.id ? <Icon name="loader-4" className="size-3.5 animate-spin" /> : null}
-                    {t('settings.providers.accounts.use')}
+                    <ButtonFeedback state={busyId === connection.id ? 'pending' : null}>{t('settings.providers.accounts.use')}</ButtonFeedback>
                   </Button>
                 ) : null}
                 <DropdownMenu>

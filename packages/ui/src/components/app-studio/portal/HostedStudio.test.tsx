@@ -190,7 +190,7 @@ describe('HostCapabilities & Hosted Studio', () => {
     const { useAccountStoreConnection } = await import('@/hooks/useAccountStoreConnection');
     const { useAccountConsentRequest } = await import('@/hooks/useAccountConsentRequest');
     const { useReceivedPagesStore } = await import('@/components/chat/sharePages/received/receivedPagesStore');
-    const { useWaitingAnswersStore } = await import('@/components/chat/sharePages/waitingAnswersStore');
+    const { useSentPagesStore } = await import('@/components/chat/sharePages/sentPagesStore');
     const disabled = document.createElement('meta');
     disabled.name = 'app-studio-disabled-services';
     disabled.content = 'accounts shared-pages';
@@ -217,7 +217,7 @@ describe('HostCapabilities & Hosted Studio', () => {
       await flushUi();
       expect(paths.filter((path) => services.has(path))).toEqual([]);
       expect(useReceivedPagesStore.getState().turnedOff).toBe(true);
-      expect(useWaitingAnswersStore.getState().turnedOff).toBe(true);
+      expect(useSentPagesStore.getState().turnedOff).toBe(true);
     } finally {
       disabled.remove();
     }

@@ -5,6 +5,7 @@ import { MobileSheetRow } from '@/components/ui/MobileSheetList';
 
 const studioActions = new Set([
     'copy', 'select-messages', 'share-image', 'revert',
+    'chat.revert.actions.conversationOnly', 'chat.revert.actions.conversationAndFiles',
     'steer-edit', 'steer-queue', 'steer-delete',
 ]);
 

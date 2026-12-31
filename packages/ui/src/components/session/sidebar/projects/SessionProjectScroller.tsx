@@ -19,6 +19,7 @@ import { sessionEvents } from '@/lib/sessionEvents';
 import { CHAT_DRAFT_PROJECT_ID } from '@/lib/chatDirectories';
 import { useSessionFoldersStore } from '@/stores/useSessionFoldersStore';
 import { useUIStore } from '@/stores/useUIStore';
+import { guardGuestPageLeave } from '@/lib/guests/page-dirty';
 import { useChildStoreManager } from '@/sync/sync-context';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import { useProjectFileManager } from '@/hooks/useProjectFileManager';
@@ -45,7 +46,7 @@ import { SortableSidebarSection } from './SortableSidebarSection';
 import { sectionDragId, sectionIdOfRow } from './sectionDrag';
 import { sessionDetailedRowPaddingLeft, sessionTreeTextInset } from '../sessions/sessionTreeGeometry';
 import { FolderFailureText } from '../list/FolderFailureText';
-import { SessionSidebarActivityHeader, SessionSidebarCaption, SessionSidebarDateHeading } from '../sessionSidebarHeaderPresentation';
+import { SessionSidebarActivityHeader, SessionSidebarCaption, SessionSidebarComputerHeading, SessionSidebarDateHeading } from '../sessionSidebarHeaderPresentation';
 import { ACTIVITY_TITLE_KEY, isBuiltinActivityKey } from '../sessionSidebarActivityLabels';
 import { useSidebarPages } from '../pages/useSidebarPages';
 import { SidebarPageRow } from '../pages/SidebarPageRow';
@@ -131,7 +132,7 @@ export type SessionProjectScrollerActions = {
   toggleProject: (id: string) => void;
   setActiveProjectIdOnly: (id: string) => void;
   setSessionSwitcherOpen: (open: boolean) => void;
-  openNewSessionDraft: (options?: { selectedProjectId?: string | null; directoryOverride?: string | null; preserveDirectoryOverride?: boolean; targetFolderId?: string; target?: 'chat' | 'project'; lead?: boolean }) => void;
+  openNewSessionDraft: (options?: { selectedProjectId?: string | null; directoryOverride?: string | null; preserveDirectoryOverride?: boolean; targetFolderId?: string; target?: 'chat' | 'project'; lead?: boolean; preferLastUsedMachine?: boolean }) => void;
   openNewWorktreeDialog: (project: { id: string; path: string }) => void;
   openWorktreesPage: (id: string) => void;
   openProjectEditDialog: (id: string) => void;
@@ -303,7 +304,7 @@ function SessionProjectScrollerComponent({ model, view, actions }: SessionProjec
     const groups = new Map<string, string>();
     let caption = PROJECTS_SORT_GROUP;
     for (const row of model.rowModel.rows) {
-      if (row.kind === 'caption') caption = row.caption;
+      if (row.kind === 'caption' && !row.computer) caption = row.caption;
       else if (row.kind === 'project-header') groups.set(row.section.project.id, caption);
     }
     return groups;
@@ -375,9 +376,11 @@ function SessionProjectScrollerComponent({ model, view, actions }: SessionProjec
             : null}
           onToggle={() => toggleActivityZone(row, { model, actions })}
           onNewChat={() => {
-            useUIStore.getState().closeMainSurfaces();
-            if (view.mobileVariant) actions.setSessionSwitcherOpen(false);
-            actions.openNewSessionDraft({ selectedProjectId: CHAT_DRAFT_PROJECT_ID, directoryOverride: null });
+            guardGuestPageLeave(() => {
+              useUIStore.getState().closeMainSurfaces();
+              if (view.mobileVariant) actions.setSessionSwitcherOpen(false);
+              actions.openNewSessionDraft({ selectedProjectId: CHAT_DRAFT_PROJECT_ID, directoryOverride: null });
+            });
           }}
         />
       </CrossfadeZoneHeader>);
@@ -390,7 +393,7 @@ function SessionProjectScrollerComponent({ model, view, actions }: SessionProjec
       return <SortableProjectItem
         id={project.id}
         sortGroup={sortGroup}
-        disabled={model.singleProjectMode || model.state.editingId !== null
+        disabled={model.singleProjectMode || model.state.editingId !== null || row.underMachine
           || (sortGroup === PROJECTS_SORT_GROUP && (!registered || view.projectSortOrder !== 'manual'))}
         projectLabel={label}
         projectDescription={formatPathForDisplay(machinePathOf(project.normalizedPath), view.homeDirectory)}
@@ -417,7 +420,7 @@ function SessionProjectScrollerComponent({ model, view, actions }: SessionProjec
             setActiveProjectIdOnly: actions.setActiveProjectIdOnly,
             setSessionSwitcherOpen: actions.setSessionSwitcherOpen,
           });
-          actions.openNewSessionDraft({ selectedProjectId: project.id, directoryOverride: project.normalizedPath });
+          actions.openNewSessionDraft({ selectedProjectId: project.id, directoryOverride: project.normalizedPath, preferLastUsedMachine: true });
         }}
         onNewLead={isVSCodeRuntime() ? undefined : () => {
           prepareSessionProjectAction({
@@ -427,7 +430,7 @@ function SessionProjectScrollerComponent({ model, view, actions }: SessionProjec
             setActiveProjectIdOnly: actions.setActiveProjectIdOnly,
             setSessionSwitcherOpen: actions.setSessionSwitcherOpen,
           });
-          actions.openNewSessionDraft({ selectedProjectId: project.id, directoryOverride: project.normalizedPath, lead: true });
+          actions.openNewSessionDraft({ selectedProjectId: project.id, directoryOverride: project.normalizedPath, lead: true, preferLastUsedMachine: true });
         }}
         onNewWorktreeSession={() => {
           prepareSessionProjectAction({
@@ -495,7 +498,7 @@ function SessionProjectScrollerComponent({ model, view, actions }: SessionProjec
               setFolderDeleteConfirm({ scopeKey: row.scopeKey, folderId: row.folder.id, folderName: row.folder.name, subFolderCount: row.subFolderCount, sessionCount: row.memberCount });
             }
           }}
-          renderBody={false} groupDirectory={row.scopeDirectory ?? row.group.directory} projectId={row.projectId}
+          renderBody={false}
           mobileVariant={view.mobileVariant} alwaysShowActions={view.alwaysShowActions}
           isRenaming={renaming} renameDraft={renaming ? model.groupProps.folderRename?.draft : undefined}
           onRenameDraftChange={model.groupProps.setFolderRenameDraft}
@@ -521,7 +524,7 @@ function SessionProjectScrollerComponent({ model, view, actions }: SessionProjec
       return <div onFocusCapture={() => setFocusedRowKey(row.key)} onBlurCapture={() => setFocusedRowKey((current) => current === row.key ? null : current)}>
         <SessionTreeItem
           {...model.groupProps}
-          node={row.node} depth={row.depth} ownsWork={row.ownsWork} groupDirectory={row.groupDirectory} projectId={row.projectId}
+          node={row.node} depth={row.depth} ownsWork={row.ownsWork} worktreePin={row.worktreePin} groupDirectory={row.groupDirectory} projectId={row.projectId}
           ownerProjectId={row.ownerProjectId}
           folderOwnerKey={row.ownerKey} selectionScopeKey={row.selectionScopeKey}
           archivedBucket={row.archived} renderContext={row.renderContext} detailed={row.detailed} repeat={row.repeat} rowKey={row.key} dragKey={row.key}
@@ -554,7 +557,7 @@ function SessionProjectScrollerComponent({ model, view, actions }: SessionProjec
     }
     if (row.kind === 'draft') {
       return <SessionDraftRow
-        draft={row.draft} depth={row.depth} detailed={row.detailed} mixed={row.mixed}
+        draft={row.draft} projectId={row.projectId} depth={row.depth} detailed={row.detailed} mixed={row.mixed}
         alwaysShowActions={view.alwaysShowActions} mobileVariant={view.mobileVariant}
         setSessionSwitcherOpen={actions.setSessionSwitcherOpen}
       />;
@@ -579,7 +582,7 @@ function SessionProjectScrollerComponent({ model, view, actions }: SessionProjec
         : sessionTreeTextInset(row.kind === 'show-control' || row.kind === 'empty' ? row.depth ?? 0 : 0);
     if (row.kind === 'show-control') {
       const control = (kind: 'more' | 'fewer') => (
-        <button type="button" className="inline-flex items-center gap-1.5 rounded-md py-0.5 typography-micro text-muted-foreground leading-tight hover:text-foreground hover:underline" onClick={() => applyShowControl(row, kind, { model, actions })}>
+        <button type="button" className="inline-flex items-center gap-1.5 rounded-md py-0.5 typography-micro text-muted-foreground leading-tight oc-control-focus outline-none hover:text-foreground" onClick={() => applyShowControl(row, kind, { model, actions })}>
           {t(kind === 'more' ? 'sessions.sidebar.group.showMore' : 'sessions.sidebar.group.showFewer')}
           {kind === 'more' ? <CollapsedSessionActivityIndicator nodes={row.hiddenNodes} /> : null}
         </button>
@@ -594,15 +597,17 @@ function SessionProjectScrollerComponent({ model, view, actions }: SessionProjec
     }
     if (row.kind === 'status') return renderStatus(row);
     if (row.kind === 'caption') {
+      const statusIndicator = row.collapsed && row.collapsedNodes && row.collapsedNodes.length > 0
+        ? <CollapsedSessionActivityIndicator nodes={row.collapsedNodes} />
+        : null;
+      if (row.computer) return <SessionSidebarComputerHeading nodeId={row.computer.nodeId} label={row.label} collapsed={row.collapsed} alwaysShowActions={view.alwaysShowActions} statusIndicator={statusIndicator} onToggle={() => toggleProjectsCaption(row, { model })} />;
       return sortableSection(row, row.label ?? t('sessions.sidebar.activity.projectsTitle'), <SessionSidebarCaption
         label={row.label}
         preview={row.preview === true}
         collapsed={row.collapsed}
         alwaysShowActions={view.alwaysShowActions}
         addsProjects={row.caption === 'projects'}
-        statusIndicator={row.collapsed && row.collapsedNodes && row.collapsedNodes.length > 0
-          ? <CollapsedSessionActivityIndicator nodes={row.collapsedNodes} />
-          : null}
+        statusIndicator={statusIndicator}
         onToggle={() => toggleProjectsCaption(row, { model })}
       />);
     }

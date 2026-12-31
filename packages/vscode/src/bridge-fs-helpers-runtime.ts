@@ -2,8 +2,9 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
+import { listIgnoredPathsWithin } from '../../web/server/lib/git/ignored-paths.js';
 import { execGit } from './bridge-git-process-runtime';
-import { isPathInside } from './pathUtils';
+import { expandTildePath, isPathInside } from './pathUtils';
 
 const MAX_FILE_ATTACH_SIZE_BYTES = 20 * 1024 * 1024;
 
@@ -13,13 +14,14 @@ const createGitCheckIgnoreTimeoutMs = () => {
   return 2500;
 };
 
-const GIT_CHECK_IGNORE_TIMEOUT_MS = createGitCheckIgnoreTimeoutMs();
+export const GIT_CHECK_IGNORE_TIMEOUT_MS = createGitCheckIgnoreTimeoutMs();
 
 const guessMimeTypeFromExtension = (ext: string) => {
   switch (ext) {
-    case '.png':
     case '.jpg':
     case '.jpeg':
+      return 'image/jpeg';
+    case '.png':
     case '.gif':
     case '.bmp':
     case '.webp':
@@ -37,50 +39,6 @@ const guessMimeTypeFromExtension = (ext: string) => {
     default:
       return 'application/octet-stream';
   }
-};
-
-const hasUriScheme = (value: string): boolean => /^[A-Za-z][A-Za-z\d+.-]*:/.test(value);
-
-export const parseDroppedFileReference = (rawReference: string):
-  | { uri: vscode.Uri }
-  | { skipped: { name: string; reason: string } } => {
-  const trimmed = rawReference.trim().replace(/^['"]+|['"]+$/g, '');
-  if (!trimmed) {
-    return { skipped: { name: rawReference, reason: 'Empty drop reference' } };
-  }
-
-  if (hasUriScheme(trimmed)) {
-    try {
-      const parsed = vscode.Uri.parse(trimmed, true);
-      if (parsed.scheme !== 'file') {
-        return {
-          skipped: {
-            name: trimmed,
-            reason: `Unsupported URI scheme: ${parsed.scheme || 'unknown'}`,
-          },
-        };
-      }
-      return { uri: parsed };
-    } catch (error) {
-      return {
-        skipped: {
-          name: trimmed,
-          reason: error instanceof Error ? error.message : 'Invalid URI',
-        },
-      };
-    }
-  }
-
-  if (!path.isAbsolute(trimmed)) {
-    return {
-      skipped: {
-        name: trimmed,
-        reason: 'Drop reference is not an absolute file path',
-      },
-    };
-  }
-
-  return { uri: vscode.Uri.file(trimmed) };
 };
 
 export const readUriAsAttachment = async (
@@ -117,66 +75,16 @@ export const readUriAsAttachment = async (
 
 export const normalizeFsPath = (value: string) => value.replace(/\\/g, '/');
 
-const execGitCheckIgnore = (args: string[], cwd: string) =>
-  execGit(args, cwd, { timeoutMs: GIT_CHECK_IGNORE_TIMEOUT_MS });
-
-const gitCheckIgnoreNames = async (cwd: string, names: string[]): Promise<Set<string>> => {
-  if (names.length === 0) {
-    return new Set();
-  }
-
-  const result = await execGit(['check-ignore', '--stdin', '-z'], cwd, {
-    timeoutMs: GIT_CHECK_IGNORE_TIMEOUT_MS,
-    input: `${names.join('\0')}\0`,
-  });
-  if (result.exitCode !== 0 || !result.stdout) {
-    return new Set();
-  }
-
-  return new Set(
-    result.stdout
-      .split('\0')
-      .filter(Boolean),
-  );
-};
-
-const gitCheckIgnorePaths = async (cwd: string, paths: string[]): Promise<Set<string>> => {
-  if (paths.length === 0) {
-    return new Set();
-  }
-
-  const result = await execGitCheckIgnore(['check-ignore', '--', ...paths], cwd);
-  if (result.exitCode !== 0 || !result.stdout) {
-    return new Set();
-  }
-
-  return new Set(
-    result.stdout
-      .split('\n')
-      .map((name: string) => name.trim())
-      .filter(Boolean),
-  );
-};
-
-const expandTildePath = (value: string) => {
-  const trimmed = (value || '').trim();
-  if (!trimmed) {
-    return trimmed;
-  }
-
-  if (trimmed === '~') {
-    return os.homedir();
-  }
-
-  if (trimmed.startsWith('~/') || trimmed.startsWith('~\\')) {
-    return path.join(os.homedir(), trimmed.slice(2));
-  }
-
-  return trimmed;
-};
+export const listGitIgnored = async (cwd: string, paths: string[], signal?: AbortSignal) => new Set(await listIgnoredPathsWithin(
+  (args, { input, indexFile, timeoutMs, signal: ended }) => execGit(args, cwd, { timeoutMs, input, local: true, signal: ended, env: { GIT_INDEX_FILE: indexFile ?? process.env.GIT_INDEX_FILE } })
+    .then((run) => (run.failed ? null : run), () => null),
+  paths,
+  GIT_CHECK_IGNORE_TIMEOUT_MS,
+  signal,
+));
 
 export const resolveUserPath = (value: string, baseDirectory: string) => {
-  const expanded = expandTildePath(value);
+  const expanded = expandTildePath((value || '').trim());
   if (!expanded) {
     return expanded;
   }
@@ -211,19 +119,7 @@ const FILE_SEARCH_EXCLUDED_DIRS = new Set([
 
 const FILE_SEARCH_MAX_VISITED_FILES = 10_000;
 
-const shouldSkipSearchDirectory = (name: string, includeHidden: boolean) => {
-  if (!name) {
-    return false;
-  }
-  if (!includeHidden && name.startsWith('.')) {
-    return true;
-  }
-  return FILE_SEARCH_EXCLUDED_DIRS.has(name.toLowerCase());
-};
-
 const fuzzyMatchScore = (query: string, candidate: string): number | null => {
-  if (!query) return 0;
-
   const q = query.toLowerCase();
   const c = candidate.toLowerCase();
 
@@ -331,8 +227,9 @@ const searchFilesystemFiles = async (
       const dirents = dirLists[index];
 
       const ignoredNames = respectGitignore
-        ? await gitCheckIgnoreNames(normalizeFsPath(currentDir.fsPath), dirents.map(([name]) => name))
+        ? await listGitIgnored(currentDir.fsPath, dirents.map(([name]) => name), signal)
         : new Set<string>();
+      signal?.throwIfAborted();
 
       for (const [entryName, entryType] of dirents) {
         if (!entryName || (!includeHidden && entryName.startsWith('.'))) {
@@ -349,7 +246,7 @@ const searchFilesystemFiles = async (
         if (entryType === vscode.FileType.Directory) {
           if (workspaceSearch
             ? ['.git', 'node_modules'].includes(entryName.toLowerCase())
-            : shouldSkipSearchDirectory(entryName, includeHidden)) {
+            : FILE_SEARCH_EXCLUDED_DIRS.has(entryName.toLowerCase())) {
             continue;
           }
           if (!visited.has(absolute)) {
@@ -441,7 +338,7 @@ export const searchDirectory = async (
     return searchFilesystemFiles(rootPath, sanitizedQuery, limit, includeHidden, respectGitignore, 30_000, signal);
   }
   if (!sanitizedQuery) {
-    return searchFilesystemFiles(rootPath, '', limit, includeHidden, respectGitignore);
+    return searchFilesystemFiles(rootPath, '', limit, includeHidden, respectGitignore, undefined, signal);
   }
 
   const escapeGlob = (value: string) => value
@@ -460,70 +357,43 @@ export const searchDirectory = async (
       extension: name.includes('.') ? name.split('.').pop()?.toLowerCase() : undefined,
     };
   });
-  const filterGitIgnored = async (results: vscode.Uri[]) => {
-    if (!respectGitignore || results.length === 0) {
-      return results;
-    }
-
-    const relativePaths = results.map((file) => {
-      const relative = normalizeFsPath(path.relative(rootPath, file.fsPath));
-      return relative || path.basename(file.fsPath);
-    });
-
-    const ignored = await gitCheckIgnorePaths(rootPath, relativePaths);
-    if (ignored.size === 0) {
-      return results;
-    }
-
-    return results.filter((_, index) => !ignored.has(relativePaths[index]));
+  const cancellation = new vscode.CancellationTokenSource();
+  const cancel = () => cancellation.cancel();
+  signal?.addEventListener('abort', cancel, { once: true });
+  const find = (glob: string) => vscode.workspace.findFiles(new vscode.RelativePattern(vscode.Uri.file(rootPath), glob), exclude, limit, cancellation.token);
+  const shown = async (results: vscode.Uri[]) => {
+    const visible = results.filter((file) => !path.basename(file.fsPath).startsWith('.'));
+    const relativePaths = visible.map((file) => path.relative(rootPath, file.fsPath).split(path.sep).join('/') || path.basename(file.fsPath));
+    const ignored = await listGitIgnored(rootPath, relativePaths, signal);
+    signal?.throwIfAborted();
+    return visible.filter((_, index) => !ignored.has(relativePaths[index]));
   };
 
   try {
     const escapedQuery = escapeGlob(sanitizedQuery);
-    const pattern = `**/*${escapedQuery}*`;
-    const results = await vscode.workspace.findFiles(
-      new vscode.RelativePattern(vscode.Uri.file(rootPath), pattern),
-      exclude,
-      limit,
-    );
-
-    if (Array.isArray(results) && results.length > 0) {
-      const visible = includeHidden ? results : results.filter((file) => !path.basename(file.fsPath).startsWith('.'));
-      const filtered = await filterGitIgnored(visible);
-      if (filtered.length > 0) {
-        return mapResults(filtered);
-      }
-    }
-
+    const found = await shown(await find(`**/*${escapedQuery}*`));
+    if (found.length > 0) return mapResults(found);
     if (sanitizedQuery.length >= 2 && sanitizedQuery.length <= 32) {
-      const fuzzyPattern = `**/*${escapedQuery.split('').join('*')}*`;
-      const fuzzyResults = await vscode.workspace.findFiles(
-        new vscode.RelativePattern(vscode.Uri.file(rootPath), fuzzyPattern),
-        exclude,
-        limit,
-      );
-
-      if (Array.isArray(fuzzyResults) && fuzzyResults.length > 0) {
-        const visible = includeHidden ? fuzzyResults : fuzzyResults.filter((file) => !path.basename(file.fsPath).startsWith('.'));
-        const filtered = await filterGitIgnored(visible);
-        if (filtered.length > 0) {
-          return mapResults(filtered);
-        }
-      }
+      signal?.throwIfAborted();
+      const fuzzy = await shown(await find(`**/*${escapedQuery.split('').join('*')}*`));
+      if (fuzzy.length > 0) return mapResults(fuzzy);
     }
   } catch {
     // Fall through to filesystem traversal.
+  } finally {
+    signal?.removeEventListener('abort', cancel);
+    cancellation.dispose();
   }
 
-  return searchFilesystemFiles(rootPath, sanitizedQuery, limit, includeHidden, respectGitignore, 1500);
+  return searchFilesystemFiles(rootPath, sanitizedQuery, limit, includeHidden, respectGitignore, 1500, signal);
 };
 
 export const fetchModelsMetadata = async () => {
-  const controller = typeof AbortController !== 'undefined' ? new AbortController() : undefined;
-  const timeout = controller ? setTimeout(() => controller.abort(), 8000) : undefined;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8000);
   try {
     const response = await fetch('https://models.dev/api.json', {
-      signal: controller?.signal,
+      signal: controller.signal,
       headers: { Accept: 'application/json' },
     });
     if (!response.ok) {
@@ -531,9 +401,7 @@ export const fetchModelsMetadata = async () => {
     }
     return await response.json();
   } finally {
-    if (timeout) {
-      clearTimeout(timeout);
-    }
+    clearTimeout(timeout);
   }
 };
 
@@ -577,9 +445,6 @@ export const resolveFileReadPath = async (targetPath: string, requestedRoot?: st
 
   const baseRoot = getFsAccessRoot(requestedRoot);
   const resolved = resolveUserPath(trimmed, baseRoot);
-  if (!resolved) {
-    return { ok: false, status: 400, error: 'Path is required' };
-  }
 
   try {
     const canonicalPath = await fs.promises.realpath(resolved);

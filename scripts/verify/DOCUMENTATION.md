@@ -1,6 +1,6 @@
 # Behavior verification
 
-`bun run verify` checks that the app still does what a user does with it: it starts an isolated dev instance, plays scenarios in headless Chrome, and exits non-zero when one fails. It is the net for refactors: a zone's scenarios are green before a large file is split and green after. How to use it during a refactor is in the `openchamber-change-discipline` skill (*Refactoring under the behavior net*).
+`bun run verify` checks that the app still does what a user does with it: it starts an isolated dev instance, plays scenarios in headless Chrome, and exits non-zero when one fails. It is the net for refactors: a zone's scenarios are green before a large file is split and green after. How to use it during a refactor is in the `openchamber-change-discipline` skill (`references/running-the-app.md`, *Refactoring under the behavior net*).
 
 Sections: *Ownership*, *Running it*, *The feature map*, *Steps*, *Invariants*, *Decisions*.
 
@@ -8,6 +8,7 @@ Sections: *Ownership*, *Running it*, *The feature map*, *Steps*, *Invariants*, *
 
 - `zones/*.json` is the feature map: per zone, its source files, its features (each with its own source files where they are narrower than the zone's) (what, how to reach, what proves it) and their scenarios as steps.
 - `vocabulary.json` names every part of the UI a step points at (`composer.send`, `sidebar.row`, `diff.added`) with its selector and one line saying what it is. It is the shared name for each thing, and the one place a selector changes when the markup does.
+- `durations.json` holds how many seconds each scenario takes, written by `durations.mjs` from recorded runs. `--shard` splits by it.
 - `server-routes.mjs` and `requests.mjs` select and record by server route (see *Running only what a change touches*).
 - `stand.mjs` starts and resets the isolated instance, `browser.mjs` drives Chrome, `steps.mjs` runs steps, `changed.mjs` picks the scenarios a change touches, `run.mjs` is the command.
 - `processes.mjs` owns process identities and recovery records under this checkout's `tmp/verify/owners`. `process-guardian.mjs` waits for the runner's pipe to close and reaps that run if its owner died without cleanup.
@@ -16,7 +17,11 @@ The stand reuses `scripts/perf`: `cdp.mjs` for Chrome, `fixture-provider.mjs` fo
 
 The API and its children get a stand-local `GH_CONFIG_DIR` so GitHub CLI and OpenChamber resolve the same empty login directory on every platform. The launcher allowlists the child environment and disables Bun's automatic dotenv loading so host token variables do not reach either. Temporary files from processes that use the stand environment live under the stand root, which is removed after the processes stop. Chrome's profile has its own cleanup.
 
+Vite can bind the next available port if its preferred port is occupied. The stand waits for its own Vite child to publish the bound port before probing the UI or handing the `localhost` URL to Chrome and `--attach`. The Vite cache and the port record live under the stand root so they are cleaned up even if startup fails before Vite publishes its port.
+
 ## Running it
+
+On a local Mac outside CI, a running `check:changed --fast` delays verification before tool preparation or slot allocation. The runner excludes fast checks through shutdown, including `--keep` and `--attach`. Listing and empty selections return immediately. This coordination leaves both stand slots available to compatible runs.
 
 ```bash
 bun run verify -- --changed                      # the scenarios the change touches (see below)
@@ -25,9 +30,11 @@ bun run verify                                   # every scenario
 bun run verify -- composer files.edit            # a zone, a feature, or one scenario id
 bun run verify -- --list composer                # the feature map, no run
 bun run verify -- --retry-failed                 # play a failed scenario once more; a pass then is reported as flaky
-bun run verify -- --shard 2/4                     # the second of four equal parts, for several machines
+bun run verify -- --shard 2/4                     # the second of four parts of about equal length, for several machines
 bun run verify -- diff --keep                    # keep the stand up after the run
 bun run verify -- diff --attach tmp/verify/<run>/stand.json   # reuse a kept stand
+bun run verify -- diff.layout.side-by-side      # one local fixture scenario
+bun run verify -- diff.layout.side-by-side --cold   # start without a Babel snapshot
 ```
 
 Each run writes `tmp/verify/<time>/`: per scenario a folder with `result.json` (the failing step and its message, page errors), its screenshots and `failure.png` or `end.png`; `summary.json` for the run; `logs/dev.log` and `logs/fixture.log` of the stand. A failure prints the step, what was expected and what the page showed:
@@ -37,7 +44,9 @@ FAIL composer.send.shift-enter (21.8s)
      step 7 editor: the editor is "line two", expected "line one\nline two"
 ```
 
-A fresh stand warms up for about 40 s (Vite's first compile of the chat, Changes and Files) before the first scenario; a full run of about 200 scenarios takes about 25 minutes. With `--keep` the stand runs until Ctrl-C, and `--attach` runs against it in seconds, which is the loop for writing scenarios. Vite serves the checkout's UI source, so a UI edit shows in the next scenario without restarting the stand. The server runs the code it started with: a change under `packages/web/server` needs a new stand.
+Every fresh stand warms up the chat, Changes and Files before the first scenario. With `--keep` the stand runs until Ctrl-C. `--attach` reuses the running server and Vite modules. Vite serves the checkout's UI source, so a UI edit shows in the next scenario without restarting the stand. The server runs the code it started with: a change under `packages/web/server` needs a new stand.
+
+On a local POSIX machine the runner prints `Babel snapshot:` with its private directory in the OS temporary folder. To clear it, stop runs for this checkout and remove just that printed directory. `--cold` ignores the previous snapshot, then replaces it when every scenario passes. It cannot be used with `--attach`. A kept stand can read a snapshot, but does not publish one. CI starts cold unless `OPENCHAMBER_VERIFY_SNAPSHOT_DIR` names a directory (see *Why CI carries compiled modules between runs*). Platforms without a POSIX owner check always start cold.
 
 The stand runs the OpenCode server the desktop app bundles, at the version this checkout pins (`@opencode/server` in `packages/electron/package.json`). It stages it into `packages/electron/resources/opencode-server` on first use, which downloads native packages from npm; without network access the stand stops at once and says so. `OPENCODE_BINARY` overrides it with an OpenCode CLI of that exact version; a separate official npm platform package can be extracted outside the checkout without changing `PATH`. For example, in Windows Command Prompt:
 
@@ -76,7 +85,7 @@ The selection code is `changed.mjs`, tested without a stand in `changed.test.mjs
 
 ### Where it runs by itself
 
-Pull requests play `--changed` against their base in four parts (`behavior-net` in `.github/workflows/oc-review.yml`), with `--retry-failed`. The check is not required. `.github/workflows/behavior-net.yml` plays the whole net every night on the default branch in six parts, and from those results rewrites `requests.json`; when the file differs it opens a pull request from `ci/net-requests`.
+Pull requests play `--changed` against their base in up to 24 parts (`behavior-net` in `.github/workflows/oc-review.yml`), with `--retry-failed`. A narrow change fills only the first parts; the others end without a stand. The check is not required. `.github/workflows/behavior-net.yml` plays the whole net every night on the default branch in six parts, and from those results rewrites `requests.json`, and `durations.json` once a split by the recorded times makes the longest of 24 parts over 15% longer than it has to be. When a file differs it opens a pull request from `ci/net-requests`.
 
 To play only the scenarios selected by a pushed branch without opening a pull request, run `gh workflow run "behavior net" --ref <branch> -f base=origin/bohdan/dev`. The run compares the branch with the supplied Git ref, plays the selection in six parts, and skips the `requests.json` refresh. Omit `base` to play the whole net.
 
@@ -123,7 +132,7 @@ Every step waits up to 20 s (`"timeout"` in seconds changes it) and fails with w
 
 | Step | Does |
 |---|---|
-| `session.create` `as`, `title` | Creates a session in the project; `as` names the variable holding its id |
+| `session.create` `as`, `title`, `parent` | Creates a session in the project; `as` names the variable holding its id. `parent` creates an OpenCode subsession in the named parent's workspace. |
 | `session.seedMetadata` `session`, `patch` | Writes synthetic metadata through the stand's session API. `session` must name a session created in this scenario. Use for preconditions such as a lead's already-written digest. |
 | `session.notice` `session`, `text`, `description` | Adds a plugin notice to the session as a plugin would (a synthetic message steered into a running turn, without starting one); the transcript labels it with `description` |
 | `session.send` `session`, `prompt`, `model`, `wait`, `goal` | Sends a prompt as another client would; waits for the answer unless `wait` is false; `goal` sends it as a goal the agent keeps working toward |
@@ -131,8 +140,9 @@ Every step waits up to 20 s (`"timeout"` in seconds changes it) and fails with w
 | `fixture.request` `session`, `prompt` | Waits until the fixture has an active model request for this session whose latest user message contains `prompt` |
 | `file.write` `path`, `content`, `times`; `file.delete` `path` | Changes the project on disk; `content` may be an array of lines; with `times` it writes that many files, `{n}` in the path numbered 01, 02, ... |
 | `file.expect` `path`, `contains`, `equals` or `exists` | Waits for the file's content, or for the path to exist (`true`) or be gone (`false`) |
+| `folder.trust` | Trusts what the project's OpenCode configuration runs at that moment, as Trust and open does. Put it right after writing a plugin; otherwise the trust dialog covers the page whenever OpenCode notices the new file first |
 | `repository.create` `path`, `files` | Makes the folder at `path` inside the project a Git repository of its own on `main`, with `files` (path to content, relative to it) as its first commit, so it starts clean. Its changes come from `file.write` and `file.delete` on paths under it afterwards. A path inside another such repository gives a repository inside a repository. The reset removes it with the project's other untracked files |
-| `open` `session`, `phone` | Loads the app, at that session when given; `"phone": true` loads the phone layout (`/mobile.html`) at a phone's size with touch, and every later click is a tap |
+| `open` `session`, `phone`, `subsession` | Loads the app, at that session when given. `"phone": true` loads the phone layout (`/mobile.html`) at a phone's size with touch, and every later click is a tap; `"phone": "android"` also names an Android browser. `subsession` waits for the parent button and read-only composer banner because a child has no editable composer and may have no sidebar row. |
 | `reload` `ready` | Reloads the page and waits for the composer; `"ready": false` does not wait, for a reload while the server is stopped |
 | `click`, `hover` `on`, `mods`; `button`, `clicks` on a click | Moves the real mouse to the element's centre, once it stands still and nothing covers it; `"button": "right"` opens a context menu, `"button": "long"` presses a finger for 0.8 s (a phone row's menu), `"clicks": 2` double-clicks; `mods` (as on `press`) are held during the move and the click; fails when something still covers it at the timeout |
 | `drag` `on`, `to` | Presses on the element, moves to the centre of `to` (an object with its own `on`, `text`, `index`) with the button held, and releases there; both ends must be on screen together |
@@ -153,6 +163,8 @@ Every step waits up to 20 s (`"timeout"` in seconds changes it) and fails with w
 | `terminal.expect` `on`, `contains` or `equals` | Selects the visible canvas grid with a real drag and copies it with Cmd/Ctrl+C until its text matches; replaces the clipboard |
 | `terminal.select` `on` | Selects the visible terminal grid with a real drag. Use before menu Copy because a previous keyboard Copy may clear the selection on the host. |
 | `toast.dismiss` | Clicks Close on visible dismissible toasts, if any, before interacting with a control an unrelated update notice can cover. |
+| `keyboard` `visible`, `offsetTop` | Reports the visual viewport an on-screen keyboard leaves: `visible` px high, panned down by `offsetTop`. The layout viewport stays whole, as on Android web |
+| `aboveKeyboard` `on` | Waits until the element stands whole inside that visual viewport, with no scroller cutting it |
 | `field` `on`, `equals` or `contains` | Waits for an input or textarea's current value, such as a commit message retained after a failed save |
 | `url` `contains` | Waits for the address; `{var}` placeholders allowed |
 | `remember` `on`, `attr`, `as` | Stores an attribute of the element in a variable |
@@ -181,12 +193,30 @@ Every step waits up to 20 s (`"timeout"` in seconds changes it) and fails with w
 - Every scenario starts from the same state: all sessions deleted, linked worktrees removed, unfinished rebases and merges cleared, the project's starting branch and commit restored with a clean index and tree (which removes the repositories a scenario made inside it), saved drafts removed, scenario branches and stashes removed, the repository configuration restored, the server's settings put back as they were when the stand started and the user's profile settings (Settings > Chat and the like) dropped back to the stand's, the sidebar's folders removed, a fresh browser context. A scenario's result does not depend on which ran before it, so one that changes a setting needs no step to change it back. Worktree cleanup refuses any linked directory outside the stand before removing anything. A failed Git reset rebuilds the fixture and records the reason as a failed scenario; later scenarios still run. Other reset failures also become scenario results.
 - The model is the fixture provider, so answers are the same every run. `offline/no-answer` is a provider whose server refuses connections. No scenario calls a real model.
 - Tools run without asking, except a read of a `*.secret` file and a web fetch: those ask, so a scenario can raise a permission request by having the agent read such a file, or hold a session on the user with a scripted fetch.
-- A stopped run leaves nothing: the API, Vite, OpenCode, PTY daemons, fixture, Chrome and its helpers are tracked through OS process identities and the stand's isolated directories. Cleanup continues after a wrapper or group leader exits, escalates remaining processes, and removes the stand folder, Chrome profile and port-specific Vite cache only after the tree is gone. Failure in browser cleanup still runs stand cleanup. Startup errors and both runner signals take the same path.
+- A stopped run leaves nothing: the API, Vite, OpenCode, PTY daemons, fixture, Chrome and its helpers are tracked through OS process identities and the stand's isolated directories. Cleanup continues after a wrapper or group leader exits, escalates remaining processes, and removes the stand folder, Chrome profile and Vite cache only after the tree is gone. Failure in browser cleanup still runs stand cleanup. Startup errors and both runner signals take the same path.
 - Every new stand first names and reaps abandoned stands of this checkout. PID alone, a reused port or a matching process name establishes no ownership. A live runner, including `--keep`, and a stand of another checkout are never reaped.
 - A scenario during which the page reloaded or hot-updated on its own fails, whatever its steps saw: a source file changed under it (another session editing the checkout, or your own edit mid-run), so its result proves nothing. The failure says so; rerun with the source still.
 - Steps act as a user does: real pointer and keys at element centres, the URL, files on disk, other clients through the CLI. Stores are not set from the page.
 
 ## Decisions
+
+### Why a private copy of React transforms
+
+The first UI visit spends most of its time compiling React modules. Each stand starts with a private copy of completed entries from the same user, physical checkout and tool. The web plugin still keys each result by module, input code, compiler versions and options. Vite's dependency cache stays in the stand. Only use this in a trusted checkout: the digests catch damaged files, not a malicious process running as the same OS user.
+
+A checkout with no usable generation of its own reads the newest one that another checkout of the repository, main or worktree, published for the same tool, and passes over one that yields nothing. A new worktree's first run otherwise compiled everything again: 289 CPU seconds, and on a busy machine the composer missed its deadline. The `.git` pointer, `commondir` and the registration's `gitdir` must agree in owner-controlled directories. A checkout that others may write to keeps to its own cache. The generation records the physical common directory and publisher role, Node version, lockfile, Vite and React transform inputs, including installed Babel dependencies. An older generation without this information costs one cold start. Only single-source maps with matching local source bytes and portable module paths qualify. Optimized dependencies and externally resolved files stay cold. Each checkout publishes to its own directory. `--cold` bypasses every source. This assumes trusted local processes: anyone able to run arbitrary code under the same account can already write that account's files.
+
+The runner stages at most 8,000 entries totaling 512 MiB, up to 32 MiB per entry and seven days since last use. It publishes by directory rename once the run has shut down, whatever its scenarios said: an entry is keyed by the module's code, so what a failed run compiled is as good as a green one's. Requiring a green run left the cache empty exactly while somebody was fixing a scenario. An interrupted or kept stand publishes nothing. Concurrent readers can lose entries to retirement and recompile them. A killed writer's unfinished directory is ignored and removed by a later run.
+
+### Why the local Mac stand adjusts Vite and esbuild memory together
+
+The Vite cache sits in `vite-cache/node_modules/.vite` under the stand root. The React Compiler skips paths under `node_modules`; in any other folder it compiled the bundled dependencies on every run, and their random path never matched the snapshot.
+
+Outside macOS the React plugin's own worker pool compiles what the snapshot lacks, with up to four workers (`OPENCHAMBER_BABEL_WORKERS`). They start with the first missing module. The rest of this section is about macOS.
+
+On a local Mac, zero restored entries select the cold path, including the first ordinary run. One worker shares React Babel cache misses with Vite. Both use the installed React Compiler plugin. Vite keeps cache ownership and reruns failed transforms itself to report the original diagnostic. The worker takes at most two outstanding jobs, retires after the first quiet interval and stays off for the rest of the stand. A restored generation, including one inherited from another worktree, keeps the warm path. The cold Vite process uses two background threads and a 12 MiB semi-space to limit the CPU cost of running two compiler heaps.
+
+With a warm snapshot on a 16 GB Mac, esbuild's dependency optimization overlapped Vite's transforms during warm-up. During the scenario the largest overlap was Vite and the page renderer. Snapshot-enabled Mac stands tune V8 heap growth and young-generation size in the Vite child and give its esbuild process four Go execution threads and a soft GC target. A tighter 384 MiB target with V8's size optimization nearly doubled tree CPU time. The runner reuses a scratch buffer to keep file copies out of the browser's working interval. CI keeps its existing settings. Every stand still optimizes dependencies from scratch: lockfile and configuration hashes alone cannot detect every edit to installed dependencies.
 
 ### Why the stand has no network and not only fixture models
 
@@ -287,7 +317,7 @@ Sessions created and prompts sent through `openchamber session` reach the app th
 
 ### Why waits are on conditions
 
-Every check polls until it holds or times out, and clicks and hovers wait until the target stops moving, stays the same node (a list or diff that re-renders its rows after opening replaces them in place), and is the topmost element at its centre. A fixed sleep either flakes on a slow machine or wastes time on a fast one; the few `pause` steps left are the behavior under test (a debounced draft save, the 1.2 s Git status cache).
+Every check polls until it holds or times out, and clicks and hovers wait until the target stops moving, stays the same node (a list or diff that re-renders its rows after opening replaces them in place), and is the topmost element at its centre. A click reads the target once more right before the press: a popup can re-place itself after the last sample, and a press at the sampled point would land on its backdrop. A target that got covered, or moved away from the mouse, is waited for again within the step's timeout; a tap goes straight to the new point, since a finger has no pointer to move. A fixed sleep either flakes on a slow machine or wastes time on a fast one; the few `pause` steps left are the behavior under test (a debounced draft save, the 1.2 s Git status cache).
 
 The phone switcher scenario sets the UI font size to 80 percent so the first title's centre falls inside the digest overlap. At the default size its centre is just below the covered part of the title.
 
@@ -418,6 +448,16 @@ What this does not see: requests a scenario makes through the CLI (they reach th
 ### Why the checks in CI retry a failed scenario and a local run does not
 
 Five full runs on CI runners gave two rare failures, a different scenario each time, none of which failed when played again. A pull request check that is red once in a few runs for reasons outside the change teaches people to ignore it. So CI plays a failed scenario once more and names it as flaky when it then passes; the run's log and `summary.json` list them, which is where a scenario that needs a better wait shows up. A local run stays strict: the person at the keyboard can look at the failure, and a flaky scenario found there is fixed, not retried.
+
+The warm-up gets the same second try. A stand on a loaded runner once in a while needed longer than the wait for the composer to compile the first page, and that stopped the whole part before any scenario. The second try runs on modules the first one compiled, and a second failure still stops the run. It names the page's errors and saves `warm-up-failure.png` with the artifacts. If the server says twice that OpenCode did not start, the run stops with that line instead of waiting two minutes for a session list.
+
+### Why parts are split by recorded time
+
+Scenarios take from 1 to 48 seconds. Dealt out one by one into 24 parts, the longest part had 191 seconds of scenarios where 150 were possible, and a run is as slow as its longest part. A scenario missing from `durations.json` counts as a median one, so a stale file makes parts uneven and never drops a scenario. Each part computes the whole split itself, which needs no job in front of the others. A selection gets one part per started minute of scenarios, because a stand spends about that long before its first one.
+
+### Why CI carries compiled modules between runs
+
+A cold stand spends most of its warm-up compiling React modules. The nightly run on the default branch saves the first part's snapshot in the Actions cache, and pull requests restore it read-only. Each entry is keyed by the module, its code and the compiler versions, so a changed module compiles again and an old entry is never used for it. Pull requests save nothing: a cache written there would be read only by that pull request. In CI a part whose scenarios all passed publishes even when a page logged errors, because the scenarios that stop the server log them on every run.
 
 ### Why uncovered files are printed and not ignored
 
