@@ -1,5 +1,9 @@
 export { AppStudioMainSplit } from '@/components/app-studio/AppStudioMainSplit';
 export { AppStudioTurnActionBar } from '@/components/app-studio/chat-cards/AppStudioTurnActionBar';
+export {
+  HostedComposer,
+  type HostedComposerProps,
+} from '@/components/app-studio/composer/HostedComposer';
 export { useActiveProjectLayoutMode } from '@/hooks/useAppStudioSync';
 export {
   AppStudioChatCardsSlot,
