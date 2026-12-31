@@ -34,6 +34,21 @@ interface AwaitingAgentStageInfo {
 }
 
 function buildAwaitingAgentStagePrompt(sliceId: string, stage: AwaitingAgentStageInfo): string {
+  const clarifyStep = stage.steps.find((entry) => entry.stage === 'clarify');
+  if (
+    stage.blockingStep === 'clarify' ||
+    (clarifyStep && clarifyStep.status !== 'passed' && clarifyStep.status !== 'skipped')
+  ) {
+    return [
+      `用户已确认页面原型（门禁 1 已通过，slice_id: ${sliceId}）。请基于已确认的页面原型在当前 worktree 中连续完成完整系统架构设计与契约评审：`,
+      `1. 阅读 .fda/drafts/${sliceId}/prototype/index.html 并调用 fda_inspect_defs(slice_id="${sliceId}")。`,
+      `2. 反推并编写 .fda/drafts/${sliceId}/intent.json，调用 fda_compile_intent(slice_id="${sliceId}") 与 fda_check(slice_id="${sliceId}", stage="clarify") 验证通过。`,
+      `3. 调用 fda_confirm_s0(slice_id="${sliceId}") 封存 S0 架构。`,
+      `4. 调用 fda_ignite(slice_id="${sliceId}", auto_prepare=True) 准备隔离运行环境。`,
+      `5. 派发 spec-author 完成立骨架（skeleton + fda_materialize_skeleton）与生成契约和时序用例（*.case.yaml）。`,
+      `6. 派发只读 reviewer 完成契约评审（spec-review）；评审通过后汇报可审阅的系统架构、接口契约与时序用例，停在门禁 2 等待用户确认生成代码。`,
+    ].join('\n');
+  }
   const specStep = stage.steps.find((entry) => entry.stage === 'spec' || entry.stage === 'repro');
   const reviewStep = stage.steps.find((entry) => entry.stage === 'spec-review');
   if (specStep?.status === 'waiting' && (!reviewStep || reviewStep.status === 'passed')) {

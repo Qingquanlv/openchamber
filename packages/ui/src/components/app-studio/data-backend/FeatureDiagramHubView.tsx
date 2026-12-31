@@ -94,11 +94,20 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps & { workspac
     const current = currentWorkflowStep(steps);
     const clarifySettled = !clarify || clarify.status === 'passed' || clarify.status === 'skipped';
     if (!clarifySettled) {
-      return {
-        tone: 'draft' as const,
-        title: 'S0 架构草稿 · 待确认页面',
-        detail: '当前仅展示架构草稿；在「页面预览」确认页面并点击「生成架构设计」后，将生成完整骨架与时序用例。',
-      };
+      const hasDraftDelta = Boolean(
+        data?.features.some((feature) => feature.change === 'added' || feature.change === 'modified'),
+      );
+      return hasDraftDelta
+        ? {
+            tone: 'draft' as const,
+            title: 'S0 架构草稿 · 待确认页面',
+            detail: '当前仅展示初步架构草稿；在「页面预览」确认页面并点击「生成架构设计」后，将生成完整骨架与时序用例。',
+          }
+        : {
+            tone: 'draft' as const,
+            title: '页面原型阶段 · 尚未生成系统架构',
+            detail: '下方仅展示项目存量基线结构。请先在「页面预览」确认页面原型并点击「生成架构设计」，系统将基于确认页面生成完整架构、骨架与时序用例。',
+          };
     }
     const specSealed = Boolean(
       (spec && spec.status === 'passed' && (!review || review.status === 'passed' || review.status === 'skipped')) ||
@@ -137,7 +146,7 @@ const FeatureDiagramHubContent: React.FC<FeatureDiagramHubViewProps & { workspac
       title: '架构与契约整理中',
       detail: '骨架与时序用例尚未完成评审，请在左侧会话推进或查看进度。',
     };
-  }, [detached, insightsData, sliceId, stageLabel]);
+  }, [data, detached, insightsData, sliceId, stageLabel]);
   const choice = useAppStudioStageStore((state) => state.diagramRoleByWorkspace[workspace]);
   const accounts = useAppStudioStageStore((state) =>
     detached ? null : state.previewAuthByDir[targetDirectory]?.actors,

@@ -229,7 +229,7 @@ export function RequirementWorkflowCard({
     hasInsightsStep &&
     status === 'loaded' &&
     !sessionBusy &&
-    (!buildStatus || buildStatus === 'idle') &&
+    (!buildStatus || buildStatus === 'idle' || buildStatus === 'awaiting_agent_stage') &&
     requirementStatus === 'clarifying' &&
     data?.lifecycle === 'clarifying' &&
     Boolean(clarify && clarify.status === 'waiting') &&

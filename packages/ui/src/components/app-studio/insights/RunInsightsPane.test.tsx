@@ -3914,4 +3914,60 @@ describe('RunInsightsPane', () => {
       getInsightsSpy.mockRestore();
     }
   });
+
+  test('confirmAndStartBuild dispatches Gate 1 prototype-to-architecture prompt when build stream awaits clarify', async () => {
+    const { opencodeClient } = await import('@/lib/opencode/client');
+    const { useSelectionStore } = await import('@/sync/selection-store');
+    mockState.keepRequirement = true;
+    setupStudioContext();
+    useSelectionStore.getState().saveSessionModelSelection('ses-cart-main', 'openai', 'model-a');
+    const { appStudioApi } = await import('@/lib/app-studio/apiClient');
+    const sendSpy = spyOn(opencodeClient, 'sendMessage').mockResolvedValue('ok');
+    const buildSpy = spyOn(appStudioApi, 'buildSliceStream').mockImplementation(async (_slice, _input, emit) => {
+      emit({
+        event: 'stage_progress',
+        data: {
+          blocking_step: 'clarify',
+          steps: [
+            { stage: 'clarify', status: 'waiting' },
+            { stage: 'ignite', status: 'pending' },
+          ],
+        },
+      });
+      emit({
+        event: 'build_finished',
+        data: {
+          status: 'awaiting_agent_stage',
+          passed: true,
+          blocking_step: 'clarify',
+          pending_action: {
+            kind: 'awaiting_agent_stage',
+            target_role: null,
+            tool_or_endpoint: 'fda_confirm_s0',
+            reason: 'Prototype confirmed (Gate 1)',
+          },
+        },
+      });
+    });
+
+    try {
+      await useAppStudioStageStore.getState().confirmAndStartBuild(
+        'cart-coupon',
+        '/workspace/.worktrees/shop-app/cart-coupon',
+        '/workspace/shop-app',
+      );
+      expect(sendSpy).toHaveBeenCalledTimes(1);
+      const sent = sendSpy.mock.calls[0][0];
+      expect(sent.id).toBe('ses-cart-main');
+      expect(sent.text).toContain('门禁 1 已通过');
+      expect(sent.text).toContain('.fda/drafts/cart-coupon/prototype/index.html');
+      expect(sent.text).toContain('fda_compile_intent');
+      expect(sent.text).toContain('fda_confirm_s0');
+      expect(sent.text).toContain('spec-author');
+      expect(sent.text).toContain('spec-review');
+    } finally {
+      sendSpy.mockRestore();
+      buildSpy.mockRestore();
+    }
+  });
 });

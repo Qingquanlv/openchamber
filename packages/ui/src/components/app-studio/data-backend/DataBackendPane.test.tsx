@@ -6100,4 +6100,71 @@ describe('DataBackendPane (Tab 2 数据与后台)', () => {
       insightsSpy.mockRestore();
     }
   });
+
+  test('FeatureDiagramHubView shows prototype-first message before Gate 1 when no added/modified features exist', async () => {
+    const dir = '/workspace/.worktrees/shop-app/proto-first';
+    const { FeatureDiagramHubView } = await import('./FeatureDiagramHubView');
+    const { appStudioApi } = await import('@/lib/app-studio/apiClient');
+    const { featureDiagramHubSchema, runInsightsSchema } = await import('@/lib/app-studio/apiSchemas');
+
+    const diagramSpy = spyOn(appStudioApi, 'getDiagrams').mockResolvedValue(
+      featureDiagramHubSchema.parse({
+        schema_version: '1',
+        slice_id: 'proto-first',
+        features: [
+          {
+            feature_id: 'users',
+            title: 'Users',
+            change: 'existing',
+            route_ids: ['api:GET /users'],
+            table_ids: ['table:user'],
+            ui_routes: [],
+            case_count: 0,
+          },
+        ],
+        selected_feature_id: 'users',
+        component_c4_dsl: '',
+        cases: [],
+        edges: [],
+      }),
+    );
+    const insightsSpy = spyOn(appStudioApi, 'getInsights').mockResolvedValue(
+      runInsightsSchema.parse({
+        schema_version: '1',
+        slice_id: 'proto-first',
+        lifecycle: 'clarifying',
+        workflow_steps: [
+          {
+            step_number: 1,
+            stage: 'clarify',
+            label_zh: '需求与原型架构',
+            label_en: 'Design & clarify',
+            execution_kind: 'agent',
+            status: 'waiting',
+            attempt_count: 0,
+            summary: '页面原型已就绪，请体验并确认页面后点击「生成架构设计」。',
+            output_refs: [],
+          },
+        ],
+        attempts: [],
+        eval_summary: null,
+        quality_report: null,
+        quality_report_summary: null,
+        retro_ledger: {},
+        retro_items: [],
+        retro_counts_by_layer: {},
+      }),
+    );
+
+    try {
+      mount(<FeatureDiagramHubView key="proto-first" targetDirectory={dir} sliceId="proto-first" previewMode="draft" />);
+      await waitForCondition(() => Boolean(container?.querySelector('[data-architecture-phase-banner="draft"]')));
+      expect(container?.querySelector('[data-architecture-phase-banner="draft"]')?.textContent).toContain(
+        '页面原型阶段 · 尚未生成系统架构',
+      );
+    } finally {
+      diagramSpy.mockRestore();
+      insightsSpy.mockRestore();
+    }
+  });
 });

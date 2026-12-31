@@ -276,6 +276,10 @@ export const AppStudioStage: React.FC<{ focusControl?: React.ReactNode }> = ({ f
               data-stage-primary-cta="true"
               data-stage-cta-kind="generate-architecture"
               onClick={() => {
+                if (!mobile && activeSliceId && activeTargetDir && activeReq?.primaryCta === 'generate-architecture') {
+                  void confirmAndStartBuild(activeSliceId, activeTargetDir, projectDir);
+                  return;
+                }
                 useInputStore
                   .getState()
                   .setPendingInputText(
