@@ -33,7 +33,7 @@
       "maxChangedLines": 8
     },
     "packages/ui/src/components/chat/column/ComposerSlot.tsx": {
-      "maxChangedLines": 48
+      "maxChangedLines": 32
     },
     "packages/ui/src/components/chat/column/DOCUMENTATION.md": {
       "maxChangedLines": 2

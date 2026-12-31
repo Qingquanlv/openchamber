@@ -62,6 +62,9 @@ const { ChatColumnActionsContext } = await import('@/components/chat/chatColumnS
 const { focusChatInput } = await import('@/components/chat/composer/editor/dom');
 const { ComposerSlot } = await import('@/components/chat/column/ComposerSlot');
 const { I18nProvider } = await import('@/lib/i18n');
+const { useBtwStore } = await import('@/stores/useBtwStore');
+const { ChildStoreManager } = await import('@/sync/child-store');
+const { SyncRuntimeContext } = await import('@/sync/sync-runtime-context');
 const { useSessionUIStore } = await import('@/sync/session-ui-store');
 
 const DIRECTORY = '/workspace/demo-app';
@@ -71,6 +74,17 @@ type SlotProps = React.ComponentProps<typeof ComposerSlot>;
 
 let container: HTMLDivElement | null = null;
 let root: Root | null = null;
+let childStores = new ChildStoreManager();
+const syncRuntime = {
+  get childStores() { return childStores; },
+  messageLoader: {} as never,
+  runtimeKey: 'test-runtime',
+  sdk: {} as never,
+  currentDirectory: {
+    get: () => DIRECTORY,
+    subscribe: () => () => {},
+  },
+};
 
 function createSlotProps(overrides: Partial<SlotProps> = {}): SlotProps {
   return {
@@ -115,18 +129,20 @@ async function renderSlot(options: {
   }
   await act(async () => {
     root?.render(
-      <I18nProvider>
-        <ChatColumnActionsContext.Provider
-          value={{
-            pinned,
-            openSession: () => {},
-            openTimelineDialog: () => {},
-            focusInput: focusChatInput,
-          }}
-        >
-          <ComposerSlot {...createSlotProps(props)} />
-        </ChatColumnActionsContext.Provider>
-      </I18nProvider>,
+      <SyncRuntimeContext.Provider value={syncRuntime}>
+        <I18nProvider>
+          <ChatColumnActionsContext.Provider
+            value={{
+              pinned,
+              openSession: () => {},
+              openTimelineDialog: () => {},
+              focusInput: focusChatInput,
+            }}
+          >
+            <ComposerSlot {...createSlotProps(props)} />
+          </ChatColumnActionsContext.Provider>
+        </I18nProvider>
+      </SyncRuntimeContext.Provider>,
     );
   });
 }
@@ -134,6 +150,8 @@ async function renderSlot(options: {
 describe('ComposerSlot hosted studio seam', () => {
   beforeEach(() => {
     chatInputMounts = 0;
+    childStores = new ChildStoreManager();
+    useBtwStore.setState({ byParent: {} });
     dom.happyDOM.setURL('https://local.test/');
     useSessionUIStore.setState({
       currentSessionId: SESSION_ID,
@@ -227,6 +245,91 @@ describe('ComposerSlot hosted studio seam', () => {
     focusChatInput();
     expect(document.activeElement).toBe(outsideButton);
     outsideButton.remove();
+  });
+
+  test('suppresses composerSuggestions when a descendant subagent has a pending permission or form, or when btw is open', async () => {
+    const childSessionId = 'ses_child_subagent';
+    const store = childStores.ensureChild(DIRECTORY, { bootstrap: false });
+    store.setState({
+      session: [
+        {
+          id: SESSION_ID,
+          directory: DIRECTORY,
+          title: 'Parent session',
+          time: { created: 1, updated: 1 },
+        } as never,
+        {
+          id: childSessionId,
+          parentID: SESSION_ID,
+          directory: DIRECTORY,
+          title: 'Subagent',
+          time: { created: 2, updated: 2 },
+        } as never,
+      ],
+      permission: {},
+      form: {},
+    });
+
+    const suggestions = <button type="button" data-project-suggestion="true">Plan next</button>;
+    await renderSlot({
+      url: 'https://aba1-studio.localhost/',
+      pinned: false,
+      props: { sessionIsWorking: false, composerSuggestions: suggestions },
+    });
+    expect(container?.querySelector('[data-project-suggestion="true"]')).not.toBeNull();
+
+    await act(async () => {
+      store.setState({
+        permission: {
+          [childSessionId]: [
+            {
+              id: 'perm_child_1',
+              sessionID: childSessionId,
+              action: 'bash',
+              resources: [],
+              save: [],
+              message: 'Allow command?',
+            } as never,
+          ],
+        },
+      });
+    });
+    expect(container?.querySelector('[data-project-suggestion="true"]')).toBeNull();
+
+    await act(async () => {
+      store.setState({ permission: {} });
+    });
+    expect(container?.querySelector('[data-project-suggestion="true"]')).not.toBeNull();
+
+    await act(async () => {
+      store.setState({
+        form: {
+          [childSessionId]: [
+            {
+              id: 'form_child_1',
+              sessionID: childSessionId,
+              title: 'Subagent question',
+              fields: [],
+            } as never,
+          ],
+        },
+      });
+    });
+    expect(container?.querySelector('[data-project-suggestion="true"]')).toBeNull();
+
+    await act(async () => {
+      store.setState({ form: {} });
+    });
+    expect(container?.querySelector('[data-project-suggestion="true"]')).not.toBeNull();
+
+    await act(async () => {
+      useBtwStore.setState({
+        byParent: {
+          [SESSION_ID]: { status: 'open' } as never,
+        },
+      });
+    });
+    expect(container?.querySelector('[data-project-suggestion="true"]')).toBeNull();
   });
 
   test('renders upstream ChatInput without HostedComposer when not hosted studio', async () => {

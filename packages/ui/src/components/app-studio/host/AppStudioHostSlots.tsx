@@ -16,8 +16,13 @@ import {
 } from '@/hooks/useAppStudioSync';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { useI18n } from '@/lib/i18n';
+import { useBtwStore } from '@/stores/useBtwStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
-import { useSessionStatus } from '@/sync/sync-context';
+import {
+  useScopedBlockingForms,
+  useScopedBlockingPermissions,
+  useSessionStatus,
+} from '@/sync/sync-context';
 import './app-studio-overrides.css';
 
 const AppStudioSyncHost = React.memo(() => {
@@ -65,6 +70,13 @@ export const AppStudioComposerSuggestionsSlot: React.FC<{ sessionId: string | nu
 
 export const AppStudioHostedComposerSlot: React.FC<HostedComposerProps> = (props) => {
   const containerRef = React.useRef<HTMLDivElement>(null);
+  const permissions = useScopedBlockingPermissions(props.sessionId, props.directory);
+  const forms = useScopedBlockingForms(props.sessionId, props.directory);
+  const hasBtwPanel = useBtwStore((state) =>
+    Boolean(props.sessionId && props.sessionId in state.byParent),
+  );
+  const suggestions =
+    permissions.length > 0 || forms.length > 0 || hasBtwPanel ? null : props.suggestions;
 
   React.useEffect(() => {
     if (!props.active) return;
@@ -81,7 +93,7 @@ export const AppStudioHostedComposerSlot: React.FC<HostedComposerProps> = (props
 
   return (
     <div ref={containerRef} className="contents">
-      <HostedComposer {...props} />
+      <HostedComposer {...props} suggestions={suggestions} />
     </div>
   );
 };

@@ -10,8 +10,6 @@ import { useProjectFolderMissing } from '@/components/session/sidebar/projects/u
 import { isSessionDirectoryAdmitted } from '@/sync/session-admission-rule';
 import { useSelectedNestedSessionFolder } from '@/sync/session-admission';
 import { abortCurrentOperation } from '@/sync/session-actions';
-import { useGlobalBlockingRequestsStore } from '@/sync/global-blocking-requests';
-import { useBtwStore } from '@/stores/useBtwStore';
 import { readShownSessionId } from '@/sync/session-select';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { AppStudioHostedComposerSlot } from '@/components/app-studio/host';
@@ -196,27 +194,13 @@ export const ComposerSlot: React.FC<{
     const background = voice.detached ? voice.instance : null;
     const fallback = promptReadOnly || messageSelectionActive;
     const showDestination = background && fallback;
-    const hasPendingRequest = useGlobalBlockingRequestsStore((state) => {
-        const entry = currentSessionId ? state.bySession.get(currentSessionId) : undefined;
-        return Boolean(entry && (entry.permissions.length > 0 || entry.forms.length > 0));
-    });
-    const hasBtwPanel = useBtwStore((state) =>
-        Boolean(currentSessionId && currentSessionId in state.byParent),
-    );
-    const showComposerSuggestions =
-        Boolean(composerSuggestions) &&
-        !promptReadOnly &&
-        !isDesktopExpandedInput &&
-        !sessionIsWorking &&
-        !hasPendingRequest &&
-        !hasBtwPanel;
     return (
         <div
             ref={attachComposerSlot}
             data-composer-slot={floatingComposer ? 'floating' : 'flow'}
             className={cn(
                 'z-10 flex min-h-0',
-                (showConnectionNotice || showDestination || Boolean(topExtra) || showComposerSuggestions) && 'flex-col',
+                (showConnectionNotice || showDestination || Boolean(topExtra)) && 'flex-col',
                 floatingComposer
                     ? 'absolute inset-x-0 bottom-0'
                     : 'relative',
@@ -277,7 +261,7 @@ export const ComposerSlot: React.FC<{
                                     directory={directory}
                                     sessionIsWorking={sessionIsWorking}
                                     scrollToBottom={scrollToBottomOnSend}
-                                    suggestions={showComposerSuggestions ? composerSuggestions : null}
+                                    suggestions={!promptReadOnly && !isDesktopExpandedInput ? composerSuggestions : null}
                                 />
                             ) : (
                                 <ChatInput
