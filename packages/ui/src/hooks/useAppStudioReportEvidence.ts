@@ -1,14 +1,15 @@
 import React from 'react';
 import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import { AppStudioApiError } from '@/lib/app-studio/apiClient';
-import { RepairDispatchUnconfirmedError, type Review } from '@/stores/appStudioQualityAction';
+import { DiagnosisIncompleteError, RepairDispatchUnconfirmedError, type Review } from '@/stores/appStudioQualityAction';
 import { useAppStudioStageStore } from '@/stores/useAppStudioStageStore';
 import { isQualityDigest } from '@/lib/app-studio/apiSchemas';
 import type { ParsedRunInsights } from './useAppStudioRunInsights';
 
-type ReviewFailure = 'dispatchUnknown' | 'decisionUnknown' | 'staleReport' | 'rejected';
+type ReviewFailure = 'diagnosisIncomplete' | 'dispatchUnknown' | 'decisionUnknown' | 'staleReport' | 'rejected';
 
 function reviewFailure(cause: unknown): ReviewFailure {
+  if (cause instanceof DiagnosisIncompleteError) return 'diagnosisIncomplete';
   if (cause instanceof RepairDispatchUnconfirmedError) return 'dispatchUnknown';
   if (!(cause instanceof AppStudioApiError) || ![409, 422].includes(cause.status)) return 'decisionUnknown';
   if (['run_closed', 'spec_tampered', 'stale_report'].includes(cause.code) ||
@@ -45,6 +46,7 @@ export function useAppStudioReportEvidence(workspace: string, data: ParsedRunIns
     digest: string;
     round: number;
     approval: boolean;
+    repair: boolean;
     outcome: Outcome;
     before?: typeof summary;
   } | null>(null);
@@ -62,7 +64,8 @@ export function useAppStudioReportEvidence(workspace: string, data: ParsedRunIns
   const submit = async (input: Review) => {
     if (lock.current === owner || active.current !== owner || !owner.current()) return;
     lock.current = owner;
-    const request = { owner, digest: input.digest, round: input.round, approval: 'reason' in input };
+    const request = { owner, digest: input.digest, round: input.round, approval: 'reason' in input,
+      repair: 'decisions' in input && input.decisions.some((item) => item.decision === 'fix_now') };
     setReceipt({ ...request, outcome: 'pending' });
     let outcome: Outcome = 'recorded';
     try {
@@ -87,7 +90,8 @@ export function useAppStudioReportEvidence(workspace: string, data: ParsedRunIns
     report: report ?? copy?.report ?? null,
     summary: held ? held.summary : summary,
     held: Boolean(held),
-    frozen: outcome !== null && (outcome !== 'rejected' || receipt?.before === summary),
+    checking: outcome === 'pending' && receipt?.repair,
+    frozen: outcome !== null && outcome !== 'diagnosisIncomplete' && (outcome !== 'rejected' || receipt?.before === summary),
     warning: outcome === 'recorded' || outcome === 'pending' ? null : outcome,
     submit,
   };

@@ -28,7 +28,68 @@ export class RepairDispatchUnconfirmedError extends Error {
   }
 }
 
-async function submitQualityReview(input: Review, onRepair: (round: number, afterOrder: number, projectDir: string, runtimeKey: string) => void) {
+export class DiagnosisIncompleteError extends Error {}
+
+type Decision = Extract<Review, { decisions: IssueDecision[] }>;
+
+async function diagnose(
+  input: Decision, projectDir: string, runtimeKey: string, current: () => boolean,
+  result: Awaited<ReturnType<typeof appStudioApi.decideIssues>>,
+) {
+  const { sliceId, targetDir, digest, round } = input;
+  const ids = input.decisions.filter((d) => d.decision === 'fix_now').map((d) => d.issue_id);
+  const scope = new Set(ids);
+  if (!ids.length || !result.diagnosis_id || !result.diagnosis_round || result.dispatch_id || result.fix_now.length ||
+      result.slice_id !== sliceId || result.report_sha256 !== digest ||
+      result.diagnosis_ids?.length !== ids.length || !result.diagnosis_ids.every((id) => scope.delete(id))) {
+    throw new DiagnosisIncompleteError();
+  }
+  const read = async () => {
+    const data = await appStudioApi.getInsights(targetDir, sliceId);
+    const summary = data.quality_report_summary;
+    if (!current() || data.slice_id !== sliceId || summary?.report_sha256 !== digest ||
+        summary.round_number !== round || summary.sealed || summary.closure_state !== 'awaiting_decision' ||
+        data.lifecycle === 'paused') throw new DiagnosisIncompleteError();
+    return data;
+  };
+  const before = await read();
+  const order = before.attempts.at(-1)?.order ?? 0;
+  const running = before.attempts.find((a) => a.state === 'running');
+  if (running && running.stage !== 'issue-analysis') throw new DiagnosisIncompleteError();
+  if (!running) {
+    await dispatchBoundStudioRepair({
+      projectDir, targetDir, sliceId, runtimeKey,
+      dispatchId: 'diagnose/' + result.diagnosis_id,
+      retryUnstartedAfterMs: 120_000,
+      text: [
+        `Diagnose the current failed FDA verification of ${sliceId} for quality round ${round}, report ${digest}.`,
+        'Stop if the report changed. Use fda_role_prepare with role troubleshooter for issue-analysis only.',
+        'Check that the stage is issue-analysis. Delegate its exact brief once, use isolated diagnostics and finish the attempt with fda_role_complete using the actual model.',
+        'On success call fda_route once and stop. Studio handles the user selection and any subsequent repair.',
+        'Do not edit code, change tests, decide issues, grant budget, approve, verify or finalize.',
+      ].join(' '),
+    });
+  }
+  const startBy = Date.now() + 120_000;
+  const deadline = Date.now() + 15 * 60_000;
+  let routeBy = deadline;
+  while (current() && Date.now() < deadline) {
+    const data = await read();
+    const attempt = data.attempts.find((a) => a.stage === 'issue-analysis' &&
+      (a.order > order || a.session_id === running?.session_id));
+    if ((!attempt && Date.now() >= startBy) || attempt?.state === 'failed') break;
+    if (attempt?.state === 'completed') routeBy = Math.min(routeBy, Date.now() + 120_000);
+    if (Date.now() >= routeBy) break;
+    if (attempt?.state === 'completed' && data.diagnosis_route && data.diagnosis_round === result.diagnosis_round) {
+      if (!['fix_code', 'repair_adapter'].includes(data.diagnosis_route)) break;
+      return;
+    }
+    await delay(2500);
+  }
+  throw new DiagnosisIncompleteError();
+}
+
+async function submitQualityReview(input: Review, onRepair: (round: number, afterOrder: number, projectDir: string, runtimeKey: string, adapter: boolean) => void) {
   const { sliceId, targetDir, digest } = input;
   const current = captureRuntimeInstance();
   const runtimeKey = getRuntimeKey();
@@ -39,7 +100,21 @@ async function submitQualityReview(input: Review, onRepair: (round: number, afte
     const approval = await appStudioApi.approveReport(sliceId, targetDir, digest, input.reason);
     if (approval.report_sha256 !== digest) throw new Error('FDA approval mismatch');
   } else {
-    const result = await appStudioApi.decideIssues(sliceId, targetDir, digest, input.decisions);
+    const decide = () => appStudioApi.decideIssues(sliceId, targetDir, digest, input.decisions);
+    let result = await decide();
+    if (result.action === 'diagnose') {
+      try {
+        await diagnose(input, projectDir, runtimeKey, current, result);
+      } catch (cause) {
+        throw new DiagnosisIncompleteError('Diagnosis incomplete', { cause });
+      }
+      if (!current()) return;
+      const latest = currentDecisionScope(targetDir, sliceId);
+      if (!latest || latest.archived || latest.projectDir !== projectDir) throw new DiagnosisIncompleteError();
+      result = await decide();
+      if (result.action === 'diagnose') throw new DiagnosisIncompleteError();
+    }
+    const adapter = result.action === 'repair_adapter';
     const expected = new Set(
       input.decisions.filter((item) => item.decision === 'fix_now').map((item) => item.issue_id),
     );
@@ -59,7 +134,9 @@ async function submitQualityReview(input: Review, onRepair: (round: number, afte
         const summary = before.quality_report_summary;
         if (
           !current() || before.slice_id !== sliceId || summary?.round_number !== input.round ||
-          before.pending_action?.kind !== 'repair_selected_issues' ||
+          (adapter
+            ? before.pending_action?.kind !== 'awaiting_agent_stage' || before.pending_action.target_role !== 'troubleshooter' || before.diagnosis_route !== 'repair_adapter'
+            : before.pending_action?.kind !== 'repair_selected_issues') ||
           summary.report_sha256 !== digest || summary.closure_state !== 'repair_required' || summary.sealed
         ) {
           throw new Error('FDA repair scope changed');
@@ -70,12 +147,14 @@ async function submitQualityReview(input: Review, onRepair: (round: number, afte
           sliceId,
           runtimeKey,
           dispatchId: 'quality/' + result.dispatch_id,
-          text: `Delegate implementation to the implementation Agent. Repair only FDA issues ${JSON.stringify(result.fix_now)} authorized for ${sliceId} in report ${digest}. Read their evidence and retest anchors from FDA. Use fda_role_prepare for implement, delegate once, submit fda_role_complete for that attempt with seal=True and stop. Studio runs Step 6 checks, preview smoke and deep acceptance. Do not verify, approve or finalize.`,
+          text: adapter
+            ? `Use fda_role_prepare for troubleshooter on ${sliceId} for the authorized adapter repair in report ${digest}. Confirm the prepared stage is verify. Delegate that brief once, write only the scoped adapter candidate and call fda_role_complete with seal=False. Stop. Studio reruns verification. Do not edit the product or sealed specs, approve, grant budget or finalize.`
+            : `Delegate implementation to the implementation Agent. Repair only FDA issues ${JSON.stringify(result.fix_now)} authorized for ${sliceId} in report ${digest}. Read their evidence and retest anchors from FDA. Use fda_role_prepare for implement, delegate once, submit fda_role_complete for that attempt with seal=True and stop. Studio runs Step 6 checks, preview smoke and deep acceptance. Do not verify, approve or finalize.`,
         });
       } catch (cause) {
         throw new RepairDispatchUnconfirmedError(cause);
       }
-      if (current()) onRepair(before.implementation_round, before.attempts.at(-1)?.order ?? 0, projectDir, runtimeKey);
+      if (current()) onRepair(before.implementation_round, before.attempts.at(-1)?.order ?? 0, projectDir, runtimeKey, adapter);
     }
   }
   if (current()) await useAppStudioStore.getState().loadProjectRequirements(projectDir, { force: true });
@@ -121,10 +200,12 @@ async function dispatchExploration(
       'Continue the already prepared FDA Step 9 attempt. Delegate its exact prompt to the named host specialist once, respecting its tool and write limits. Do not prepare this attempt again.',
       JSON.stringify(brief),
       'Use the model requested in the brief. Check the actual child model from the host. Complete the prepared draft with fda_role_complete(slice_id, attempt_id, actual_model=actual_model, seal=False). Stop on failure, human input or pending decisions.',
-      'Resume fda_verify(slice_id, tier="deep_acceptance") in the same worktree with the managed defaults. Dispatch each new next_role_brief once and resume until finished. Never restart the slice, classify, approve or finalize.',
+      'Resume fda_verify(slice_id, tier="deep_acceptance") in the same worktree with the managed defaults. Dispatch each new next_role_brief once and resume until finished.',
+      'Only if FDA explicitly returns repair_required for automatically promoted Step 9 bugs, delegate implement for that batch and complete it with seal=True, then resume managed verification within the existing budget. Stop for all human decisions. Never restart the slice, classify, grant budget, approve or finalize.',
     ].join('\n'),
   });
-  return { attemptId: brief.attempt_id, previousRound: before.quality_report_summary?.round_number ?? 0 };
+  return { attemptId: brief.attempt_id, previousRound: before.quality_report_summary?.round_number ?? 0,
+    previousDigest: before.quality_report_summary?.report_sha256 };
 }
 
 export function createStudioQualityActions(
@@ -133,12 +214,12 @@ export function createStudioQualityActions(
 ): Pick<AppStudioStageState, 'submitQualityReview' | 'openQuality' | 'runDeepAcceptance'> {
   return {
     submitQualityReview: (input) =>
-      submitQualityReview(input, (round, afterOrder, projectDir, runtimeKey) => {
+      submitQualityReview(input, (round, afterOrder, projectDir, runtimeKey, adapter) => {
         const { sliceId, targetDir } = input;
         const workspace = resolvePreviewWorkspaceKey(sliceId, targetDir);
         const current = captureRuntimeInstance();
         const progress: DeepAcceptanceProgressState = {
-          status: 'running', summary: '', stages: [{ stage: 'implement', status: 'running' }], errors: [],
+          status: 'running', summary: '', stages: [{ stage: adapter ? 'verify' : 'implement', status: 'running' }], errors: [],
         };
         set((state) => ({
           deepAcceptanceBySlice: { ...state.deepAcceptanceBySlice, [workspace]: progress },
@@ -154,9 +235,10 @@ export function createStudioQualityActions(
           }));
           if (registered) void get().runDeepAcceptance(sliceId, targetDir, projectDir);
         };
-        void waitForRepairCompletion(sliceId, targetDir, round, runtimeKey, pending, afterOrder).then((completed) => {
+        void waitForRepairCompletion(sliceId, targetDir, round, runtimeKey, pending, afterOrder, adapter ? input.digest : undefined).then((completed) => {
           if (!pending()) return;
-          if (completed) void get().confirmAndStartBuild(sliceId, targetDir, projectDir, finish);
+          if (adapter) finish(completed);
+          else if (completed) void get().confirmAndStartBuild(sliceId, targetDir, projectDir, finish);
           else finish(false);
         });
       }),
@@ -220,7 +302,9 @@ export function createStudioQualityActions(
             },
           }));
         };
+        const until = Date.now() + 45 * 60_000;
         while (handoff) {
+          if (Date.now() >= until) throw new Error('Step 9 did not finish. Check the bound main session.');
           await delay(2500);
           if (!watching()) return;
           let raw;
@@ -234,7 +318,9 @@ export function createStudioQualityActions(
           if (!watching()) return;
           if (raw.slice_id !== sliceId) throw new Error('FDA slice mismatch');
           const attempt = raw.attempts.find((a) => a.session_id === handoff.attemptId);
-          if (attempt?.state === 'failed')
+          const last = raw.attempts.at(-1);
+          if (raw.lifecycle === 'paused' || attempt?.state === 'failed' ||
+              (attempt && last && last.order > attempt.order && last.state === 'failed'))
             throw new Error('Step 9 failed. Check the bound main session.');
           if (get().deepAcceptanceBySlice[workspace]?.errors.length) reportReadError('');
           if (!attempt || raw.attempts.some((a) => a.state === 'running')) continue;
@@ -243,7 +329,8 @@ export function createStudioQualityActions(
           if (
             !isQualityDigest(summary?.report_sha256) ||
             !summary ||
-            summary.round_number <= handoff.previousRound ||
+            (summary.round_number <= handoff.previousRound &&
+              !(summary.round_number === 0 && summary.sealed && summary.report_sha256 !== handoff.previousDigest)) ||
             summary.closure_state === 'repair_required' ||
             report?.slice_id !== sliceId ||
             report.round_number !== summary.round_number

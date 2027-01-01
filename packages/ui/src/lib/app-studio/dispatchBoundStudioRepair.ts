@@ -22,7 +22,7 @@ function resolveDispatchModel(sessionId: string): { providerId: string; modelId:
 
 export async function dispatchBoundStudioRepair(input: {
   projectDir: string; targetDir: string; sliceId: string; runtimeKey: string;
-  dispatchId: string; text: string;
+  dispatchId: string; text: string; retryUnstartedAfterMs?: number;
 }): Promise<void> {
   const { projectDir, targetDir, sliceId, runtimeKey, dispatchId, text } = input;
   const normalizedTargetDir = normalizeStudioDirectory(targetDir) || targetDir;
@@ -42,8 +42,11 @@ export async function dispatchBoundStudioRepair(input: {
   const messageId = 'msg_' + Array.from(new Uint8Array(digest).slice(0, 16), (byte) => byte.toString(16).padStart(2, '0')).join('');
   const deliver = async () => {
     if (!current()) throw new Error('FDA runtime changed');
-    if (localStorage.getItem(key)) return;
-    localStorage.setItem(key, 'sending');
+    const sent = localStorage.getItem(key);
+    const retry = input.retryUnstartedAfterMs;
+    if (sent && (!retry || !Number.isFinite(Number(sent)) || Date.now() - Number(sent) < retry)) return;
+    const lock = retry ? String(Date.now()) : 'sending';
+    localStorage.setItem(key, lock);
     try {
       await opencodeClient.sendMessage({
         runtimeKey, id, directory: normalizedTargetDir, providerID: model.providerId,
@@ -51,9 +54,9 @@ export async function dispatchBoundStudioRepair(input: {
         agent: selection.getSessionAgentSelection(id) ?? undefined,
         text, messageId,
       });
-      localStorage.setItem(key, 'sent');
+      if (!retry) localStorage.setItem(key, 'sent');
     } catch (error) {
-      if (localStorage.getItem(key) === 'sending') {
+      if (localStorage.getItem(key) === lock) {
         localStorage.removeItem(key);
       }
       throw error;
