@@ -2337,6 +2337,7 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
       expect(request.text).toContain(brief.attempt_id);
       expect(request.text).toContain('fda_role_complete(slice_id, attempt_id, actual_model=actual_model, seal=False)');
       expect(request.text).toContain('fda_verify(slice_id, tier="deep_acceptance")');
+      expect(request.text).toContain('repair_required for automatically promoted Step 9 bugs');
       expect(request.text).not.toContain('exploration_response');
       expect(useAppStudioStageStore.getState().qualityOpen?.workspace).toBe(cartPreviewKey());
       expect(useAppStudioStore.getState().activeStageTab).toBe('insights');

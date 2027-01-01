@@ -311,6 +311,11 @@ export const RunInsightsPane: React.FC = () => {
                   ))}
                 </Tabs.List>
                 <Tabs.Panel value="report" className="flex min-h-0 flex-1 flex-col">
+                  {evidence.checking && (
+                    <p role="status" className="mx-4 mt-2 shrink-0 text-xs text-muted-foreground">
+                      {t('studio.quality.checkingRepair')}
+                    </p>
+                  )}
                   {evidence.warning && (
                     <p role="alert" className="mx-4 mt-2 shrink-0 rounded-lg bg-[var(--status-warning-background)] p-3 text-xs text-[var(--status-warning-text)]">
                       {t(`studio.quality.${evidence.warning}`)}

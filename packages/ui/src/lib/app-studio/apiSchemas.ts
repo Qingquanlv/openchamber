@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { digest, choice } from './qualityDecisionSchemas';
+export { approvalResult, decisionResult, type IssueDecision } from './qualityDecisionSchemas';
 import { diagramActorSchema, previewActorSchema, previewPortSchema } from './previewSchemas';
 
 const requirementStatusSchema = z.enum([
@@ -620,17 +622,6 @@ export const testRunStopSchema = z.object({
   already_finished: z.boolean().optional(),
 });
 
-const digest = z.string().regex(/^[0-9a-f]{64}$/);
-const choice = z.enum(['known_issue', 'not_issue', 'fix_now']);
-export type IssueDecision = { issue_id: string; decision: z.infer<typeof choice> };
-export const decisionResult = z.object({
-  ok: z.literal(true),
-  slice_id: z.string(),
-  report_sha256: digest,
-  dispatch_id: digest.nullable(),
-  fix_now: z.array(z.string()),
-});
-export const approvalResult = z.object({ ok: z.literal(true), report_sha256: digest });
 const latency = z
   .object({
     total: z.number(),
@@ -799,7 +790,9 @@ export const isQualityDigest = (value: string | null | undefined): value is stri
   typeof value === 'string' && digest.safeParse(value).success;
 
 export const runInsightsSchema = z.object({
-  pending_action: z.object({ kind: z.string().nullish() }).nullish(),
+  diagnosis_route: z.string().nullish(),
+  diagnosis_round: z.number().int().nullish(),
+  pending_action: z.object({ kind: z.string().nullish(), target_role: z.string().nullish() }).nullish(),
   next_role_brief: z.object({}).nullish(),
   implementation_round: z.number().int().default(0),
   quality_baseline_progress: z.record(z.string(), z.string()).default({}),

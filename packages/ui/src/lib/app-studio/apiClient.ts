@@ -316,7 +316,10 @@ export const appStudioApi = {
     requestJson(
       `/api/fda/studio/slices/${encodeURIComponent(sliceId)}/issue-decisions`,
       decisionResult,
-      jsonPostInit({ target_dir: targetDir, report_sha256: digest, decisions }),
+      jsonPostInit({
+        target_dir: targetDir, report_sha256: digest, decisions,
+        diagnose_first: decisions.some((item) => item.decision === 'fix_now') || undefined,
+      }),
     ),
   approveReport: (sliceId: string, targetDir: string, digest: string, reason: string) =>
     requestJson(

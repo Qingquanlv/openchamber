@@ -945,6 +945,8 @@ function buildInsightsResponse(sliceId: string | null, targetDir: string | null)
 const testProjectId = 'proj-shop';
 
 let qualityFixture: {
+  diagnosis?: 'repair_adapter' | 'fix_code' | 'failed' | 'stale' | 'retry_analysis';
+  analyzed?: boolean;
   round?: number;
   missing?: boolean;
   conditional?: boolean;
@@ -988,6 +990,10 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
   }
   if (qualityFixture && url.pathname.endsWith('/issue-decisions')) {
     qualityFixture.submissions.push(JSON.parse(String(init?.body)));
+    if (qualityFixture.diagnosis && !qualityFixture.analyzed) return Response.json({
+      ok: true, slice_id: 'cart-coupon', report_sha256: 'a'.repeat(64),
+      dispatch_id: null, fix_now: [], action: 'diagnose', diagnosis_round: 1, diagnosis_id: 'e'.repeat(64), diagnosis_ids: ['fix-3'],
+    });
     if (qualityFixture.refused) return Response.json({
       code: 'validation_error', error: 'Selected issues require diagnosed repair targets',
     }, { status: 422 });
@@ -1008,6 +1014,7 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
       slice_id: 'cart-coupon',
       report_sha256: 'a'.repeat(64),
       dispatch_id: 'c'.repeat(64),
+      action: qualityFixture.diagnosis === 'repair_adapter' ? 'repair_adapter' : undefined,
       fix_now: ['fix-3'],
     });
   }
@@ -1077,10 +1084,20 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
       const round_number = qualityFixture.round ?? (saved ? 2 : 1);
       return Response.json({
         ...buildInsightsResponse(sliceId, targetDir),
-        pending_action: waiting && afterDecision !== 'environment_pause'
+        lifecycle: qualityFixture.diagnosis ? 'active' : 'paused',
+        diagnosis_round: qualityFixture.analyzed ? 1 : null,
+        diagnosis_route: qualityFixture.analyzed ? qualityFixture.diagnosis : undefined,
+        pending_action: waiting && qualityFixture.diagnosis === 'repair_adapter'
+          ? {kind: 'awaiting_agent_stage', target_role:'troubleshooter'}
+          : waiting && afterDecision !== 'environment_pause'
           ? { kind: 'repair_selected_issues', target_role: 'implement' } : null,
         implementation_round: qualityFixture.dispatched ? 2 : 1,
-        attempts: (qualityFixture.implemented ? [1, 2] : [1]).map((order) => ({
+        attempts: qualityFixture.analyzed ? [
+          {order: 2, role: 'troubleshooter', stage: 'issue-analysis', session_id:'diag',
+            state: qualityFixture.diagnosis === 'failed' ? 'failed' : 'completed', started_at: '2026-12-14T09:52:00Z'},
+          ...(qualityFixture.implemented ? [{order:3,role:'troubleshooter',stage:'verify',session_id:'ui',
+            state:'completed',started_at:'2026-12-14T09:57:00Z'}] : []),
+        ] : (qualityFixture.implemented ? [1, 2] : [1]).map((order) => ({
           order, role: 'implement', stage: 'implement', session_id: 'impl-' + order,
           state: 'completed', started_at: '2026-12-14T09:52:00Z',
         })),
@@ -1528,6 +1545,57 @@ describe('RunInsightsPane', () => {
     await flushMicrotasks();
   }
 
+  for (const diagnosis of ['failed', 'stale', 'retry_analysis', 'repair_adapter', 'fix_code'] as const) {
+    test(`diagnoses before applying the original choices and respects ${diagnosis}`, async () => {
+      const { opencodeClient } = await import('@/lib/opencode/client');
+      const { useSelectionStore } = await import('@/sync/selection-store');
+      useSelectionStore.getState().saveSessionModelSelection('ses-cart-main', 'openai', 'model-a');
+      const { appStudioApi } = await import('@/lib/app-studio/apiClient');
+      const send = spyOn(opencodeClient, 'sendMessage').mockImplementation(async (input) => {
+        if (qualityFixture && input.text.includes('issue-analysis')) {
+          qualityFixture.analyzed = true;
+          if (diagnosis === 'stale') qualityFixture.round = 2;
+        } else if (qualityFixture) {
+          qualityFixture.implemented = true;
+        }
+        notifyWaiters();
+        return 'ok';
+      });
+      const deep = spyOn(appStudioApi, 'deepAcceptanceStream').mockImplementation(async (_s, _input, emit) => {
+        notifyWaiters();
+        emit({ event: 'deep_acceptance_finished', data: { passed: true, summary: 'Adapter tested' } });
+      });
+      qualityFixture = { saved:false, submissions:[], diagnosis };
+      try {
+        useAppStudioStore.getState().setActiveInsightsSection('report');
+        mount(<RunInsightsPane />);
+        await flushMicrotasks();
+        await authorizeRepair();
+        await waitForCondition(() => diagnosis === 'stale' || diagnosis === 'failed' || diagnosis === 'retry_analysis'
+          ? Boolean(qualityFixture?.analyzed)
+          : diagnosis === 'repair_adapter' ? deep.mock.calls.length > 0 : send.mock.calls.length === 2);
+        await flushMicrotasks();
+        expect(send.mock.calls[0]?.[0].text).toContain('fda_route');
+        if (diagnosis === 'failed' || diagnosis === 'stale' || diagnosis === 'retry_analysis') {
+          expect(send).toHaveBeenCalledTimes(1);
+          expect(qualityFixture.submissions).toHaveLength(1);
+          expect(deep).not.toHaveBeenCalled();
+          return;
+        }
+        expect(qualityFixture.submissions).toHaveLength(2);
+        expect(qualityFixture.submissions[1]).toEqual(qualityFixture.submissions[0]);
+        expect(send).toHaveBeenCalledTimes(2);
+        expect(send.mock.calls[1][0].text).toContain(diagnosis === 'repair_adapter' ? 'adapter candidate' : 'implement');
+        expect(deep).toHaveBeenCalledTimes(diagnosis === 'repair_adapter' ? 1 : 0);
+      } finally {
+        localStorage.clear();
+        send.mockRestore();
+        deep.mockRestore();
+        qualityFixture = null;
+      }
+    });
+  }
+
   test('conditional reason counts trimmed Unicode code points', async () => {
     const { validReason } = await import('./insightsModel');
     expect([' ', '甲', '甲'.repeat(4096), '甲'.repeat(4097), '  ' + '🌱'.repeat(4096)].map(validReason))
@@ -1691,6 +1759,7 @@ describe('RunInsightsPane', () => {
         {
           target_dir: '/workspace/.worktrees/shop-app/cart-coupon',
           report_sha256: 'a'.repeat(64),
+          diagnose_first: true,
           decisions: [
             { issue_id: 'known-1', decision: 'known_issue' },
             { issue_id: 'dismiss-2', decision: 'not_issue' },

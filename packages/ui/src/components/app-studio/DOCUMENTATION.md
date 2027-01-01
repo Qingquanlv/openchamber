@@ -4,6 +4,10 @@
 
 FDA supplies role declarations, account bindings, database metadata, and case evidence. Architecture filters the diagram and the case tree together. The preview frame owns the running app's login. App management reads live diagnostics from `useAppStudioDiagnosticsStore`, fixed-path dev logs from `GET /api/app-studio/backend-logs`, and read-only preview API probes from `POST /api/app-studio/preview/proxy-read`.
 
+## Quality report repairs
+
+When a formal failure needs diagnosis, the first decision request returns a plan without granting write access. Studio sends it to the bound main session and waits for both a completed analysis and its FDA route. Only a matching report and round can reuse the choices. A scoped adapter repair goes directly to independent verification. A product repair goes through implementation and preview checks first. Pauses and unsupported routes leave the decision with the user.
+
 ## Hosted desktop
 
 The web host opts in by setting `<meta name="app-studio-desktop" content="1">` and supplying the matching layout CSS. The split activates desktop controls only for a hosted app with a visible stage at 900 CSS pixels or wider. Layout changes preserve mounted editors and frames. The split owns focus, resizing and tab navigation. Preview and test panes derive their status from the actual frame and current results.
