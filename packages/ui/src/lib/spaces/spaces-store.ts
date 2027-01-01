@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { useSessionDraftsStore } from '@/stores/useSessionDraftsStore';
 import { listSpaces, readSpaceCatalogProviders, readSpaceCustomProviders, spaceTaskTitleSchema, type SpaceTaskTitle, type SpaceCatalogProvider, type SpaceCustomProvider, type SpaceEntry, type SpaceFailure, type SpaceGrant, type SpaceProgress } from './spaces-api';
 import { spaceIdOfDirectory } from './space-route';
+import { routesToUpstream } from '@/lib/locations/location';
 import { normalizePath } from '@/lib/pathNormalization';
 
 export type SpaceListState = 'complete' | 'partial' | 'stale' | 'unknown';
@@ -73,38 +74,15 @@ type SpacesState = {
   noteStream: (spaceId: string, status: 'connected' | 'disconnected') => void;
   noteReachable: (spaceId: string) => void;
   resetForRuntimeSwitch: () => void;
-  forgetForSwitchOff: () => void;
 };
 
 const EMPTY: ReadonlyMap<string, SpaceMark> = new Map();
 
 const progressAt = new Map<string, number>();
 
-const routedPath = (directory: string) => {
-  const folders: string[] = [];
-  for (const folder of directory.trim().replace(/\\/g, '/').split('/')) {
-    if (folder === '..') folders.pop();
-    else if (folder !== '' && folder !== '.') folders.push(folder);
-  }
-  return `/${folders.join('/')}`;
-};
-
-const routesIntoSpace = (directory: string, spaceId: string) => {
-  const routed = routedPath(directory);
-  return routed === `/spaces/${spaceId}` || routed.startsWith(`/spaces/${spaceId}/`);
-};
-
-const decodedOnce = (directory: string) => {
-  try {
-    return decodeURIComponent(directory);
-  } catch {
-    return directory;
-  }
-};
-
 const progressDirectory = (entry: SpaceEntry, { step, spaceId, directory }: SpaceProgress) => {
   if (directory === undefined) return entry.directory;
-  if (spaceIdOfDirectory(directory) === spaceId && routesIntoSpace(directory, spaceId) && routesIntoSpace(decodedOnce(directory), spaceId)) return directory;
+  if (routesToUpstream(directory, `space:${spaceId}`)) return directory;
   return step === 'ready' ? null : entry.directory;
 };
 
@@ -230,7 +208,6 @@ export const useSpacesStore = create<SpacesState>((set, get) => ({
     journeyGeneration += 1;
     set({ spaces: EMPTY, journey: null, progressRevision: 0, customProviders: new Map(), catalogProviders: new Map(), accessDialog: null, actions: new Map(), applyDialog: null, deleteDialog: null, deleteUnsaved: null, archivedNotice: null, setupOutputDialog: null, actionsSheet: null });
   },
-  forgetForSwitchOff: () => get().resetForRuntimeSwitch(),
 }));
 
 let journeyGeneration = 0;
@@ -287,8 +264,6 @@ export const loadSpaceCatalogProviders = (projectDirectory: string): Promise<voi
   catalogProviderReads.set(projectDirectory, read);
   return read;
 };
-
-export const hasIsolatedSpaces = (): boolean => useSpacesStore.getState().spaces.size > 0;
 
 export const getSpaceMark = (spaceId: string): SpaceMark | null => useSpacesStore.getState().spaces.get(spaceId) ?? null;
 

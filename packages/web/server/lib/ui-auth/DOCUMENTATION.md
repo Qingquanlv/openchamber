@@ -9,6 +9,7 @@ Pairing v2 is implemented by `packages/web/server/lib/client-auth/pairing.js`. I
 
 ## Entrypoints and structure
 - `packages/web/server/lib/ui-auth/ui-auth.ts`: UI auth controller runtime, cookie/session issuance, rate limiting, and auth route handlers.
+- `packages/web/server/lib/ui-auth/session-answer.ts`: the answer of a password or passkey sign-in, with the client token it issued.
 - `packages/web/server/lib/ui-auth/login-rate-limit.ts`: the shared password and passkey attempt budget (`admitLoginAttempt`, `recordFailedAttempt`, `clearRateLimit`).
 - `packages/web/server/lib/ui-auth/account-login.ts`: `GET /auth/account/start` and `GET /auth/account/callback`, sign-in with the OpenChamber account the server itself is signed in to (*Account sign-in*, below). Registered by `server-frame/bootstrap-runtime.ts` when an `AccountLogin` (`openchamber-account/server.ts`) is wired.
 - `packages/web/server/lib/ui-auth/account-browser.ts`: the browser step of account sign-in under `/auth/account/browser` (*Account sign-in*, below): the browser's keys, its enrolment and the signed challenge that issues the session.
@@ -38,8 +39,24 @@ Pairing v2 is implemented by `packages/web/server/lib/client-auth/pairing.js`. I
 - Explicit bearer authentication decides session status on its own. Falling
   back to an ambient session cookie would hide a revoked native-client token
   while bearer-only API requests fail.
+- A password or passkey sign-in that issues a client token,
+  `POST /api/client-auth/clients` and a redeemed pairing link answer with this
+  server's `serverId` once it is known. A tunnel's local port can pass to another machine between two
+  requests, so an id asked for separately may name a server that did not issue
+  the token. The desktop apps save the token by the id in the answer and ask
+  `/health` only when the answer has none.
 - An empty passkey label restores its registration-time generated name, so
   clearing a custom name does not erase the device's identifiable label.
+
+## Mounted UI password
+
+The web server reads a configured password file before startup work or binding.
+The file takes precedence over a supplied password or the environment.
+An explicitly blank path, blank contents or a failed read aborts startup even
+when passwordless LAN is allowed. The file value stays in the server, so the
+ordinary auth controller can use it without exposing it in process arguments,
+inherited environment or the CLI instance record. The embedded desktop server
+still uses its own startup credential, and VS Code has a separate host.
 
 ## Account sign-in
 
@@ -189,9 +206,19 @@ accepts Node's header representation and permits a missing request or headers.
 The string guard preserves the existing rejection of array-valued forwarded
 hosts and the fallback to `Host`. No internal value needs a `typeof` check.
 
+### Why the session status answer has no validator
+
+`GET /auth/session` checks the credentials on each request. The UI auth
+controllers and the tunnel and unknown-public branches in `core-routes.ts`
+share `sendSessionStatus`. It writes the 200 or 401 JSON with `res.end` and
+`Cache-Control: no-store`. Express's `res.json` would generate an ETag and
+could answer a conditional request with a bodyless 304, which some browsers
+and WebViews treat as a failed session check. Pending account access still
+returns 503 with `Retry-After: 2`.
+
 ## Public exports (ui-auth.js)
 - `readSessionTtlMs(raw, unitMs, fallbackMs)`: parses a positive session lifetime from an environment value, else the fallback. Defaults come from `OPENCHAMBER_UI_SESSION_TTL_HOURS` (12) and `OPENCHAMBER_UI_TRUSTED_SESSION_TTL_DAYS` (7, used when the user ticks "trust this device").
-- `createUiAuth({ password, cookieName, sessionTtlMs, trustedSessionTtlMs, readSettingsFromDiskMigrated, accountLogin })`: creates UI auth controller with methods:
+- `createUiAuth({ password, cookieName, sessionTtlMs, trustedSessionTtlMs, readSettingsFromDiskMigrated, accountLogin, getServerId })`: creates UI auth controller with methods:
   - `enabled`
   - `requireAuth(req, res, next)`
   - `accountLoginStatus()`: `{ available }`, whether account sign-in can start.
@@ -211,7 +238,7 @@ hosts and the fallback to `Host`. No internal value needs a `typeof` check.
   - `dispose()`
 
 ## Public exports (ui-passkeys.js)
-- `createUiPasskeys({ passwordBinding, readSettingsFromDiskMigrated, storeFile, rpName, challengeTtlMs })`: creates passkey runtime with methods:
+- `createUiPasskeys({ passwordBinding, readSettingsFromDiskMigrated, storeFile })`: creates passkey runtime with methods:
   - `enabled`
   - `getStatus(req)`
   - `listPasskeys(req)`

@@ -15,6 +15,7 @@ import { fileURLToPath } from "node:url"
 import { glyphInner } from "./brand/geometry.mjs"
 import { leadBotGlyphs } from "./icons/lead-bots.mjs"
 import { openInAppGlyphs } from "./icons/open-in-apps.mjs"
+import { machineGlyphs } from "./icons/machines.mjs"
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const repoRoot = resolve(__dirname, "..")
@@ -23,7 +24,11 @@ const outPath = resolve(repoRoot, "packages/ui/src/components/icon/sprite.ts")
 
 const customIconData = new Map([
   ...openInAppGlyphs,
+  ...machineGlyphs,
   ...leadBotGlyphs,
+  ["machine", `<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 12h18M7 8h2M7 16h2"/></g>`],
+  ["git-graph", `<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2v3m0 5v12M18 2v9m0 5v1c0 4-12 1-12 5"/><circle cx="6" cy="7.5" r="2.5"/><circle cx="18" cy="13.5" r="2.5"/></g>`],
+  ["phone-hang-up", `<path d="M2 15.8v-3.4C2 10 6.2 7.6 12 7.6s10 2.4 10 4.8v3.4l-5.5-1.1-.6-3a15 15 0 0 0-7.8 0l-.6 3Z" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="2"/>`],
   // The OpenChamber glyph from scripts/brand, scaled from its 32 grid to 24.
   // Its brand stroke turns hairline at row size next to Remixicon's 2px
   // lines, so the sprite draws it heavier.
@@ -41,6 +46,12 @@ const customIconData = new Map([
   [
     "worktree",
     `<path fill="currentColor" d="M22 11H20V7H11.5858L9.58579 5H4V19H11V21H3C2.44772 21 2 20.5523 2 20V4C2 3.44772 2.44772 3 3 3H10.4142L12.4142 5H21C21.5523 5 22 5.44772 22 6V11Z"/><path fill="none" stroke="currentColor" stroke-width="2" d="M15.5 14V21M21 14V14.5C21 16.4 19.9 17.5 18 17.5H17.5C16.4 17.5 15.5 18.4 15.5 19.5"/><circle fill="currentColor" cx="15.5" cy="14" r="2"/><circle fill="currentColor" cx="21" cy="14" r="2"/><circle fill="currentColor" cx="15.5" cy="21" r="2"/>`,
+  ],
+  // Share: the system's share glyph, an open box with an arrow rising out of it, in 2px lines like
+  // Remixicon. Remixicon's `share-box` points out of a corner and reads as an external link.
+  [
+    "share",
+    `<path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M9 9H5V21H19V9H15"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M12 15V3M8 7L12 3L16 7"/>`,
   ],
   // The center zone of the context panel window: Remixicon has a left, right
   // and bottom panel but no middle one. `layout-left` and `layout-right`
@@ -95,11 +106,6 @@ const customIconData = new Map([
   [
     "panel-left",
     `<path fill="currentColor" fill-rule="evenodd" d="M5 3H19A3 3 0 0 1 22 6V19A3 3 0 0 1 19 22H5A3 3 0 0 1 2 19V6A3 3 0 0 1 5 3ZM5 5A1 1 0 0 0 4 6V19A1 1 0 0 0 5 20H19A1 1 0 0 0 20 19V6A1 1 0 0 0 19 5ZM7 5H9V20H7Z"/>`,
-  ],
-  // Command Code — corner squares + center square (official logo geometry).
-  [
-    "command-code",
-    `<path fill="currentColor" d="M5.8 5.8h4.8v4.8h-4.8Z M13.4 5.8h4.8v4.8h-4.8Z M10.6 10.6h2.8v2.8h-2.8Z M5.8 13.4h4.8v4.8h-4.8Z M13.4 13.4h4.8v4.8h-4.8Z"/>`,
   ],
   // Linear logo, adapted from the supplied 100x100 mark to the 24x24 sprite viewBox.
   [
@@ -209,14 +215,7 @@ function nameToRi(kebab) {
   // "arrow-down-sline" → RiArrowDownSline
   const parts = kebab.split("-")
   let result = "Ri"
-  for (let i = 0; i < parts.length; i++) {
-    const part = parts[i]
-    if (i > 0 && /^\d/.test(part)) {
-      result += part[0].toUpperCase() + part.slice(1)
-    } else {
-      result += part.charAt(0).toUpperCase() + part.slice(1)
-    }
-  }
+  for (const part of parts) result += part.charAt(0).toUpperCase() + part.slice(1)
   return result
 }
 

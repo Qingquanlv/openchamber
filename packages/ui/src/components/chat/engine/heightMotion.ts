@@ -8,6 +8,7 @@ const CLOSE_HOLD_DURATIONS = 2;
 const OPEN_HOLD_DURATIONS = 3;
 const MOVING_ATTRIBUTE = 'data-height-motion';
 const FIRST_FRAME_MS = 1000 / 60;
+const MAX_CHASE_MS = 6000;
 const featherOf = (size: number): string => `linear-gradient(to bottom, #000 calc(100% - ${size}px), transparent)`;
 
 export type MotionViewport = { readonly top: number; readonly bottom: number };
@@ -15,6 +16,7 @@ export type MotionViewport = { readonly top: number; readonly bottom: number };
 export type HeightMotionOptions = {
     readonly element: HTMLElement;
     readonly from: number | null;
+    readonly velocity?: number;
     readonly open: boolean;
     readonly durationS: number;
     readonly fold: boolean;
@@ -27,6 +29,8 @@ export type HeightMotionOptions = {
 export const prefersReducedMotion = (): boolean => (
     typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
 );
+
+export const isUnseen = (element: Element): boolean => element.closest('[data-unseen]') !== null;
 
 const setFeather = (element: HTMLElement, size: number): void => {
     const mask = size >= 0.5 ? featherOf(size) : '';
@@ -46,8 +50,11 @@ export class HeightMotion {
     private cap = Number.POSITIVE_INFINITY;
     private lastTime = 0;
     private aimedAt = 0;
+    private startedAt = 0;
     private landing = false;
     private done = false;
+    private lastFeather = -1;
+    private lastHeight = Number.NaN;
     private cancelFrame: (() => void) | null = null;
 
     constructor(options: HeightMotionOptions) {
@@ -55,12 +62,15 @@ export class HeightMotion {
         this.omega = springOmega(options.durationS);
         this.loop = options.loop ?? frameLoop;
         this.opening = options.open;
-        this.state = { value: options.from ?? 0, velocity: 0 };
+        this.state = { value: options.from ?? 0, velocity: options.velocity ?? 0 };
         this.task = { read: (time) => this.read(time), write: () => this.write() };
         const { style } = options.element;
-        if (options.from !== null) style.height = `${options.from}px`;
+        if (options.from !== null) {
+            this.lastHeight = options.from;
+            style.height = `${options.from}px`;
+        }
         style.overflow = 'clip';
-        setFeather(options.element, FEATHER_PX);
+        this.applyFeather(FEATHER_PX);
         options.element.setAttribute(MOVING_ATTRIBUTE, '');
         this.schedule();
     }
@@ -71,6 +81,14 @@ export class HeightMotion {
 
     get height(): number {
         return this.state.value;
+    }
+
+    get velocity(): number {
+        return this.state.velocity;
+    }
+
+    keepChasing(): void {
+        this.startedAt = this.lastTime;
     }
 
     show(): void {
@@ -103,22 +121,26 @@ export class HeightMotion {
     private read(time: number): void {
         this.cancelFrame = null;
         if (this.done) return;
-        if (!this.options.element.isConnected) {
+        if (!this.options.element.isConnected || isUnseen(this.options.element)) {
             this.landing = true;
             return;
         }
         if (!this.started) {
             this.started = true;
             this.lastTime = time - FIRST_FRAME_MS;
+            this.startedAt = time;
             if (this.options.from === null) this.state = { value: this.options.element.getBoundingClientRect().height, velocity: 0 };
             this.landing = !this.placeInView();
         }
         if (this.aimedAt === 0) this.aimedAt = time;
         const dt = (time - this.lastTime) / 1000;
         this.lastTime = time;
-        this.target = this.opening ? Math.min(this.cap, this.options.natural()) : 0;
+        const target = this.opening ? Math.min(this.cap, this.options.natural()) : 0;
+        if (Math.abs(target - this.target) >= 1) this.aimedAt = time;
+        this.target = target;
         this.state = stepCriticalSpring(this.state, this.target, this.omega, dt);
-        const overdue = time - this.aimedAt > this.options.durationS * (this.opening ? OPEN_HOLD_DURATIONS : CLOSE_HOLD_DURATIONS) * 1000;
+        const overdue = time - this.aimedAt > this.options.durationS * (this.opening ? OPEN_HOLD_DURATIONS : CLOSE_HOLD_DURATIONS) * 1000
+            || time - this.startedAt > MAX_CHASE_MS;
         const empty = this.opening && this.target < 1;
         if ((springAtRest(this.state, this.target) && !empty) || overdue) this.landing = true;
     }
@@ -146,21 +168,33 @@ export class HeightMotion {
         return travel >= 1 && travel <= MAX_VISIBLE_TRAVEL_PX;
     }
 
+    private applyFeather(size: number): void {
+        const px = size >= 0.5 ? Math.round(size) : 0;
+        if (px === this.lastFeather) return;
+        this.lastFeather = px;
+        setFeather(this.options.element, px);
+    }
+
     private write(): void {
         if (this.done) return;
         if (this.landing) {
             this.land();
             return;
         }
-        this.options.element.style.height = `${Math.max(0, this.state.value)}px`;
-        setFeather(this.options.element, this.opening ? Math.min(FEATHER_PX, Math.max(0, this.target - this.state.value)) : FEATHER_PX);
+        const height = Math.max(0, this.state.value);
+        if (Number.isNaN(this.lastHeight) || Math.abs(height - this.lastHeight) >= 0.25) {
+            this.lastHeight = height;
+            this.options.element.style.height = `${height}px`;
+        }
+        const maxFeather = this.opening ? Math.min(FEATHER_PX, this.target * 0.45) : FEATHER_PX;
+        this.applyFeather(this.opening ? Math.min(maxFeather, Math.max(0, this.target - this.state.value)) : FEATHER_PX);
         this.schedule();
     }
 
     private land(): void {
         this.done = true;
         const { element } = this.options;
-        setFeather(element, 0);
+        this.applyFeather(0);
         element.removeAttribute(MOVING_ATTRIBUTE);
         if (this.opening) {
             element.style.height = '';

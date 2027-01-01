@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { formatTemplate } from '@/lib/i18n/format';
-import type { I18nKey } from '@/lib/i18n';
+import type { I18nKey } from '@/lib/i18n/messages/en';
 import { dict as ar } from '@/lib/i18n/messages/ar';
 import { dict as en } from '@/lib/i18n/messages/en';
 import { dict as uk } from '@/lib/i18n/messages/uk';

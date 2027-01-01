@@ -1,5 +1,7 @@
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
+import { Spinner } from '@/components/ui/spinner';
+import { PendingRequestIcon } from '@/components/session/PendingRequestIcon';
 import { useI18n } from '@/lib/i18n';
 import { useFolderGoneLabel } from './useFolderGoneLabel';
 import type { SessionGoalPayload } from '@/lib/sessionGoalMetadata';
@@ -50,7 +52,7 @@ export function HubOwnedMark({ hub }: { hub: string }): React.ReactNode {
   return (
     <RowMarkTooltip label={label}>
       <span className="inline-flex flex-shrink-0 items-center" aria-label={label}>
-        <Icon name="server" className="h-3 w-3 text-muted-foreground" />
+        <Icon name="machine" className="h-3 w-3 text-muted-foreground" />
       </span>
     </RowMarkTooltip>
   );
@@ -59,9 +61,8 @@ export function HubOwnedMark({ hub }: { hub: string }): React.ReactNode {
 export function SessionActionSpinner({ aiRenaming }: { aiRenaming: boolean }): React.ReactNode {
   const { t } = useI18n();
   return (
-    <Icon
-      name="loader-4"
-      className="h-3 w-3 flex-shrink-0 animate-spin text-status-info"
+    <Spinner
+      className="h-3 w-3 text-status-info"
       aria-label={aiRenaming ? t('sessions.aiRename.generating') : t('sessions.sidebar.session.status.movingToWorktree')}
     />
   );
@@ -82,8 +83,8 @@ export function DoneHintMark({ className }: { className?: string }): React.React
 type PendingRequestBadgeKind = 'permission' | 'form';
 
 const PENDING_REQUEST_BADGES = [
-  { kind: 'permission', icon: 'shield', labelKey: 'sessions.sidebar.session.status.permissionRequired', openLabelKey: 'sessions.sidebar.session.status.permissionRequiredOpen' },
-  { kind: 'form', icon: 'question', labelKey: 'sessions.sidebar.session.status.questionPending', openLabelKey: 'sessions.sidebar.session.status.questionPendingOpen' },
+  { kind: 'permission', labelKey: 'sessions.sidebar.session.status.permissionRequired', openLabelKey: 'sessions.sidebar.session.status.permissionRequiredOpen' },
+  { kind: 'form', labelKey: 'sessions.sidebar.session.status.questionPending', openLabelKey: 'sessions.sidebar.session.status.questionPendingOpen' },
 ] as const;
 
 const BADGE_BUTTON_STYLE: React.CSSProperties = { minHeight: 0, minWidth: 0 };
@@ -94,14 +95,14 @@ export function PendingRequestBadges({ hasPermission, hasForm, onOpen }: {
   onOpen?: (kind: PendingRequestBadgeKind, target: HTMLElement) => void;
 }): React.ReactNode {
   const { t } = useI18n();
-  return PENDING_REQUEST_BADGES.map(({ kind, icon, labelKey, openLabelKey }) => {
+  return PENDING_REQUEST_BADGES.map(({ kind, labelKey, openLabelKey }) => {
     if (!(kind === 'permission' ? hasPermission : hasForm)) return null;
     if (!onOpen) {
       const label = t(labelKey);
       return (
         <RowMarkTooltip key={kind} label={label}>
           <span className="inline-flex flex-shrink-0 items-center text-status-warning" aria-label={label}>
-            <Icon name={icon} className="h-3 w-3" />
+            <PendingRequestIcon kind={kind} />
           </span>
         </RowMarkTooltip>
       );
@@ -112,7 +113,7 @@ export function PendingRequestBadges({ hasPermission, hasForm, onOpen }: {
         <button
           type="button"
           data-pending-request-badge={kind}
-          className="relative inline-flex flex-shrink-0 cursor-pointer items-center rounded text-status-warning before:absolute before:-inset-1 before:content-[''] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="relative inline-flex flex-shrink-0 cursor-pointer items-center rounded text-status-warning before:absolute before:-inset-1 before:content-[''] oc-control-focus outline-none"
           style={BADGE_BUTTON_STYLE}
           aria-label={label}
           onPointerDown={handleRowActionPointerDown}
@@ -125,7 +126,7 @@ export function PendingRequestBadges({ hasPermission, hasForm, onOpen }: {
             onOpen(kind, event.currentTarget);
           }}
         >
-          <Icon name={icon} className="h-3 w-3" />
+          <PendingRequestIcon kind={kind} />
         </button>
       </RowMarkTooltip>
     );

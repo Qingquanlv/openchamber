@@ -6,9 +6,10 @@ import type { GitStatus } from '@/lib/api/types';
 import { useI18n } from '@/lib/i18n';
 import { awaitsAutoNestedRepo } from '@/lib/nestedRepositories';
 import { activatesRepository, type RepositoryFileAction } from '@/lib/projectRepositories';
-import { useGitStore, useStaleClearedSelections } from '@/stores/useGitStore';
+import { useAutoNestedRepoExclusions, useGitStore } from '@/stores/useGitStore';
 import { useUIStore } from '@/stores/useUIStore';
 import type { GitIndexMutationDirection } from './gitIndexMutationQueue';
+import { useRepositoriesWithKept } from '../diffView/keptDiffs';
 import type { RepositoryListing } from './RepositoryRows';
 import { useRepositoryChangeGroups } from './useRepositoryChangeGroups';
 import { useWorkingChangeActions } from './useWorkingChangeActions';
@@ -27,7 +28,8 @@ export function useGitPanelRepositories(options: {
   const showAllRepositories = useUIStore((state) => state.gitShowAllRepositories);
   const setShowAllRepositories = useUIStore((state) => state.setGitShowAllRepositories);
   const { t } = useI18n();
-  const { activate, refresh, retryDiscovery, repositories, withFiles, withoutChanges, withoutCleanRead, discovery, active } = owner;
+  const { activate, refresh, retryDiscovery, repositories, withoutCleanRead, discovery, active } = owner;
+  const { withFiles, withoutChanges } = useRepositoriesWithKept(repositories, owner);
   const { moveChangePaths, revertFile, revertPaths, revertingOf, hasPendingIndexMutation } = useWorkingChangeActions();
   const clearDiffCache = useGitStore((state) => state.clearDiffCache);
 
@@ -52,15 +54,15 @@ export function useGitPanelRepositories(options: {
   );
 
   const listed = repositories.filter((repository) => repository.read.kind !== 'not-repository').length;
-  const staleCleared = useStaleClearedSelections(root);
+  const excluded = useAutoNestedRepoExclusions(root);
   const picksByHand = listed > 0 && !active && owner.rootIsGitRepo === false
-    && !awaitsAutoNestedRepo({ root, rootIsGitRepo: owner.rootIsGitRepo, nestedRepos: owner.nestedRepos, nestedRepoSelection: owner.nestedRepoSelection, staleCleared });
+    && !awaitsAutoNestedRepo({ root, rootIsGitRepo: owner.rootIsGitRepo, nestedRepos: owner.nestedRepos, nestedRepoSelection: owner.nestedRepoSelection, excluded });
   const discoveryFailed = discovery.kind === 'failed';
   const hasMultipleRepositories = listed > 1;
   const listsRepositories = (showAllRepositories && hasMultipleRepositories) || picksByHand || (discoveryFailed && listed > 0);
   const displayedWithFiles = React.useMemo(() => {
     if (listsRepositories || !active) return withFiles;
-    return active.files.length > 0 ? [active] : [];
+    return [active];
   }, [active, listsRepositories, withFiles]);
   const changeGroups = useRepositoryChangeGroups({
     repositories: displayedWithFiles, named: listsRepositories, revertingOf, t, onMove: move, onRevertFile: revertOne, onViewDiff,

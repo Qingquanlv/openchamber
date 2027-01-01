@@ -1,11 +1,15 @@
 import { create } from 'zustand';
 
 import { captureRuntimeInstance } from '../runtime-switch';
-import { dict as enDict, type I18nKey } from './messages/en';
+import { dict as upstreamEnDict, type I18nKey as UpstreamI18nKey } from './messages/en';
 import { DEFAULT_LOCALE, detectInitialLocale, type Locale, writeStoredLocale } from './runtime';
 import { formatTemplate, type I18nParams } from './format';
+import { mergeStudioDictionary, type StudioI18nKey } from './studioOverlay';
 
-export type I18nDictionary = Record<I18nKey, string>;
+export type I18nKey = UpstreamI18nKey | StudioI18nKey;
+export type I18nDictionary = Record<UpstreamI18nKey, string> & Partial<Record<StudioI18nKey, string>>;
+
+const enDict: Record<I18nKey, string> = mergeStudioDictionary('en', upstreamEnDict) as Record<I18nKey, string>;
 
 type I18nState = {
   locale: Locale;
@@ -43,30 +47,30 @@ async function loadDictionary(locale: Locale): Promise<I18nDictionary> {
 }
 
 async function importDictionary(locale: Locale): Promise<I18nDictionary> {
-  const mod = locale === 'zh-CN'
-    ? await import('./messages/zh-CN') as { dict: I18nDictionary }
+  const mod: { dict: Record<string, string> } = locale === 'zh-CN'
+    ? await import('./messages/zh-CN')
     : locale === 'fr'
-      ? await import('./messages/fr') as { dict: I18nDictionary }
+      ? await import('./messages/fr')
       : locale === 'nl'
-        ? await import('./messages/nl') as { dict: I18nDictionary }
+        ? await import('./messages/nl')
     : locale === 'zh-TW'
-      ? await import('./messages/zh-TW') as { dict: I18nDictionary }
+      ? await import('./messages/zh-TW')
       : locale === 'es'
-        ? await import('./messages/es') as { dict: I18nDictionary }
+        ? await import('./messages/es')
         : locale === 'pt-BR'
-          ? await import('./messages/pt-BR') as { dict: I18nDictionary }
+          ? await import('./messages/pt-BR')
           : locale === 'uk'
-            ? await import('./messages/uk') as { dict: I18nDictionary }
+            ? await import('./messages/uk')
             : locale === 'ko'
-              ? await import('./messages/ko') as { dict: I18nDictionary }
+              ? await import('./messages/ko')
               : locale === 'pl'
-                ? await import('./messages/pl') as { dict: I18nDictionary }
+                ? await import('./messages/pl')
                 : locale === 'de'
-                  ? await import('./messages/de') as { dict: I18nDictionary }
+                  ? await import('./messages/de')
                   : locale === 'ja'
-                    ? await import('./messages/ja') as { dict: I18nDictionary }
+                    ? await import('./messages/ja')
                     : locale === 'tr'
-                      ? await import('./messages/tr') as { dict: I18nDictionary }
+                      ? await import('./messages/tr')
                       : locale === 'ar'
                         ? await import('./messages/ar')
                         : locale === 'he'
@@ -75,8 +79,8 @@ async function importDictionary(locale: Locale): Promise<I18nDictionary> {
                             ? await import('./messages/it')
                             : locale === 'gl'
                               ? await import('./messages/gl')
-                              : { dict: enDict };
-  return mod.dict;
+                              : { dict: upstreamEnDict };
+  return mergeStudioDictionary(locale, mod.dict);
 }
 
 export const useI18nStore = create<I18nState>()((set, get) => {
@@ -178,4 +182,4 @@ export function formatMessage(dictionary: I18nDictionary, key: I18nKey, params?:
   return formatTemplate(dictionary[key] ?? enDict[key] ?? key, params);
 }
 
-export type { I18nKey, I18nParams, Locale };
+export type { I18nParams, Locale };

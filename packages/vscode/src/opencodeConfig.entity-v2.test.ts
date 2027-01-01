@@ -198,6 +198,21 @@ describe('VS Code entity modules speak OpenCode 2 shapes', () => {
     ]);
   });
 
+  test('counts the rules of a global opencode.jsonc beside opencode.json', async () => {
+    const { getAgentPermissions } = await loadConfig();
+    const globalDir = path.join(root, 'xdg', 'opencode');
+    fs.mkdirSync(globalDir, { recursive: true });
+    try {
+      fs.writeFileSync(path.join(globalDir, 'opencode.json'), '{}');
+      fs.writeFileSync(path.join(globalDir, 'opencode.jsonc'), '{ "permission": { "edit": "deny" } }');
+      assert.deepEqual(getAgentPermissions('reviewer', projectDir).effective, [
+        { action: 'edit', resource: '*', effect: 'deny', source: 'global' },
+      ]);
+    } finally {
+      fs.rmSync(globalDir, { recursive: true, force: true });
+    }
+  });
+
   test('reads a v1 command file and rewrites it in place as subagent', async () => {
     const { getCommandConfig, updateCommand } = await loadConfig();
     const commandPath = write('.opencode/command/review.md', [
@@ -396,6 +411,89 @@ describe('VS Code entity modules speak OpenCode 2 shapes', () => {
       disabled: true,
       timeout: { catalog: 30000, execution: 30000 },
     });
+  });
+
+  test('removes exactly the built-in override it read, from Markdown and from JSON', async () => {
+    const { getAgentConfig, updateAgent } = await loadConfig();
+    const written = updateAgent('build', { mode: 'subagent', overrideRevision: getAgentConfig('build', projectDir).revision }, projectDir);
+    const overridePath = path.join(process.env.XDG_CONFIG_HOME ?? '', 'opencode', 'agents', 'build.md');
+    assert.equal(fs.existsSync(overridePath), true);
+    const read = getAgentConfig('build', projectDir);
+    assert.equal(read.builtInMode, 'primary');
+    assert.equal('revision' in written && written.revision, read.revision);
+    updateAgent('build', { mode: null, removeIfEmpty: true, overrideRevision: read.revision }, projectDir);
+    assert.equal(fs.existsSync(overridePath), false);
+
+    const configPath = write('opencode.json', JSON.stringify({
+      agents: { plan: { description: 'Plan carefully' }, build: { mode: 'primary' } },
+    }));
+    const { revision } = getAgentConfig('plan', projectDir);
+    updateAgent('plan', { description: null, removeIfEmpty: true, overrideRevision: revision }, projectDir);
+    assert.deepEqual(readJson(configPath).agents, { build: { mode: 'primary' } });
+  });
+
+  test('keeps an override that was replaced, or outranked, after the form read it', async () => {
+    const { getAgentConfig, updateAgent } = await loadConfig();
+    const configPath = write('opencode.json', JSON.stringify({ agents: { plan: { mode: 'all' } } }));
+    const { revision } = getAgentConfig('plan', projectDir);
+    const revert = { mode: null, description: null, removeIfEmpty: true, overrideRevision: revision };
+    write('opencode.json', JSON.stringify({ agents: { plan: { description: 'Mine' } } }));
+    assert.equal('conflict' in updateAgent('plan', { ...revert }, projectDir), true);
+    assert.deepEqual(readJson(configPath).agents, { plan: { description: 'Mine' } });
+
+    const agentPath = write('.opencode/agents/plan.md', '---\nmode: all\n---\n');
+    assert.equal('conflict' in updateAgent('plan', { ...revert }, projectDir), true);
+    assert.equal(fs.readFileSync(agentPath, 'utf8'), '---\nmode: all\n---\n');
+  });
+
+  test('finds a Markdown agent by the name it declares and keeps that name on save', async () => {
+    const { getAgentSources, listDisabledAgents, updateAgent } = await loadConfig();
+    const aliasPath = write('.opencode/agents/search.md', '---\nname: explore\n---\n');
+    write('.opencode/agents/plan.md', '---\nname: my-plan\ndisabled: true\n---\n');
+    assert.equal(getAgentSources('explore', projectDir).md.path, aliasPath);
+    assert.equal(getAgentSources('plan', projectDir).md.exists, false);
+    assert.deepEqual(listDisabledAgents(projectDir).map((agent) => agent.name), ['my-plan']);
+    updateAgent('explore', { mode: 'all' }, projectDir);
+    assert.deepEqual(readMd(aliasPath).frontmatter, { name: 'explore', mode: 'all' });
+  });
+
+  test('leaves a file whose indented frontmatter names another agent alone', async () => {
+    const { deleteAgent, getAgentSources, updateAgent } = await loadConfig();
+    const content = '---\n  name: my-plan\n  mode: primary\n---\n';
+    const filePath = write('.opencode/agents/plan.md', content);
+    assert.equal(getAgentSources('plan', projectDir).md.exists, false);
+    assert.throws(() => deleteAgent('plan', projectDir));
+    assert.equal(fs.readFileSync(filePath, 'utf8'), content);
+    updateAgent('my-plan', { mode: 'all' }, projectDir);
+    assert.deepEqual(readMd(filePath).frontmatter, { name: 'my-plan', mode: 'all' });
+  });
+
+  test('refuses a stale removal once a higher-priority file declares the same agent', async () => {
+    const { deleteAgent, getAgentConfig, updateAgent } = await loadConfig();
+    for (const base of [path.join(projectDir, '.opencode'), path.join(process.env.XDG_CONFIG_HOME ?? '', 'opencode')]) {
+      const put = (file: string, content: string) => write(path.relative(projectDir, path.join(base, file)), content);
+      const oldPath = put('agent/explore.md', '---\nmode: all\n---\n');
+      const read = getAgentConfig('explore', projectDir);
+      assert.equal(read.path, oldPath);
+      const newPath = put('agents/custom.md', '---\nname: explore\nmode: primary\n---\n');
+      const result = updateAgent('explore', { mode: null, removeIfEmpty: true, overrideRevision: read.revision }, projectDir);
+      assert.equal('conflict' in result, true);
+      assert.equal(getAgentConfig('explore', projectDir).path, newPath);
+      assert.equal(fs.existsSync(oldPath), true);
+      deleteAgent('explore', projectDir);
+      assert.deepEqual([oldPath, newPath].map((file) => fs.existsSync(file)), [true, false]);
+      deleteAgent('explore', projectDir);
+    }
+  });
+
+  test('keeps a custom agent definition when clearing its last field does not ask to remove the override', async () => {
+    const { getAgentConfig, updateAgent } = await loadConfig();
+    const agentPath = write('.opencode/agents/reviewer.md', '---\ndescription: Reviewer\n---\n');
+
+    updateAgent('reviewer', { description: null }, projectDir);
+
+    assert.equal(fs.existsSync(agentPath), true);
+    assert.equal(getAgentConfig('reviewer', projectDir).source, 'md');
   });
 
   test('writes plugin specs in the form OpenCode loads and refuses the rest', async () => {

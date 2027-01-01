@@ -14,7 +14,6 @@ interface ProviderLogoProps {
     providerId: string;
     alt?: string;
     className?: string;
-    onError?: () => void;
     ignoreCustomIcon?: boolean;
     fallback?: React.ReactNode;
     tint?: boolean;
@@ -26,12 +25,10 @@ export const ProviderLogo: React.FC<ProviderLogoProps> = ({
     providerId,
     alt,
     className,
-    onError: externalOnError,
     ignoreCustomIcon = false,
     fallback,
     tint = false,
 }) => {
-    const { src, onError: handleInternalError, hasLogo, isBundled } = useProviderLogo(providerId);
     const customIcon = useUIStore((state) => state.customProviderIcons[providerId]);
     const storedLogo = useUIStore((state) => state.customProviderLogos[providerId]);
     const wantsUploadedLogo = Boolean(storedLogo) && !ignoreCustomIcon && providerLogoUploadSupported();
@@ -44,12 +41,12 @@ export const ProviderLogo: React.FC<ProviderLogoProps> = ({
     const guestLogo = useGuestProviderLogo(providerLogoIds(providerId));
     const wantsGuestLogo = guestLogo !== null && !showsUpload && !chosenIcon;
     const guestLogoUrl = useGuestProviderLogoUrl(wantsGuestLogo ? guestLogo : null, themeVariant);
+    const showsGuest = wantsGuestLogo && standsIn(guestLogoUrl);
+    const { src, onError: handleInternalError, isBundled } = useProviderLogo(providerId, !showsUpload && !chosenIcon && !showsGuest);
     const fallbackIcon = getProviderLogoFallbackIcon(providerId);
-
-    const handleError = React.useCallback(() => {
-        handleInternalError();
-        externalOnError?.();
-    }, [handleInternalError, externalOnError]);
+    const fallbackMark = fallback !== undefined
+        ? <>{fallback}</>
+        : fallbackIcon ? <Icon name={fallbackIcon} className={cn('text-muted-foreground', className)} /> : null;
 
     const drawnImage = (url: string) => (
         <img
@@ -69,38 +66,36 @@ export const ProviderLogo: React.FC<ProviderLogoProps> = ({
         return <Icon name={customProviderIconName(chosenIcon)} className={cn('text-muted-foreground', className)} />;
     }
 
-    if (wantsGuestLogo && standsIn(guestLogoUrl)) {
+    if (showsGuest) {
         if (guestLogoUrl.url) return drawnImage(guestLogoUrl.url);
         if (!isBundled) return slot;
     }
 
-    if (!hasLogo || !src) {
-        if (fallback !== undefined) return <>{fallback}</>;
-        return fallbackIcon ? <Icon name={fallbackIcon} className={cn('text-muted-foreground', className)} /> : null;
-    }
+    if (!src) return fallbackMark;
 
     if (tint) {
         return (
             <>
-            <img src={src} alt="" aria-hidden hidden crossOrigin="anonymous" onError={handleError} />
-            <span
-                role={alt === '' ? undefined : 'img'}
-                aria-label={alt === '' ? undefined : alt ?? `${providerId} logo`}
-                aria-hidden={alt === '' ? true : undefined}
-                className={cn('inline-block bg-current', className)}
-                style={{
-                    maskImage: `url("${src}")`, WebkitMaskImage: `url("${src}")`,
-                    maskSize: 'contain', WebkitMaskSize: 'contain',
-                    maskRepeat: 'no-repeat', WebkitMaskRepeat: 'no-repeat',
-                    maskPosition: 'center', WebkitMaskPosition: 'center',
-                }}
-            />
+                {isBundled ? <img key={src} src={src} alt="" aria-hidden hidden crossOrigin="anonymous" onError={handleInternalError} /> : null}
+                <span
+                    role={alt === '' ? undefined : 'img'}
+                    aria-label={alt === '' ? undefined : alt ?? `${providerId} logo`}
+                    aria-hidden={alt === '' ? true : undefined}
+                    className={cn('inline-block bg-current', className)}
+                    style={{
+                        maskImage: `url("${src}")`, WebkitMaskImage: `url("${src}")`,
+                        maskSize: 'contain', WebkitMaskSize: 'contain',
+                        maskRepeat: 'no-repeat', WebkitMaskRepeat: 'no-repeat',
+                        maskPosition: 'center', WebkitMaskPosition: 'center',
+                    }}
+                />
             </>
         );
     }
 
     return (
         <img
+            key={src}
             src={src}
             alt={alt ?? `${providerId} logo`}
             aria-hidden={alt === '' ? true : undefined}
@@ -109,7 +104,7 @@ export const ProviderLogo: React.FC<ProviderLogoProps> = ({
             decoding="async"
             fetchPriority="high"
             draggable={false}
-            onError={handleError}
+            onError={isBundled ? handleInternalError : undefined}
         />
     );
 };

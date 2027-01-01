@@ -113,13 +113,13 @@ const MovedBody: React.FC<{ data: unknown; call: OpenChamberCallInput }> = ({ da
     const { t } = useI18n();
     const parsed = movedSchema.safeParse(data);
     if (!parsed.success) return null;
-    const { worktree, directory } = parsed.data;
-    const carried = call.carry ?? [];
+    const { worktree, directory, stashNotDropped } = parsed.data;
     return (
         <>
             {worktree?.branch ? <Field label={t('chat.toolPart.openchamber.field.branch')}>{worktree.branch}</Field> : null}
             {worktree?.path ?? directory ? <Field label={t('chat.toolPart.openchamber.field.folder')}>{worktree?.path ?? directory}</Field> : null}
-            {carried.length > 0 ? <Field label={t('chat.toolPart.openchamber.field.carried')}>{carried.join(', ')}</Field> : null}
+            {call.carry?.length ? <Field label={t('chat.toolPart.openchamber.field.carried')}>{call.carry.join(', ')}</Field> : null}
+            <Warning text={stashNotDropped} />
             <Actions />
         </>
     );
@@ -262,7 +262,7 @@ const UsageBody: React.FC<{ data: unknown }> = ({ data }) => {
                     return (
                         <React.Fragment key={provider.providerId}>
                             <span className="truncate text-foreground">{name}</span>
-                            {percent === null ? <span aria-hidden className="h-1.5" /> : <UsageProgressBar percent={percent} tonePercent={window.usedPercent} className="h-1.5" />}
+                            {percent === null ? <span aria-hidden className="h-1.5" /> : <UsageProgressBar percent={percent} tonePercent={window.usedPercent} />}
                             <span className="text-end tabular-nums text-foreground">
                                 {formatQuotaRowValue(window, percent, t)}
                             </span>
@@ -717,7 +717,7 @@ const useOpenWorkflowRun = (isMobile: boolean, sessionId: string, runId: string 
     const panels = usePanelsAvailable(isMobile);
     const directory = useWorkflowRun(sessionId, runId ?? '')?.directory;
     return panels && directory && runId
-        ? { label: t('chat.toolPart.openchamber.open.workflow'), icon: 'flow-chart', onOpen: () => openWorkflowRunInPanel(directory, sessionId, runId) }
+        ? { label: t('chat.toolPart.openchamber.open.workflow'), icon: 'flow-chart', onOpen: () => void openWorkflowRunInPanel(directory, sessionId, runId) }
         : null;
 };
 

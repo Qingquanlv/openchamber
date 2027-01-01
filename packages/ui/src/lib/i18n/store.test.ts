@@ -1,12 +1,15 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { getRuntimeApiBaseUrl, getRuntimeKey, switchRuntimeEndpoint } from '../runtime-switch';
 import { DEFAULT_LOCALE, LOCALE_STORAGE_KEY, type Locale } from './runtime';
+import { studioQualityI18n } from './messages/studio-quality.i18n';
 import {
+  formatMessage,
   resetI18nDictionaryCacheForTests,
   setI18nDictionaryImporterForTests,
   useI18nStore,
   type I18nDictionary,
 } from './store';
+import { mergeStudioDictionary } from './studioOverlay';
 
 const defaultDictionary = useI18nStore.getState().dictionary;
 
@@ -199,5 +202,29 @@ describe('i18n store', () => {
         console.error = originalError;
       }
     });
+  });
+
+  test('merges studioQualityI18n dynamically per locale and falls back to en studio keys', async () => {
+    resetI18nDictionaryCacheForTests();
+    const { setLocale } = useI18nStore.getState();
+    expect(formatMessage(useI18nStore.getState().dictionary, 'studio.desktop.chat')).toBe('AI chat');
+
+    await setLocale('zh-CN');
+    const zhDict = useI18nStore.getState().dictionary;
+    expect(zhDict['studio.desktop.chat']).toBe(studioQualityI18n['zh-CN']['studio.desktop.chat']);
+
+    const partialDict = { ...zhDict } as Record<string, string>;
+    delete partialDict['studio.desktop.chat'];
+    expect(formatMessage(partialDict as I18nDictionary, 'studio.desktop.chat')).toBe('AI chat');
+  });
+
+  test('mergeStudioDictionary overlays studio keys onto upstream base and falls back to en', () => {
+    const base = { 'common.language.french': 'Französisch' };
+    const mergedFr = mergeStudioDictionary('fr', base);
+    expect(mergedFr['common.language.french']).toBe('Französisch');
+    expect(mergedFr['studio.desktop.chat']).toBe(studioQualityI18n.fr['studio.desktop.chat']);
+
+    const mergedUnknown = mergeStudioDictionary('unknown-locale' as Locale, base);
+    expect(mergedUnknown['studio.desktop.chat']).toBe(studioQualityI18n.en['studio.desktop.chat']);
   });
 });

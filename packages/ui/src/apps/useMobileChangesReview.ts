@@ -2,8 +2,9 @@ import React from 'react';
 import type { GitComparisonFile } from '@/hooks/useGitComparison';
 import { LIST_ROUTE, type ChangesMode, type ChangesRoute } from '@/hooks/useMobileChangesNavigation';
 import { useUIStore } from '@/stores/useUIStore';
-import { fileDiffFromPatch, isBinaryPatch } from '@/lib/diff/patchFileDiff';
+import { phoneChangesViewMode } from '@/stores/ui/changesViewMode';
 import { statusToGitCode, type TurnSnapshotDiff } from '@/components/views/turnSnapshotDiff';
+import { diffDataOfTurn } from '@/components/views/diffView/diffData';
 import type { DiffData } from '@/components/views/diffView/types';
 import { useDiffReviewedFiles } from '@/components/views/diffView/useDiffReviewedFiles';
 import { changesTreeFileOrder } from '@/components/views/git/changesTree';
@@ -23,18 +24,7 @@ export function useMobileTurnFiles(diffs: TurnSnapshotDiff[]) {
         insertions: diff.additions ?? 0,
         deletions: diff.deletions ?? 0,
       });
-      if (typeof diff.patch === 'string') {
-        const isBinary = isBinaryPatch(diff.patch);
-        data.set(diff.file, {
-          original: '',
-          modified: '',
-          patch: diff.patch,
-          isBinary,
-          fileDiff: isBinary ? undefined : fileDiffFromPatch(diff.file, diff.patch, { complete: true }),
-        });
-      } else {
-        data.set(diff.file, { original: diff.before ?? '', modified: diff.after ?? '' });
-      }
+      data.set(diff.file, diffDataOfTurn(diff.file, diff));
     }
     files.sort((a, b) => a.path.localeCompare(b.path));
     return { files, data };
@@ -56,7 +46,7 @@ export function useMobileChangesReview({
   clearCommentTargets: () => void;
 }) {
   const [unreviewedOnly, setUnreviewedOnly] = React.useState(false);
-  const changesInTreeOrder = useUIStore((state) => state.gitChangesViewMode === 'tree');
+  const changesInTreeOrder = useUIStore((state) => phoneChangesViewMode(state) === 'tree');
   const working = useWorkingReviewedFiles({ runtimeKey, groups });
   const comparisonReviewFiles = React.useMemo(
     () => (comparison.files ?? []).map((file) => ({ ...file, index: '', working_dir: file.status, isNew: file.status === 'A' })),

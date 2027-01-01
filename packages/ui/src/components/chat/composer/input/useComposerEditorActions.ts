@@ -26,14 +26,13 @@ import { resolveAutocompleteTrigger } from '../../composer/language/triggers';
 import { type ComposerChange } from '../../composer/editor/ComposerEditor';
 import { useComposerHeightLimit } from '../../composer/editor/useComposerHeightLimit';
 import { useAutocompletePosition } from '../../composer/state/useAutocompletePosition';
-import { findShareLink, withoutShareLinkKeys } from '@/lib/received-pages/link';
+import { findShareLink, withoutShareLinkKeys, type FoundShareLink } from '@/lib/received-pages/link';
 import { takeShareLink } from '../../sharePages/received/takeShareLink';
 import { usePlaceholderFitsOneLine } from '../../composer/ui/usePlaceholderFitsOneLine';
 import { MAX_MOBILE_COMPOSER_LINES, MAX_VISIBLE_COMPOSER_LINES, MOBILE_COMPOSER_BOUND_GAP_PX } from './composerInputLimits';
 import { continuesSessionMention } from './composerMentionTokens';
 
 type Dependencies = {
-    studioDraft: boolean;
     preferences: Pick<ReturnType<typeof useComposerPreferences>, 'isMobile' | 'largeTextPasteBehavior'>;
     expansion: Pick<ReturnType<typeof useComposerExpansion>, 'isComposerExpanded'>;
     largePasteScope: Pick<ReturnType<typeof useComposerLargePasteScope>, 'getLargeTextPasteScope'>;
@@ -52,7 +51,7 @@ type Dependencies = {
 };
 
 export function useComposerEditorActions({
-    studioDraft, preferences, expansion, largePasteScope, autocompleteState, draftText, editorState, dropState,
+    preferences, expansion, largePasteScope, autocompleteState, draftText, editorState, dropState,
     column, i18n, largePasteState, sessionScope, sessionLifecycle, selection, language, referenceDrafts,
 }: Dependencies) {
     const { isMobile, largeTextPasteBehavior } = preferences;
@@ -127,9 +126,9 @@ export function useComposerEditorActions({
 
     const dictationHeightHostRef = React.useRef<HTMLDivElement | null>(null);
 
-    const fullPlaceholder = t(studioDraft ? 'studio.start.changePrompt' : 'chat.chatInput.placeholder.chat');
-    const placeholderFits = usePlaceholderFitsOneLine(dictationHeightHostRef, fullPlaceholder);
-    const chatPlaceholder = isMobile || !placeholderFits ? t('chat.chatInput.placeholder.chatCompact') : fullPlaceholder;
+    const fullChatPlaceholderFits = usePlaceholderFitsOneLine(dictationHeightHostRef, t('chat.chatInput.placeholder.chat'));
+
+    const useCompactChatPlaceholder = isMobile || !fullChatPlaceholderFits;
 
     const [dictationContentHeight, setDictationContentHeight] = React.useState<number | null>(null);
 
@@ -170,6 +169,7 @@ export function useComposerEditorActions({
     const insertTextAtSelection = React.useCallback((
         text: string,
         inputSource: FileMentionAutocompleteInputSource = 'manual',
+        linkEnd?: number,
     ) => {
         if (!text) {
             return;
@@ -186,9 +186,9 @@ export function useComposerEditorActions({
         const { start, end } = editor.getSelection();
         const currentMessage = editor.getValue();
         const nextValue = `${currentMessage.substring(0, start)}${text}${currentMessage.substring(end)}`;
-        const cursorPosition = start + text.length;
+        const cursorPosition = start + (linkEnd ?? text.length);
 
-        editor.insertText(text);
+        editor.insertText(text, { linkEnd });
         updateAutocompleteState(nextValue, cursorPosition, inputSource, text);
     }, [updateAutocompleteState, setMessage, composerText, composerRef]);
 
@@ -228,6 +228,12 @@ export function useComposerEditorActions({
             suppressNextFileMentionPasteTimeoutRef.current = null;
         }, 700);
     }, [suppressNextFileMentionPasteRef, suppressNextFileMentionPasteTimeoutRef]);
+
+    const attachShareLink = React.useCallback((shareLink: FoundShareLink) => {
+        const reference = takeShareLink(shareLink);
+        updateLinkedReferences((current) => withComposerReferences(current, [reference]));
+        setOpenSharedPageKey(composerReferenceKey(reference));
+    }, [setOpenSharedPageKey, updateLinkedReferences]);
 
     const handleComposerChange = ({ value, settledValue, selection, changes, fromPaste, insertedText, fromValueProp }: ComposerChange) => {
         const pastedSessionId = pastedSessionIds.applyChange({ value, changes, fromPaste, fromValueProp });
@@ -282,10 +288,15 @@ export function useComposerEditorActions({
 
         const shareLink = !fromValueProp && !isBtwActive && inputMode === 'normal' ? findShareLink(value, receivedPageBases) : null;
         if (shareLink && composerRef.current) {
-            const link = withoutShareLinkKeys(shareLink.url);
-            const reference = { ...takeShareLink(shareLink), link };
-            updateLinkedReferences((current) => withComposerReferences(current, [reference]));
-            setOpenSharedPageKey(composerReferenceKey(reference));
+            if (fromPaste && insertedText.includes(shareLink.url)) {
+                const start = selection.start - insertedText.length;
+                const cleaned = withoutShareLinkKeys(insertedText);
+                attachShareLink(findShareLink(insertedText, receivedPageBases) ?? shareLink);
+                composerRef.current.replaceRange(start, selection.start, cleaned, start + cleaned.length);
+                return;
+            }
+            const link = shareLink.url.split('#')[0];
+            attachShareLink({ ...shareLink, pin: undefined });
             composerRef.current.replaceRange(shareLink.start, shareLink.end, link, shareLink.start + link.length);
             return;
         }
@@ -306,10 +317,10 @@ export function useComposerEditorActions({
     }, [clearDropTextSuppression, clearFileMentionPasteSuppression]);
 
     return {
-        handleCycleAgent, insertTextAtSelection, updateAutocompleteState, markFileMentionPasteSuppression,
+        handleCycleAgent, insertTextAtSelection, updateAutocompleteState, markFileMentionPasteSuppression, attachShareLink,
         clearDropTextSuppression, scheduleDropTextSuppressionExpiry, handleCycleThinking,
         handleOpenThinkingPanel, handleComposerChange, updateAutocompleteOverlayPosition, handleAbort,
         autocompleteOverlayPosition, dictationHeightHostRef, dictationContentHeight, dictationHeightLimit,
-        chatPlaceholder, handleDictationContentHeightChange,
+        useCompactChatPlaceholder, handleDictationContentHeightChange,
     };
 }

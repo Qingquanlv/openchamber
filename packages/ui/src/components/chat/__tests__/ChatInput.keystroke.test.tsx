@@ -1,3 +1,4 @@
+import { startCountingRenders, stopCountingRenders } from '@/test/componentRenders';
 import { afterAll, expect, spyOn, test } from 'bun:test';
 import { plugin } from 'bun';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -9,74 +10,6 @@ import type { Session } from '@/lib/opencode/model';
 import { AUTO_MODEL_ID, AUTO_PROVIDER_ID } from '@/lib/routing/autoModel';
 import type { EditorView as CodeMirrorView } from '@codemirror/view';
 import type { Root } from 'react-dom/client';
-
-/**
- * Counts which components render per keystroke without instrumenting them.
- *
- * React reports every commit to the DevTools hook. The walk mirrors React
- * DevTools' own render detection: a subtree whose child pointer is unchanged
- * was skipped entirely, and a component fiber carrying the PerformedWork flag
- * actually ran its render function in this commit (a memo bailout does not).
- */
-type ComponentFunction = { name: string };
-type CommitFiber = {
-  tag: number;
-  // Read only for component tags: the function itself (0, 15), a forwardRef
-  // object with `render` (11), or a memo object with `type` (14).
-  type: (ComponentFunction & { type?: ComponentFunction; render?: ComponentFunction }) | null;
-  flags: number;
-  child: CommitFiber | null;
-  sibling: CommitFiber | null;
-  alternate: CommitFiber | null;
-};
-
-const FUNCTION_COMPONENT = 0;
-const FORWARD_REF = 11;
-const MEMO_COMPONENT = 14;
-const SIMPLE_MEMO_COMPONENT = 15;
-const COMPONENT_TAGS = new Set([FUNCTION_COMPONENT, FORWARD_REF, MEMO_COMPONENT, SIMPLE_MEMO_COMPONENT]);
-const PERFORMED_WORK = 1;
-
-const renderedByName = new Map<string, number>();
-let counting = false;
-
-const fiberName = (fiber: CommitFiber): string => {
-  if (fiber.tag === FORWARD_REF) return fiber.type?.render?.name ?? '';
-  if (fiber.tag === MEMO_COMPONENT) return fiber.type?.type?.name ?? '';
-  return fiber.type?.name ?? '';
-};
-
-const walk = (fiber: CommitFiber | null, mounted: boolean): void => {
-  for (let node = fiber; node; node = node.sibling) {
-    const isMount = mounted || node.alternate === null;
-    const didRender = isMount || (node.flags & PERFORMED_WORK) === PERFORMED_WORK;
-    if (didRender && COMPONENT_TAGS.has(node.tag)) {
-      const name = fiberName(node);
-      if (name) renderedByName.set(name, (renderedByName.get(name) ?? 0) + 1);
-    }
-    if (isMount || node.child !== node.alternate?.child) {
-      walk(node.child, isMount);
-    }
-  }
-};
-
-Object.assign(globalThis, {
-  __REACT_DEVTOOLS_GLOBAL_HOOK__: {
-    isDisabled: false,
-    supportsFiber: true,
-    renderers: new Map(),
-    inject: () => 1,
-    onScheduleFiberRoot: () => undefined,
-    onCommitFiberRoot: (_id: number, root: { current: CommitFiber }) => {
-      if (!counting) return;
-      const current = root.current;
-      walk(current.child, current.alternate === null);
-    },
-    onCommitFiberUnmount: () => undefined,
-    onPostCommitFiberRoot: () => undefined,
-    checkDCE: () => undefined,
-  },
-});
 
 const browser = new Window({ url: 'http://localhost/' });
 Object.assign(globalThis, {
@@ -99,7 +32,6 @@ Object.assign(globalThis, {
   Event: browser.Event,
   KeyboardEvent: browser.KeyboardEvent,
   MouseEvent: browser.MouseEvent,
-  PointerEvent: browser.PointerEvent,
   FocusEvent: browser.FocusEvent,
   InputEvent: browser.InputEvent,
   CustomEvent: browser.CustomEvent,
@@ -120,9 +52,11 @@ Object.assign(globalThis, {
   IS_REACT_ACT_ENVIRONMENT: true,
 });
 
-// Nothing typed here reaches a server; settings retain the admitted project.
-spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+// Nothing typed here reaches a server; settings retain the admitted project. A settings save's
+// answer can land mid-test, and the client applies it to the stores; a 204 applies nothing.
+spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
   const path = new URL(input instanceof Request ? input.url : input.toString(), 'http://localhost/').pathname;
+  if (path === '/api/config/settings' && init?.method === 'PUT') return new Response(null, { status: 204 });
   if (path === '/api/config/settings') return Response.json({ projects: [{ id: 'project', path: '/workspace' }] });
   if (path.endsWith('/location')) {
     return Response.json({ directory: '/workspace', project: { id: 'project', directory: '/workspace', canonical: '/workspace' } });
@@ -230,15 +164,11 @@ type ComposerRun = {
 const countComposerRenders = async (
   scenario: 'session' | 'draft',
   drive: (view: InstanceType<typeof EditorView>) => Promise<void>,
-  { probe, ...inputProps }: React.ComponentProps<typeof ChatInput> & { probe?: React.ReactNode } = {},
+  probe?: React.ReactNode,
 ): Promise<ComposerRun> => {
   useDirectoryStore.setState({ currentDirectory: '/workspace' });
   useSessionUIStore.setState(scenario === 'session'
-    ? {
-        currentSessionId: 'ses_typing',
-        currentSessionDirectory: '/workspace',
-        newSessionDraft: { ...useSessionUIStore.getState().newSessionDraft, open: false },
-      }
+    ? { currentSessionId: 'ses_typing', currentSessionDirectory: '/workspace' }
     : {
         currentSessionId: null,
         currentSessionDirectory: null,
@@ -257,7 +187,7 @@ const countComposerRenders = async (
             <I18nProvider>
               <SyncProvider sdk={sdk} directory="/workspace">
                 <Profiler id="composer" onRender={(_id, _phase, actual) => { commits += 1; renderMs += actual; }}>
-                  <ChatInput {...inputProps} />
+                  <ChatInput />
                   {probe}
                 </Profiler>
               </SyncProvider>
@@ -288,13 +218,11 @@ const countComposerRenders = async (
 
     commits = 0;
     renderMs = 0;
-    renderedByName.clear();
-    counting = true;
+    startCountingRenders();
     await drive(view);
-    counting = false;
-    return { commits, renderMs, languageContextUpdates, rendersByComponent: new Map(renderedByName) };
+    return { commits, renderMs, languageContextUpdates, rendersByComponent: stopCountingRenders() };
   } finally {
-    counting = false;
+    stopCountingRenders();
     await act(async () => root.unmount());
     container.remove();
   }
@@ -364,44 +292,6 @@ const expectNothingFollowsTheText = (cost: TypingCost) => {
   }
 };
 
-test('hosted Studio keeps the project picker and generic starters out of the draft exit', async () => {
-  const originalUrl = browser.location.href;
-  const projectPickers = () => document.querySelectorAll('[data-fit-label="project"]').length;
-  await countComposerRenders('draft', async () => {
-    expect(projectPickers()).toBe(1);
-  }, { draftPresentationExiting: true });
-  try {
-    browser.happyDOM.setURL('https://aba1-studio.localhost/');
-    await countComposerRenders('draft', async () => {
-      expect(projectPickers()).toBe(0);
-      expect(document.querySelectorAll('[data-starter-chip]').length).toBe(0);
-    }, { draftPresentationExiting: true });
-  } finally {
-    browser.happyDOM.setURL(originalUrl);
-  }
-});
-
-test('hosted Studio shows project suggestions only while the composer is empty', async () => {
-  const originalUrl = browser.location.href;
-  try {
-    browser.happyDOM.setURL('https://aba1-studio.localhost/');
-    for (const scenario of ['draft', 'session'] as const) {
-      await countComposerRenders(scenario, async (view) => {
-        const suggestions = () => document.querySelectorAll('[data-project-suggestion]').length;
-        expect(document.querySelectorAll('[data-fit-label="project"], [data-starter-chip]').length).toBe(0);
-        expect(suggestions()).toBe(1);
-        await act(async () => { view.dispatch({ changes: { from: 0, insert: 'Plan' }, userEvent: 'input.type' }); });
-        expect(suggestions()).toBe(0);
-        await act(async () => { view.dispatch({ changes: { from: 0, to: 4 }, userEvent: 'delete' }); });
-        expect(suggestions()).toBe(1);
-        expect(view.dom.isConnected).toBe(true);
-      }, { suggestions: <button type="button" data-project-suggestion="">Plan</button> });
-    }
-  } finally {
-    browser.happyDOM.setURL(originalUrl);
-  }
-});
-
 test('typing in an existing session re-renders the composer only on the first key', async () => {
   expectNothingFollowsTheText(await measureTyping('session'));
 });
@@ -422,72 +312,6 @@ const streamedSession = (updated: number): Session => ({
   tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
 });
 
-test('hosted Studio does not stack a saved session suggestion with project suggestions', async () => {
-  const originalUrl = browser.location.href;
-  const assist = { forMessageID: 'msg_1', suggestion: 'Run the tests', generatedAt: 2 };
-  const render = async (hosted: boolean) => {
-    await countComposerRenders('session', async (view) => {
-      const store = getSyncChildStores().ensureChild('/workspace', { bootstrap: false });
-      await act(async () => {
-        view.dispatch({ changes: { from: 0, to: view.state.doc.length } });
-        store.setState({ session: [{ ...streamedSession(2), metadata: { openchamber: { assist } } }] });
-      });
-      expect(document.body.textContent).toContain('Project idea');
-      expect(document.body.textContent?.includes(assist.suggestion)).toBe(!hosted);
-    }, { suggestions: <button type="button">Project idea</button> });
-  };
-  try {
-    await render(false);
-    browser.happyDOM.setURL('https://aba1-studio.localhost/');
-    await render(true);
-  } finally {
-    browser.happyDOM.setURL(originalUrl);
-  }
-});
-
-test('hosted Studio keeps permission and goal controls in the attachment menu', async () => {
-  const originalUrl = browser.location.href;
-  const { useSessionGoalArmStore } = await import('@/stores/useSessionGoalArmStore');
-  const { usePermissionHookStore } = await import('@/stores/usePermissionHookStore');
-  const previousGoal = useSessionGoalArmStore.getState();
-  const previousLocks = usePermissionHookStore.getState().present;
-  await countComposerRenders('session', async () => {
-    const footer = document.querySelector('[data-chat-input-footer]');
-    expect(footer?.querySelectorAll('button[aria-label^="Permissions"],button[aria-label*="goal"]').length).toBe(2);
-  });
-  try {
-    browser.happyDOM.setURL('https://aba1-studio.localhost/');
-    await countComposerRenders('session', async () => {
-      const footer = document.querySelector('[data-chat-input-footer]');
-      const tools = footer?.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]');
-      expect(tools?.getAttribute('aria-label')).toBe('Attachments and tools');
-      expect(footer?.querySelectorAll('button[aria-label^="Permissions"],button[aria-label*="goal"]').length).toBe(0);
-      await act(async () => {
-        tools?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }));
-        tools?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
-        tools?.click();
-      });
-      const menu = document.querySelector('[role="menu"]');
-      expect(menu?.textContent).toContain('Attach files');
-      expect(menu?.textContent).toContain('Ask every time');
-      const runtimeKey = getRuntimeKey();
-      await act(async () => usePermissionHookStore.setState({
-        present: { [`${runtimeKey}\n/workspace`]: { lock: 'remoteOpenCode', at: Date.now(), runtimeKey } },
-      }));
-      expect(menu?.textContent).toContain('need OpenCode on this computer');
-      const goal = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
-        .find(item => item.textContent?.includes('Start a goal with the next message'));
-      await act(async () => { goal?.click(); });
-      expect(useSessionGoalArmStore.getState().armed).toBe(true);
-      expect(tools?.getAttribute('aria-description')).toBe('Goal armed');
-    });
-  } finally {
-    useSessionGoalArmStore.setState(previousGoal);
-    usePermissionHookStore.setState({ present: previousLocks });
-    browser.happyDOM.setURL(originalUrl);
-  }
-});
-
 /**
  * A streamed step replaces the directory's session list (`session.updated`
  * moves `time.updated`); nothing the composer shows changes with it.
@@ -501,7 +325,7 @@ test('a streaming session updating its record does not re-render the composer', 
     // The mounted provider's store, so read only once it is mounted.
     const store = getSyncChildStores().ensureChild('/workspace', { bootstrap: false });
     await act(async () => { store.setState({ session: [streamedSession(1)] }); });
-    renderedByName.clear();
+    startCountingRenders();
     for (let step = 2; step <= STREAMED_STEPS + 1; step += 1) {
       await act(async () => { store.setState({ session: [streamedSession(step)] }); });
     }
@@ -547,7 +371,7 @@ test('the column ignores streaming timestamps and respects a legacy move pointer
     });
     expect(observed?.promptReadOnly).toBe(true);
     expect(renders).toBe(1);
-  }, { probe: <PromptOwnershipProbe /> });
+  }, <PromptOwnershipProbe />);
 });
 
 type MountedComposer = { container: HTMLDivElement; root: Root; view: CodeMirrorView };
@@ -1057,5 +881,66 @@ test('an outage blocks Enter and preserves the draft but the shared Stop path st
     useConnectionRecoveryStore.setState({ actionsUnavailable: false });
     useSessionUIStore.setState({ sendMessage });
     useConfigStore.setState({ isConnected: config.isConnected, connectionPhase: config.connectionPhase, currentProviderId: config.currentProviderId, currentModelId: config.currentModelId });
+  }
+});
+
+test('a /btw question and a pinned comment recognize the snippets of the directory they send from', async () => {
+  const { useSnippetsStore } = await import('@/stores/useSnippetsStore');
+  const { CommentTextEditor } = await import('@/components/comments/CommentTextEditor');
+  const { useCommentImagePaste } = await import('@/components/comments/useCommentImagePaste');
+  const { useInputStore } = await import('@/sync/input-store');
+  const snippetsOf = (name: string) => [{ name, content: 'body', aliases: [], description: '', filePath: '', source: 'project' as const }];
+  const lists = { '/workspace': snippetsOf('mainonly'), '/side': snippetsOf('sideonly') };
+  const previous = useSnippetsStore.getState();
+  useSnippetsStore.setState({
+    loadSnippets: async () => true,
+    snippets: lists['/workspace'],
+    snippetsByDirectory: Object.fromEntries(Object.entries(lists).map(([directory, list]) => [`${getRuntimeKey()}\0${directory}`, list])),
+  });
+  const text = '#mainonly #sideonly';
+  const CommentProbe = () => (
+    <CommentTextEditor value={text} onChange={() => undefined} onSubmit={() => undefined} onCancel={() => undefined}
+      imagePaste={useCommentImagePaste()} placeholder="Comment" />
+  );
+  const highlighted = (scope: ParentNode) => [...new Set(Array.from(scope.querySelectorAll('.cm-line span'), (mark) => mark.textContent))];
+
+  const composer = await mountComposer(text);
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const commentRoot = createRoot(host);
+  try {
+    expect(highlighted(composer.container)).toEqual(['mainonly']);
+    const store = getSyncChildStores().ensureChild('/workspace', { bootstrap: false });
+    await act(async () => {
+      store.setState({ session: [
+        { ...streamedSession(1), id: SEARCH_SESSION_ID, metadata: { openchamber: { btwSessionID: 'ses_side' } } },
+        { ...streamedSession(1), id: 'ses_side', directory: '/side' },
+      ] });
+    });
+    await replaceComposerText(composer, text);
+    expect(highlighted(composer.container)).toEqual(['sideonly']);
+    expect(useInputStore.getState().composerAddress?.snippetDirectory).toBe('/side');
+
+    await act(async () => { store.setState({ session: [recordedAgent('build')] }); });
+    expect(useInputStore.getState().composerAddress?.snippetDirectory).toBe('/workspace');
+    await act(async () => {
+      commentRoot.render(
+        <I18nProvider>
+          <div id="main-comment"><CommentProbe /></div>
+          <ChatColumnSessionContext.Provider value={{ sessionId: PINNED_SESSION_ID, directory: '/side' }}>
+            <ChatColumnActionsContext.Provider value={{ pinned: true, openSession: () => {}, openTimelineDialog: () => {}, focusInput: () => {} }}>
+              <div id="pinned-comment"><CommentProbe /></div>
+            </ChatColumnActionsContext.Provider>
+          </ChatColumnSessionContext.Provider>
+        </I18nProvider>,
+      );
+    });
+    expect(highlighted(host.querySelector('#main-comment')!)).toEqual(['mainonly']);
+    expect(highlighted(host.querySelector('#pinned-comment')!)).toEqual(['sideonly']);
+  } finally {
+    await act(async () => commentRoot.unmount());
+    host.remove();
+    await unmountComposer(composer);
+    useSnippetsStore.setState({ loadSnippets: previous.loadSnippets, snippets: previous.snippets, snippetsByDirectory: previous.snippetsByDirectory });
   }
 });

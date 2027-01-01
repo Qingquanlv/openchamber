@@ -1,13 +1,14 @@
 import type { IncomingHttpHeaders } from 'node:http';
-import net from 'node:net';
 
 import { listenTunnel } from '../dev-tunnel/client.js';
 import type { DevTunnelLogger, TunnelDial, TunnelListener } from '../dev-tunnel/contracts.js';
 import { hasRelayProvenance } from '../relay/provenance.js';
+import { isLoopbackHostHeader } from '../security/client-address.js';
 import { DEV_TUNNEL_PATH } from '../upstreams/sockets.js';
+import { BUN_OUTDATED, failureCode, failureMessage } from './errors.js';
+import { refusalPage } from './shown-refusals.js';
 import type { SocketTarget, UpstreamSocket } from './upstream-socket.js';
 
-export const PREVIEW_HOSTNAME = 'openchamber-preview.localhost';
 export const PREVIEW_IDLE_MS = 60_000;
 
 const FORWARDING_HEADERS = new Set(['forwarded', 'x-real-ip', 'cf-connecting-ip', 'true-client-ip']);
@@ -25,20 +26,6 @@ const isLoopbackAddress = (value: string | null | undefined) => {
   return unmapped === '::1' || unmapped.startsWith('127.');
 };
 
-const hostnameOf = (value: string) => {
-  try {
-    return new URL(`http://${value}`).hostname;
-  } catch {
-    return null;
-  }
-};
-
-const isLoopbackHostHeader = (value: string | undefined) => {
-  const hostname = value ? hostnameOf(value) : null;
-  if (hostname === null) return false;
-  if (hostname === 'localhost' || hostname === '[::1]') return true;
-  return net.isIPv4(hostname) && hostname.startsWith('127.');
-};
 
 const isForwarded = (headers: IncomingHttpHeaders) => Object.keys(headers).some((name) => {
   const header = name.toLowerCase();
@@ -75,6 +62,7 @@ export function createPreviewListeners({ openSocket, want, idleMs = PREVIEW_IDLE
 
   const dialMachine = (nodeId: string, port: number): TunnelDial => (events) => {
     let upstream: UpstreamSocket | null = null;
+    let answer: ((request: Buffer) => void) | null = null;
     let closed = false;
     want(nodeId);
     openSocket(nodeId, { pathWithQuery: `${DEV_TUNNEL_PATH}?port=${port}`, protocols: [], sendOrigin: false }).then((socket) => {
@@ -86,9 +74,27 @@ export function createPreviewListeners({ openSocket, want, idleMs = PREVIEW_IDLE
       socket.onMessage((message) => events.data(Buffer.isBuffer(message.data) ? message.data : Buffer.from(message.data)));
       socket.onClose(events.close);
       events.open();
-    }, (error) => events.error(asError(error)));
+    }, (error) => {
+      if (failureCode(error) !== BUN_OUTDATED) {
+        events.error(asError(error));
+        return;
+      }
+      const message = failureMessage(error);
+      logger.warn?.(`[nodes] preview of machine ${nodeId} failed: ${BUN_OUTDATED}: ${message}`);
+      answer = (request) => {
+        answer = () => undefined;
+        const page = refusalPage(request, message);
+        if (page) events.data(page);
+        events.close();
+      };
+      events.open();
+    });
     return {
-      send: (chunk) => upstream?.send({ data: chunk, binary: true }) ?? null,
+      send: (chunk) => {
+        if (!answer) return upstream?.send({ data: chunk, binary: true }) ?? null;
+        answer(chunk);
+        return null;
+      },
       close: () => {
         if (closed) return;
         closed = true;

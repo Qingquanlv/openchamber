@@ -1,3 +1,4 @@
+import { createElement } from 'react';
 import type { IconName } from '@/components/icon/icons';
 import { buttonVariants } from '@/components/ui/button-variants';
 import { readShellCompletion } from '@/lib/opencode/background-shell';
@@ -6,6 +7,7 @@ import type { Message } from '@/lib/opencode/model';
 import type { PromptOrigin } from '@/lib/opencode/prompt-origin';
 import { readSessionNotice, sessionNoticePart } from '@/lib/opencode/session-notices';
 import { isRunningSubagentRunMessage, readSubagentRun } from '@/lib/opencode/subagent-run';
+import { OPENCODE_TOOLS } from '@/lib/opencode/tools';
 import { readShareAnswer } from '@/lib/share-pages/answer';
 import { cn } from '@/lib/utils';
 import { readWorkflowReport } from '@/lib/workflows/report';
@@ -13,16 +15,19 @@ import { isBackgroundReportEntry, isTimelineNoticeRole } from '../../../lib/time
 import { getFullText } from '../../../lib/messagePreview';
 import type { ChatMessageEntry } from '../../../lib/turns/types';
 import { shellCommandOf } from '../../../message/shellCommandOf';
+import { rewindModesFor } from '../../../message/rewindModes';
+import { UserActionOverlay } from '../user/UserActionOverlay';
 import { toShellRow, toSubagentToolPart } from '../../../message/timelineNoticeToolParts';
-import { NAME_SLOT, readWake, WORKFLOW_REPORT_ICONS } from '../../../message/wake';
+import { NAME_SLOT, readWake, subagentWake, WORKFLOW_REPORT_ICONS } from '../../../message/wake';
 import { machinePlaceLabel } from '../../../machinePlaceLabel';
 import { createSessionNotice } from '../assistant/sessionNotice';
 import { el, iconElement, syncAttribute, syncChildren, syncClass, syncText } from '../dom';
 import { createExpandableToolRow } from '../tools';
+import type { OverlayHandle } from '../islandHub';
 import type { NativeContext } from '../types';
 import { createNoticeDisclosure } from './noticeDisclosure';
 
-const ACTION_CLASS = 'h-6 w-6 text-muted-foreground bg-transparent hover:text-foreground hover:!bg-transparent active:!bg-transparent focus-visible:!bg-transparent focus-visible:ring-2 focus-visible:ring-ring';
+const ACTION_CLASS = 'h-6 w-6';
 const QUIET_CLASS = 'inline-flex h-6 items-center gap-1.5 whitespace-nowrap typography-meta text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:text-foreground';
 
 type NoticeInput = { message: ChatMessageEntry; isFirstRow?: boolean; origin?: PromptOrigin; inline?: boolean };
@@ -92,6 +97,7 @@ export class TimelineNoticeView {
     private actions?: HTMLElement;
     private external?: ReturnType<typeof noticeAction>;
     private revert?: ReturnType<typeof noticeAction>;
+    private revertOverlay?: OverlayHandle;
     private fork?: ReturnType<typeof noticeAction>;
     private compactionLine?: HTMLElement;
     private modelTitle?: string;
@@ -119,7 +125,7 @@ export class TimelineNoticeView {
         const data = context.mobileStudio && this.data?.kind === 'compaction' && this.data.info.status !== 'failed'
             ? undefined : this.data;
         const kind = input.origin ? 'prompt' : data?.kind;
-        if (kind !== this.kind || info.id !== this.input.message.info.id) this.dispose();
+        if (kind !== this.kind || info.id !== this.input.message.info.id || info.sessionID !== this.input.message.info.sessionID) this.dispose();
         this.input = input;
         this.context = context;
         this.kind = kind;
@@ -153,7 +159,9 @@ export class TimelineNoticeView {
             }
         } else if (data?.kind === 'compaction') this.drawCompaction(data.info);
         else if (data) {
-            const wake = readWake(info, t);
+            const wake = data.kind === 'called'
+                ? subagentWake(data.run, t, 'notice', context.agents, context.toolRows?.resolvePresentation(OPENCODE_TOOLS.subagent)?.title)
+                : readWake(info, t);
             if (!wake) return;
             const answer = data.kind === 'dispatched' || data.kind === 'called';
             const place = data.kind === 'dispatched' && context.notices?.hasPairedMachines
@@ -168,7 +176,7 @@ export class TimelineNoticeView {
                 text, icon: data.kind === 'workflow' ? WORKFLOW_REPORT_ICONS[data.workflow.state] : wake.icon, failed: wake.failed,
                 title: () => share ? [summary ? t('chat.sharePage.answer.title', { label: share.label, summary })
                     : t('chat.sharePage.answer.titleUntitled', { label: share.label })] : data.kind === 'wake' ? [wake.title]
-                    : wakeTitle(data.kind === 'called' && data.run.state === 'running' ? t('chat.exchange.subagentFinished', { title: NAME_SLOT }) : wake.title, wake.name),
+                    : wakeTitle(wake.title, wake.name),
                 place,
                 expand: t(answer ? 'chat.dispatchedSession.showAnswer' : workflow ? 'chat.workflow.report.show' : share ? 'chat.sharePage.answer.show' : 'chat.sessionNotice.showDetails'),
                 collapse: t(answer ? 'chat.dispatchedSession.hideAnswer' : workflow ? 'chat.workflow.report.hide' : share ? 'chat.sharePage.answer.hide' : 'chat.sessionNotice.hideDetails'),
@@ -241,10 +249,36 @@ export class TimelineNoticeView {
         if (canCut && notices?.surface !== 'peek') {
             this.actions ??= el('div');
             this.revert ??= noticeAction('arrow-go-back', () => {
+                if (this.context.conversationOnlyRewind === undefined) return;
                 const { sessionID, id } = this.input.message.info;
-                this.context.notices?.revert(sessionID, id);
+                if (!this.context.conversationOnlyRewind) {
+                    this.context.notices?.revert(sessionID, id, { files: true });
+                    return;
+                }
+                const anchor = this.revert?.button;
+                const overlays = this.context.overlays;
+                if (!anchor || !overlays) return;
+                if (this.revertOverlay) { this.closeRewindMenu(true); return; }
+                const { i18n: { t }, device } = this.context;
+                const sheet = device.isMobile || device.isTablet;
+                syncAttribute(anchor, 'data-popup-open', '');
+                syncAttribute(anchor, 'aria-expanded', 'true');
+                this.revertOverlay = overlays.open(anchor, createElement(UserActionOverlay, {
+                    anchor, sheet, title: t('chat.messageBody.actions.revert'), timestamp: null,
+                    initialItem: document.activeElement === anchor ? 'first' : undefined,
+                    close: (restoreFocus) => this.closeRewindMenu(restoreFocus),
+                    actions: rewindModesFor(this.context.conversationOnlyRewind).map(({ label, files }) => ({
+                        id: label, label: t(label), icon: 'arrow-go-back' as const,
+                        run: () => this.context.notices?.revert(sessionID, id, { files }),
+                    })),
+                }));
             });
+            if (!this.context.conversationOnlyRewind) this.closeRewindMenu(false);
             this.revert.update(t('chat.messageBody.actions.revertAria'), t('chat.messageBody.actions.revert'));
+            syncAttribute(this.revert.button, 'disabled', this.context.conversationOnlyRewind === undefined ? '' : undefined);
+            syncAttribute(this.revert.button, 'aria-haspopup', this.context.conversationOnlyRewind
+                ? (this.context.device.isMobile || this.context.device.isTablet ? 'dialog' : 'menu') : undefined);
+            syncAttribute(this.revert.button, 'aria-expanded', this.context.conversationOnlyRewind ? String(Boolean(this.revertOverlay)) : undefined);
             const buttons = [this.revert.button];
             if (!this.context.mobileStudio && notices?.surface !== 'mini-chat') {
                 this.fork ??= noticeAction('git-branch', () => {
@@ -255,9 +289,11 @@ export class TimelineNoticeView {
                 buttons.push(this.fork.button);
             }
             syncClass(this.actions, cn('flex items-center justify-end gap-1.5', (notices?.mobile ?? this.context.device.isMobile) ? 'opacity-100'
-                : 'absolute end-0 top-0.5 bg-background ps-2 pointer-events-none opacity-0 transition-opacity duration-150 group-hover/subagent-run:pointer-events-auto group-hover/subagent-run:opacity-100 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100'));
+                : 'absolute end-0 top-0.5 bg-background ps-2 pointer-events-none opacity-0 transition-opacity duration-150 group-hover/subagent-run:pointer-events-auto group-hover/subagent-run:opacity-100 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100 has-[[data-popup-open]]:pointer-events-auto has-[[data-popup-open]]:opacity-100'));
             syncChildren(this.actions, buttons);
             nodes.push(this.actions);
+        } else {
+            this.closeRewindMenu(false);
         }
         syncChildren(this.group, nodes);
         syncChildren(this.column, [this.group]);
@@ -274,7 +310,18 @@ export class TimelineNoticeView {
         return this.external.button;
     }
 
+    private closeRewindMenu(restoreFocus: boolean) {
+        this.revertOverlay?.close();
+        this.revertOverlay = undefined;
+        const anchor = this.revert?.button;
+        if (!anchor) return;
+        syncAttribute(anchor, 'data-popup-open', undefined);
+        syncAttribute(anchor, 'aria-expanded', 'false');
+        if (restoreFocus && anchor.isConnected) anchor.focus();
+    }
+
     dispose() {
+        this.closeRewindMenu(false);
         this.details?.dispose();
         this.details = undefined;
         this.sessionNotice?.dispose();

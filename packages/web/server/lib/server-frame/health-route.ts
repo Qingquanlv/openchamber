@@ -7,7 +7,8 @@ export interface HealthRouteDependencies {
   resolveServerId: () => Promise<string | null>;
   openchamberVersion: string;
   runtimeName: string;
-  compatibility: object;
+  compatibility?: object;
+  getCompatibility?: () => object | Promise<object>;
   isLocalPeer: (req: Request) => boolean;
 }
 
@@ -23,7 +24,6 @@ const START_ERROR_SUMMARIES: [RegExp, (match: RegExpExecArray) => string][] = [
   [/^Server started but health check failed\b/, () => 'Server started but health check failed'],
   [/^External OpenCode server on port (\d{1,5}) is not responding$/, (match) => `External OpenCode server on port ${match[1]} is not responding`],
   [/did not identify itself as OpenCode 2\.x/, () => 'The OpenCode server did not identify itself as OpenCode 2.x'],
-  [/through WSL is no longer supported/, () => 'Running OpenCode through WSL is no longer supported'],
   [
     /^Configured OpenCode binary (points at the (?:Windows desktop app install|macOS desktop app bundle), not the CLI|directory does not contain an executable opencode(?:\.exe)?|is not a file|is not executable|not found): /,
     (match) => `Configured OpenCode binary ${match[1]}. ${CONFIGURED_BINARY_HINT}`,
@@ -49,6 +49,10 @@ const publicHealthSchema = z.object({
   openCodeAuthSource: z.string().nullable().catch(null),
   opencodeBinarySource: z.literal('shared-service').optional().catch(undefined),
   openCodeProxy: z.object({ state: z.string(), nodeVersion: z.string().nullable().optional() }).nullable().catch(null),
+  openCodeWatchShortage: z.discriminatedUnion('missing', [
+    z.object({ missing: z.literal('instances'), limit: z.number().int().nullable() }),
+    z.object({ missing: z.literal('files') }),
+  ]).nullable().catch(null),
   lastOpenCodeError: z.string().nullable().catch(null).transform(summarizeStartError),
   lastOpenCodeHealthFailure: z.object({
     class: z.enum(['timeout', 'connection_refused', 'connection_reset', 'invalid_response', 'error']).catch('error'),
@@ -60,7 +64,7 @@ const publicHealthSchema = z.object({
   }).nullable().catch(null),
 });
 
-export const registerHealthRoute = ({ app, getHealthSnapshot, resolveServerId, openchamberVersion, runtimeName, compatibility, isLocalPeer }: HealthRouteDependencies) => {
+export const registerHealthRoute = ({ app, getHealthSnapshot, resolveServerId, openchamberVersion, runtimeName, compatibility = {}, getCompatibility = () => compatibility, isLocalPeer }: HealthRouteDependencies) => {
   app.get('/health', async (req, res) => {
     const serverId = await resolveServerId();
     const identity: Record<string, string> = {};
@@ -70,7 +74,7 @@ export const registerHealthRoute = ({ app, getHealthSnapshot, resolveServerId, o
       timestamp: new Date().toISOString(),
       openchamberVersion,
       runtime: runtimeName,
-      compatibility,
+      compatibility: await getCompatibility(),
       ...identity,
     };
     const snapshot = getHealthSnapshot();

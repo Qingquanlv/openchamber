@@ -2,6 +2,7 @@ import React from 'react';
 import { usePendingDraftDictation } from '@/hooks/usePendingDraftDictation';
 import { usePendingSharedDraftContent } from '@/hooks/usePendingSharedDraftContent';
 import { useI18n } from '@/lib/i18n';
+import { ComposerSnippetDirectoryContext } from '@/components/comments/commentSnippets';
 import type { ChatInputProps } from './composer/input/chatInputProps';
 import { createComposerKeyHandler } from './composer/input/createComposerKeyHandler';
 import { renderComposerDialogs } from './composer/input/renderComposerDialogs';
@@ -62,7 +63,7 @@ import { useComposerSessionLifecycle } from './composer/input/useComposerSession
 import { useComposerSessionScope } from './composer/input/useComposerSessionScope';
 
 const ChatInputComponent: React.FC<ChatInputProps> = ({
-    onOpenSettings, scrollToBottom, active = true, draftPresentationExiting = false, suggestions,
+    onOpenSettings, scrollToBottom, active = true, draftPresentationExiting = false,
 }) => {
     const props = { onOpenSettings, scrollToBottom, active, draftPresentationExiting };
     const column = useComposerColumn();
@@ -87,7 +88,6 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     const mentionPaths = useComposerMentionPaths();
     const permissionSettings = useComposerPermissionSettings(sessionScope.currentSessionId);
     const attachmentPreview = useComposerAttachmentPreview();
-    useComposerAttachmentCompatibility({ selection, sessionScope, i18n });
     useComposerGitStatus(sessionScope.currentDirectory, runtime.runtimeGit);
     const reviewFlow = useComposerReviewFlow({ sessionScope });
     const language = useComposerLanguage({
@@ -100,7 +100,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     const referencePickerState = useComposerReferencePickerState();
     const mobileShell = useComposerMobileShell({
         preferences, expansion, referencePickerState, editorState, mobilePanels, historySearchState,
-        dropState, largePasteState,
+        dropState, largePasteState, language,
     });
     const referenceDrafts = useComposerReferenceDrafts({ draftText, sessionScope });
     const queueState = useComposerQueueState({ sessionScope });
@@ -109,6 +109,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         dictationState, sessionScope, inlineContext, historySearchState, draftText, editorState, column,
         autocompleteState,
     });
+    useComposerAttachmentCompatibility({ selection, sessionScope, column, inlineContext, draftText, i18n });
     const sessionLifecycle = useComposerSessionLifecycle({
         sessionScope, draftHistory, column, editorState, mobilePanels, draftText, preferences,
         selection,
@@ -120,13 +121,13 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         draftText, editorState, sessionScope, inlineContext, queueState, sessionLifecycle,
     });
     const referencePicker = useComposerReferencePicker({
-        mobilePanels, referencePickerState, language, sessionScope, referenceDrafts,
+        mobilePanels, referencePickerState, language, sessionScope, referenceDrafts, draftHistory,
     });
     const sending = useComposerSending({
         inlineContext, attachmentWork, largePasteState, i18n, draftText, editorState, sendAvailability,
         sessionScope, queueState, language, selection, mentionAttachments, props, referenceDrafts, preferences,
         historySearchState, column, parallelRun, sessionLifecycle, expansion, permissionSettings,
-        runtime, draftHistory,
+        runtime, draftHistory, mobileShell,
     });
     const sendActions = useComposerSendActions({
         inlineContext, sendAvailability, sendHandlers: sending, sessionScope, sessionLifecycle,
@@ -140,7 +141,6 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         preferences, expansion, largePasteScope, autocompleteState, draftText, editorState, dropState,
         column, i18n, largePasteState, sessionScope, sessionLifecycle, selection, language,
         referenceDrafts,
-        studioDraft: runtime.isHostedStudio && sessionScope.newSessionDraftOpen && !expansion.isComposerExpanded,
     });
     const fileIntake = useComposerFileIntake({
         editorState, draftText, i18n, attachmentWork, editorActions, selection, sessionScope,
@@ -184,12 +184,10 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         const command = parseSlashCommand(text);
         return command !== null && findMagicPromptCommand(command.name) !== null;
     });
-    const preferProjectSuggestions = runtime.isHostedStudio && !preferences.isMobile && Boolean(suggestions);
     const rows = useComposerRows({
-        props, draftText, editorState, i18n, preferences, mobileShell, inlineContext, referenceActions,
+        props, editorState, i18n, preferences, inlineContext, referenceActions,
         sendAvailability, sessionScope, queueState, draftTarget, selection, queueActions: sending,
         sessionLifecycle, editorActions, referencePicker,
-        showSessionSuggestion: !preferProjectSuggestions,
         showAgentStatus: (!sendActions.localCommand || isLocalPrompt) && !parallelRun.parallel.isActive,
         isLocalPrompt,
     });
@@ -210,13 +208,8 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     const editorHandlers = useComposerEditorHandlers({
         editorActions, createComposerKeyHandler: keyHandler, largePasteState, editorState, mobileShell,
     });
-    const hideStudioSuggestions = preferProjectSuggestions
-        && (sendAvailability.hasContent || sessionScope.inputMode !== 'normal' || sessionScope.messageSelectionActive);
     return (
-        <>
-            {suggestions && !hideStudioSuggestions ? (
-                <div className="chat-input-column mb-1.5 w-full shrink-0">{suggestions}</div>
-            ) : null}
+        <ComposerSnippetDirectoryContext.Provider value={sessionScope.snippetDirectory}>
             {renderComposerForm({
                 historySearchState, largePasteState, column, autocompleteState, dropState, i18n,
                 editorState, draftText, mobilePanels, sessionScope, sessionLifecycle, draftHistory,
@@ -226,11 +219,11 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                 editorHandlers, paste, dictation, selection,
             })}
             {renderComposerDialogs({
-                referencePickerState, mobileShell, language, referencePicker, referenceDrafts,
+                referencePickerState, mobileShell, language, referencePicker, referenceDrafts, editorState,
                 sessionScope, reviewFlow, attachmentPreview, preferences, referenceActions, filePicker,
                 mobilePanels, i18n, draftTarget,
             })}
-        </>
+        </ComposerSnippetDirectoryContext.Provider>
     );
 };
 

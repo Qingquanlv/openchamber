@@ -2,6 +2,7 @@ import { useI18n } from '@/lib/i18n';
 import type { QualitySummary } from '@/lib/app-studio/apiSchemas';
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
+import { DisclosureSummary } from '@/components/ui/disclosure-summary';
 import type { EvalSummary } from '@/hooks/useAppStudioRunInsights';
 import { useAppStudioSessionTelemetry } from '@/hooks/useAppStudioSessionTelemetry';
 import { cn } from '@/lib/utils';
@@ -185,7 +186,7 @@ export const EvalMetricsView: React.FC<EvalMetricsViewProps> = ({
                   {t('studio.insights.report.metrics')}
                 </span>
                 <details className="typography-micro text-muted-foreground">
-                  <summary className="cursor-pointer hover:text-foreground">{t('chat.permissionCard.showDetails')}</summary>
+                  <DisclosureSummary className="hover:text-foreground">{t('chat.permissionCard.showDetails')}</DisclosureSummary>
                   <p dir="ltr" className="font-mono">{evalSummary.eval_version} · {evalSummary.track} · {evalSummary.verify_mode}</p>
                 </details>
               </div>

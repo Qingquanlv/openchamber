@@ -1,11 +1,12 @@
 import { expect, test } from 'bun:test';
 
 import { dict } from '@/lib/i18n/messages/en';
+import { formatMessage } from '@/lib/i18n/store';
 import { pushDeliveryLocalOnlyHintKey } from './usePushDeliveryLocalOnly';
 
 const hint = (scope: Parameters<typeof pushDeliveryLocalOnlyHintKey>[0]) => {
   const key = pushDeliveryLocalOnlyHintKey(scope);
-  return key ? dict[key] : null;
+  return key ? formatMessage(dict, key) : null;
 };
 
 test('a home-network-only server says it stays silent while other saved servers deliver', () => {

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import React from "react"
 import { renderToStaticMarkup } from "react-dom/server"
+import { I18nContext } from "@/lib/i18n/react-context"
 import { resolveSessionPlaceholder } from "./sessionPlaceholder"
 
 type PlaceholderInput = Parameters<typeof resolveSessionPlaceholder>[0]
@@ -24,7 +25,20 @@ const base: PlaceholderInput = {
   retrySessionLoad: () => undefined,
 }
 
-const markup = (input: PlaceholderInput) => renderToStaticMarkup(<>{resolveSessionPlaceholder(input)}</>)
+const markup = (input: PlaceholderInput) => renderToStaticMarkup(
+  <I18nContext.Provider
+    value={{
+      locale: "en",
+      direction: "ltr",
+      locales: ["en"],
+      setLocale: () => undefined,
+      label: (locale) => locale,
+      t,
+    }}
+  >
+    {resolveSessionPlaceholder(input)}
+  </I18nContext.Provider>,
+)
 
 describe("resolveSessionPlaceholder", () => {
   test("a hydrating session with no messages shows the skeleton while it is idle", () => {

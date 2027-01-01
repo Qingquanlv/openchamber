@@ -5,10 +5,12 @@ import { switchRuntimeEndpoint } from '@/lib/runtime-switch';
 import { learnChildSessionsWindow, useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { computeRollup } from '@/components/chat/work-status/useSubagentCostRollup';
 import { flushPendingSessionWrites, persistGlobalSessionSnapshot, readGlobalSessionSnapshot } from './persist-cache';
+import { getChatOnlyChildIds, subscribeChatOnlyChildren, withRecentTree } from './session-children-demand';
 import { getIndexedParentId, getUnloadedChildIds, requestSidebarChildren, subscribeChildLinks } from './session-children-window';
 import { withUnloadedChildren } from './session-cost-tree';
 import { readDeferredGlobalUpdates, readSessionCostTree } from './session-event-router';
 import { useSessionUIStore } from './session-ui-store';
+import { readDirectoryWindowChildren } from './session-lineage-loader';
 
 const PARENT_ID = 'ses_parent';
 const CHILD_ID = 'ses_child';
@@ -60,6 +62,8 @@ describe('the session cost of a parent whose children are windowed', () => {
   let initialGlobalState: ReturnType<typeof useGlobalSessionsStore.getState>;
   let childReads: number;
   let readChild: () => Promise<Session>;
+  let links: [string, string][];
+  let listChildren: () => Session[];
 
   beforeEach(async () => {
     const previousStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
@@ -67,20 +71,23 @@ describe('the session cost of a parent whose children are windowed', () => {
     initialGlobalState = useGlobalSessionsStore.getState();
     switchRuntimeEndpoint({ apiBaseUrl: 'https://sync.test', runtimeKey: `cost-window-${Math.random()}` });
     childReads = 0;
+    links = [[CHILD_ID, PARENT_ID]];
+    listChildren = () => [];
     readChild = async () => session(CHILD_ID, 40, PARENT_ID);
     const realFetch = globalThis.fetch.bind(globalThis);
     const realSetTimeout = globalThis.setTimeout;
     const spies = [
       spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
         if (!String(input instanceof Request ? input.url : input).includes('/session-index/children')) return realFetch(input, init);
-        return new Response(JSON.stringify({ children: { [CHILD_ID]: { parentID: PARENT_ID, kind: 'operator-child', archived: false } } }), { headers: { 'content-type': 'application/json' } });
+        const children = Object.fromEntries(links.map(([id, parentID]) => [id, { parentID, kind: 'operator-child', archived: false }]));
+        return new Response(JSON.stringify({ children }), { headers: { 'content-type': 'application/json' } });
       }),
       spyOn(globalThis, 'setTimeout').mockImplementation(Object.assign((...parameters: Parameters<typeof setTimeout>) => {
         const [run, ms, ...rest] = parameters;
         return realSetTimeout(run, ms !== undefined && RETRY_DELAYS.has(ms) ? 0 : ms, ...rest);
       }, realSetTimeout)),
       spyOn(opencodeClient, 'supportsSessionWindow').mockResolvedValue(true),
-      spyOn(opencodeClient, 'listSessionsPage').mockResolvedValue({ sessions: [], cursor: {} }),
+      spyOn(opencodeClient, 'listSessionsPage').mockImplementation(async () => ({ sessions: listChildren(), cursor: {} })),
       spyOn(opencodeClient, 'getSessionUnscoped').mockImplementation(async (id) => {
         if (id !== CHILD_ID) throw new Error(`unexpected read of ${id}`);
         childReads += 1;
@@ -101,6 +108,7 @@ describe('the session cost of a parent whose children are windowed', () => {
 
   afterEach(() => {
     watchers.clear();
+    requestSidebarChildren({ expanded: [], collapsed: [], listed: () => true, filterKey: 'all' });
     useSessionUIStore.setState({ currentSessionId: null });
     useGlobalSessionsStore.setState(initialGlobalState, true);
     restores.forEach((restore) => restore());
@@ -112,6 +120,95 @@ describe('the session cost of a parent whose children are windowed', () => {
     useSessionUIStore.setState({ currentSessionId: sessionId });
   };
   const openParent = (held: Session[]) => open(PARENT_ID, held);
+
+  test('opening a wide tree publishes its children together and leaves unrelated trees out', async () => {
+    links = [];
+    for (let index = 0; index < 60; index++) {
+      links.push([`branch_${index}`, PARENT_ID], [`leaf_branch_${index}`, `branch_${index}`]);
+    }
+    const records = links.map(([id, parent]) => session(id, 1, parent));
+    let pages = 0;
+    listChildren = () => {
+      pages++;
+      return [...records, session('unrelated', 1, 'other')];
+    };
+    const publications: number[] = [];
+    restores.push(useGlobalSessionsStore.subscribe((state, previous) => {
+      if (previous.activeSessions !== state.activeSessions && state.entityById.has('branch_0')) publications.push(state.activeSessions.length);
+    }));
+    openParent([session(PARENT_ID, 2)]);
+    await until(() => useGlobalSessionsStore.getState().entityById.has('leaf_branch_59'));
+    expect(publications).toEqual([121]);
+    expect(pages).toBe(1);
+    expect(shownTotal()).toBe(122);
+    expect(useGlobalSessionsStore.getState().entityById.has('unrelated')).toBe(false);
+  });
+
+  test('the open session keeps its children for the chat, and the sidebar gets what it shows for a closed row', async () => {
+    const ids = Array.from({ length: 60 }, (_, index) => `child_${index}`);
+    links = ids.map((id) => [id, PARENT_ID]);
+    listChildren = () => ids.map((id) => session(id, 1, PARENT_ID));
+    const row = { listed: () => true, filterKey: 'all' };
+    const shownInSidebar = () => useGlobalSessionsStore.getState().activeSessions.map((entry) => entry.id).filter((id) => ids.includes(id) && !getChatOnlyChildIds().has(id));
+    const shownAtArrival: string[][] = [];
+    restores.push(subscribeChatOnlyChildren(noteChange), useGlobalSessionsStore.subscribe((state, previous) => {
+      if (state.entityById.has('child_59') && !previous.entityById.has('child_59')) shownAtArrival.push(shownInSidebar());
+    }));
+    useGlobalSessionsStore.getState().applySnapshot([session(PARENT_ID, 2), session('other', 1)], [], 'ready');
+    requestSidebarChildren({ ...row, expanded: [], collapsed: [{ id: PARENT_ID, archived: false }] });
+    useSessionUIStore.setState({ currentSessionId: PARENT_ID });
+    await until(() => useGlobalSessionsStore.getState().entityById.has('child_59'));
+    expect(shownAtArrival).toEqual([['child_0']]);
+
+    requestSidebarChildren({ ...row, expanded: [PARENT_ID], collapsed: [] });
+    await until(() => getChatOnlyChildIds().size === 0);
+    expect(shownInSidebar().sort()).toEqual([...ids].sort());
+
+    requestSidebarChildren({ ...row, expanded: [], collapsed: [{ id: PARENT_ID, archived: false }] });
+    await until(() => getChatOnlyChildIds().size === 59);
+    useSessionUIStore.setState({ currentSessionId: 'child_7' });
+    expect(shownInSidebar().sort()).toEqual(['child_0', 'child_7']);
+  });
+
+  test('leaving a session does not rebuild the session list in the same task, and its children go once four others were opened', async () => {
+    const ids = Array.from({ length: 60 }, (_, index) => `child_${index}`);
+    links = ids.map((id) => [id, PARENT_ID]);
+    listChildren = () => ids.map((id) => session(id, 1, PARENT_ID));
+    openParent([session(PARENT_ID, 2), session('other', 1)]);
+    await until(() => useGlobalSessionsStore.getState().entityById.has('child_59'));
+    const before = useGlobalSessionsStore.getState().activeSessions;
+
+    useSessionUIStore.setState({ currentSessionId: 'other' });
+    expect(useGlobalSessionsStore.getState().activeSessions).toBe(before);
+    for (const id of ['second', 'third', 'fourth']) useSessionUIStore.setState({ currentSessionId: id });
+    await until(() => !useGlobalSessionsStore.getState().entityById.has('child_59'));
+    expect(getChatOnlyChildIds().size).toBe(0);
+  });
+
+  test('the last four opened sessions keep their children, and reopening one moves it to the front', () => {
+    const recent = ['lead', 'second', 'third', 'fourth'].reduce<string[]>(withRecentTree, []);
+    expect(recent).toEqual(['fourth', 'third', 'second', 'lead']);
+    expect(withRecentTree(recent, 'lead')).toEqual(['lead', 'fourth', 'third', 'second']);
+    expect(withRecentTree(recent, 'fifth')).not.toContain('lead');
+  });
+
+  test('leaving a session before its child arrives never puts the child in the sidebar store', async () => {
+    let answer: (record: Session) => void = () => undefined;
+    readChild = () => new Promise((resolve) => { answer = resolve; });
+    const arrivals: string[] = [];
+    restores.push(useGlobalSessionsStore.subscribe((state) => {
+      if (state.entityById.has(CHILD_ID)) arrivals.push(CHILD_ID);
+    }));
+    openParent([session(PARENT_ID, 2), session('other', 1)]);
+    await until(() => childReads === 1);
+    const previousDirectory = useSessionUIStore.getState().currentSessionDirectory;
+    useSessionUIStore.setState({ currentSessionDirectory: '/project' });
+    const demand = readDirectoryWindowChildren('/project', []);
+    useSessionUIStore.setState({ currentSessionId: 'other', currentSessionDirectory: previousDirectory });
+    answer(session(CHILD_ID, 40, PARENT_ID));
+    await demand;
+    expect(arrivals).toEqual([]);
+  });
 
   const restoredChild = (): Session => {
     persistGlobalSessionSnapshot([session(PARENT_ID, 2), session(CHILD_ID, 40, PARENT_ID)]);
@@ -172,7 +269,7 @@ describe('a collapsed parent in the sidebar', () => {
 
   const held = (id: string) => useGlobalSessionsStore.getState().entityById.get(id);
   // Collapsed rows are handled in order, so the next row's read marks the first row as handled.
-  const request = {
+  let request = {
     expanded: [],
     collapsed: [{ id: PARENT_ID, archived: false }, { id: NEXT_PARENT_ID, archived: false }],
     listed: () => true,
@@ -254,6 +351,20 @@ describe('a collapsed parent in the sidebar', () => {
     expect(reads.get(OTHER_ID)).toBe(1);
   });
 
+  test('a loaded child stays while its row is listed and goes once the row is gone', async () => {
+    useGlobalSessionsStore.getState().applySnapshot([session(PARENT_ID, 2), session(NEXT_PARENT_ID, 1)], [], 'ready');
+    await until(() => getIndexedParentId(NEXT_CHILD_ID) === NEXT_PARENT_ID);
+    requestSidebarChildren(request);
+    await until(() => held(NEXT_CHILD_ID) !== undefined && held(OTHER_ID) !== undefined);
+
+    const listed = request;
+    request = { ...listed, collapsed: listed.collapsed.filter(({ id }) => id !== NEXT_PARENT_ID) };
+    requestSidebarChildren(request);
+    await until(() => held(NEXT_CHILD_ID) === undefined);
+    expect(held(OTHER_ID)).toBeDefined();
+    request = listed;
+  });
+
   test('a rename that lands while the held child is read again is kept', async () => {
     let answer: (record: Session) => void = () => undefined;
     readStale = () => new Promise((resolve) => { answer = resolve; });
@@ -268,5 +379,58 @@ describe('a collapsed parent in the sidebar', () => {
     await until(() => held(NEXT_CHILD_ID)?.time?.archived === undefined);
 
     expect(held(STALE_ID)?.title).toBe('renamed');
+  });
+});
+
+describe('a directory bootstrap that reads its active children back', () => {
+  let restores: Array<() => void>;
+  let initialGlobalState: ReturnType<typeof useGlobalSessionsStore.getState>;
+  // The parent sits on a sidebar page that is not shown, so no row asks for its children.
+  const request = { expanded: [], collapsed: [], listed: () => true, filterKey: 'all' };
+
+  beforeEach(async () => {
+    const previousStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: memoryStorage() });
+    initialGlobalState = useGlobalSessionsStore.getState();
+    switchRuntimeEndpoint({ apiBaseUrl: 'https://sync.test', runtimeKey: `bootstrap-window-${Math.random()}` });
+    const realFetch = globalThis.fetch.bind(globalThis);
+    const spies = [
+      spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+        if (!String(input instanceof Request ? input.url : input).includes('/session-index/children')) return realFetch(input, init);
+        return new Response(JSON.stringify({ children: { [CHILD_ID]: { parentID: PARENT_ID, kind: 'operator-child', archived: false } } }), { headers: { 'content-type': 'application/json' } });
+      }),
+      spyOn(opencodeClient, 'supportsSessionWindow').mockResolvedValue(true),
+      spyOn(opencodeClient, 'listSessionsPage').mockResolvedValue({ sessions: [], cursor: {} }),
+      spyOn(opencodeClient, 'getSessionUnscoped').mockImplementation(async (id) => {
+        if (id !== CHILD_ID) throw new Error(`unexpected read of ${id}`);
+        return session(CHILD_ID, 40, PARENT_ID);
+      }),
+    ];
+    restores = [
+      // The sidebar publishes its demand on every build, and a store change rebuilds it.
+      useGlobalSessionsStore.subscribe(() => { requestSidebarChildren(request); noteChange(); }),
+      subscribeChildLinks(noteChange),
+      ...spies.map((spy) => () => spy.mockRestore()),
+      () => {
+        if (previousStorage) Object.defineProperty(globalThis, 'localStorage', previousStorage);
+        else Reflect.deleteProperty(globalThis, 'localStorage');
+      },
+    ];
+    await learnChildSessionsWindow();
+  });
+
+  afterEach(() => {
+    watchers.clear();
+    useGlobalSessionsStore.setState(initialGlobalState, true);
+    restores.forEach((restore) => restore());
+  });
+
+  test('an active child whose parent no sidebar row shows is returned', async () => {
+    useGlobalSessionsStore.getState().applySnapshot([session(PARENT_ID, 2)], [], 'ready');
+    await until(() => getIndexedParentId(CHILD_ID) === PARENT_ID);
+
+    const children = await readDirectoryWindowChildren('/project', [CHILD_ID]);
+
+    expect(children?.map((child) => child.id)).toEqual([CHILD_ID, PARENT_ID]);
   });
 });

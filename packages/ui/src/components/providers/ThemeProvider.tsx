@@ -1,5 +1,6 @@
 import React from 'react';
 import { isTerminalEventTarget } from '@/lib/terminalFocus';
+import { routeZoomCommand } from '@/lib/zoomCommands';
 import { DEFAULT_EDITOR_FONT_SIZE, useUIStore } from '@/stores/useUIStore';
 
 interface ThemeProviderProps {
@@ -22,11 +23,11 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({ children }) => {
       if (!(event instanceof CustomEvent)) return;
       const action = event.detail;
       if (action !== 'zoom-in' && action !== 'zoom-out' && action !== 'zoom-reset') return;
+      if (routeZoomCommand(action)) return;
       const active = document.activeElement;
       if (active?.tagName === 'WEBVIEW' || active?.closest('webview')) return;
       const state = useUIStore.getState();
-      const isTerminal = isTerminalEventTarget(active)
-        || active?.matches('[data-terminal-hidden-input="true"]') === true;
+      const isTerminal = isTerminalEventTarget(active);
       // The rendered Markdown preview is sized by the editor font too.
       const isEditor = active?.closest('.cm-editor, .oc-file-preview') != null
         && active?.closest('[data-chat-input="true"]') == null;

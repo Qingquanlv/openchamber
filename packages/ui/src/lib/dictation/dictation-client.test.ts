@@ -1,7 +1,12 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { RelayTunnelWebSocket } from '@/lib/relay/tunnel-client';
 import { DictationClient, type DictationClientMessage, type DictationServerMessage } from './dictation-client';
 import { DictationStreamSender } from './dictation-stream-sender';
+import { startIdleClock } from '@/test/idle-clock';
+
+let restoreClock: () => void = () => undefined;
+beforeEach(() => { restoreClock = startIdleClock(); });
+afterEach(() => restoreClock());
 
 function deferred() {
     let resolve = () => {};
@@ -74,6 +79,15 @@ async function startedClient({ client, first }: ReturnType<typeof setup>, dictat
     await first.started.promise;
     return { started, socket: first };
 }
+
+test('does not send a start to a server that would interpret OpenCode as local dictation', async () => {
+    const { client, first } = setup();
+    await expect(client.startDictationStream('d1', FORMAT, {
+        provider: 'opencode', opencode: { model: 'openai/whisper-1' },
+    })).rejects.toThrow('OpenCode 2.6');
+    expect(first.sent).toEqual([]);
+    client.cancelAllForRuntimeSwitch();
+});
 
 describe('DictationClient reconnect', () => {
     test('sends a start whose frame died with the socket again after the reconnect', async () => {

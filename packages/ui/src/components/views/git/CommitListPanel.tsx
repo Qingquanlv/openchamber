@@ -1,5 +1,5 @@
 import React from 'react';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import {
   ContextMenu,
   ContextMenuContent,
@@ -31,6 +31,23 @@ import { useUIStore } from '@/stores/useUIStore';
 import { cn } from '@/lib/utils';
 import type { GitLogEntry } from '@/lib/api/types';
 import type { CommitActionsController } from './useCommitActions';
+import { layoutCommitGraph, trackColor } from './commitGraph';
+import { CommitGraphRow } from './CommitGraphRow';
+import { ROW_ACTION_CLASS } from './rowAction';
+
+function highlightTrack(list: HTMLUListElement, track: string | null) {
+  const previous = list.dataset.highlight;
+  if ((previous ?? null) === track) return;
+  if (previous) list.style.removeProperty(`--track-${previous}`);
+  if (track === null) {
+    delete list.dataset.highlight;
+    list.style.removeProperty('--track-rest');
+  } else {
+    list.dataset.highlight = track;
+    list.style.setProperty('--track-rest', '0.45');
+    list.style.setProperty(`--track-${track}`, '1');
+  }
+}
 
 interface ParsedRef {
   name: string;
@@ -131,7 +148,7 @@ export const CommitActionsDropdown: React.FC<{
                 </DropdownMenuItem>
                 <DropdownMenuItem
                   disabled={disabled}
-                  className="text-[var(--status-error)]"
+                  variant="destructive"
                   onSelect={() => actions.reset(entry, 'hard')}
                 >
                   {t('gitView.history.actions.resetHard')}
@@ -146,6 +163,7 @@ export const CommitActionsDropdown: React.FC<{
 };
 
 interface CommitListPanelProps {
+  graphMode?: boolean;
   commits: readonly GitLogEntry[];
   selectedHash: string | null;
   loading: boolean;
@@ -166,6 +184,7 @@ interface CommitListPanelProps {
 }
 
 export const CommitListPanel: React.FC<CommitListPanelProps> = ({
+  graphMode = false,
   commits,
   selectedHash,
   loading,
@@ -182,14 +201,31 @@ export const CommitListPanel: React.FC<CommitListPanelProps> = ({
   const { t } = useI18n();
   const timeFormat = useUIStore((state) => state.timeFormatPreference);
   const [search, setSearch] = React.useState('');
+  const list = React.useRef<HTMLUListElement>(null);
+  const graph = React.useMemo(() => graphMode ? layoutCommitGraph(commits) : null, [graphMode, commits]);
 
   const filtered = React.useMemo(() => {
     if (!search.trim()) return commits;
-    return rankByQuery(commits, search, (commit) => [commit.message, commit.author_name, commit.hash]);
-  }, [commits, search]);
+    return rankByQuery(commits, search, (commit) => [commit.message, commit.author_name, commit.hash, graphMode ? commit.refs : null]);
+  }, [commits, graphMode, search]);
+
+  const matches = React.useMemo(() => graph && search.trim() ? new Set(filtered) : null, [graph, search, filtered]);
+  const matchIndex = React.useRef(0);
+  const attachList = React.useCallback((node: HTMLUListElement | null) => {
+    list.current = node;
+    if (!node || !matches) return;
+    matchIndex.current = 0;
+    node.querySelector('[data-commit-match]')?.scrollIntoView({ block: 'center' });
+  }, [matches]);
+  const revealMatch = (step: number) => {
+    const hits = list.current?.querySelectorAll('[data-commit-match]');
+    if (!hits?.length) return;
+    matchIndex.current = (matchIndex.current + step + hits.length) % hits.length;
+    hits[matchIndex.current]?.scrollIntoView({ block: 'center' });
+  };
 
   const dividerIndex = branchDivider ? filtered.findIndex((commit) => commit.hash === branchDivider.firstBaseHash) : -1;
-  const showDivider = !search.trim() && branchDivider !== null && dividerIndex > 0;
+  const showDivider = !graph && !search.trim() && branchDivider !== null && dividerIndex > 0;
 
   const formatCommitDate = React.useCallback((raw: string) => {
     const parsed = new Date(raw);
@@ -230,6 +266,9 @@ export const CommitListPanel: React.FC<CommitListPanelProps> = ({
             inputSize="compact"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
+            onKeyDown={(event) => {
+              if (matches && event.key === 'Enter' && !event.nativeEvent.isComposing) revealMatch(event.shiftKey ? -1 : 1);
+            }}
             placeholder={t('commitComparison.search')}
             aria-label={t('commitComparison.search')}
             className="ps-8 pe-7"
@@ -239,7 +278,7 @@ export const CommitListPanel: React.FC<CommitListPanelProps> = ({
               type="button"
               onClick={() => setSearch('')}
               aria-label={t('gitView.history.actions.cancelButton')}
-              className="absolute inset-e-1.5 flex size-5 items-center justify-center rounded text-muted-foreground hover:text-foreground"
+              className={cn(ROW_ACTION_CLASS, 'absolute inset-e-1.5 size-5')}
             >
               <Icon name="close" className="size-3.5" />
             </button>
@@ -258,8 +297,17 @@ export const CommitListPanel: React.FC<CommitListPanelProps> = ({
           disableHorizontal
           preventOverscroll
         >
-          <ul className="flex flex-col gap-0.5">
-            {filtered.map((entry, index) => {
+          <ul key={graphMode ? 'graph' : 'list'} ref={attachList} className="flex flex-col gap-0.5"
+            onPointerOver={graph ? (event) => {
+              if (event.pointerType !== 'mouse') return;
+              const target = event.target;
+              const track = target instanceof Element ? target.closest('[data-track]')?.getAttribute('data-track') : null;
+              if (track) highlightTrack(event.currentTarget, track);
+            } : undefined}
+            onPointerLeave={graph ? event => highlightTrack(event.currentTarget, null) : undefined}
+          >
+            {(graph ? commits : filtered).map((entry, index) => {
+              const row = graph?.rows[index];
               const isSelected = entry.hash === selectedHash;
               const refs = parseRefs(entry.refs);
               const disabled = actions.busyHash !== null;
@@ -286,11 +334,13 @@ export const CommitListPanel: React.FC<CommitListPanelProps> = ({
                       </Tooltip>
                     </li>
                   ) : null}
-                  <li>
+                  <li data-track={row?.track}>
                     <ContextMenu>
                       <ContextMenuTrigger className="block w-full">
                         <button
                           type="button"
+                          data-commit-match={matches?.has(entry) ? '' : undefined}
+                          style={graph ? { paddingInlineStart: graph.width + 10 } : undefined}
                           onClick={() => onSelectCommit(entry)}
                           ref={isSelected && focusSelected ? (node) => {
                             if (!node) return;
@@ -298,17 +348,25 @@ export const CommitListPanel: React.FC<CommitListPanelProps> = ({
                             onFocused?.();
                           } : undefined}
                           className={cn(
-                            'flex w-full min-w-0 flex-col gap-0.5 rounded-md px-2.5 py-2 text-start transition-colors',
+                            'oc-control-focus flex w-full min-w-0 flex-col gap-0.5 rounded-md px-2.5 py-2 text-start outline-none transition-colors',
+                            graph && 'relative',
+                            matches && !matches.has(entry) && '[&>div]:opacity-40 hover:[&>div]:opacity-100',
                             isSelected
                               ? 'bg-[var(--interactive-selection)]/45 text-foreground'
                               : 'text-foreground/85 hover:bg-[var(--interactive-hover)]/60 hover:text-foreground',
                           )}
                         >
+                          {graph && row && <CommitGraphRow row={row} spacing={graph.spacing} width={graph.width} selected={isSelected} />}
                           {refs.length > 0 ? (
                             <div className="flex flex-wrap items-center gap-1 pb-0.5">
                               {refs.map((ref) => (
                                 <span
                                   key={`${ref.kind}:${ref.name}`}
+                                  style={row ? {
+                                    color: `color-mix(in srgb, ${trackColor(row.track)} 70%, var(--foreground))`,
+                                    backgroundColor: `color-mix(in srgb, ${trackColor(row.track)} calc(12% + 18% * var(--track-${row.track}, 0)), transparent)`,
+                                    boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${trackColor(row.track)} calc(65% * var(--track-${row.track}, 0)), transparent)`,
+                                  } : undefined}
                                   className={cn(
                                     'inline-flex max-w-full truncate rounded px-1.5 py-0.5 font-mono text-[0.6875rem] leading-none',
                                     ref.kind === 'head'
@@ -324,8 +382,8 @@ export const CommitListPanel: React.FC<CommitListPanelProps> = ({
                           <div
                             dir="auto"
                             className={cn(
-                              'oc-ui-start-align truncate typography-ui-label',
-                              isSelected ? 'font-semibold text-foreground' : 'font-medium',
+                              'oc-ui-start-align truncate typography-ui-label font-medium',
+                              isSelected && 'text-foreground',
                             )}
                             title={entry.message}
                           >
@@ -341,7 +399,7 @@ export const CommitListPanel: React.FC<CommitListPanelProps> = ({
                       </ContextMenuTrigger>
                       <ContextMenuContent className="min-w-44">
                         <ContextMenuItem onClick={() => actions.copySha(entry)}>
-                          <Icon name="file-copy" className="me-2 size-4" />
+                          <Icon name="file-copy" className="size-4" />
                           {t('gitView.history.copySha')}
                         </ContextMenuItem>
                         {actions.canMutate && (actions.hasCheckout || actions.hasCreateBranch || actions.hasCherryPick || actions.hasRevert) ? (
@@ -385,7 +443,7 @@ export const CommitListPanel: React.FC<CommitListPanelProps> = ({
                                 </ContextMenuItem>
                                 <ContextMenuItem
                                   disabled={disabled}
-                                  className="text-[var(--status-error)]"
+                                  data-variant="destructive"
                                   onClick={() => actions.reset(entry, 'hard')}
                                 >
                                   {t('gitView.history.actions.resetHard')}
@@ -409,16 +467,10 @@ export const CommitListPanel: React.FC<CommitListPanelProps> = ({
                 size="xs"
                 onClick={onLoadMore}
                 disabled={loading}
-                className="px-3 text-muted-foreground hover:text-foreground"
+                aria-busy={loading}
+                className="px-3"
               >
-                {loading ? (
-                  <span className="flex items-center gap-1">
-                    <Icon name="loader-4" className="size-3 animate-spin" />
-                    {t('gitView.history.loadingMore')}
-                  </span>
-                ) : (
-                  t('gitView.history.loadMore')
-                )}
+                <ButtonFeedback state={loading ? 'pending' : null}>{t('gitView.history.loadMore')}</ButtonFeedback>
               </Button>
             </div>
           ) : null}

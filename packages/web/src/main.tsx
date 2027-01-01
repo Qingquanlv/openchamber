@@ -6,7 +6,6 @@ import { resolveHostedSurface, watchHostedSurfaceViewport, type HostedSurface } 
 import { importAtStartup, startApp } from '@openchamber/ui/lib/chunkLoadRecovery';
 import { getHostCapabilities } from '@openchamber/ui/lib/app-studio/hostCapabilities';
 import '@openchamber/ui/index.css';
-import '@openchamber/ui/styles/fonts';
 import '@openchamber/ui/styles/katex-css';
 
 declare global {

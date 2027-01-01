@@ -3,7 +3,9 @@ import type { Session } from '@/lib/opencode/model';
 import { toast } from '@/components/ui';
 import { useI18n } from '@/lib/i18n';
 import { useUIStore } from '@/stores/useUIStore';
+import { guardGuestPageLeave } from '@/lib/guests/page-dirty';
 import { streamPerfMark } from '@/stores/utils/streamDebug';
+import { selectSession } from '@/sync/session-select';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import type { DeleteSessionConfirmState } from '../shell/ConfirmDialogs';
 import { collectSessionSubtreeIds, resolveSessionSubtreeIds, runSessionSubtreeAction } from './sessionSubtreeActions';
@@ -53,7 +55,6 @@ export const useSessionActions = (args: Args) => {
   const setSessionSwitcherOpen = useUIStore((state) => state.setSessionSwitcherOpen);
   const setCurrentSession = useSessionUIStore((state) => state.setCurrentSession);
   const updateSessionTitle = useSessionUIStore((state) => state.updateSessionTitle);
-  const deleteSession = useSessionUIStore((state) => state.deleteSession);
   const deleteSessions = useSessionUIStore((state) => state.deleteSessions);
   const archiveSession = useSessionUIStore((state) => state.archiveSession);
   const archiveSessions = useSessionUIStore((state) => state.archiveSessions);
@@ -81,20 +82,24 @@ export const useSessionActions = (args: Args) => {
         void vscodeApi.executeCommand('openchamber.openSessionInEditor', sessionId, title);
         return;
       }
-      useUIStore.getState().closeMainSurfaces();
-      if (mobileVariant) {
-        setSessionSwitcherOpen(false);
-      }
-
-      if (sessionId === useSessionUIStore.getState().currentSessionId) {
-        if (allowReselect) {
-          onSessionSelected?.(sessionId);
+      guardGuestPageLeave(() => {
+        useUIStore.getState().closeMainSurfaces();
+        if (mobileVariant) {
+          setSessionSwitcherOpen(false);
         }
-        return;
-      }
-      streamPerfMark('navigation.session_state_set');
-      setCurrentSession(sessionId, sessionDirectory ?? null);
-      onSessionSelected?.(sessionId);
+
+        const { currentSessionId } = useSessionUIStore.getState();
+        if (!mobileVariant) selectSession(sessionId, sessionDirectory ?? null);
+        if (sessionId === currentSessionId) {
+          if (allowReselect) {
+            onSessionSelected?.(sessionId);
+          }
+          return;
+        }
+        streamPerfMark('navigation.session_state_set');
+        if (mobileVariant) setCurrentSession(sessionId, sessionDirectory ?? null);
+        onSessionSelected?.(sessionId);
+      });
     },
     [allowReselect, mobileVariant, onSessionSelected, setCurrentSession, setSessionSwitcherOpen, vscodeApi],
   );
@@ -143,11 +148,11 @@ export const useSessionActions = (args: Args) => {
         shouldHardDelete ? 'delete' : 'archive',
         session,
         effectiveDescendantIds,
-        { archiveSession, archiveSessions, deleteSession, deleteSessions },
+        { archiveSession, archiveSessions, deleteSessions },
         t,
       );
     },
-    [archiveSession, archiveSessions, deleteSession, deleteSessions, descendantIds, t],
+    [archiveSession, archiveSessions, deleteSessions, descendantIds, t],
   );
 
   const handleDeleteSession = React.useCallback(

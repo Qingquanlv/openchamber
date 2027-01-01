@@ -28,14 +28,10 @@ export interface InstanceWriteFields {
   host?: unknown;
   launchMode?: unknown;
   uiPassword?: unknown;
+  hasUiPassword?: boolean;
   apiOnly?: unknown;
   startedAt?: unknown;
   launchEnv?: LaunchEnv | undefined;
-}
-
-export interface ProcessStateOptions {
-  isProcessRunning?: (pid: number) => boolean;
-  readProcessCmdline?: (pid: number) => string | null;
 }
 
 export interface ProcessStopOptions {
@@ -128,7 +124,7 @@ function writeInstanceOptions(instanceFilePath: string, options: InstanceWriteFi
       host: isProcessText(options.host) && options.host.length > 0 ? options.host : undefined,
       launchMode: options.launchMode === 'foreground' ? 'foreground' : 'daemon',
       uiPassword: isProcessText(options.uiPassword) ? options.uiPassword : undefined,
-      hasUiPassword: isProcessText(options.uiPassword),
+      hasUiPassword: options.hasUiPassword === true || isProcessText(options.uiPassword),
       apiOnly: options.apiOnly === true,
       startedAt: Number.isFinite(options.startedAt) ? options.startedAt : Date.now(),
       launchEnv: options.launchEnv,
@@ -197,18 +193,12 @@ function isOpenchamberProcessRunning(pid: number) {
   return state === 'matched' || state === 'unknown';
 }
 
-function getOpenchamberProcessState(pid: number, options: ProcessStateOptions = {}) {
-  const checkProcessRunning = options.isProcessRunning !== undefined
-    ? options.isProcessRunning
-    : isProcessRunning;
-  if (!Number.isFinite(pid) || pid <= 0 || !checkProcessRunning(pid)) {
+function getOpenchamberProcessState(pid: number) {
+  if (!Number.isFinite(pid) || pid <= 0 || !isProcessRunning(pid)) {
     return 'dead';
   }
 
-  const readCmdline = options.readProcessCmdline !== undefined
-    ? options.readProcessCmdline
-    : readProcessCmdline;
-  const cmdline = readCmdline(pid);
+  const cmdline = readProcessCmdline(pid);
   if (cmdline === null) {
     return 'unknown';
   }

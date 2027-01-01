@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -15,7 +15,7 @@ import { stopAllGuestServices } from './service.js';
 
 const id = 'archiver';
 const roots = [];
-afterEach(async () => {
+afterAll(async () => {
   await stopAllGuestServices();
   await Promise.all(roots.splice(0).map((root) => fs.rm(root, { recursive: true, force: true })));
 });
@@ -29,6 +29,7 @@ http.createServer((req, res) => {
   if (req.headers.authorization !== 'Bearer ' + process.env.OPENCHAMBER_SERVICE_TOKEN) { res.writeHead(401); res.end(); return; }
   const url = new URL(req.url, 'http://127.0.0.1');
   if (url.pathname === '/health') { res.writeHead(200); res.end('ok'); return; }
+  if (url.pathname === '/locale') { res.writeHead(200); res.end(req.headers['x-openchamber-locale']); return; }
   if (url.pathname === '/slow') { slow.resolve(); res.on('close', () => dropped.resolve()); return; }
   if (url.pathname === '/slow-started') { slow.promise.then(() => res.end('started')); return; }
   if (url.pathname === '/slow-dropped') { dropped.promise.then(() => res.end('dropped')); return; }
@@ -76,7 +77,8 @@ const fixture = async ({ allowed = true } = {}) => {
 };
 
 const frame = (head, bytes) => Buffer.concat(encodeServiceTransfer(head, bytes));
-const transfer = (api, body) => api.post(`/api/guests/${id}/service/transfer`)
+const transfer = (api, body, query = {}) => api.post(`/api/guests/${id}/service/transfer`)
+  .query(query)
   .set('Content-Type', 'application/octet-stream')
   .buffer(true)
   .parse((res, done) => {
@@ -96,8 +98,10 @@ const randomBytes = (size) => {
 };
 
 describe('bytes between a panel and its service', () => {
+  let api;
+  beforeAll(async () => { api = await fixture(); });
+
   test('the service receives the panel\'s bytes unchanged and its text answer comes back', async () => {
-    const api = await fixture();
     const bytes = randomBytes(3 * 1024 * 1024 + 7);
     const response = await transfer(api, frame({ method: 'PUT', path: '/import', query: { tag: 'zip' }, bytes: true }, bytes)).expect(200);
     const { status, bytes: body } = answer(response);
@@ -108,8 +112,14 @@ describe('bytes between a panel and its service', () => {
     });
   });
 
+  test('the service hears the language of the window that asked, on both routes', async () => {
+    const bytes = answer(await transfer(api, frame({ method: 'GET', path: '/locale', responseType: 'bytes' }), { locale: 'uk' }).expect(200));
+    expect(bytes.bytes.toString('utf8')).toBe('uk');
+    const text = await api.post(`/api/guests/${id}/service/request`).query({ locale: 'es' }).send({ method: 'GET', path: '/locale' }).expect(200);
+    expect(text.body.body).toBe('es');
+  });
+
   test('the panel receives the service\'s bytes unchanged, with the service\'s status', async () => {
-    const api = await fixture();
     const response = await transfer(api, frame({ method: 'GET', path: '/make', query: { size: '2000003', status: '203' }, responseType: 'bytes' })).expect(200);
     const { status, bytes } = answer(response);
     expect(status).toBe(203);
@@ -117,7 +127,6 @@ describe('bytes between a panel and its service', () => {
   });
 
   test('an empty file and a text body both reach the service', async () => {
-    const api = await fixture();
     const empty = answer(await transfer(api, frame({ method: 'POST', path: '/import', bytes: true }, new Uint8Array(0))).expect(200));
     expect(JSON.parse(empty.bytes.toString('utf8'))).toMatchObject({ size: 0, type: 'application/octet-stream' });
     const text = answer(await transfer(api, frame({ method: 'POST', path: '/export', body: '{"session":"a"}', responseType: 'bytes' })).expect(200));
@@ -125,7 +134,6 @@ describe('bytes between a panel and its service', () => {
   });
 
   test('an answer over the limit is refused whole, for bytes and for text', async () => {
-    const api = await fixture();
     const tooManyBytes = await transfer(api, frame({ method: 'GET', path: '/make', query: { size: String(GUEST_SERVICE_BYTES_MAX + 1) }, responseType: 'bytes' })).expect(502);
     expect(JSON.parse(tooManyBytes.body.toString('utf8')).error).toBe('RESPONSE_TOO_LARGE');
     const tooMuchText = await transfer(api, frame({ method: 'GET', path: '/make', query: { size: String(GUEST_REQUEST_RESPONSE_MAX + 1) } })).expect(502);
@@ -135,7 +143,6 @@ describe('bytes between a panel and its service', () => {
   });
 
   test('a body over the limit, a broken frame and stray bytes never reach the service', async () => {
-    const api = await fixture();
     await api.post(`/api/guests/${id}/service/transfer`)
       .set('Content-Type', 'application/octet-stream')
       .set('Content-Length', String(4 + SERVICE_TRANSFER_HEAD_MAX + GUEST_SERVICE_BYTES_MAX + 1))
@@ -149,7 +156,6 @@ describe('bytes between a panel and its service', () => {
   });
 
   test('a panel that stops waiting ends the service call too', async () => {
-    const api = await fixture();
     const waiting = transfer(api, frame({ method: 'GET', path: '/slow', responseType: 'bytes' }));
     const gaveUp = waiting.then(() => 'answered', () => 'gave up');
     expect(answer(await transfer(api, frame({ method: 'GET', path: '/slow-started' })).expect(200)).bytes.toString()).toBe('started');
@@ -159,10 +165,10 @@ describe('bytes between a panel and its service', () => {
   });
 
   test('a service the user has not allowed gets nothing', async () => {
-    const api = await fixture({ allowed: false });
-    const refused = await transfer(api, frame({ method: 'PUT', path: '/import', bytes: true }, randomBytes(16))).expect(400);
+    const refusing = await fixture({ allowed: false });
+    const refused = await transfer(refusing, frame({ method: 'PUT', path: '/import', bytes: true }, randomBytes(16))).expect(400);
     expect(JSON.parse(refused.body.toString('utf8')).error).toBe('NO_SERVICE');
-    await api.post('/api/guests/unknown/service/transfer').set('Content-Type', 'application/octet-stream')
+    await refusing.post('/api/guests/unknown/service/transfer').set('Content-Type', 'application/octet-stream')
       .send(frame({ method: 'GET', path: '/make' })).expect(404);
   });
 });

@@ -12,6 +12,7 @@ type ChatViewProps = {
     readOnly?: boolean;
     pinnedSession?: { sessionId: string; directory: string | null };
     registerParentSessionBack?: (handler: (() => void) | null) => void;
+    savePlaceRef?: React.Ref<() => void>;
 };
 
 export const ChatView: React.FC<ChatViewProps> = ({
@@ -19,6 +20,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
     readOnly = false,
     pinnedSession,
     registerParentSessionBack,
+    savePlaceRef,
 }) => {
     const currentSessionId = useSessionUIStore((state) => (pinnedSession ? null : state.currentSessionId));
     const appStudioCards = pinnedSession ? null : <AppStudioChatCardsSlot />;
@@ -35,6 +37,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 registerParentSessionBack={registerParentSessionBack}
                 appStudioCards={appStudioCards}
                 composerSuggestions={composerSuggestions}
+                savePlaceRef={savePlaceRef}
             />
         </ChatErrorBoundary>
     );

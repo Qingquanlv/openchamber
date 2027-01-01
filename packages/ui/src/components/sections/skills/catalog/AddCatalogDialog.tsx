@@ -9,7 +9,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
   Select,
@@ -45,7 +45,7 @@ const guessLabelFromSource = (value: string) => {
       : "shorthand";
 
   if (urlFormat === 'ssh') {
-    return `${trimmed.split(":")[1].replace(/\.git$/i, '')}`;
+    return (trimmed.split(':')[1] ?? trimmed).replace(/\.git$/i, '');
   }
   if (urlFormat === 'https') {
     return trimmed.split('/').slice(3).filter(Boolean).join('/').replace(/\.git$/i, '');
@@ -158,23 +158,15 @@ export const AddCatalogDialog: React.FC<AddCatalogDialogProps> = ({ open, onOpen
 
   const isDuplicate = React.useMemo(() => {
     const normalizedSource = source.trim();
-    const normalizedSubpath = subpath.trim();
 
     return (existingCatalogs ?? []).some((c) => {
       if (c.id === catalogId) return false;
-      const s = (c.source || '').trim();
-      const sp = (c.subpath || '').trim();
-      return s === normalizedSource && sp === normalizedSubpath;
+      return c.source.trim() === normalizedSource && (c.subpath ?? '') === subpath;
     });
   }, [catalogId, existingCatalogs, source, subpath]);
 
   const handleScan = async () => {
     const trimmedSource = source.trim();
-    if (!trimmedSource) {
-      toast.error(t('settings.skills.catalog.add.toast.repositoryRequired'));
-      return;
-    }
-
     if (!label.trim()) {
       setLabel(guessLabelFromSource(trimmedSource));
     }
@@ -186,7 +178,7 @@ export const AddCatalogDialog: React.FC<AddCatalogDialogProps> = ({ open, onOpen
 
     const result = await scanRepo({
       source: trimmedSource,
-      subpath: subpath.trim() || undefined,
+      subpath: subpath || undefined,
       gitIdentityId: gitIdentityId || undefined,
     });
 
@@ -236,37 +228,15 @@ export const AddCatalogDialog: React.FC<AddCatalogDialogProps> = ({ open, onOpen
   const handleAdd = async () => {
     const trimmedLabel = label.trim();
     const trimmedSource = source.trim();
-    const trimmedSubpath = subpath.trim();
-
-    if (!trimmedLabel) {
-      toast.error(t('settings.skills.catalog.add.toast.catalogNameRequired'));
-      return;
-    }
-
-    if (!trimmedSource) {
-      toast.error(t('settings.skills.catalog.add.toast.repositoryRequired'));
-      return;
-    }
 
     const original = existingCatalogs?.find((catalog) => catalog.id === catalogId);
-    const sourceChanged = !catalogId || !original || original.source !== trimmedSource
-      || (original.subpath ?? '') !== trimmedSubpath || (original.gitIdentityId ?? null) !== gitIdentityId;
-    if (sourceChanged && !scanOk) {
-      toast.error(t('settings.skills.catalog.add.toast.scanBeforeAdd'));
-      return;
-    }
-
-    if (isDuplicate) {
-      toast.error(t('settings.skills.catalog.add.toast.catalogAlreadyExists'));
-      return;
-    }
 
     const next: SkillCatalogConfig = {
       id: catalogId ?? generateCatalogId(),
       label: trimmedLabel,
       source: trimmedSource,
     };
-    if (trimmedSubpath) next.subpath = trimmedSubpath;
+    if (subpath) next.subpath = subpath;
     if (gitIdentityId) next.gitIdentityId = gitIdentityId;
 
     if (existingCatalogs === null) {
@@ -406,26 +376,27 @@ export const AddCatalogDialog: React.FC<AddCatalogDialogProps> = ({ open, onOpen
         </div>
 
         <DialogFooter>
-          <Button size="sm" variant="ghost" onClick={() => onOpenChange(false)}>
+          <Button variant="ghost" onClick={() => onOpenChange(false)}>
             {t('settings.common.actions.cancel')}
           </Button>
           <Button
-            size="sm"
             className="gap-2"
             variant="ghost"
             onClick={() => void handleScan()}
             disabled={isScanning || !source.trim()}
+            aria-busy={isScanning}
           >
-            <Icon name="git-repository" className="h-4 w-4" />
-            {isScanning ? t('settings.skills.catalog.shared.actions.scanning') : t('settings.skills.catalog.shared.actions.scan')}
+            <ButtonFeedback state={isScanning ? 'pending' : null}>
+              <Icon name="git-repository" className="h-4 w-4" />
+              {t('settings.skills.catalog.shared.actions.scan')}
+            </ButtonFeedback>
           </Button>
           <Button
-            size="sm"
             onClick={() => void handleAdd()}
             disabled={isDuplicate || existingCatalogs === null || !label.trim() || !source.trim() || (
               (!catalogId || !existingCatalogs.some((catalog) => catalog.id === catalogId
                 && catalog.source === source.trim()
-                && (catalog.subpath ?? '') === subpath.trim()
+                && (catalog.subpath ?? '') === subpath
                 && (catalog.gitIdentityId ?? null) === gitIdentityId)) && !scanOk
             )}
           >

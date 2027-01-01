@@ -52,7 +52,7 @@ test('an extension cannot stop a command its chat row is already stopping', asyn
   const themeContext: ThemeContextValue = {
     currentTheme: theme, availableThemes: [theme], customThemeIds: [], setTheme: () => {}, customThemesLoading: false,
     reloadCustomThemes: async () => {}, importTheme: async () => theme, deleteImportedTheme: async () => {},
-    isSystemPreference: false, setSystemPreference: () => {}, themeMode: 'light', setThemeMode: () => {},
+    themeMode: 'light', setThemeMode: () => {},
     lightThemeId: theme.metadata.id, darkThemeId: theme.metadata.id, setLightThemePreference: () => {}, setDarkThemePreference: () => {},
   };
   const writer: InstalledGuest = {
@@ -118,6 +118,12 @@ test('an extension cannot stop a command its chat row is already stopping', asyn
     expect(panel.received.flatMap((message) => message.type === 'result' && message.id.startsWith('knowledge-') && !message.ok
       ? [{ id: message.id, code: message.code }] : [])).toEqual(
       ['list', 'subscribe', 'read', 'open'].map((method) => ({ id: `knowledge-${method}-unapproved`, code: 'NOT_GRANTED' })),
+    );
+    await panel.send({ channel: 'openchamber.sdk', v: 1, type: 'workflow-runs-list', id: 'workflow-list-unapproved', payload: { sessionId: 'ses_root' } });
+    await panel.send({ channel: 'openchamber.sdk', v: 1, type: 'workflow-runs-subscribe', id: 'workflow-subscribe-unapproved', payload: { sessionId: 'ses_root', subscriptionId: 'sub' } });
+    await panel.send({ channel: 'openchamber.sdk', v: 1, type: 'workflow-run-open', id: 'workflow-open-unapproved', payload: { sessionId: 'ses_root', runId: 'run' } });
+    expect(panel.received.filter((message) => message.type === 'result' && message.id.startsWith('workflow-'))).toMatchObject(
+      ['list', 'subscribe', 'open'].map((method) => ({ id: `workflow-${method}-unapproved`, ok: false, code: 'NOT_GRANTED' })),
     );
     applyBackgroundShellEvents('/visible', [{ type: 'shell.started', properties: { shell: {
       id: 'sh_waited', sessionID: 'ses_root', command: 'bun run test', file: '/tmp/sh_waited.out', startedAt: 1,

@@ -1,13 +1,13 @@
 import React from 'react';
 import { captureDraftGuard } from '@/lib/settings/draft-guard';
 import { modelVariantNames } from '@/lib/modelVariants';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { NumberInput } from '@/components/ui/number-input';
-import { Textarea } from '@/components/ui/textarea';
+import { ProseTextarea } from '@/components/ui/prose-field';
 import { toast } from '@/components/ui';
 import { hasSettingsCheckout, useSettingsDirectory } from '@/hooks/useSettingsDirectory';
-import { selectAgentsForDirectory, useAgentsStore, type AgentConfig, type AgentEntityEnvelope, type AgentMutationResult, type AgentRequest, type AgentRequestBody, type AgentScope, type AgentWithExtras } from '@/stores/useAgentsStore';
+import { selectAgentsForDirectory, useAgentsStore, type AgentConfig, type AgentEntityEnvelope, type AgentRequest, type AgentRequestBody, type AgentScope, type AgentWithExtras } from '@/stores/useAgentsStore';
 import { useShallow } from 'zustand/react/shallow';
 import { ModelSelector } from './ModelSelector';
 import { SettingsColorField } from '@/components/sections/shared/SettingsColorField';
@@ -15,6 +15,7 @@ import { configuredAgentColor } from '@/lib/agentColors';
 import { useI18n } from '@/lib/i18n';
 import { formatModelSelection, parseModelIdentifier, parseModelSelection } from '@/lib/modelIdentifier';
 import { findCatalogModel } from '@/lib/opencode/model';
+import { agentLabel } from '@/lib/agentLabel';
 import { selectProvidersForDirectory, useConfigStore } from '@/stores/useConfigStore';
 import { SettingsPageLayout } from '@/components/sections/shared/SettingsPageLayout';
 import {
@@ -43,7 +44,8 @@ import {
 import { Icon } from '@/components/icon/Icon';
 import { AgentConfigLoadFailed } from './AgentConfigLoadFailed';
 import { AgentPermissionsEditor, type PermissionsSaveHandle } from './AgentPermissionsEditor';
-import { sameFields, type Baseline, type FormState } from './agentFormBaseline';
+import { sameFields, type AgentFormFields, type Baseline } from './agentFormBaseline';
+import { useAgentOverride } from './useAgentOverride';
 import { SettingsLegacyFormatNote } from '@/components/sections/shared/SettingsLegacyFormatNote';
 
 type AgentVariantProvider = {
@@ -72,7 +74,6 @@ export const AgentsPage: React.FC = () => {
     selectedAgentName,
     getAgentByName,
     createAgent,
-    updateAgent,
     fetchAgentEntity,
     agentDraft,
     setAgentDraft,
@@ -81,7 +82,6 @@ export const AgentsPage: React.FC = () => {
     selectedAgentName: s.selectedAgentName,
     getAgentByName: s.getAgentByName,
     createAgent: s.createAgent,
-    updateAgent: s.updateAgent,
     fetchAgentEntity: s.fetchAgentEntity,
     agentDraft: s.agentDraft,
     setAgentDraft: s.setAgentDraft,
@@ -96,8 +96,8 @@ export const AgentsPage: React.FC = () => {
   // stored entry, not from the resolved `AgentInfo`.
   const selectedAgent = (selectedAgentName ? getAgentByName(selectedAgentName, settingsDirectory) : null) as AgentWithExtras | null;
   const isNewAgent = Boolean(agentDraft && agentDraft.name === selectedAgentName && !selectedAgent);
-  const runtimeDescription = isNewAgent ? '' : selectedAgent?.description?.trim() ?? '';
-  const runtimeSystem = isNewAgent ? '' : selectedAgent?.system?.trim() ?? '';
+  const runtimeDescription = selectedAgent?.description?.trim() ?? '';
+  const runtimeSystem = selectedAgent?.system?.trim() ?? '';
 
   const [draftName, setDraftName] = React.useState('');
   const [draftScope, setDraftScope] = React.useState<AgentScope>('user');
@@ -141,6 +141,11 @@ export const AgentsPage: React.FC = () => {
   }, [selectionKey]);
   const selectionRef = React.useRef(selectionKey);
   selectionRef.current = selectionKey;
+  const override = useAgentOverride(selectionKey, selectedAgentName?.trim() || null, settingsDirectory, selectedAgent);
+  const sentFieldsRef = React.useRef(new Map<string, AgentFormFields>());
+  const sentFields = sentFieldsRef.current.get(selectionKey);
+  const hydrationsRef = React.useRef(0);
+  const hydration = hydrationsRef.current;
   const hydratedSelectionRef = React.useRef<string | null>(null);
   const [hydratedSelection, setHydratedSelection] = React.useState<string | null>(null);
   const [failedSelection, setFailedSelection] = React.useState<string | null>(null);
@@ -160,8 +165,6 @@ export const AgentsPage: React.FC = () => {
     hydratedSelectionRef.current = null;
     setHydratedSelection(null);
     const parsedModel = parseModelSelection(agentDraft.model);
-    const draftNameValue = agentDraft.name || '';
-    const draftScopeValue = agentDraft.scope || 'user';
     const descriptionValue = agentDraft.description || '';
     const modeValue = agentDraft.mode || 'subagent';
     const modelValue = parsedModel ? `${parsedModel.providerID}/${parsedModel.modelID}` : '';
@@ -170,11 +173,10 @@ export const AgentsPage: React.FC = () => {
     const temperatureValue = agentDraft.temperature ?? undefined;
     const topPValue = agentDraft.top_p ?? undefined;
     const systemValue = agentDraft.system || '';
-    const colorValue = '';
 
     setStoredAt(null);
-    setDraftName(draftNameValue);
-    setDraftScope(draftScopeValue);
+    setDraftName(agentDraft.name);
+    setDraftScope(agentDraft.scope);
     setDescription(descriptionValue);
     setMode(modeValue);
     setModel(modelValue);
@@ -183,31 +185,14 @@ export const AgentsPage: React.FC = () => {
     setTemperature(temperatureValue);
     setTopP(topPValue);
     setSystem(systemValue);
-    setColor(colorValue);
-
-    baselinesRef.current.set(selectionRef.current, {
-      form: {
-        draftName: draftNameValue,
-        draftScope: draftScopeValue,
-        description: descriptionValue,
-        mode: modeValue,
-        model: modelValue,
-        variant: variantValue,
-        steps: stepsValue,
-        temperature: temperatureValue,
-        topP: topPValue,
-        system: systemValue,
-        color: colorValue,
-      },
-      entity: {},
-    });
+    setColor('');
   }, [agentDraft, isNewAgent]);
 
   React.useEffect(() => {
     if (isNewAgent || !selectedAgentName) return;
     let cancelled = false;
     void (async () => {
-      const envelope = await fetchAgentEntity(selectedAgentName, settingsDirectory);
+      const envelope = await override.read(() => fetchAgentEntity(selectedAgentName, settingsDirectory));
       if (cancelled || selectionRef.current !== selectionKey) return;
       if (!envelope) {
         if (hydratedSelectionRef.current !== selectionKey) setFailedSelection(selectionKey);
@@ -215,13 +200,13 @@ export const AgentsPage: React.FC = () => {
       }
       setFailedSelection(null);
       const entity = envelope.config;
+      const shownMode = entity.mode ?? override.inheritedModeOf(envelope);
+      if (shownMode === undefined) return;
       const parsedModel = parseModelSelection(entity.model);
       const body = entity.request?.body;
-      const next: FormState = {
-        draftName: '',
-        draftScope: 'user',
+      const next: AgentFormFields = {
         description: entity.description || '',
-        mode: entity.mode || selectedAgent?.mode || 'subagent',
+        mode: shownMode,
         model: parsedModel ? `${parsedModel.providerID}/${parsedModel.modelID}` : '',
         variant: parsedModel?.variant || '',
         steps: entity.steps ?? undefined,
@@ -233,13 +218,16 @@ export const AgentsPage: React.FC = () => {
 
       const saved = baselinesRef.current.get(selectionKey)?.form;
       const current = currentFieldsRef.current;
-      const dirty = saved !== undefined && !sameFields(current, saved);
+      const held = saved !== undefined && (sentFieldsRef.current.has(selectionKey) || !sameFields(current, saved));
       setStoredAt({ legacy: envelope.legacy === true, path: envelope.path, source: envelope.source });
-      if (hydratedSelectionRef.current === selectionKey && dirty) {
+      if (hydratedSelectionRef.current === selectionKey && held) {
         baselinesRef.current.set(selectionKey, { form: saved, entity });
         return;
       }
       hydratedSelectionRef.current = selectionKey;
+      hydrationsRef.current += 1;
+      sentFieldsRef.current.delete(selectionKey);
+      override.adopt(envelope);
 
       setDescription(next.description);
       setMode(next.mode);
@@ -256,7 +244,7 @@ export const AgentsPage: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [fetchAgentEntity, isNewAgent, readAttempt, selectedAgent, selectedAgentName, settingsDirectory, selectionKey]);
+  }, [fetchAgentEntity, isNewAgent, override, readAttempt, selectedAgentName, settingsDirectory, selectionKey]);
 
   const buildConfig = React.useCallback((agentName: string, baseline: Baseline | undefined): AgentConfig => {
     const parsedModel = parseModelIdentifier(model.trim());
@@ -284,21 +272,22 @@ export const AgentsPage: React.FC = () => {
     const trimmedSystem = system.trim();
     const config: AgentConfig = {
       name: agentName,
-      mode,
+      mode: override.storedMode(mode),
       model: joinedModel,
       steps: steps ?? null,
       system: trimmedSystem || (isNewAgent ? undefined : null),
       request: Object.keys(request).length > 0 ? request : null,
     };
     if (trimmedDescription) config.description = trimmedDescription;
-    if (color !== (baseline?.form.color ?? '')) config.color = color || null;
-    if (isNewAgent && draftScope) config.scope = draftScope;
+    else if (!isNewAgent) config.description = null;
+    if (color !== (baseline?.form.color ?? '') || (sentFields && color !== sentFields.color)) config.color = color || null;
+    if (isNewAgent) config.scope = draftScope;
     if (isNewAgent && agentDraft?.hidden !== undefined) config.hidden = agentDraft.hidden;
     if (isNewAgent && agentDraft?.permissions?.length) {
       config.permissions = agentDraft.permissions;
     }
     return config;
-  }, [agentDraft, color, description, draftScope, isNewAgent, mode, model, steps, system, temperature, topP, variant]);
+  }, [agentDraft, color, description, draftScope, isNewAgent, mode, model, override, sentFields, steps, system, temperature, topP, variant]);
 
   const save = React.useCallback(async (): Promise<AutosaveResult> => {
     const baseline = baselinesRef.current.get(selectionKey);
@@ -322,15 +311,20 @@ export const AgentsPage: React.FC = () => {
     if (!saved || hydratedSelection !== selectionKey) return permissionsResult;
 
     const fields = { description, mode, model, variant, steps, temperature, topP, system, color };
-    if (sameFields(fields, saved)) return permissionsResult;
+    if (sameFields(fields, saved) && (!sentFields || sameFields(fields, sentFields))) return permissionsResult;
     if (!permissionsResult.ok) return permissionsResult;
 
     const config = buildConfig(agentName, baseline);
-    const result: AgentMutationResult = await updateAgent(agentName, config, settingsDirectory);
-    if (!result.ok) return autosaveFailed(t('settings.agents.page.toast.updateFailed'));
-    const current = baselinesRef.current.get(selectionKey);
+    sentFieldsRef.current.set(selectionKey, fields);
+    const result = await override.write(config).finally(() => sentFieldsRef.current.delete(selectionKey));
+    const outcome = result.ok ? AUTOSAVE_SAVED : autosaveFailed(t('settings.agents.page.toast.updateFailed'));
     const onScreen = selectionRef.current === selectionKey;
-    if (!current || (onScreen && !sameFields(currentFieldsRef.current, fields))) return AUTOSAVE_SAVED;
+    const formReplaced = onScreen && hydration !== hydrationsRef.current;
+    if (result.conflict && onScreen) hydratedSelectionRef.current = null;
+    if (formReplaced || (result.conflict && onScreen)) setReadAttempt((attempt) => attempt + 1);
+    if (!result.ok && !result.written) return outcome;
+    const current = baselinesRef.current.get(selectionKey);
+    if (!current || formReplaced) return outcome;
 
     baselinesRef.current.set(selectionKey, {
       entity: {
@@ -340,26 +334,27 @@ export const AgentsPage: React.FC = () => {
         steps: config.steps,
         request: config.request ?? undefined,
       },
-      form: { ...saved, ...fields },
+      form: fields,
     });
-    return AUTOSAVE_SAVED;
+    return outcome;
   }, [
     buildConfig,
     color,
     description,
     hydratedSelection,
+    hydration,
     isNewAgent,
     mode,
     model,
+    override,
     selectedAgentName,
     selectionKey,
-    settingsDirectory,
+    sentFields,
     steps,
     system,
     t,
     temperature,
     topP,
-    updateAgent,
     variant,
   ]);
 
@@ -378,9 +373,9 @@ export const AgentsPage: React.FC = () => {
     }
 
     setIsCreating(true);
-    const { runtimeActive, draftActive } = captureDraftGuard(agentDraft, () => useAgentsStore.getState().agentDraft);
+    const { draftActive } = captureDraftGuard(agentDraft, () => useAgentsStore.getState().agentDraft);
     try {
-      const result = await createAgent(buildConfig(agentName, baselinesRef.current.get(selectionKey)), settingsDirectory);
+      const result = await createAgent(buildConfig(agentName, undefined), settingsDirectory);
       if (!draftActive()) return;
       if (result.ok) {
         setAgentDraft(null);
@@ -389,11 +384,6 @@ export const AgentsPage: React.FC = () => {
       } else {
         toast.error(t('settings.agents.page.toast.createFailed'));
       }
-    } catch (error) {
-      if (!runtimeActive()) return;
-      console.error('Error creating agent:', error);
-      const message = error instanceof Error && error.message ? error.message : t('settings.agents.page.toast.saveUnexpectedError');
-      toast.error(message);
     } finally {
       setIsCreating(false);
     }
@@ -418,7 +408,7 @@ export const AgentsPage: React.FC = () => {
 
   return (
     <SettingsPageLayout
-      title={isNewAgent ? t('settings.agents.page.title.new') : selectedAgentName}
+      title={isNewAgent ? t('settings.agents.page.title.new') : selectedAgent ? agentLabel(selectedAgent, t) : selectedAgentName}
       description={isNewAgent ? t('settings.agents.page.subtitle.new') : t('settings.agents.page.subtitle.edit')}
       onBlurCapture={autosave.onBlurCapture}
     >
@@ -448,7 +438,8 @@ export const AgentsPage: React.FC = () => {
                 value={draftName}
                 onChange={(e) => setDraftName(e.target.value)}
                 placeholder={t('settings.agents.page.field.agentNamePlaceholder')}
-                className="h-7 w-40 px-2"
+                className="w-40 px-2"
+                inputSize="compact"
               />
             </div>
             <Select value={draftScope} onValueChange={(v) => setDraftScope(v as AgentScope)}>
@@ -479,7 +470,7 @@ export const AgentsPage: React.FC = () => {
           label={t('settings.common.field.description')}
           controlClassName="w-full max-w-none"
         >
-          <Textarea
+          <ProseTextarea
             value={description}
             onChange={(e) => setDescription(e.target.value)}
             placeholder={runtimeDescription || t('settings.agents.page.field.descriptionPlaceholder')}
@@ -577,7 +568,7 @@ export const AgentsPage: React.FC = () => {
               requestSave();
             }}
             placeholder={t('settings.agents.page.field.variantPlaceholder')}
-            className="h-8 w-40 rounded-md px-3"
+            className="w-40"
           />
           {variant && (
             <Button
@@ -729,7 +720,7 @@ export const AgentsPage: React.FC = () => {
         title={t('settings.agents.page.section.systemPrompt')}
         settingsItem="agents.system-prompt"
       >
-        <Textarea
+        <ProseTextarea
           value={system}
           onChange={(e) => setSystem(e.target.value)}
           placeholder={runtimeSystem || t('settings.agents.page.field.systemPromptPlaceholder')}
@@ -739,11 +730,12 @@ export const AgentsPage: React.FC = () => {
       </SettingsSection>
       </fieldset>
 
-      {!isNewAgent && selectedAgent && (
+      {selectedAgent && (
         <div className="contents">
           <AgentPermissionsEditor
             key={`${selectionKey}#${permissionsRevision}`}
             agent={selectedAgent}
+            writeAgent={override.write}
             registerSave={registerPermissionsSave}
             takeKeptChange={takeKeptPermissionsChange}
             requestSave={requestSave}
@@ -756,17 +748,14 @@ export const AgentsPage: React.FC = () => {
           <Button
             onClick={() => void handleCreate()}
             disabled={isCreating || !draftName.trim()}
-            size="xs"
-            className="!font-normal"
+            aria-busy={isCreating}
           >
-            {isCreating ? t('settings.common.actions.saving') : t('settings.common.actions.create')}
+            <ButtonFeedback state={isCreating ? 'pending' : null}>{t('settings.common.actions.create')}</ButtonFeedback>
           </Button>
           <Button
             variant="ghost"
             onClick={handleCancelCreate}
             disabled={isCreating}
-            size="xs"
-            className="!font-normal"
           >
             {t('settings.common.actions.cancel')}
           </Button>

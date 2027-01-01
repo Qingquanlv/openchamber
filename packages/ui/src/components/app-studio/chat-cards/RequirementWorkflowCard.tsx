@@ -2,6 +2,7 @@ import { studioBadge } from '../studioStatus';
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
+import { DisclosureSummary } from '@/components/ui/disclosure-summary';
 import { Spinner } from '@/components/ui/spinner';
 import {
   useAppStudioRunInsights,
@@ -449,9 +450,9 @@ export function RequirementWorkflowCard({
 
       {detailCount > 0 ? (
         <details data-app-studio-workflow-details="true" className="pt-0.5">
-          <summary className="cursor-pointer select-none text-muted-foreground hover:text-foreground">
+          <DisclosureSummary className="select-none text-muted-foreground hover:text-foreground">
             {t('studio.workflow.detailsCount', { count: detailCount })}
-          </summary>
+          </DisclosureSummary>
           <div className="mt-2 space-y-2 border-t border-edge-muted pt-2">
             {buildStagesToShow.length > 0 ? (
               <ul className="space-y-1">

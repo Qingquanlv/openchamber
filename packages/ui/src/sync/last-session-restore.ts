@@ -3,6 +3,7 @@ import { normalizePath } from '@/lib/pathNormalization';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { ensureGlobalSessionsLoaded, refreshGlobalSessions, resolveGlobalSessionDirectory, useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useSessionUIStore } from './session-ui-store';
+import { waitForSessionOpening } from './session-opening';
 import { isSessionAdmitted } from './session-admission';
 import { clearLastActiveSession, readLastActiveSession } from './last-session-cache';
 import { isContextWindow } from '@/lib/contextWindow/role';
@@ -43,9 +44,15 @@ export const restoreLastActiveSession = async (options: {
         return 'none';
     }
 
+    await waitForSessionOpening();
+    if (getRuntimeKey() !== runtimeKey) return 'none';
+    const nextLatest = useSessionUIStore.getState();
+    if (nextLatest.currentSessionId || readLastActiveSession(runtimeKey)?.sessionId !== persisted.sessionId) {
+        return 'none';
+    }
     const directory = resolveGlobalSessionDirectory(session);
     if (!isSessionAdmitted(directory)) return 'none';
-    void latest.setCurrentSession(
+    void nextLatest.setCurrentSession(
         session.id,
         directory ?? persisted.directory ?? undefined,
         { keepSingleProject: true },
@@ -73,6 +80,8 @@ const confirmReopenedSession = async (reopened: ReopenedSession, refresh: boolea
     if (getRuntimeKey() !== reopened.runtimeKey) return 'none';
     if (!snapshot || !isSessionListAuthoritative()) return 'failed';
 
+    await waitForSessionOpening();
+    if (getRuntimeKey() !== reopened.runtimeKey) return 'none';
     const latest = useSessionUIStore.getState();
     const stillOpen = latest.currentSessionId === reopened.sessionId;
     const session = snapshot.activeSessions.find((entry) => entry.id === reopened.sessionId);

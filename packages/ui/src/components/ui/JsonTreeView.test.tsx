@@ -3,6 +3,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { Window } from 'happy-dom';
 
+import { formatMessage } from '@/lib/i18n/store';
 import { I18nContext, type I18nContextValue } from '@/lib/i18n/react-context';
 import { dict } from '@/lib/i18n/messages/en';
 
@@ -24,7 +25,7 @@ const i18n: I18nContextValue = {
   locales: ['en'],
   setLocale: () => {},
   label: (locale) => locale,
-  t: (key) => dict[key],
+  t: (key) => formatMessage(dict, key),
 };
 
 let container: HTMLDivElement;
@@ -57,6 +58,12 @@ const invalidTitle = dict['jsonTreeView.error.invalidJsonTitle'];
 const expandLabel = dict['jsonTreeView.actions.expandAll'];
 
 describe('JsonTreeView parsing', () => {
+  test('shows a file that holds only null', async () => {
+    await render('null');
+    expect(container.textContent).toContain('null');
+    expect(container.textContent).not.toContain(invalidTitle);
+  });
+
   test('accepts JSONC comments and trailing commas while preserving strings', async () => {
     const literal = 'https://example.com /* text */ ,} ,] "quoted"';
     await render(`{// comment\n"value": /* comment */ ${JSON.stringify(literal)}, "items": [1,],}`, 'jsonc');

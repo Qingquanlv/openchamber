@@ -4,7 +4,8 @@ import { isVSCodeRuntime } from '@/lib/desktop';
 import { useI18n } from '@/lib/i18n';
 import { subscribeRuntimeEndpointWillChange } from '@/lib/runtime-switch';
 import { useIsSessionAiRenamePending, useSessionAiRename } from '@/sync/use-session-ai-rename';
-import { useSmallModelAvailability } from '@/hooks/useSmallModelAvailability';
+import { useTitleModelAvailability } from '@/hooks/useSmallModelAvailability';
+import type { SessionModelRef } from '@/stores/useSmallModelStore';
 
 export function useSessionAiRenameAction(sessionID: string, directory: string | null | undefined, open: boolean) {
   const { t } = useI18n();
@@ -12,8 +13,8 @@ export function useSessionAiRenameAction(sessionID: string, directory: string | 
   const pending = useIsSessionAiRenamePending(sessionID, directory);
   const [availability, setAvailability] = useState<'checking' | 'ready' | 'empty' | 'error'>('checking');
   const unsupported = isVSCodeRuntime();
-  const smallModel = useSmallModelAvailability(directory, open && !unsupported);
-  const noSmallModel = smallModel === 'unavailable';
+  const [sessionModel, setSessionModel] = useState<SessionModelRef | null>(null);
+  const noSmallModel = useTitleModelAvailability(directory, open ? sessionModel : null) === 'unavailable';
 
   useEffect(() => {
     if (!open || !directory || unsupported || pending) return;
@@ -21,7 +22,10 @@ export function useSessionAiRenameAction(sessionID: string, directory: string | 
     const unsubscribe = subscribeRuntimeEndpointWillChange(() => controller.abort());
     setAvailability('checking');
     void prepare(controller.signal).then(({ turns }) => {
-      if (!controller.signal.aborted) setAvailability(turns.length ? 'ready' : 'empty');
+      if (controller.signal.aborted) return;
+      const last = turns.at(-1)?.assistant.info;
+      setSessionModel(last ? { providerID: last.providerID, modelID: last.modelID } : null);
+      setAvailability(last ? 'ready' : 'empty');
     }).catch(() => {
       if (!controller.signal.aborted) setAvailability('error');
     });

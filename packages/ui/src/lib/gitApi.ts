@@ -9,8 +9,8 @@ import { useSelectionStore } from '@/sync/selection-store';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
 import { runtimeFetch } from '@/lib/runtime-fetch';
-import { GitNetworkOperationRequestError } from './api/types';
-import { notifyGitStatusInvalidated } from './gitStatusInvalidation';
+import { type GeneratedCommitMessage, type GeneratedPullRequestDescription, GitNetworkOperationRequestError } from './api/types';
+import { runtimeStatusMutation } from './git-status/mutation';
 import type { SourceControlProviderDescriptor } from '@/lib/source-control/providers/descriptor';
 
 export type {
@@ -25,12 +25,6 @@ const getRuntimeGit = () => {
 const unsupportedByRuntime = (operation: string): Promise<never> =>
   Promise.reject(new GitNetworkOperationRequestError('RUNTIME_UNSUPPORTED', `${operation} is not supported in this runtime`, 501));
 
-const runtimeStatusMutation = async <T>(directory: string, mutation: Promise<T>): Promise<T> => {
-  const result = await mutation;
-  notifyGitStatusInvalidated(directory);
-  return result;
-};
-
 const requestChatForceScrollBottom = (sessionId: string) => {
   if (typeof window === 'undefined') return;
   window.dispatchEvent(new CustomEvent('openchamber:chat-force-scroll-bottom', {
@@ -42,19 +36,15 @@ const extractJsonObject = (value: string): Record<string, unknown> | null => {
   const text = value.trim();
   const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
   const candidate = (fenced?.[1] ?? text).trim();
-  const starts = [candidate.indexOf('{')].filter((index) => index >= 0);
+  const start = candidate.indexOf('{');
+  if (start < 0) return null;
 
-  for (const start of starts) {
-    for (let end = candidate.length; end > start; end -= 1) {
-      if (candidate[end - 1] !== '}') continue;
-      try {
-        const parsed = JSON.parse(candidate.slice(start, end)) as unknown;
-        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-          return parsed as Record<string, unknown>;
-        }
-      } catch {
-        // Keep scanning; models sometimes wrap JSON with prose or fences.
-      }
+  for (let end = candidate.length; end > start; end -= 1) {
+    if (candidate[end - 1] !== '}') continue;
+    try {
+      return JSON.parse(candidate.slice(start, end)) as Record<string, unknown>;
+    } catch {
+      // Keep scanning; models sometimes wrap JSON with prose or fences.
     }
   }
 
@@ -170,18 +160,14 @@ const COMMIT_DIFF_CONCURRENCY = 2;
 const collectSelectedFileDiffs = async (directory: string, files: string[]): Promise<string> => {
   const limited = files.slice(0, COMMIT_DIFF_FILE_LIMIT);
   const chunks = await mapWithConcurrency(limited, COMMIT_DIFF_CONCURRENCY, async (path) => {
-    try {
-      const [staged, unstaged] = await Promise.all([
-        gitHttp.getGitDiff(directory, { path, staged: true }).catch(() => null),
-        gitHttp.getGitDiff(directory, { path, staged: false }).catch(() => null),
-      ]);
-      const text = [staged?.diff, unstaged?.diff]
-        .filter((diff): diff is string => typeof diff === 'string' && diff.trim().length > 0)
-        .join('\n');
-      return text ? text : `--- ${path} (no textual diff available)`;
-    } catch {
-      return `--- ${path} (diff unavailable)`;
-    }
+    const [staged, unstaged] = await Promise.all([
+      gitHttp.getGitDiff(directory, { path, staged: true }).catch(() => null),
+      gitHttp.getGitDiff(directory, { path, staged: false }).catch(() => null),
+    ]);
+    const text = [staged?.diff, unstaged?.diff]
+      .filter((diff): diff is string => typeof diff === 'string' && diff.trim().length > 0)
+      .join('\n');
+    return text ? text : `--- ${path} (no textual diff available)`;
   });
 
   let total = '';
@@ -234,7 +220,7 @@ async function generateCommitMessageViaSession(
   directory: string,
   visiblePrompt: string,
   hiddenPrompt: string,
-): Promise<{ message: import('./api/types').GeneratedCommitMessage }> {
+): Promise<{ message: GeneratedCommitMessage }> {
   const generationSession = await resolveGenerationSessionContext();
   const structured = await runStructuredGenerationInActiveSession({
     directory,
@@ -249,10 +235,8 @@ async function generateCommitMessageViaSession(
 export async function generateCommitMessage(
   directory: string,
   files: string[],
-  options?: { zenModel?: string; providerId?: string; modelId?: string }
-): Promise<{ message: import('./api/types').GeneratedCommitMessage }> {
+): Promise<{ message: GeneratedCommitMessage }> {
   const startedAt = Date.now();
-  void options;
 
   console.info('[git-generation][browser] request', {
     transport: 'small-model',
@@ -389,8 +373,8 @@ type ChangeRequestProviderWords = Pick<SourceControlProviderDescriptor, 'label' 
 
 export async function generatePullRequestDescription(
   directory: string,
-  payload: { base: string; head: string; context?: string; zenModel?: string; providerId?: string; modelId?: string; changeRequestProvider?: ChangeRequestProviderWords }
-): Promise<import('./api/types').GeneratedPullRequestDescription> {
+  payload: { base: string; head: string; context?: string; changeRequestProvider?: ChangeRequestProviderWords }
+): Promise<GeneratedPullRequestDescription> {
   const startedAt = Date.now();
 
   const commitLog = await getGitLog(directory, {
@@ -633,7 +617,7 @@ const runStructuredGenerationInActiveSession = async ({
 }: {
   directory: string;
   visiblePrompt: string;
-  hiddenPrompt?: string;
+  hiddenPrompt: string;
   generationSession: SessionGenerationContext;
   kind: 'commit' | 'pr';
 }): Promise<Record<string, unknown>> => {
@@ -647,10 +631,7 @@ const runStructuredGenerationInActiveSession = async ({
     agent: generationSession.agent,
     variant: generationSession.variant,
   });
-  const trimmedDirectory = typeof directory === 'string' ? directory.trim() : '';
-  const visiblePromptText = typeof visiblePrompt === 'string' ? visiblePrompt.trim() : '';
-  const hiddenPromptText = typeof hiddenPrompt === 'string' ? hiddenPrompt.trim() : '';
-  const prompt = [visiblePromptText, hiddenPromptText].filter(Boolean).join('\n\n');
+  const prompt = [visiblePrompt.trim(), hiddenPrompt.trim()].filter(Boolean).join('\n\n');
   if (!prompt) {
     throw new Error('Generation prompts are empty');
   }
@@ -660,7 +641,7 @@ const runStructuredGenerationInActiveSession = async ({
   const assistantText = await opencodeClient.generateSessionText(
     generationSession.sessionId,
     prompt,
-    trimmedDirectory.length > 0 ? trimmedDirectory : undefined,
+    directory.trim() || undefined,
   );
 
   const parsedOutput = extractJsonObject(assistantText);
@@ -682,7 +663,6 @@ async function listGitWorktrees(directory: string): Promise<import('./api/types'
   if (runtime?.worktree?.list) {
     return runtime.worktree.list(directory);
   }
-  if (runtime) return runtime.listGitWorktrees(directory);
   return gitHttp.listGitWorktrees(directory);
 }
 
@@ -693,9 +673,6 @@ async function validateGitWorktree(
   const runtime = getRuntimeGit();
   if (runtime?.worktree?.validate) {
     return runtime.worktree.validate(directory, payload);
-  }
-  if (runtime?.validateGitWorktree) {
-    return runtime.validateGitWorktree(directory, payload);
   }
   return gitHttp.validateGitWorktree(directory, payload);
 }
@@ -721,9 +698,6 @@ async function createGitWorktree(
   if (runtime?.worktree?.create) {
     return runtime.worktree.create(directory, payload);
   }
-  if (runtime?.createGitWorktree) {
-    return runtime.createGitWorktree(directory, payload);
-  }
   return gitHttp.createGitWorktree(directory, payload);
 }
 
@@ -734,9 +708,6 @@ async function deleteGitWorktree(
   const runtime = getRuntimeGit();
   if (runtime?.worktree?.remove) {
     return runtime.worktree.remove(directory, payload);
-  }
-  if (runtime?.deleteGitWorktree) {
-    return runtime.deleteGitWorktree(directory, payload);
   }
   return gitHttp.deleteGitWorktree(directory, payload);
 }
@@ -825,7 +796,7 @@ export const git = {
   },
 };
 
-export async function listGitStashes(directory: string): Promise<{ stashes: import('./api/types').GitStashEntry[] }> {
+export async function listGitStashes(directory: string): Promise<{ stashes: import('./api/types').GitStashEntry[]; hashActions?: import('./api/gitStash').GitStashHashActions }> {
   const runtime = getRuntimeGit();
   if (runtime) return runtime.listGitStashes(directory);
   return gitHttp.listGitStashes(directory);
@@ -845,13 +816,13 @@ export async function stashGitChanges(directory: string, options: { message?: st
 
 export async function applyGitStash(directory: string, options: { ref: string }): Promise<{ success: boolean; ref: string }> {
   const runtime = getRuntimeGit();
-  if (runtime) return runtimeStatusMutation(directory, runtime.applyGitStash(directory, options));
+  if (runtime) return runtimeStatusMutation(directory, runtime.applyGitStash(directory, options), true);
   return gitHttp.applyGitStash(directory, options);
 }
 
 export async function popGitStash(directory: string, options: { ref: string }): Promise<{ success: boolean; ref: string }> {
   const runtime = getRuntimeGit();
-  if (runtime) return runtimeStatusMutation(directory, runtime.popGitStash(directory, options));
+  if (runtime) return runtimeStatusMutation(directory, runtime.popGitStash(directory, options), true);
   return gitHttp.popGitStash(directory, options);
 }
 
@@ -898,7 +869,7 @@ export async function getCommitFileDiff(
   previousPath?: string,
 ): Promise<import('./api/types').CommitFileDiffResponse> {
   const runtime = getRuntimeGit();
-  if (runtime) return runtime.getCommitFileDiff ? runtime.getCommitFileDiff(directory, hash, filePath, isBinary) : unsupportedByRuntime('getCommitFileDiff');
+  if (runtime) return runtime.getCommitFileDiff ? runtime.getCommitFileDiff(directory, hash, filePath, isBinary, previousPath) : unsupportedByRuntime('getCommitFileDiff');
   return gitHttp.getCommitFileDiff(directory, hash, filePath, isBinary, previousPath);
 }
 

@@ -2,10 +2,11 @@ import { getGitBranches, getGitStatus, git, resolveGitPrimaryRoot } from '@/lib/
 import { normalizePath as normalizePathImpl } from '@/lib/pathNormalization';
 import type { WorktreeMetadata } from '@/types/worktree';
 import { captureRuntimeInstance } from '@/lib/runtime-switch';
+import { readWorktreeSubmoduleWork } from '@/lib/worktrees/submoduleWork';
 
 const normalizePath = (value: string | null | undefined): string => normalizePathImpl(value) ?? '';
 
-export async function getWorktreeStatus(worktreePath: string): Promise<WorktreeMetadata['status']> {
+async function getWorktreeStatus(worktreePath: string): Promise<WorktreeMetadata['status']> {
   const normalizedPath = normalizePath(worktreePath);
   const status = await getGitStatus(normalizedPath);
   return {
@@ -19,23 +20,27 @@ export async function getWorktreeStatus(worktreePath: string): Promise<WorktreeM
 
 export type UncommittedChangesCheck = {
   outcome: 'clean' | 'dirty' | 'failed';
+  unpushedSubmodules: string[];
   statusByPath: Map<string, NonNullable<WorktreeMetadata['status']>>;
 };
 
 export async function checkUncommittedChanges(worktreePaths: Iterable<string>): Promise<UncommittedChangesCheck> {
   const statusByPath: UncommittedChangesCheck['statusByPath'] = new Map();
+  const unpushedSubmodules: string[] = [];
   let failed = false;
+  let dirty = false;
   await Promise.all(Array.from(worktreePaths, async (path) => {
     try {
-      const status = await getWorktreeStatus(path);
+      const [status, submodules] = await Promise.all([getWorktreeStatus(path), readWorktreeSubmoduleWork(normalizePath(path))]);
       if (status) statusByPath.set(path, status);
       else failed = true;
+      dirty ||= Boolean(status?.isDirty) || submodules.uncommitted.length > 0;
+      unpushedSubmodules.push(...submodules.unpushed);
     } catch {
       failed = true;
     }
   }));
-  const dirty = Array.from(statusByPath.values()).some((status) => status.isDirty);
-  return { outcome: failed ? 'failed' : dirty ? 'dirty' : 'clean', statusByPath };
+  return { outcome: failed ? 'failed' : dirty ? 'dirty' : 'clean', unpushedSubmodules, statusByPath };
 }
 
 export function canDeleteWorktreeWithoutConfirm(status: WorktreeMetadata['status']): boolean {
@@ -92,21 +97,11 @@ const setResolvedRootCacheEntry = (directory: string, root: string): void => {
   }
 };
 
-export function invalidateResolvedProjectRootCache(directory?: string): void {
+export function invalidateResolvedProjectRootCache(): void {
   resolveCacheEpoch += 1;
-  if (typeof directory === 'string' && directory) {
-    const normalized = normalizePath(directory);
-    resolvedRootCache.delete(normalized);
-    inFlightRootResolves.delete(normalized);
-    return;
-  }
   resolvedRootCache.clear();
   inFlightRootResolves.clear();
 }
-
-const computeProjectRoot = async (directory: string): Promise<string> => {
-  return resolveGitPrimaryRoot(directory).catch(() => directory);
-};
 
 export const resolveProjectRoot = async (directory: string): Promise<string> => {
   const cached = resolvedRootCache.get(directory);
@@ -125,14 +120,14 @@ export const resolveProjectRoot = async (directory: string): Promise<string> => 
   }
 
   const startEpoch = resolveCacheEpoch;
-  const promise = computeProjectRoot(directory)
+  const promise = resolveGitPrimaryRoot(directory)
+    .catch(() => directory)
     .then((root) => {
       if (resolveCacheEpoch === startEpoch) {
         setResolvedRootCacheEntry(directory, root);
       }
       return root;
     })
-    .catch(() => directory)
     .finally(() => {
       if (inFlightRootResolves.get(directory) === promise) {
         inFlightRootResolves.delete(directory);

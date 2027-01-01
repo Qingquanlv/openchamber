@@ -8,6 +8,7 @@ import { applySherpaLoaderEnv } from './sherpa-loader.js';
 import {
   committedPayloadSchema,
   createSessionResultSchema,
+  pronunciationSchema,
   responseHeadSchema,
   synthesizeResultSchema,
   transcriptPayloadSchema,
@@ -24,12 +25,14 @@ interface PendingRequest {
 }
 
 type WorkerInput =
-  | { type: 'tts.synthesize'; modelsDir: string; modelId: string; text: string; speakerId?: number | undefined; speed?: number | undefined }
-  | { type: 'session.create'; sessionId: string; modelDir: string; modelId: string; language?: unknown }
+  | { type: 'tts.english'; text: string }
+  | { type: 'tts.synthesize'; modelsDir: string; modelId: string; text: string; speakerId?: number | undefined; speed?: number | undefined; pitch?: number | undefined }
+  | ({ type: 'session.create'; sessionId: string } & LocalModelConfig)
   | { type: 'session.append'; sessionId: string; audio: Buffer }
   | { type: 'session.commit' | 'session.clear' | 'session.close'; sessionId: string };
 
 export interface LocalModelConfig {
+  vocabulary?: string | undefined;
   modelDir: string;
   modelId: string;
   language?: unknown;
@@ -71,7 +74,6 @@ export class DictationWorkerClient {
   stderrTail: string;
   inFlightRequests: number;
   idleTimer: ReturnType<typeof setTimeout> | null;
-  intentionalCloses: WeakSet<ChildProcess>;
 
   constructor(options: { requestTimeoutMs?: number; idleTtlMs?: number } = {}) {
     this.requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
@@ -82,10 +84,13 @@ export class DictationWorkerClient {
     this.stderrTail = '';
     this.inFlightRequests = 0;
     this.idleTimer = null;
-    this.intentionalCloses = new WeakSet();
   }
 
-  async synthesizeSpeech(params: { modelsDir: string; modelId: string; text: string; speakerId?: number | undefined; speed?: number | undefined }) {
+  async pronounceEnglish(text: string) {
+    return pronunciationSchema.parse(await this.sendRequest({ type: 'tts.english', text }));
+  }
+
+  async synthesizeSpeech(params: Omit<Extract<WorkerInput, { type: 'tts.synthesize' }>, 'type'>) {
     const parsed = synthesizeResultSchema.safeParse(await this.sendRequest(
       { type: 'tts.synthesize', ...params },
       { timeoutMs: 120000 },
@@ -100,7 +105,7 @@ export class DictationWorkerClient {
     };
   }
 
-  async createSession({ modelDir, modelId, language }: LocalModelConfig, emitter: EventEmitter) {
+  async createSession({ modelDir, modelId, language, vocabulary }: LocalModelConfig, emitter: EventEmitter) {
     const sessionId = randomUUID();
     try {
       const created = this.sendRequest({
@@ -109,6 +114,7 @@ export class DictationWorkerClient {
         modelDir,
         modelId,
         language,
+        vocabulary,
       });
       this.sessionEmitters.set(sessionId, emitter);
       const result = await created;
@@ -156,7 +162,6 @@ export class DictationWorkerClient {
     const worker = this.worker;
     this.worker = null;
     if (worker && !worker.killed) {
-      this.intentionalCloses.add(worker);
       quietly(() => worker.disconnect());
       quietly(() => worker.kill());
     }
@@ -283,15 +288,7 @@ export class DictationWorkerClient {
   }
 
   handleWorkerExit(worker: ChildProcess, code: number | null, signal: NodeJS.Signals | null) {
-    const wasCurrentWorker = this.worker === worker;
-    const wasIntentional = this.intentionalCloses.has(worker);
-    this.intentionalCloses.delete(worker);
-    if (!wasCurrentWorker || wasIntentional) {
-      if (wasCurrentWorker) {
-        this.worker = null;
-      }
-      return;
-    }
+    if (this.worker !== worker) return;
 
     const stderr = this.stderrTail.trim();
     const error = new Error(

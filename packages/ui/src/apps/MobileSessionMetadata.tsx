@@ -4,6 +4,7 @@ import { Icon } from '@/components/icon/Icon';
 import type { IconName } from '@/components/icon/icons';
 import { preloadProviderLogos } from '@/hooks/useProviderLogo';
 import { useTabletLayout } from '@/lib/device';
+import { GuestMachine } from '@/lib/guests/GuestMachine';
 import { useI18n } from '@/lib/i18n';
 import { clampPercent, isExtensionQuotaProviderId, resolveUsageTone } from '@/lib/quota';
 import { UsageProviderCards } from '@/components/usage/UsageProviderCards';
@@ -16,6 +17,7 @@ import { nodeIdOfLocation } from '@/lib/locations/location';
 import { useUIStore, type TimeFormatPreference } from '@/stores/useUIStore';
 import { useSelectionStore } from '@/sync/selection-store';
 import { useSessionMessages } from '@/sync/sync-context';
+import { GlassRedrawGuard } from '@/components/ui/glass-redraw-guard';
 import { MOBILE_HEADER_BUTTON_CLASS } from '@/components/ui/mobileHeader';
 
 const TABLET_METADATA_POPOVER_WIDTH = 380;
@@ -205,7 +207,7 @@ const SessionMetadataOverlay: React.FC<{
         role="dialog"
         aria-label={t('mobile.header.openMetadataAria')}
         className={cn(
-          'oc-surface-elevated overflow-y-auto overscroll-contain rounded-[calc(20px*var(--oc-corners,1))] border border-edge bg-surface-elevated p-2 shadow-[0_4px_12px_rgb(0_0_0_/_0.08)] will-change-transform',
+          'oc-glass-popover oc-glass-floating overflow-y-auto overscroll-contain rounded-xl p-2 will-change-transform',
           isPopover ? 'absolute origin-top-left' : 'mx-3 mt-2',
           isExiting ? 'pointer-events-none' : 'pointer-events-auto',
         )}
@@ -221,6 +223,7 @@ const SessionMetadataOverlay: React.FC<{
             : null),
         }}
       >
+        <GlassRedrawGuard />
         <div className="space-y-1">
           {contextDisplay ? (
             <MetadataRow
@@ -260,6 +263,10 @@ const SessionMetadataOverlay: React.FC<{
         @keyframes session-metadata-out {
           from { opacity: 1; transform: translateY(0) scale(1); }
           to { opacity: 0; transform: translateY(-6px) scale(0.985); }
+        }
+        @media (prefers-reduced-motion: reduce) {
+          @keyframes session-metadata-in { from { opacity: 0; } to { opacity: 1; } }
+          @keyframes session-metadata-out { from { opacity: 1; } to { opacity: 0; } }
         }
       `}</style>
     </div>
@@ -419,17 +426,19 @@ export const MobileSessionMetadataButton = React.memo(function MobileSessionMeta
             : contextDisplay?.state === 'compacted' ? null : 0}
         />
       </button>
-      <SessionMetadataOverlay
-        open={open}
-        onClose={() => onOpenChange(false)}
-        anchorRef={metadataTriggerRef}
-        contextDisplay={contextDisplay}
-        usageGroups={usageGroups}
-        usageDisplayMode={quotaDisplayMode}
-        isUsageLoading={isQuotaLoading}
-        isUsageStale={isQuotaStale}
-        timeFormatPreference={timeFormatPreference}
-      />
+      <GuestMachine nodeId={quotaMachine}>
+        <SessionMetadataOverlay
+          open={open}
+          onClose={() => onOpenChange(false)}
+          anchorRef={metadataTriggerRef}
+          contextDisplay={contextDisplay}
+          usageGroups={usageGroups}
+          usageDisplayMode={quotaDisplayMode}
+          isUsageLoading={isQuotaLoading}
+          isUsageStale={isQuotaStale}
+          timeFormatPreference={timeFormatPreference}
+        />
+      </GuestMachine>
     </>
   );
 });

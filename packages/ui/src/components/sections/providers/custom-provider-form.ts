@@ -13,7 +13,6 @@ import { modelNumberConfig, modelNumberErrors, declaredPriceFields, NO_PRICES, r
 
 export { storedProviderEntrySchema, type StoredProviderSource } from './stored-provider-entry';
 export { modelDiscoveryErrorSchema, modelDiscoveryResponseSchema, type DiscoveredModel } from './discovered-model';
-export { CUSTOM_PROVIDER_PROTOCOLS } from './custom-provider-package';
 
 export const CUSTOM_PROVIDER_ID = '__custom_provider__';
 const PROVIDER_ID_PATTERN = /^[a-z0-9][a-z0-9-_]*$/;
@@ -31,6 +30,9 @@ export type ModelVariantOverlay = Omit<ModelVariantConfig, 'id'>;
 export type ModelRow = {
   row: string;
   id: string;
+  savedID?: string;
+  providerModelID?: string;
+  savedLimit?: { context?: number; output?: number };
   name: string;
   contextWindow: string;
   maxOutputTokens: string;
@@ -71,6 +73,7 @@ export type ClientCertificateFields = {
 };
 
 export type CustomProviderFormState = {
+  discovery?: StoredProviderSource['discovery'] | null;
   providerID: string;
   name: string;
   icon: CustomProviderIcon | null;
@@ -79,6 +82,7 @@ export type CustomProviderFormState = {
   package?: string;
   baseURL: string;
   apiKey: string;
+  storedEnv?: string[];
   models: ModelRow[];
   headers: HeaderRow[];
   tls: ClientCertificateFields | null;
@@ -106,6 +110,7 @@ export type HeaderFieldErrors = {
 };
 
 export type CustomProviderConfig = {
+  discovery?: StoredProviderSource['discovery'] | null;
   package: string;
   name: string;
   canonical?: string | null;
@@ -122,10 +127,11 @@ export type StoredClientCertificate = { cert: string; key: string; passphrase?: 
 
 export type CustomProviderModelConfig = {
   modelID: string;
+  renamedFrom?: string;
   name: string;
   type?: string;
   variants?: ModelVariantConfig[];
-  limit?: { context?: number; output?: number };
+  limit?: { context?: number | null; output?: number | null };
   capabilities?: { tools?: boolean; input?: string[]; output?: string[] };
   cost?: ModelPrice | null;
 };
@@ -329,6 +335,12 @@ export const storedClientCertificateOf = (
   return stored;
 };
 
+const firstEnvName = (env: string[] | undefined): string | undefined => (
+  Array.isArray(env)
+    ? env.find((entry) => typeof entry === 'string' && entry.trim().length > 0)?.trim()
+    : undefined
+);
+
 function parseEnvApiKey(apiKey: string): { env?: string; key?: string } {
   const trimmed = apiKey.trim();
   if (!trimmed) {
@@ -439,13 +451,14 @@ export function providerToCustomFormState(provider: ProviderLikeForCustomForm): 
 
   const models = modelEntries.length > 0
     ? modelEntries.map((model) => {
-        const id = typeof model?.modelID === 'string' && model.modelID
-          ? model.modelID
-          : (typeof model?.id === 'string' ? model.id : '');
+        const id = model.id ?? model.modelID ?? '';
         const savedVariants = readSavedVariants(model?.variants);
         return {
           row: nextRow(),
           id,
+          savedID: id || undefined,
+          providerModelID: model.modelID !== id ? model.modelID : undefined,
+          savedLimit: model.limit,
           name: typeof model?.name === 'string' ? model.name : id,
           contextWindow: model.limit?.context ? String(model.limit.context) : '',
           maxOutputTokens: model.limit?.output ? String(model.limit.output) : '',
@@ -461,9 +474,7 @@ export function providerToCustomFormState(provider: ProviderLikeForCustomForm): 
       })
     : [createModelRow()];
 
-  const envName = Array.isArray(provider.env)
-    ? provider.env.find((entry) => typeof entry === 'string' && entry.trim().length > 0)?.trim()
-    : undefined;
+  const envName = firstEnvName(provider.env);
 
   const modelPackage = modelEntries
     .map((model) => readPackage(model))
@@ -530,9 +541,11 @@ export function providerToEditFormState(
     package: keptStoredPackage(stored.package),
     baseURL: storedState.baseURL || liveState.baseURL,
     apiKey: storedState.apiKey,
+    storedEnv: stored.env,
+    discovery: stored.discovery,
     models: stored.models && Object.keys(stored.models).length > 0
       ? storedState.models.map((model) => withInheritedCapabilities(model, liveRows.find((entry) => entry.id === model.id)))
-      : liveRows,
+      : stored.discovery ? [] : liveRows,
     headers: storedState.headers,
     tls: storedState.tls,
     canonical: storedState.canonical,
@@ -545,6 +558,8 @@ export function validateCustomProvider(input: ValidateCustomProviderInput): Vali
   const name = input.form.name.trim();
   const baseURL = input.form.baseURL.trim();
   const { env, key } = parseEnvApiKey(input.form.apiKey);
+  const typedEnv = env ? [env] : undefined;
+  const envNames = env && env === firstEnvName(input.form.storedEnv) ? input.form.storedEnv : typedEnv;
   const disabledProviders = input.disabledProviders ?? [];
   const editingProviderID = input.editingProviderID?.trim();
 
@@ -594,14 +609,17 @@ export function validateCustomProvider(input: ValidateCustomProviderInput): Vali
     return { id: modelIdError, name: modelNameError, ...modelNumberErrors(model, input.t) };
   });
 
-  const modelsValid = modelErrors.every((entry) => Object.values(entry).every((message) => !message));
+  const modelsValid = (Boolean(input.form.discovery) || modelErrors.length > 0)
+    && modelErrors.every((entry) => Object.values(entry).every((message) => !message));
   const packageToSave = packageForSave(input.form.package, input.form.protocol);
   const newVariantOverlay = (id: string): ModelVariantOverlay =>
     knownProtocolOf(packageToSave) ? customVariantOverlay(input.form.protocol, id) : {};
   const modelConfig = Object.fromEntries(
     input.form.models.map((model) => {
-      const modelID = model.id.trim();
+      const key = model.id.trim();
+      const modelID = model.providerModelID || key;
       const entry: CustomProviderModelConfig = { modelID, name: model.name.trim() };
+      if (model.savedID && model.savedID !== key) entry.renamedFrom = model.savedID;
       if (model.type) entry.type = model.type;
       Object.assign(entry, modelNumberConfig(model));
       const capabilities: NonNullable<CustomProviderModelConfig['capabilities']> = {};
@@ -616,7 +634,7 @@ export function validateCustomProvider(input: ValidateCustomProviderInput): Vali
           ...(model.savedVariants?.[id] ?? newVariantOverlay(id)),
         }));
       }
-      return [modelID, entry];
+      return [key, entry];
     }),
   );
 
@@ -685,9 +703,10 @@ export function validateCustomProvider(input: ValidateCustomProviderInput): Vali
       apiKey: key,
       ...(!env && !key ? { keepsStoredCredential: true } : {}),
       config: buildCustomProviderConfig({
+        discovery: input.form.discovery,
         package: packageToSave,
         name,
-        env,
+        env: envNames,
         baseURL,
         tls,
         canonical: input.form.canonical === null ? undefined : input.form.canonical || null,
@@ -714,9 +733,10 @@ export function withPickedProtocol(form: CustomProviderFormState, protocol: Cust
 }
 
 function buildCustomProviderConfig(input: {
+  discovery?: CustomProviderConfig['discovery'];
   package: string;
   name: string;
-  env?: string;
+  env?: string[];
   baseURL: string;
   tls?: StoredClientCertificate | null;
   canonical?: string | null;
@@ -730,8 +750,9 @@ function buildCustomProviderConfig(input: {
     models: input.models,
   };
   if (input.tls !== undefined) config.settings.tls = input.tls;
+  if (input.discovery !== undefined) config.discovery = input.discovery;
   if (input.canonical !== undefined) config.canonical = input.canonical;
-  if (input.env) config.env = [input.env];
+  if (input.env) config.env = input.env;
   if (Object.keys(input.headers).length > 0) config.headers = input.headers;
   return config;
 }

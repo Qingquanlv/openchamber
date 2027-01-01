@@ -1,9 +1,12 @@
 import React from 'react';
+import { flushSync } from 'react-dom';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { toast } from '@/components/ui';
+import { CheckboxLabel } from '@/components/session/CheckboxLabel';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { buildExportFilename, downloadAsMarkdown, formatSessionAsMarkdown, getExportRevealLabelKey, revealExportedMarkdown, saveAsMarkdownDesktop } from '@/lib/exportSession';
+import { buildExportFilename, downloadAsMarkdown, formatSessionAsMarkdown, revealExportedMarkdown, saveAsMarkdownDesktop } from '@/lib/exportSession';
+import { getRevealLabelKey } from '@/lib/utils';
 import type { ChildSessionExport } from '@/lib/exportSession';
 import { useI18n } from '@/lib/i18n';
 import type { Session } from '@/lib/opencode/model';
@@ -96,7 +99,7 @@ export function useSessionMarkdownExport(): {
     if (savedPath) {
       toast.success(t('sessions.sidebar.session.export.success'), {
         action: {
-          label: t(getExportRevealLabelKey()),
+          label: t(getRevealLabelKey()),
           onClick: () => {
             void revealExportedMarkdown(savedPath).then((revealed) => {
               if (!revealed) {
@@ -120,7 +123,7 @@ export function useSessionMarkdownExport(): {
     const known = knownTree && knownTree.children.length > 0 ? knownTree : null;
     const tree = known && countDescendants(known) >= countDescendants(cached) ? known : cached;
     if (tree.children.length > 0) {
-      setTarget({ session, directory, tree });
+      flushSync(() => setTarget({ session, directory, tree }));
       setIncludeSubtasks(true);
       setDialogOpen(true);
       return;
@@ -140,7 +143,7 @@ export function useSessionMarkdownExport(): {
   }, [openExport, t]);
 
   const descendantCount = target ? countDescendants(target.tree) : 0;
-  const dialog = (
+  const dialog = target ? (
     <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
       <DialogContent showCloseButton={false} className="max-w-sm gap-5">
         <DialogHeader>
@@ -151,17 +154,11 @@ export function useSessionMarkdownExport(): {
               : t('sessions.sidebar.session.export.dialog.descriptionMany', { count: descendantCount })}
           </DialogDescription>
         </DialogHeader>
-        <label className="flex items-center gap-2 typography-ui-label cursor-pointer">
-          <input
-            type="checkbox"
-            checked={includeSubtasks}
-            onChange={(e) => setIncludeSubtasks(e.target.checked)}
-            className="h-4 w-4 rounded border-border accent-primary"
-          />
+        <CheckboxLabel checked={includeSubtasks} onChange={setIncludeSubtasks} className="self-start">
           {t('sessions.sidebar.session.export.dialog.includeSubtasks')}
-        </label>
+        </CheckboxLabel>
         <DialogFooter>
-          <Button type="button" onClick={() => setDialogOpen(false)} variant="outline" size="sm">
+          <Button type="button" onClick={() => setDialogOpen(false)} variant="ghost" size="sm">
             {t('sessions.sidebar.dialogs.cancel')}
           </Button>
           <Button
@@ -177,7 +174,7 @@ export function useSessionMarkdownExport(): {
         </DialogFooter>
       </DialogContent>
     </Dialog>
-  );
+  ) : null;
 
   return { requestExport, dialog };
 }

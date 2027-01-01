@@ -1,7 +1,7 @@
 import React from 'react';
 import { QuotaProviderLogo } from '@/components/usage/QuotaProviderLogo';
 import { formatQuotaResetLabel, formatQuotaResetRelative, formatQuotaWindowValueLabel } from '@/lib/quota';
-import { useI18n } from '@/lib/i18n';
+import { getCurrentIntlLocale, useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { useQuotaStore } from '@/stores/useQuotaStore';
 import { useMinuteTickerNow } from '@/hooks/useDurationTicker';
@@ -28,15 +28,14 @@ export const UsageProviderCards: React.FC<{
   groups: UsageProviderGroup[];
   displayMode: 'usage' | 'remaining';
   timeFormatPreference: TimeFormatPreference;
-  className?: string;
-}> = ({ groups, displayMode, timeFormatPreference, className }) => {
+}> = ({ groups, displayMode, timeFormatPreference }) => {
   const { t } = useI18n();
   const resetDisplay = useQuotaStore((state) => state.resetDisplay);
   const now = useMinuteTickerNow(resetDisplay === 'relative');
   return (
-  <div className={cn('space-y-1.5', className)}>
+  <div className="space-y-1.5">
     {groups.map((group) => (
-      <div key={group.providerId} className="min-w-0 rounded-xl bg-foreground/[0.03] p-2.5">
+      <div key={group.providerId} className="oc-tile min-w-0 rounded-[var(--oc-radius-tile)] p-2.5">
         <div className="flex min-w-0 items-center gap-2">
           <QuotaProviderLogo providerId={group.providerId} className="size-4 shrink-0" />
           <span className="min-w-0 flex-1 truncate typography-ui-label font-medium text-foreground">
@@ -51,6 +50,9 @@ export const UsageProviderCards: React.FC<{
             <span className="min-w-0 truncate typography-micro text-muted-foreground" title={group.accountLabel}>
               {group.accountLabel}
             </span>
+          ) : null}
+          {group.staleSince !== null ? (
+            <span className="shrink-0 typography-micro text-[var(--status-warning)]">{t('chat.workStatus.usageAccounts.stale')}</span>
           ) : null}
           {group.status && group.rows.length === 0 ? (
             <span className="shrink-0 truncate typography-micro text-muted-foreground">{group.status}</span>
@@ -97,6 +99,11 @@ export const UsageProviderCards: React.FC<{
           </div>
         ) : null}
 
+        {group.staleSince !== null ? (
+          <div className="mt-1.5 typography-micro text-muted-foreground">
+            {t('chat.workStatus.usageAccounts.sampledAt', { time: new Date(group.staleSince).toLocaleString(getCurrentIntlLocale()) })}
+          </div>
+        ) : null}
         {group.status && group.rows.length > 0 ? (
           <div className="mt-1.5 typography-micro text-muted-foreground">{group.status}</div>
         ) : null}

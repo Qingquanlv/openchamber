@@ -4,6 +4,7 @@ import { execGit } from '../git-process/index.js';
 import { createGitCredentialBroker, GIT_CREDENTIAL_NONCE_ENV } from '../git/credential-broker.js';
 import { normalizeGitRemoteEndpoint } from '../git/credential-resolver.js';
 import { managedSshCommand } from '../git/managed-transport.js';
+import { PATHSPEC_MODE_ENV_NAMES } from '../git/directory-entry.js';
 import type { createGitCredentialResolver } from '../git/credential-resolver.js';
 
 export interface CatalogGitIdentity {
@@ -29,6 +30,15 @@ export interface GitResult {
   code?: number | null;
   signal?: string | null;
 }
+
+interface CatalogCloneOptions extends Pick<CatalogGitOptions, 'identity' | 'credentialResolver'> {
+  cloneUrl: string;
+  tempDir: string;
+  timeoutMs: number;
+  ref?: string | null;
+}
+
+export type CatalogCloneResult = { ok: true } | { ok: false; error: GitResult };
 
 const isExitCode = (value: unknown): value is number => Number.isInteger(value);
 
@@ -149,6 +159,7 @@ export async function runGit(args: string[], options: CatalogGitOptions = {}): P
       const proxy = configuredOutboundProxy();
       if (proxy) normalizedArgs.unshift('-c', `http.proxy=${proxy}`, '-c', `remote.origin.proxy=${proxy}`);
     }
+    for (const name of Object.keys(env)) if (PATHSPEC_MODE_ENV_NAMES.has(name.toUpperCase())) delete env[name];
 
     const { stdout, stderr } = await execGit('git', normalizedArgs, {
       cwd,
@@ -186,4 +197,25 @@ export async function assertGitAvailable(): Promise<{ ok: true } | { ok: false; 
     return { ok: false, error: { kind: 'gitUnavailable', message: 'Git is not available in PATH' } };
   }
   return { ok: true };
+}
+
+export async function cloneRepo({ cloneUrl, identity, credentialResolver, tempDir, timeoutMs, ref = null }: CatalogCloneOptions): Promise<CatalogCloneResult> {
+  const branch = ref ? ['--branch', ref] : [];
+  const preferred = ['clone', '--depth', '1', '--filter=blob:none', '--no-checkout', ...branch, cloneUrl, tempDir];
+  const fallback = ['clone', '--depth', '1', '--no-checkout', ...branch, cloneUrl, tempDir];
+
+  const options = { identity, credentialResolver, timeoutMs };
+  const result = await runGit(preferred, options);
+  if (result.ok) return { ok: true };
+  if (looksLikeAuthError(`${result.stderr || ''}\n${result.message || ''}`)) {
+    return { ok: false, error: result };
+  }
+
+  const fallbackResult = await runGit(fallback, options);
+  if (fallbackResult.ok) return { ok: true };
+
+  return {
+    ok: false,
+    error: fallbackResult,
+  };
 }

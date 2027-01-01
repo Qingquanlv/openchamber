@@ -54,6 +54,7 @@ declare module "bun:test" {
     mock: { calls: Parameters<T>[] };
     mockImplementation(fn: T): Spy<T>;
     mockImplementationOnce(fn: T): Spy<T>;
+    mockReturnValue(value: ReturnType<T>): Spy<T>;
     mockResolvedValue(value: Awaited<ReturnType<T>>): Spy<T>;
     mockResolvedValueOnce(value: Awaited<ReturnType<T>>): Spy<T>;
     mockRejectedValue(value: Error): Spy<T>;
@@ -70,6 +71,7 @@ declare module "bun:test" {
     function useFakeTimers(): void;
     function useRealTimers(): void;
     function advanceTimersByTime(ms: number): void;
+    function advanceTimersToNextTimer(): void;
   }
 }
 
@@ -78,10 +80,10 @@ declare module "bun" {
   export function plugin(options: {
     name: string;
     setup(build: {
-      onResolve(options: { filter: RegExp; namespace?: string }, callback: (args: { path: string }) => {
+      onResolve(options: { filter: RegExp; namespace?: string }, callback: (args: { path: string; importer: string }) => {
         path: string;
         namespace?: string;
-      }): void;
+      } | undefined): void;
       onLoad(options: { filter: RegExp; namespace?: string }, callback: (args: { path: string }) => {
         contents: string;
         loader: "js" | "ts";

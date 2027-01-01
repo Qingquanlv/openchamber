@@ -1,13 +1,10 @@
-import type { ReactNode } from 'react';
 import type { SpaceSendModel } from '@/lib/spaces/space-send';
 import type { PendingQueueItem, QueuedMessageSendConfig } from '@/stores/messageQueueStore';
-
 export interface ChatInputProps {
     onOpenSettings?: () => void;
     scrollToBottom?: () => void;
     active?: boolean;
     draftPresentationExiting?: boolean;
-    suggestions?: ReactNode;
 }
 
 export type SubmitOptions = {
@@ -17,6 +14,8 @@ export type SubmitOptions = {
     pendingQueueItem?: PendingQueueItem & { sendConfig?: QueuedMessageSendConfig };
     delivery?: 'steer';
     presetText?: string;
+    onDispatched?: (settled: Promise<void>) => void;
     startedInDraft?: string | null;
     composerTextAtStart?: string;
+    panelAsked?: boolean;
 };

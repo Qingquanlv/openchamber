@@ -1,4 +1,4 @@
-import { OpenCode } from '@opencode/client';
+import { releaseWorktreeLocations } from '../../web/server/lib/git/worktree-locations.js';
 import { z } from 'zod';
 import * as gitService from './gitService';
 import type { BridgeContext, BridgeResponse } from './bridge';
@@ -9,38 +9,13 @@ type BridgeMessageInput = {
   payload?: unknown;
 };
 
-const WORKTREE_INSTANCE_DISPOSE_TIMEOUT_MS = 5_000;
-
-const toLocationKey = (directory: string): string => directory.replace(/\\/g, '/').replace(/\/+$/, '');
-
 const createWorktreeInstanceDisposer = (ctx?: BridgeContext) => {
   return async (worktreeDirectory: string): Promise<void> => {
     const apiUrl = ctx?.manager?.getApiUrl();
     if (!apiUrl) {
       throw new Error('OpenCode API URL is not available');
     }
-    const client = OpenCode.make({
-      baseUrl: apiUrl.replace(/\/+$/, ''),
-      headers: ctx?.manager?.getOpenCodeAuthHeaders() || {},
-      fetch: (input, init) => fetch(input, { ...init, signal: AbortSignal.timeout(WORKTREE_INSTANCE_DISPOSE_TIMEOUT_MS) }),
-    });
-    const root = toLocationKey(worktreeDirectory);
-    const errors: unknown[] = [];
-    const inside = await client.debug.location.list().then(
-      (locations) => locations.map((location) => location.directory)
-        .filter((directory) => toLocationKey(directory).startsWith(`${root}/`)),
-      (error) => {
-        errors.push(error);
-        return [];
-      },
-    );
-    const evictions = await Promise.allSettled([worktreeDirectory, ...inside].map((directory) => (
-      client.debug.location.evict({ location: { directory } })
-    )));
-    for (const eviction of evictions) {
-      if (eviction.status === 'rejected') errors.push(eviction.reason);
-    }
-    if (errors.length > 0) throw errors[0];
+    await releaseWorktreeLocations(worktreeDirectory, apiUrl, ctx?.manager?.getOpenCodeAuthHeaders() || {});
   };
 };
 
@@ -72,10 +47,10 @@ export async function handleStandardGitBridgeMessage(message: BridgeMessageInput
     }
 
     case 'api:git/status': {
-      const { directory, mode } = (payload || {}) as { directory?: string; mode?: 'light' };
+      const { directory } = (payload || {}) as { directory?: string };
       const dirError = requireDirectory(id, type, directory);
       if (dirError) return dirError;
-      const status = await gitService.getGitStatus(directory!, mode === 'light' ? { mode } : undefined);
+      const status = await gitService.getGitStatus(directory!);
       return { id, type, success: true, data: status };
     }
 
@@ -143,9 +118,6 @@ export async function handleStandardGitBridgeMessage(message: BridgeMessageInput
       const { directory, method } = (payload || {}) as {
         directory?: string;
         method?: string;
-        body?: unknown;
-        directoryPath?: string;
-        deleteLocalBranch?: boolean;
       };
       const dirError = requireDirectory(id, type, directory);
       if (dirError) return dirError;
@@ -165,21 +137,17 @@ export async function handleStandardGitBridgeMessage(message: BridgeMessageInput
       if (normalizedMethod === 'DELETE') {
         const removePayload = payload as {
           body?: { directory?: string; deleteLocalBranch?: boolean; teardownCommand?: unknown };
-          directory?: string;
-          deleteLocalBranch?: boolean;
         };
-        const bodyDirectory = typeof removePayload?.body?.directory === 'string'
+        const worktreeDirectory = typeof removePayload?.body?.directory === 'string'
           ? removePayload.body.directory
           : '';
-        const legacyDirectory = typeof removePayload?.directory === 'string' ? removePayload.directory : '';
-        const worktreeDirectory = bodyDirectory || legacyDirectory || '';
 
         if (!worktreeDirectory) {
           return { id, type, success: false, error: 'Worktree directory is required' };
         }
         const removed = await gitService.removeWorktree(directory!, {
           directory: worktreeDirectory,
-          deleteLocalBranch: removePayload?.body?.deleteLocalBranch === true || removePayload?.deleteLocalBranch === true,
+          deleteLocalBranch: removePayload?.body?.deleteLocalBranch === true,
           teardownCommand: z.string().safeParse(removePayload?.body?.teardownCommand).data,
           disposeInstance: createWorktreeInstanceDisposer(ctx),
         });
@@ -223,14 +191,6 @@ export async function handleStandardGitBridgeMessage(message: BridgeMessageInput
       return { id, type, success: true, data: result };
     }
 
-    case 'api:git/worktrees/preview': {
-      const { directory } = (payload || {}) as { directory?: string };
-      const dirError = requireDirectory(id, type, directory);
-      if (dirError) return dirError;
-      const result = await gitService.previewWorktreeCreate(directory!, (payload || {}) as gitService.CreateGitWorktreePayload);
-      return { id, type, success: true, data: result };
-    }
-
     case 'api:git/repository-prefix': {
       // SAFETY: the webview sends `{ directory }` for this message type; `requireDirectory` rejects a missing one.
       const { directory } = (payload || {}) as { directory?: string };
@@ -268,7 +228,7 @@ export async function handleStandardGitBridgeMessage(message: BridgeMessageInput
     case 'api:git/stage': {
       const { directory, path: filePath, paths } = (payload || {}) as { directory?: string; path?: string; paths?: string[] };
       const filePaths = (Array.isArray(paths) ? paths : [filePath])
-        .filter((value): value is string => typeof value === 'string' && value.trim().length > 0);
+        .filter((value): value is string => typeof value === 'string' && value.length > 0);
       if (!directory || filePaths.length === 0) {
         return { id, type, success: false, error: 'Directory and path are required' };
       }
@@ -279,7 +239,7 @@ export async function handleStandardGitBridgeMessage(message: BridgeMessageInput
     case 'api:git/unstage': {
       const { directory, path: filePath, paths } = (payload || {}) as { directory?: string; path?: string; paths?: string[] };
       const filePaths = (Array.isArray(paths) ? paths : [filePath])
-        .filter((value): value is string => typeof value === 'string' && value.trim().length > 0);
+        .filter((value): value is string => typeof value === 'string' && value.length > 0);
       if (!directory || filePaths.length === 0) {
         return { id, type, success: false, error: 'Directory and path are required' };
       }
@@ -308,7 +268,7 @@ export async function handleStandardGitBridgeMessage(message: BridgeMessageInput
       const { directory } = (payload || {}) as { directory?: string };
       const dirError = requireDirectory(id, type, directory);
       if (dirError) return dirError;
-      return { id, type, success: true, data: { stashes: await gitService.listGitStashes(directory!) } };
+      return { id, type, success: true, data: await gitService.listGitStashes(directory!) };
     }
 
     case 'api:git/stashes/file-counts': {
@@ -331,12 +291,11 @@ export async function handleStandardGitBridgeMessage(message: BridgeMessageInput
       const { directory, ref } = (payload || {}) as { directory?: string; ref?: string };
       const dirError = requireDirectory(id, type, directory);
       if (dirError) return dirError;
-      const stashRef = ref || 'stash@{0}';
       const data = type === 'api:git/stash/apply'
-        ? await gitService.applyGitStash(directory!, { ref: stashRef })
+        ? await gitService.applyGitStash(directory!, { ref })
         : type === 'api:git/stash/pop'
-          ? await gitService.popGitStash(directory!, { ref: stashRef })
-          : await gitService.dropGitStash(directory!, { ref: stashRef });
+          ? await gitService.popGitStash(directory!, { ref })
+          : await gitService.dropGitStash(directory!, { ref });
       return { id, type, success: true, data };
     }
 

@@ -1,3 +1,4 @@
+import { isValidElement } from 'react';
 import type { useI18n } from '@/lib/i18n';
 import type { useComposerSessionScope } from './useComposerSessionScope';
 import type { useComposerSessionLifecycle } from './useComposerSessionLifecycle';
@@ -34,9 +35,10 @@ import type { useComposerCompletions } from './useComposerCompletions';
 import type { useComposerColumn } from './useComposerColumn';
 import type { useComposerAutocompleteState } from './useComposerAutocompleteState';
 import { ParallelComposerStrip } from '../../composer/parallel/ParallelComposerStrip';
-import { BtwPanel } from '../../btw/BtwPanel';
+import { SessionDocks } from '../../column/SessionDocks';
 import { ActiveEditorFileSuggestion } from '../../FileAttachment';
 import { withAttachmentChips } from '../../message/parts/attachmentCitationChips';
+import { withSharedPageTitles } from '../referenceLinks';
 import { cn } from '@/lib/utils';
 import { shouldPreserveDeferredEnterShift } from '../../composer/keyboardPolicy';
 import { isIMECompositionEvent } from '@/lib/ime';
@@ -52,12 +54,9 @@ import { ComposerFooter } from '../../composer/ui/ComposerFooter';
 import { MobilePillComposer } from '../../composer/ui/MobilePillComposer';
 import { PromptHistorySearchPanel } from '../../composer/ui/PromptHistorySearchPanel';
 import { LargeTextPasteChoice } from '../../composer/ui/LargeTextPasteChoice';
-import { FormDock } from '@/components/chat/FormDock';
-import { PermissionDock } from '@/components/chat/PermissionDock';
 import { MessageSelectionBar } from '@/components/chat/messageSelection/MessageSelectionBar';
 import { ComposerUnderMessageSelectionContext } from '@/lib/dictation/composerRecording';
 import type { ChatInputProps } from './chatInputProps';
-import { renderDraftTitle } from './ComposerDraftTitle';
 import { MAX_MOBILE_COMPOSER_LINES, MAX_VISIBLE_COMPOSER_LINES, MOBILE_COMPOSER_BOUND_GAP_PX } from './composerInputLimits';
 import { MemoComposerDictation, MemoModelControls } from './memoComposerControls';
 
@@ -73,26 +72,26 @@ type Dependencies = {
     editorState: Pick<ReturnType<typeof useComposerEditorState>, 'composerRef' | 'composerViewStore'>;
     draftText: Pick<ReturnType<typeof useComposerDraftText>, 'composerText' | 'editorValueRevision' | 'editorHistoryRevision'>;
     mobilePanels: Pick<ReturnType<typeof useComposerMobilePanels>, 'mobileControlsPanel' | 'setMobileControlsPanel'>;
-    sessionScope: Pick<ReturnType<typeof useComposerSessionScope>, 'isBtwActive' | 'claimAttachmentSlot' | 'messageSelectionActive' | 'currentSessionId' | 'currentSessionDirectoryForSync' | 'currentDirectory' | 'newSessionDraftOpen' | 'inputMode' | 'btwComposerSessionId' | 'isBtwPanelVisible' | 'hasPendingPermission' | 'btwPanel'>;
+    sessionScope: Pick<ReturnType<typeof useComposerSessionScope>, 'isBtwActive' | 'claimAttachmentSlot' | 'messageSelectionActive' | 'currentSessionId' | 'currentSessionDirectoryForSync' | 'currentDirectory' | 'newSessionDraftOpen' | 'inputMode' | 'btwComposerSessionId' | 'snippetDirectory'>;
     sessionLifecycle: Pick<ReturnType<typeof useComposerSessionLifecycle>, 'handleExitBtw' | 'currentSessionPhase' | 'autoReviewRunning'>;
     draftHistory: Pick<ReturnType<typeof useComposerDraftHistory>, 'isPromptHistorySearchOpen' | 'historyValues'>;
     mobileActions: Pick<ReturnType<typeof useComposerMobileActions>, 'mobileCommentActive' | 'mobileComment' | 'pickPromptHistoryCandidate' | 'closePromptHistorySearch' | 'handleDictationSendStart' | 'handleDictationActiveChange'>;
     inlineContext: Pick<ReturnType<typeof useComposerInlineContext>, 'attachMobileCommentRef'>;
-    sendActions: Pick<ReturnType<typeof useComposerSendActions>, 'handlePrimaryAction' | 'handlePresetChipSubmit' | 'localCommand'>;
+    sendActions: Pick<ReturnType<typeof useComposerSendActions>, 'handlePrimaryAction' | 'handlePresetChipSubmit' | 'localCommand' | 'queueableLocalCommand'>;
     expansion: Pick<ReturnType<typeof useComposerExpansion>, 'isDesktopExpanded' | 'isMobileExpanded' | 'isComposerExpanded'>;
     preferences: Pick<ReturnType<typeof useComposerPreferences>, 'isMobile' | 'inputBarOffset' | 'currentTheme' | 'chatInputRadius' | 'hasHardwareKeyboard' | 'mobileReturnKeySends' | 'inputSpellcheckEnabled'>;
-    draftTarget: Pick<ReturnType<typeof useComposerDraftTarget>, 'showDesktopDraftPresentation' | 'draftPresentationClassName' | 'draftHeading' | 'draftProjectLabel' | 'showDraftTargetSelectors' | 'selectedDraftProject' | 'draftProjects' | 'selectedMachineId' | 'machineOptions' | 'handleDraftMachineChange' | 'selectedDraftDirectory' | 'selectedDraftBranchLabel' | 'selectedDraftBranchIsKnown' | 'selectedDraftDirectoryHasUncommittedChanges' | 'projectRootBranchOption' | 'worktreeBranchOptions' | 'spaceBranchOptions' | 'machineBranchOptions' | 'machineWorktreeOptions' | 'handleCreateMachineWorktree' | 'draftBranchItems' | 'shouldShowDraftBranchSelector' | 'handleDraftProjectChange' | 'handleDraftDirectoryChange' | 'refreshDraftTarget' | 'handleCreateSpace' | 'handleCreateCustomWorktree' | 'handleMobileDraftPickerChange' | 'unavailableDraftMachine'>;
-    controls: Pick<ReturnType<typeof useComposerControls>, 'abortShortcutReaches' | 'pillText' | 'footerIconButtonClass' | 'iconSizeClass' | 'sendIconSizeClass' | 'stopIconSizeClass' | 'openMobileAttachSheet' | 'toggleDictation' | 'desktopDictating' | 'iconButtonBaseClass' | 'goalArmed' | 'goalObjectiveLength' | 'footerPaddingClass' | 'shownPermissionMode' | 'permissionModesLock' | 'isPermissionAutoAcceptInteractive' | 'handlePermissionModeCycle' | 'setDesktopDictating' | 'waitingForOpenCode' | 'footerGapClass'>;
+    draftTarget: Pick<ReturnType<typeof useComposerDraftTarget>, 'showDesktopDraftPresentation' | 'draftPresentationClassName' | 'draftHeading' | 'showDraftTargetSelectors' | 'selectedDraftProject' | 'draftProjects' | 'selectedMachineId' | 'machineOptions' | 'handleDraftMachineChange' | 'selectedDraftDirectory' | 'selectedDraftBranchLabel' | 'selectedDraftBranchIsKnown' | 'selectedDraftDirectoryHasUncommittedChanges' | 'projectRootBranchOption' | 'worktreeBranchOptions' | 'spaceBranchOptions' | 'machineBranchOptions' | 'machineWorktreeOptions' | 'handleCreateMachineWorktree' | 'draftBranchItems' | 'shouldShowDraftBranchSelector' | 'handleDraftProjectChange' | 'handleDraftDirectoryChange' | 'refreshDraftTarget' | 'handleCreateSpace' | 'handleCreateCustomWorktree' | 'handleMobileDraftPickerChange' | 'unavailableDraftMachine'>;
+    controls: Pick<ReturnType<typeof useComposerControls>, 'abortShortcutReaches' | 'pillText' | 'footerIconButtonClass' | 'iconSizeClass' | 'sendIconSizeClass' | 'stopIconSizeClass' | 'openMobileAttachSheet' | 'toggleDictation' | 'desktopDictating' | 'iconButtonBaseClass' | 'goalObjectiveLength' | 'footerPaddingClass' | 'shownPermissionMode' | 'permissionModesLock' | 'isPermissionAutoAcceptInteractive' | 'handlePermissionModeCycle' | 'setDesktopDictating' | 'waitingForOpenCode' | 'footerGapClass'>;
     props: Pick<ChatInputProps, 'draftPresentationExiting' | 'onOpenSettings'>;
     mobileShell: Pick<ReturnType<typeof useComposerMobileShell>, 'mobileComposerExpanded' | 'mobileShell'>;
-    language: Pick<ReturnType<typeof useComposerLanguage>, 'attachmentFilenames' | 'languageContext'>;
+    language: Pick<ReturnType<typeof useComposerLanguage>, 'attachmentFilenames' | 'languageContext' | 'linkedReferences'>;
     sendAvailability: Pick<ReturnType<typeof useComposerSendAvailability>, 'hasContent' | 'pendingFirstSend' | 'canAbort' | 'canSend' | 'isPageWaiting'>;
-    runtime: Pick<ReturnType<typeof useComposerRuntime>, 'isVSCode' | 'isHostedStudio'>;
+    runtime: Pick<ReturnType<typeof useComposerRuntime>, 'isVSCode'>;
     referenceActions: Pick<ReturnType<typeof useComposerReferenceActions>, 'trackerPickers' | 'guestAttachItems' | 'openGuestAttach'>;
-    rows: Pick<ReturnType<typeof useComposerRows>, 'composerTopRows' | 'contextRows' | 'mobileModelAgentRow'>;
+    rows: Pick<ReturnType<typeof useComposerRows>, 'composerTopRows' | 'contextRows' | 'sessionContextRows' | 'mobileModelAgentRow' | 'videoPending'>;
     filePicker: Pick<ReturnType<typeof useComposerFilePicker>, 'handlePickLocalFiles'>;
     referencePicker: Pick<ReturnType<typeof useComposerReferencePicker>, 'openGitHubPicker' | 'repositoryProvider'>;
-    editorActions: Pick<ReturnType<typeof useComposerEditorActions>, 'handleAbort' | 'autocompleteOverlayPosition' | 'dictationHeightHostRef' | 'dictationContentHeight' | 'dictationHeightLimit' | 'chatPlaceholder' | 'handleDictationContentHeightChange'>;
+    editorActions: Pick<ReturnType<typeof useComposerEditorActions>, 'handleAbort' | 'autocompleteOverlayPosition' | 'dictationHeightHostRef' | 'dictationContentHeight' | 'dictationHeightLimit' | 'useCompactChatPlaceholder' | 'handleDictationContentHeightChange'>;
     completions: Pick<ReturnType<typeof useComposerCompletions>, 'handleCommandSelect' | 'handleSkillSelect' | 'handleSnippetSelect' | 'snippetDraftText' | 'handleSnippetDraftSaved' | 'handleFileSelect' | 'handleAgentSelect' | 'handleSessionSelect' | 'handleExtensionMentionSelect' | 'handleEmojiSelect'>;
     fileDrop: Pick<ReturnType<typeof useComposerFileDrop>, 'handleDropCapture' | 'handleDragEnter' | 'handleDragOver' | 'handleDragLeave' | 'handleDrop' | 'handleDragEnd'>;
     parallelRun: Pick<ReturnType<typeof useComposerParallelRun>, 'parallel' | 'parallelProjectRef' | 'handleRunInParallel' | 'parallelRun'>;
@@ -124,7 +123,7 @@ export function renderComposerForm({
     const {
         isBtwActive, claimAttachmentSlot, messageSelectionActive, currentSessionId,
         currentSessionDirectoryForSync, currentDirectory, newSessionDraftOpen, inputMode,
-        btwComposerSessionId, isBtwPanelVisible, hasPendingPermission, btwPanel,
+        btwComposerSessionId, snippetDirectory,
     } = sessionScope;
     const { handleExitBtw, currentSessionPhase, autoReviewRunning } = sessionLifecycle;
     const { isPromptHistorySearchOpen, historyValues } = draftHistory;
@@ -133,14 +132,14 @@ export function renderComposerForm({
         handleDictationSendStart, handleDictationActiveChange,
     } = mobileActions;
     const { attachMobileCommentRef } = inlineContext;
-    const { handlePrimaryAction, handlePresetChipSubmit, localCommand } = sendActions;
+    const { handlePrimaryAction, handlePresetChipSubmit, localCommand, queueableLocalCommand } = sendActions;
     const { isDesktopExpanded, isMobileExpanded, isComposerExpanded } = expansion;
     const {
         isMobile, inputBarOffset, currentTheme, chatInputRadius, hasHardwareKeyboard,
         mobileReturnKeySends, inputSpellcheckEnabled,
     } = preferences;
     const {
-        showDesktopDraftPresentation, draftPresentationClassName, draftHeading, draftProjectLabel,
+        showDesktopDraftPresentation, draftPresentationClassName, draftHeading,
         showDraftTargetSelectors, selectedDraftProject, draftProjects, selectedMachineId, machineOptions, handleDraftMachineChange, selectedDraftDirectory,
         selectedDraftBranchLabel, selectedDraftBranchIsKnown,
         selectedDraftDirectoryHasUncommittedChanges, projectRootBranchOption, worktreeBranchOptions,
@@ -151,7 +150,7 @@ export function renderComposerForm({
     const {
         abortShortcutReaches, pillText, footerIconButtonClass, iconSizeClass, sendIconSizeClass,
         stopIconSizeClass, openMobileAttachSheet, toggleDictation, desktopDictating,
-        iconButtonBaseClass, goalArmed, goalObjectiveLength, footerPaddingClass, shownPermissionMode,
+        iconButtonBaseClass, goalObjectiveLength, footerPaddingClass, shownPermissionMode,
         isPermissionAutoAcceptInteractive, permissionModesLock, handlePermissionModeCycle, setDesktopDictating,
         waitingForOpenCode, footerGapClass,
     } = controls;
@@ -161,18 +160,15 @@ export function renderComposerForm({
     const { hasContent, pendingFirstSend, canAbort, canSend, isPageWaiting } = sendAvailability;
     const canQueueFollowUp = !pendingFirstSend && hasContent && Boolean(currentSessionId)
         && !isBtwActive && !isPageWaiting && inputMode === 'normal'
-        && (currentSessionPhase !== 'idle' || autoReviewRunning) && !localCommand;
-    const { isVSCode, isHostedStudio } = runtime;
-    const studioComposer = isHostedStudio && !isMobile && !columnPinned && !isBtwActive && inputMode === 'normal';
-    const studioDraft = studioComposer && showDesktopDraftPresentation;
-    const showDraftWelcome = showDesktopDraftPresentation && !isHostedStudio;
+        && (currentSessionPhase !== 'idle' || autoReviewRunning) && (!localCommand || queueableLocalCommand);
+    const { isVSCode } = runtime;
     const { trackerPickers, guestAttachItems, openGuestAttach } = referenceActions;
-    const { composerTopRows, contextRows, mobileModelAgentRow } = rows;
+    const { composerTopRows, contextRows, sessionContextRows, mobileModelAgentRow, videoPending } = rows;
     const { handlePickLocalFiles } = filePicker;
     const { openGitHubPicker, repositoryProvider } = referencePicker;
     const {
         handleAbort, autocompleteOverlayPosition, dictationHeightHostRef, dictationContentHeight,
-        dictationHeightLimit, chatPlaceholder, handleDictationContentHeightChange,
+        dictationHeightLimit, useCompactChatPlaceholder, handleDictationContentHeightChange,
     } = editorActions;
     const {
         handleCommandSelect, handleSkillSelect, handleSnippetSelect, snippetDraftText,
@@ -193,6 +189,42 @@ export function renderComposerForm({
     const {
         effectiveBtwSelection, btwModelSelectorOpen, setBtwModelSelectorOpen, pinnedComposerSelection,
     } = selection;
+
+    const draftTargets = !mobileCommentActive ? (
+        <ComposerDraftTargets
+            heading={isComposerExpanded ? undefined : draftHeading}
+            desktopTitle={showDesktopDraftPresentation}
+            isVSCode={isVSCode}
+            isMobile={isMobile}
+            showSelectors={showDraftTargetSelectors}
+            exiting={draftPresentationExiting ?? false}
+            presentationClassName={draftPresentationClassName}
+            onOpenPicker={handleMobileDraftPickerChange}
+            projects={draftProjects}
+            selectedMachineId={selectedMachineId}
+            machineOptions={machineOptions}
+            onMachineChange={handleDraftMachineChange}
+            selectedProject={selectedDraftProject}
+            selectedDirectory={selectedDraftDirectory}
+            selectedBranchLabel={selectedDraftBranchLabel}
+            selectedBranchIsKnown={selectedDraftBranchIsKnown}
+            hasUncommittedChanges={selectedDraftDirectoryHasUncommittedChanges}
+            projectRootBranchOption={projectRootBranchOption}
+            worktreeBranchOptions={worktreeBranchOptions}
+            spaceBranchOptions={spaceBranchOptions}
+            machineBranchOptions={machineBranchOptions}
+            machineWorktreeOptions={machineWorktreeOptions}
+            onCreateMachineWorktree={handleCreateMachineWorktree}
+            branchItems={draftBranchItems}
+            showBranchSelector={shouldShowDraftBranchSelector}
+            onProjectChange={handleDraftProjectChange}
+            onDirectoryChange={handleDraftDirectoryChange}
+            onRefreshTarget={refreshDraftTarget}
+            onCreateSpace={handleCreateSpace}
+            onCreateCustomWorktree={handleCreateCustomWorktree}
+            theme={currentTheme}
+        />
+    ) : null;
 
     return (
         <form
@@ -221,53 +253,16 @@ export function renderComposerForm({
             }}
             className={cn(
                 "relative w-full pt-0 pb-4",
+                showDesktopDraftPresentation && 'grid min-h-0 flex-1 grid-cols-1 grid-rows-[1fr_auto_1fr] py-3',
                 isDesktopExpanded && 'flex h-full min-h-0 flex-col pt-4',
                 isMobileExpanded && 'flex h-full min-h-0 flex-col pt-2',
                 isMobile && 'bottom-safe-area oc-mobile-composer'
             )}
             style={isMobile && inputBarOffset > 0 ? { marginBottom: `${inputBarOffset}px` } : undefined}
         >
-            {showDraftWelcome ? (
-                <div className={cn('chat-input-column mb-7 text-center', draftPresentationClassName)}>
-                    <h1 className="text-balance text-2xl font-normal tracking-tight text-foreground md:text-3xl">
-                        {renderDraftTitle(draftHeading, draftProjectLabel)}
-                    </h1>
-                </div>
-            ) : null}
+            {showDesktopDraftPresentation && <div className="chat-input-column self-end">{draftTargets}</div>}
             <div className={cn('chat-input-column relative overflow-visible', isComposerExpanded && 'flex flex-1 min-h-0 flex-col')}>
-                {!isHostedStudio && !mobileCommentActive ? (
-                    <ComposerDraftTargets
-                        isVSCode={isVSCode}
-                        isMobile={isMobile}
-                        showSelectors={showDraftTargetSelectors}
-                        exiting={draftPresentationExiting ?? false}
-                        presentationClassName={draftPresentationClassName}
-                        onOpenPicker={handleMobileDraftPickerChange}
-                        projects={draftProjects}
-                        selectedMachineId={selectedMachineId}
-                        machineOptions={machineOptions}
-                        onMachineChange={handleDraftMachineChange}
-                        selectedProject={selectedDraftProject}
-                        selectedDirectory={selectedDraftDirectory}
-                        selectedBranchLabel={selectedDraftBranchLabel}
-                        selectedBranchIsKnown={selectedDraftBranchIsKnown}
-                        hasUncommittedChanges={selectedDraftDirectoryHasUncommittedChanges}
-                        projectRootBranchOption={projectRootBranchOption}
-                        worktreeBranchOptions={worktreeBranchOptions}
-                        spaceBranchOptions={spaceBranchOptions}
-                        machineBranchOptions={machineBranchOptions}
-                        machineWorktreeOptions={machineWorktreeOptions}
-                        onCreateMachineWorktree={handleCreateMachineWorktree}
-                        branchItems={draftBranchItems}
-                        showBranchSelector={shouldShowDraftBranchSelector}
-                        onProjectChange={handleDraftProjectChange}
-                        onDirectoryChange={handleDraftDirectoryChange}
-                        onRefreshTarget={refreshDraftTarget}
-                        onCreateSpace={handleCreateSpace}
-                        onCreateCustomWorktree={handleCreateCustomWorktree}
-                        theme={currentTheme}
-                    />
-                ) : null}
+                {!showDesktopDraftPresentation && draftTargets}
                 {selectionSessionId ? (
                     <MessageSelectionBar
                         sessionId={selectionSessionId}
@@ -290,16 +285,16 @@ export function renderComposerForm({
                     <MobileCommentComposer
                         key={mobileComment.draft.generation}
                         draft={mobileComment.draft}
-                        theme={currentTheme}
                         handlers={mobileComment.handlers}
                     />
                 ) : isMobile && !mobileComposerExpanded && !isBtwActive ? (
                     <MobilePillComposer
                         message={pillText}
-                        messageContent={withAttachmentChips(pillText, attachmentFilenames, 'pill')}
+                        messageContent={withAttachmentChips(pillText, attachmentFilenames, 'pill').map((part) =>
+                            isValidElement(part) ? part : withSharedPageTitles(part, language.linkedReferences))}
                         sessionId={currentSessionId}
                         newSessionDraftOpen={newSessionDraftOpen}
-                        hasContent={Boolean(hasContent) && !pendingFirstSend}
+                        hasContent={Boolean(hasContent) && !pendingFirstSend && !videoPending}
                         isVSCode={isVSCode}
                         canAbort={canAbort}
                         canQueueFollowUp={canQueueFollowUp}
@@ -349,6 +344,7 @@ export function renderComposerForm({
                         onCommandSelect={handleCommandSelect}
                         onSkillSelect={handleSkillSelect}
                         onSnippetSelect={handleSnippetSelect}
+                        snippetDirectory={snippetDirectory}
                         snippetDraftText={snippetDraftText}
                         onSnippetDraftSaved={handleSnippetDraftSaved}
                         onFileSelect={handleFileSelect}
@@ -385,7 +381,6 @@ export function renderComposerForm({
                         "flex flex-col relative overflow-visible",
                         isComposerExpanded && 'flex-1 min-h-0',
                         'oc-surface-floating oc-composer-surface',
-                        studioComposer && !isDragging && 'has-[.cm-focused]:outline has-[.cm-focused]:outline-ring/40',
                         isDragging ? "ring-2 ring-primary ring-offset-2" : 'oc-glass-floating oc-composer-sheen',
                     )}
                     style={{ borderRadius: chatInputRadius }}
@@ -401,7 +396,7 @@ export function renderComposerForm({
                     onDragEnd={handleDragEnd}
                 >
                     {isDragging && (
-                        <div className="absolute inset-0 z-50 flex items-center justify-center bg-background/90 rounded-xl">
+                        <div className="absolute inset-0 z-50 flex items-center justify-center bg-background/90 rounded-[inherit]">
                             <div className="text-center">
                                 <div className="inline-flex justify-center">
                                     <button
@@ -422,7 +417,10 @@ export function renderComposerForm({
                     )}
 
                     <div className={cn('relative flex flex-col', isComposerExpanded && 'flex-1 min-h-0')} data-dictation-chain="true">
-                    <div className={cn("overflow-hidden", isComposerExpanded && 'flex flex-1 min-h-0 flex-col')}>
+                    <div
+                        className={cn("overflow-hidden", isComposerExpanded && 'flex flex-1 min-h-0 flex-col')}
+                        data-composer-rows={isMobile ? 'true' : undefined}
+                    >
                         {parallel.isActive ? <ParallelComposerStrip parallel={parallel} project={parallelProjectRef} /> : null}
                         {composerTopRows}
                         {isVSCode && !isBtwActive ? (
@@ -430,7 +428,7 @@ export function renderComposerForm({
                                 <ActiveEditorFileSuggestion />
                             </div>
                         ) : null}
-                        {contextRows ? <div className="relative z-10 px-1.5">{contextRows}</div> : null}
+                        {sessionContextRows}
                         <div
                             ref={dictationHeightHostRef}
                             className={cn("relative overflow-hidden", isComposerExpanded && 'flex flex-1 min-h-0 flex-col')}
@@ -470,7 +468,7 @@ export function renderComposerForm({
                                     : currentSessionId || newSessionDraftOpen
                                         ? inputMode === 'shell'
                                             ? t('chat.chatInput.placeholder.shell')
-                                            : chatPlaceholder
+                                            : t(useCompactChatPlaceholder ? 'chat.chatInput.placeholder.chatCompact' : 'chat.chatInput.placeholder.chat')
                                         : t('chat.chatInput.placeholder.selectSession')}
                                 editable={Boolean(currentSessionId || newSessionDraftOpen)}
                                 autoCorrect={composerAutoCorrect({ isMobile })}
@@ -484,14 +482,14 @@ export function renderComposerForm({
                                 boundGapPx={MOBILE_COMPOSER_BOUND_GAP_PX}
                                 className={cn(
                                     // oxlint-disable-next-line openchamber/no-physical-sides -- OverlayScrollbar anchors to physical right; .cm-content reserves the 12px right gutter inside the scroller
-                                    'min-h-[52px] pl-3 pr-0 relative z-10',
-                                    studioDraft && 'min-h-24',
+                                    isMobile ? 'pl-3 pr-0' : 'pl-[13px] pr-0',
+                                    'min-h-[52px] relative z-10',
                                     isComposerExpanded
-                                        ? cn('h-full min-h-0', isMobile ? 'py-2.5' : 'py-4')
+                                        ? cn('h-full min-h-0', isMobile ? 'py-2.5' : 'pt-3.5 pb-4')
                                         : isMobile
                                             ? 'pt-4 pb-2.5'
-                                            : 'pt-4 pb-2',
-                                    inputMode === 'shell' ? 'font-mono' : 'typography-markdown md:typography-ui-label',
+                                            : 'pt-3.5 pb-2',
+                                    inputMode === 'shell' ? 'font-mono' : 'typography-markdown',
                                 )}
                             />
                         </div>
@@ -499,12 +497,10 @@ export function renderComposerForm({
                     <ComposerFooter
                         isMobile={isMobile}
                         isVSCode={isVSCode}
-                        foldTools={isHostedStudio && !isMobile && !isVSCode && !columnPinned && !isBtwActive}
                         escapeStops={abortShortcutReaches}
                         sessionId={currentSessionId}
                         directory={currentSessionDirectoryForSync ?? currentDirectory}
                         newSessionDraftOpen={newSessionDraftOpen}
-                        goalArmed={goalArmed}
                         messageLength={goalObjectiveLength}
                         radius={chatInputRadius}
                         footerPaddingClass={footerPaddingClass}
@@ -513,7 +509,7 @@ export function renderComposerForm({
                         iconSizeClass={iconSizeClass}
                         sendIconSizeClass={sendIconSizeClass}
                         stopIconSizeClass={stopIconSizeClass}
-                        canSend={canSend && !(draftTarget.showDraftTargetSelectors && draftTarget.unavailableDraftMachine !== null)}
+                        canSend={canSend && !videoPending && !(draftTarget.showDraftTargetSelectors && draftTarget.unavailableDraftMachine !== null)}
                         canAbort={canAbort}
                         canQueueFollowUp={canQueueFollowUp}
                         hasContent={Boolean(hasContent)}
@@ -584,23 +580,18 @@ export function renderComposerForm({
                     />
                 ) : null}
             </div>
-            {showDraftWelcome && selectedDraftProject && selectedDraftProject.kind !== 'chat' ? (
+            {showDesktopDraftPresentation ? (
                 <DraftPresetChips
+                    showForProject={Boolean(selectedDraftProject && selectedDraftProject.kind !== 'chat')}
                     onSubmit={handlePresetChipSubmit}
                     className={cn('chat-input-column mt-4', draftPresentationClassName)}
                 />
             ) : null}
-            <PermissionDock
-                sessionId={currentSessionId}
+            <SessionDocks
                 directory={currentSessionDirectoryForSync ?? currentDirectory ?? undefined}
-                hidden={newSessionDraftOpen || isBtwActive || isBtwPanelVisible || isPromptHistorySearchOpen}
+                hidden={newSessionDraftOpen || isPromptHistorySearchOpen}
+                onExitBtw={handleExitBtw}
             />
-            <FormDock
-                sessionId={currentSessionId}
-                directory={currentSessionDirectoryForSync ?? currentDirectory ?? undefined}
-                hidden={newSessionDraftOpen || isBtwActive || isBtwPanelVisible || hasPendingPermission || isPromptHistorySearchOpen}
-            />
-            {currentSessionId ? <BtwPanel parentSessionId={currentSessionId} panel={btwPanel} hidden={!isBtwPanelVisible} onExit={handleExitBtw} /> : null}
         </form>
     );
 }

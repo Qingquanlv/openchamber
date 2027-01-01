@@ -1,0 +1,291 @@
+{
+  "upstreamBase": "v2.12.1",
+  "forbiddenGlobs": [
+    "packages/ui/src/lib/i18n/messages/*.ts",
+    "packages/ui/src/components/chat/composer/**",
+    "packages/ui/src/components/chat/ChatInput.tsx",
+    "packages/ui/src/components/chat/SessionGoalButton.tsx",
+    "packages/ui/src/components/session/SessionSwitcherDropdown.tsx",
+    "packages/ui/src/components/session/SessionSidebar.tsx",
+    "packages/ui/src/index.css",
+    "packages/ui/src/styles/design-system.css"
+  ],
+  "forbiddenExceptions": [
+    "packages/ui/src/lib/i18n/messages/studio-quality.i18n.ts"
+  ],
+  "seams": {
+    ".agents/skills/triage-issues/references/product-stances.md": {
+      "maxChangedLines": 2
+    },
+    "packages/ui/src/apps/DOCUMENTATION.md": {
+      "maxChangedLines": 2
+    },
+    "packages/ui/src/apps/MobileApp.tsx": {
+      "maxChangedLines": 36
+    },
+    "packages/ui/src/components/chat/ChatContainer.tsx": {
+      "maxChangedLines": 12
+    },
+    "packages/ui/src/components/chat/ChatMessage.tsx": {
+      "maxChangedLines": 8
+    },
+    "packages/ui/src/components/chat/column/ChatViewport.tsx": {
+      "maxChangedLines": 8
+    },
+    "packages/ui/src/components/chat/column/ComposerSlot.tsx": {
+      "maxChangedLines": 32
+    },
+    "packages/ui/src/components/chat/column/DOCUMENTATION.md": {
+      "maxChangedLines": 2
+    },
+    "packages/ui/src/components/chat/column/sessionPlaceholder.test.tsx": {
+      "maxChangedLines": 27
+    },
+    "packages/ui/src/components/chat/column/sessionPlaceholder.tsx": {
+      "maxChangedLines": 7
+    },
+    "packages/ui/src/components/chat/column/useChatColumnSelection.ts": {
+      "maxChangedLines": 6
+    },
+    "packages/ui/src/components/chat/DOCUMENTATION.md": {
+      "maxChangedLines": 3
+    },
+    "packages/ui/src/components/chat/engine/DOCUMENTATION.md": {
+      "maxChangedLines": 5
+    },
+    "packages/ui/src/components/chat/engine/native/assistant/assistantActionOverlays.tsx": {
+      "maxChangedLines": 9
+    },
+    "packages/ui/src/components/chat/engine/native/assistant/assistantActions.test.tsx": {
+      "maxChangedLines": 78
+    },
+    "packages/ui/src/components/chat/engine/native/assistant/assistantEnvironment.ts": {
+      "maxChangedLines": 6
+    },
+    "packages/ui/src/components/chat/engine/native/assistant/assistantFooter.tsx": {
+      "maxChangedLines": 18
+    },
+    "packages/ui/src/components/chat/engine/native/assistant/assistantMessage.parity.test.tsx": {
+      "maxChangedLines": 85
+    },
+    "packages/ui/src/components/chat/engine/native/assistant/assistantMessage.tsx": {
+      "maxChangedLines": 6
+    },
+    "packages/ui/src/components/chat/engine/native/rows/foldLabel.test.ts": {
+      "maxChangedLines": 2
+    },
+    "packages/ui/src/components/chat/engine/native/rows/timelineNotice.parity.test.tsx": {
+      "maxChangedLines": 12
+    },
+    "packages/ui/src/components/chat/engine/native/rows/timelineNotice.ts": {
+      "maxChangedLines": 9
+    },
+    "packages/ui/src/components/chat/engine/native/types.ts": {
+      "maxChangedLines": 1
+    },
+    "packages/ui/src/components/chat/engine/native/useNativeContext.ts": {
+      "maxChangedLines": 5
+    },
+    "packages/ui/src/components/chat/engine/native/user/UserActionOverlay.tsx": {
+      "maxChangedLines": 9
+    },
+    "packages/ui/src/components/chat/engine/native/user/userMessage.parity.test.tsx": {
+      "maxChangedLines": 22
+    },
+    "packages/ui/src/components/chat/message/body/AssistantMessageBody.tsx": {
+      "maxChangedLines": 3
+    },
+    "packages/ui/src/components/chat/message/body/AssistantTurnFooter.tsx": {
+      "maxChangedLines": 41
+    },
+    "packages/ui/src/components/chat/message/body/UserMessageBody.tsx": {
+      "maxChangedLines": 12
+    },
+    "packages/ui/src/components/chat/message/parts/toolRow/useOpenSubtask.test.ts": {
+      "maxChangedLines": 2
+    },
+    "packages/ui/src/components/chat/message/parts/UserContextPart.tsx": {
+      "maxChangedLines": 3
+    },
+    "packages/ui/src/components/chat/mobileControlsUtils.test.ts": {
+      "maxChangedLines": 2
+    },
+    "packages/ui/src/components/chat/SessionErrorNotice.tsx": {
+      "maxChangedLines": 18
+    },
+    "packages/ui/src/components/chat/sharePages/received/receivedPagesStore.ts": {
+      "maxChangedLines": 5
+    },
+    "packages/ui/src/components/chat/sharePages/sentPagesStore.ts": {
+      "maxChangedLines": 5
+    },
+    "packages/ui/src/components/chat/useFolderGoneMove.tsx": {
+      "maxChangedLines": 24
+    },
+    "packages/ui/src/components/layout/DOCUMENTATION.md": {
+      "maxChangedLines": 4
+    },
+    "packages/ui/src/components/layout/Header.tsx": {
+      "maxChangedLines": 20
+    },
+    "packages/ui/src/components/layout/MainLayout.tsx": {
+      "maxChangedLines": 135
+    },
+    "packages/ui/src/components/layout/SidebarFilesTree.tsx": {
+      "maxChangedLines": 41
+    },
+    "packages/ui/src/components/layout/TitlebarLeftControls.test.tsx": {
+      "maxChangedLines": 19
+    },
+    "packages/ui/src/components/layout/TitlebarLeftControls.tsx": {
+      "maxChangedLines": 47
+    },
+    "packages/ui/src/components/sections/openchamber/VoiceSettings.test.tsx": {
+      "maxChangedLines": 4
+    },
+    "packages/ui/src/components/ui/JsonTreeView.test.tsx": {
+      "maxChangedLines": 3
+    },
+    "packages/ui/src/components/views/ChatView.tsx": {
+      "maxChangedLines": 10
+    },
+    "packages/ui/src/components/views/files/view/fileViewTypes.ts": {
+      "maxChangedLines": 1
+    },
+    "packages/ui/src/components/views/files/view/useFileScope.tsx": {
+      "maxChangedLines": 7
+    },
+    "packages/ui/src/components/views/FilesView.tsx": {
+      "maxChangedLines": 4
+    },
+    "packages/ui/src/hooks/useAccountConsentRequest.ts": {
+      "maxChangedLines": 2
+    },
+    "packages/ui/src/hooks/useAssistantStatus.forms.test.tsx": {
+      "maxChangedLines": 34
+    },
+    "packages/ui/src/hooks/useAssistantStatus.ts": {
+      "maxChangedLines": 13
+    },
+    "packages/ui/src/hooks/usePushDeliveryLocalOnly.test.ts": {
+      "maxChangedLines": 3
+    },
+    "packages/ui/src/hooks/usePwaInstallPrompt.ts": {
+      "maxChangedLines": 7
+    },
+    "packages/ui/src/hooks/useUpdatePolling.ts": {
+      "maxChangedLines": 3
+    },
+    "packages/ui/src/lib/agentLabel.test.ts": {
+      "maxChangedLines": 6
+    },
+    "packages/ui/src/lib/i18n/messages.test.ts": {
+      "maxChangedLines": 105
+    },
+    "packages/ui/src/lib/i18n/store.test.ts": {
+      "maxChangedLines": 27
+    },
+    "packages/ui/src/lib/i18n/store.ts": {
+      "maxChangedLines": 40
+    },
+    "packages/ui/src/lib/messages/assistantError.ts": {
+      "maxChangedLines": 8
+    },
+    "packages/ui/src/lib/settings/search.test.ts": {
+      "maxChangedLines": 10
+    },
+    "packages/ui/src/lib/source-control/changeRequestCopy.test.ts": {
+      "maxChangedLines": 4
+    },
+    "packages/ui/src/lib/source-control/DOCUMENTATION.md": {
+      "maxChangedLines": 4
+    },
+    "packages/ui/src/lib/source-control/repository-binding.test.ts": {
+      "maxChangedLines": 19
+    },
+    "packages/ui/src/lib/source-control/repository-binding.ts": {
+      "maxChangedLines": 2
+    },
+    "packages/ui/src/stores/DOCUMENTATION.md": {
+      "maxChangedLines": 6
+    },
+    "packages/ui/src/stores/useOpenChamberAccountStore.ts": {
+      "maxChangedLines": 2
+    },
+    "packages/ui/src/sync/DOCUMENTATION.md": {
+      "maxChangedLines": 12
+    },
+    "packages/ui/src/sync/draft-first-send.test.ts": {
+      "maxChangedLines": 17
+    },
+    "packages/ui/src/sync/last-session-restore.test.ts": {
+      "maxChangedLines": 67
+    },
+    "packages/ui/src/sync/last-session-restore.ts": {
+      "maxChangedLines": 21
+    },
+    "packages/ui/src/sync/session-message-loader.test.ts": {
+      "maxChangedLines": 27
+    },
+    "packages/ui/src/sync/session-message-loader.ts": {
+      "maxChangedLines": 7
+    },
+    "packages/ui/src/sync/session-opening-inbox.ts": {
+      "maxChangedLines": 8
+    },
+    "packages/ui/src/sync/session-ui-store.ts": {
+      "maxChangedLines": 29
+    },
+    "packages/ui/src/test/preload.ts": {
+      "maxChangedLines": 1
+    },
+    "packages/ui/src/types/bun-test.d.ts": {
+      "maxChangedLines": 2
+    },
+    "packages/web/DOCUMENTATION.md": {
+      "maxChangedLines": 3
+    },
+    "packages/web/index.html": {
+      "maxChangedLines": 146
+    },
+    "packages/web/opencode-server/DOCUMENTATION.md": {
+      "maxChangedLines": 4
+    },
+    "packages/web/package.json": {
+      "maxChangedLines": 4
+    },
+    "packages/web/scripts/check-packed-install.mjs": {
+      "maxChangedLines": 23
+    },
+    "packages/web/scripts/prepare-opencode-server.mjs": {
+      "maxChangedLines": 31
+    },
+    "packages/web/server/lib/dev-servers/DOCUMENTATION.md": {
+      "maxChangedLines": 25
+    },
+    "packages/web/server/lib/dev-servers/parse.ts": {
+      "maxChangedLines": 28
+    },
+    "packages/web/server/lib/dev-servers/routes.test.js": {
+      "maxChangedLines": 107
+    },
+    "packages/web/server/lib/dev-servers/routes.ts": {
+      "maxChangedLines": 157
+    },
+    "packages/web/server/lib/relay/tunnel-abort.test.js": {
+      "maxChangedLines": 3
+    },
+    "packages/web/server/runtime.ts": {
+      "maxChangedLines": 9
+    },
+    "packages/web/src/main.tsx": {
+      "maxChangedLines": 22
+    },
+    "packages/web/vite.config.ts": {
+      "maxChangedLines": 14
+    },
+    "scripts/lib/install-electron-script.test.mjs": {
+      "maxChangedLines": 17
+    }
+  }
+}

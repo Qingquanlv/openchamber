@@ -6,7 +6,7 @@ import type { ChatMessageEntry } from '../lib/turns/types';
 import { useTurnRecords } from '../hooks/useTurnRecords';
 import { buildHistoryEntries, findFirstVisibleMessageId, wakeReplierOf } from '../lib/turns/timelineEntries';
 import { useLiveRowEntry } from './useLiveRowEntry';
-import { isTurnHeld, useSupersededTurns } from './useSupersededTurns';
+import { createTurnHeldCheck, useSupersededTurns } from './useSupersededTurns';
 import { withAllStepsOpen } from '../lib/turns/stepExpansion';
 import { buildTimelineRows } from '../lib/turns/timelineRows';
 import { streamPerfCount, streamPerfMeasure } from '@/stores/utils/streamDebug';
@@ -14,6 +14,7 @@ import { useUIStore } from '@/stores/useUIStore';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { isOperatorChildSession } from '@/lib/sessionOperatorChild';
 import { EMPTY_STATIC_ENTRY_MESSAGES, EMPTY_UNGROUPED_MESSAGE_IDS } from './emptyCollections';
+import { useSentQuoteMarks } from './useSentQuoteMarks';
 import type { RenderEntry, RenderRow } from './types';
 
 export const useTimelineRows = (
@@ -107,6 +108,7 @@ export const useTimelineRows = (
     const waitingEntries = React.useMemo(() => waitingTurns.map((turn): RenderEntry => (
         { kind: 'turn', key: `turn:${turn.turnId}`, turn, isLastTurn: false }
     )), [waitingTurns]);
+    useSentQuoteMarks(sessionKey, historyEntries, waitingEntries, trailingStreamingEntry);
 
     const displayMessagesRef = React.useRef(displayMessages);
     displayMessagesRef.current = displayMessages;
@@ -134,7 +136,7 @@ export const useTimelineRows = (
     const previousRowsRef = React.useRef<RenderRow[]>([]);
     const rows = React.useMemo(() => streamPerfMeasure('ui.message_list.render_rows_ms', () => {
         const next = buildTimelineRows(allEntries, {
-            isTurnHeld,
+            isTurnHeld: createTurnHeldCheck(),
             working: sessionIsWorking,
             superseded,
             expandedTurns,

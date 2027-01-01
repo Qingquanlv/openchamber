@@ -3,12 +3,14 @@ import type { FilePart, Part } from '@/lib/opencode/model';
 import { sessionMentionChipsOf } from '../parts/sessionMentionChips';
 import { useReferenceLinkChips } from '../parts/referenceLinkChips';
 import { readContextPart } from '@/lib/messages/contextParts';
+import { attachmentVideoSource, onlyAttachmentCitations } from '@/lib/messages/attachmentPreview';
 import UserTextPart from '../parts/UserTextPart';
 import { MessageFilesDisplay } from '../../FileAttachment';
 import type { ToolPopupContent, AgentMentionInfo } from '../types';
 import { cn } from '@/lib/utils';
 import { contextPartClipsWhenCollapsed, contextPartsPastCollapse, isEmptyTextPart, extractTextContent } from '../partUtils';
 import { attachmentBasename } from '@/lib/attachmentIdentity';
+import { useAttachmentTileVisibility } from '../parts/useAttachmentTileVisibility';
 import type { PromptOrigin } from '@/lib/opencode/prompt-origin';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -26,7 +28,6 @@ import type { MessageExtraAction } from './messageBodyProps';
 import { CONTAIN_LAYOUT_STYLE } from './messageBodyStyles';
 import { INLINE_TEXT_LINK_STYLE, USER_BUBBLE_TEXT_LINK_CLASS } from './userBubbleLinkStyle';
 import { PromptOriginLink } from './PromptOriginLink';
-import { findLeadReturn, isLeadReturnPart, leadReturnLabel } from '@/lib/messages/leadReturnLabel';
 
 export const UserMessageBody = React.memo(({ parts, isPending = false, messageCreatedAt, isMobile, alwaysShowActions = isMobile, hasTouchInput, hasTextContent, onCopyMessage, copiedMessage, onSaveAsSnippet, onSelectMessages, onShowPopup, agentMention, onRevert, onFork, contextPinned, contextPinPending, onToggleContextPin, userMessagePart = 'bubble', extraActions, promptOrigin }: {
     parts: Part[];
@@ -94,18 +95,27 @@ export const UserMessageBody = React.memo(({ parts, isPending = false, messageCr
         if (!collapsibleUserMessages) setMessageExpanded(false);
     }, [collapsibleUserMessages]);
 
-    const userContentParts = React.useMemo(() => {
+    const textParts = React.useMemo(() => {
         return parts.filter((part) => {
             if (part.type === 'text') {
-                return !isEmptyTextPart(part) && !isLeadReturnPart(part);
+                return !isEmptyTextPart(part) && readContextPart(part)?.kind !== 'lead-return';
             }
             return false;
         });
     }, [parts]);
-    const leadReturnText = React.useMemo(() => {
-        const leadReturn = findLeadReturn(parts);
-        return leadReturn ? leadReturnLabel(leadReturn, t) : null;
-    }, [parts, t]);
+    const userTexts = React.useMemo(() => textParts.flatMap((part) => (
+        readContextPart(part) ? [] : [extractTextContent(part)]
+    )), [textParts]);
+    const referenceLinkChips = useReferenceLinkChips(userTexts, parts);
+    const inlineParts = React.useMemo(() => new Set([...referenceLinkChips.values()].map(({ part }) => part)), [referenceLinkChips]);
+    const attachmentFiles = React.useMemo(() => parts.filter((part): part is FilePart => (
+        part.type === 'file' && Boolean(part.url)
+    )), [parts]);
+    const userContentParts = React.useMemo(() => {
+        const citationsOnly = onlyAttachmentCitations(userTexts, attachmentFiles.filter(file => !inlineParts.has(file)));
+        if (!citationsOnly && !inlineParts.size) return textParts;
+        return textParts.filter(part => !inlineParts.has(part) && (!citationsOnly || readContextPart(part)));
+    }, [textParts, userTexts, attachmentFiles, inlineParts]);
     const contextPartsToHide = React.useMemo(() => {
         let textLines = 0;
         for (const lines of textLinesByPartIndex.values()) textLines += lines;
@@ -116,21 +126,13 @@ export const UserMessageBody = React.memo(({ parts, isPending = false, messageCr
     const showMessageExpandToggle = collapsibleUserMessages && (messageExpanded || truncatedPartIndexes.size > 0 || hidesContextParts || clipsContextCard);
 
     const sessionMentionChips = React.useMemo(() => sessionMentionChipsOf(parts), [parts]);
-    const userTexts = React.useMemo(() => userContentParts.flatMap((part) => (
-        readContextPart(part) ? [] : [extractTextContent(part)]
-    )), [userContentParts]);
-    const referenceLinkChips = useReferenceLinkChips(userTexts, parts);
+    const { textContainerRef, covered } = useAttachmentTileVisibility(parts);
     const attachmentRowParts = React.useMemo(() => {
-        if (referenceLinkChips.size === 0) return parts;
-        const inline = new Set([...referenceLinkChips.values()].map(({ part }) => part));
-        return parts.filter((part) => !inline.has(part));
-    }, [parts, referenceLinkChips]);
+        if (!referenceLinkChips.size && !covered.size) return parts;
+        return parts.filter((part) => !inlineParts.has(part) && (part.type !== 'file' || !covered.has(part) || attachmentVideoSource(part)));
+    }, [parts, referenceLinkChips, inlineParts, covered]);
     const attachmentFilenames = React.useMemo(() => parts.flatMap((part) => (
         part.type === 'file' && part.filename ? [attachmentBasename(part.filename)] : []
-    )), [parts]);
-
-    const attachmentFiles = React.useMemo(() => parts.filter((part): part is FilePart => (
-        part.type === 'file' && Boolean(part.url)
     )), [parts]);
 
     const mentionToken = agentMention?.token;
@@ -281,7 +283,7 @@ export const UserMessageBody = React.memo(({ parts, isPending = false, messageCr
                         type="button"
                         variant="ghost"
                         size="icon"
-                        className="h-6 w-6 text-muted-foreground bg-transparent hover:text-foreground hover:!bg-transparent active:!bg-transparent focus-visible:!bg-transparent focus-visible:ring-2 focus-visible:ring-ring"
+                        className="h-6 w-6"
                         aria-label={t('chat.messageBody.actions.moreActions')}
                         onPointerDown={(event) => event.stopPropagation()}
                         onClick={(event) => {
@@ -324,7 +326,7 @@ export const UserMessageBody = React.memo(({ parts, isPending = false, messageCr
                                 type="button"
                                 variant="ghost"
                                 size="icon"
-                                className="h-6 w-6 text-muted-foreground bg-transparent hover:text-foreground hover:!bg-transparent active:!bg-transparent focus-visible:!bg-transparent focus-visible:ring-2 focus-visible:ring-ring"
+                                className="h-6 w-6"
                                 aria-label={t('chat.messageBody.actions.revertAria')}
                                 onPointerDown={(event) => event.stopPropagation()}
                                 onClick={(event) => {
@@ -346,7 +348,7 @@ export const UserMessageBody = React.memo(({ parts, isPending = false, messageCr
                                 variant="ghost"
                                 size="icon"
                                 data-visible={copyHintVisible || isMessageCopied ? 'true' : undefined}
-                                className="h-6 w-6 text-muted-foreground bg-transparent hover:text-foreground hover:!bg-transparent active:!bg-transparent focus-visible:!bg-transparent focus-visible:ring-2 focus-visible:ring-ring"
+                                className="h-6 w-6"
                                 aria-label={t('chat.messageBody.actions.copyMessageAria')}
                                 onPointerDown={(event) => event.stopPropagation()}
                                 onClick={handleCopyButtonClick}
@@ -376,7 +378,7 @@ export const UserMessageBody = React.memo(({ parts, isPending = false, messageCr
                                         type="button"
                                         size="icon"
                                         variant="ghost"
-                                        className="h-6 w-6 text-muted-foreground bg-transparent hover:text-foreground hover:!bg-transparent active:!bg-transparent focus-visible:!bg-transparent focus-visible:ring-2 focus-visible:ring-ring"
+                                        className="h-6 w-6"
                                         aria-label={t('chat.messageBody.actions.moreActions')}
                                         onPointerDown={(event) => event.stopPropagation()}
                                     >
@@ -432,7 +434,7 @@ export const UserMessageBody = React.memo(({ parts, isPending = false, messageCr
                 compact
                 className={userContentParts.length > 0 ? 'mb-2' : 'mt-0'}
             />
-            <div className="leading-relaxed text-foreground/90 text-base overflow-hidden scrollbar-none in-data-[turn-sticky-header]:max-h-[40dvh] in-data-[turn-sticky-header]:overflow-y-auto in-data-[turn-sticky-header]:overscroll-contain">
+            <div ref={textContainerRef} className="leading-relaxed text-foreground/90 text-base overflow-hidden scrollbar-none in-data-[turn-sticky-header]:max-h-[40dvh] in-data-[turn-sticky-header]:overflow-y-auto in-data-[turn-sticky-header]:overscroll-contain">
                 {userContentParts.map((part, index) => {
                     if (hidesContextParts && contextPartsToHide.has(part)) return null;
                     let mentionForPart: AgentMentionInfo | undefined;
@@ -464,15 +466,8 @@ export const UserMessageBody = React.memo(({ parts, isPending = false, messageCr
                     );
                 })}
             </div>
-            {(showMessageExpandToggle || promptOrigin || leadReturnText) && (
+            {(showMessageExpandToggle || promptOrigin) && (
                 <div className="mt-1 flex min-w-0 items-center justify-end gap-1.5 typography-micro text-muted-foreground">
-                    {leadReturnText ? (
-                        <span className="flex min-w-0 items-center gap-1" title={leadReturnText}>
-                            <Icon name="history" className="size-3 shrink-0" />
-                            <span className="truncate">{leadReturnText}</span>
-                        </span>
-                    ) : null}
-                    {leadReturnText && (promptOrigin || showMessageExpandToggle) ? <span aria-hidden="true">·</span> : null}
                     {promptOrigin ? <PromptOriginLink origin={promptOrigin} /> : null}
                     {promptOrigin && showMessageExpandToggle ? <span aria-hidden="true">·</span> : null}
                     {showMessageExpandToggle && (

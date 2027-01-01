@@ -46,7 +46,8 @@ export function ToolControllerIsland({ controller, Content, ...props }: ToolRowC
     }
 }
 
-export function ExpandedToolIsland({ part, directory, onToggle, onShowPopup, presentation, headerActionsSlot }: {
+export function ExpandedToolIsland({ part, scriptSource, directory, onToggle, onShowPopup, presentation, headerActionsSlot }: {
+    scriptSource?: ToolRowContentProps['part'];
     part: ToolRowContentProps['part'];
     directory: string;
     onToggle: () => void;
@@ -57,6 +58,7 @@ export function ExpandedToolIsland({ part, directory, onToggle, onShowPopup, pre
     const storeDirectory = useChatTranscriptDirectory();
     const completion = useToolContentCompletion(part, true, storeDirectory ?? undefined);
     return <ToolRowBody
+        scriptSource={scriptSource}
         part={part}
         state={part.state}
         currentDirectory={directory}

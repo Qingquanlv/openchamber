@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 import { SettingsProjectSelector } from '@/components/sections/shared/SettingsProjectSelector';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { toast } from '@/components/ui';
 import { isMobileDeviceViaCSS } from '@/lib/device';
@@ -21,7 +21,7 @@ import {
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from '@/components/ui/context-menu';
 import { invalidateSkillsLoadCache, selectSkillPoliciesForDirectory, selectSkillsForDirectory, useSkillsStore, type DiscoveredSkill } from '@/stores/useSkillsStore';
 import { getSkillSwitchState } from '@/stores/skillSwitch';
-import { mcpSkillServer } from './skillLocations';
+import { mcpSkillServer, skillDeletionTarget } from './skillLocations';
 import { McpSkillsCheckbox } from './McpSkillsCheckbox';
 import { useSettingsDirectory } from '@/hooks/useSettingsDirectory';
 import { useShallow } from 'zustand/react/shallow';
@@ -32,7 +32,7 @@ import { matchesRankQuery } from '@/lib/search/fuzzySearch';
 import { SidebarGroup } from '@/components/sections/shared/SidebarGroup';
 import { Icon } from "@/components/icon/Icon";
 import { useI18n } from '@/lib/i18n';
-import { SETTINGS_SECTION_TITLE_CLASS } from '@/components/sections/shared/SettingsSection';
+import { SETTINGS_SECTION_TITLE_CLASS, SettingsAnchorGate } from '@/components/sections/shared/SettingsSection';
 
 interface SkillsSidebarProps {
   onItemSelect?: () => void;
@@ -103,7 +103,6 @@ export const SkillsSidebar: React.FC<SkillsSidebarProps> = ({ onItemSelect }) =>
   };
 
   const handleDeleteSkill = async (skill: DiscoveredSkill) => {
-    if (isBuiltInSkill(skill)) return;
     setDeleteDialogSkill(skill);
   };
 
@@ -111,13 +110,15 @@ export const SkillsSidebar: React.FC<SkillsSidebarProps> = ({ onItemSelect }) =>
     if (!deleteDialogSkill) {
       return;
     }
-    if (isBuiltInSkill(deleteDialogSkill)) {
+    if (isBuiltInSkill(deleteDialogSkill) || !skills.some(skill => skill.path === deleteDialogSkill.path
+      && skill.name === deleteDialogSkill.name && skill.scope === deleteDialogSkill.scope && skill.source === deleteDialogSkill.source)) {
       setDeleteDialogSkill(null);
       return;
     }
 
     setIsDeletePending(true);
-    const success = await deleteSkill(deleteDialogSkill.name, settingsDirectory);
+    const target = skillDeletionTarget(deleteDialogSkill, settingsDirectory);
+    const success = target && await deleteSkill(target.name, target.directory, target.location);
     if (success) {
       toast.success(t('settings.skills.sidebar.toast.skillDeleted', { name: deleteDialogSkill.name }));
       setDeleteDialogSkill(null);
@@ -128,8 +129,6 @@ export const SkillsSidebar: React.FC<SkillsSidebarProps> = ({ onItemSelect }) =>
   };
 
   const handleDuplicateSkill = async (skill: DiscoveredSkill) => {
-    if (isBuiltInSkill(skill)) return;
-
     const baseName = skill.name;
     let copyNumber = 1;
     let newName = `${baseName}-copy`;
@@ -149,25 +148,20 @@ export const SkillsSidebar: React.FC<SkillsSidebarProps> = ({ onItemSelect }) =>
         name: newName,
         scope: skill.scope || 'user',
         source: skill.source || 'opencode',
-        description: detail.sources.md.fields.includes('description') ? '' : '',
-        instructions: '',
+        description: detail.sources.md.description ?? '',
+        instructions: detail.sources.md.instructions ?? '',
       });
     setSelectedSkill(newName);
-
+    onItemSelect?.();
   };
 
   const handleOpenRenameDialog = (skill: DiscoveredSkill) => {
-    if (!isRenamableSkill(skill)) return;
     setRenameNewName(skill.name);
     setRenameDialogSkill(skill);
   };
 
   const handleRenameSkill = async () => {
     if (!renameDialogSkill) return;
-    if (!isRenamableSkill(renameDialogSkill)) {
-      setRenameDialogSkill(null);
-      return;
-    }
 
     const sanitizedName = renameNewName.trim().replace(/\s+/g, '-').toLowerCase();
 
@@ -226,6 +220,24 @@ export const SkillsSidebar: React.FC<SkillsSidebarProps> = ({ onItemSelect }) =>
   const groupedProjectSkills = useMemo(() => groupSkillsByFolder(projectSkills), [projectSkills]);
   const groupedUserSkills = useMemo(() => groupSkillsByFolder(userSkills), [userSkills]);
 
+  const renderSkill = (skill: DiscoveredSkill) => (
+    <SkillListItem
+      key={skill.name}
+      skill={skill}
+      off={offReason(skill)}
+      isSelected={selectedSkillName === skill.name}
+      onSelect={() => {
+        setSelectedSkill(skill.name);
+        onItemSelect?.();
+      }}
+      onRename={() => handleOpenRenameDialog(skill)}
+      onDelete={() => handleDeleteSkill(skill)}
+      onDuplicate={() => handleDuplicateSkill(skill)}
+      isMenuOpen={openMenuSkill === skill.name}
+      onMenuOpenChange={(open) => setOpenMenuSkill(open ? skill.name : null)}
+    />
+  );
+
   return (
     <div className={cn('flex h-full flex-col', bgClass)}>
       <div className="border-b px-3 pt-4 pb-3">
@@ -233,17 +245,19 @@ export const SkillsSidebar: React.FC<SkillsSidebarProps> = ({ onItemSelect }) =>
         <SettingsProjectSelector className="mb-3" />
         <div className="flex items-center justify-between gap-2">
           <span className="typography-meta text-muted-foreground">{t('settings.skills.sidebar.total', { count: skills.length })}</span>
-          <Button size="sm"
+          <Button size="icon"
             data-settings-item="skills.create"
             variant="ghost"
-            className="h-7 w-7 px-0 -my-1 text-muted-foreground"
+            className="size-7 -my-1"
             onClick={handleCreateNew}
           >
             <Icon name="add" className="h-3.5 w-3.5" />
           </Button>
         </div>
         {skills.length > 0 ? <SettingsSidebarSearch value={query} onChange={setQuery} /> : null}
-        <McpSkillsCheckbox onChanged={() => { invalidateSkillsLoadCache(settingsDirectory); void loadSkills(settingsDirectory); }} />
+        <SettingsAnchorGate id="skills.mcp">
+          <McpSkillsCheckbox onChanged={() => { invalidateSkillsLoadCache(settingsDirectory); void loadSkills(settingsDirectory); }} />
+        </SettingsAnchorGate>
       </div>
 
       <ScrollableOverlay outerClassName="flex-1 min-h-0" className="space-y-1 px-3 py-2 overflow-x-hidden">
@@ -269,44 +283,10 @@ export const SkillsSidebar: React.FC<SkillsSidebarProps> = ({ onItemSelect }) =>
                     count={groupSkills.length}
                     storageKey="project-skills"
                   >
-                    {groupSkills.map((skill) => (
-                      <SkillListItem
-                        key={skill.name}
-                        skill={skill}
-                        off={offReason(skill)}
-                        isSelected={selectedSkillName === skill.name}
-                        onSelect={() => {
-                          setSelectedSkill(skill.name);
-                          onItemSelect?.();
-
-                        }}
-                        onRename={() => handleOpenRenameDialog(skill)}
-                        onDelete={() => handleDeleteSkill(skill)}
-                        onDuplicate={() => handleDuplicateSkill(skill)}
-                        isMenuOpen={openMenuSkill === skill.name}
-                        onMenuOpenChange={(open) => setOpenMenuSkill(open ? skill.name : null)}
-                      />
-                    ))}
+                    {groupSkills.map(renderSkill)}
                   </SidebarGroup>
                 ))}
-                {groupedProjectSkills.ungrouped.map((skill) => (
-                  <SkillListItem
-                    key={skill.name}
-                    skill={skill}
-                    off={offReason(skill)}
-                    isSelected={selectedSkillName === skill.name}
-                    onSelect={() => {
-                      setSelectedSkill(skill.name);
-                      onItemSelect?.();
-
-                    }}
-                    onRename={() => handleOpenRenameDialog(skill)}
-                    onDelete={() => handleDeleteSkill(skill)}
-                    onDuplicate={() => handleDuplicateSkill(skill)}
-                    isMenuOpen={openMenuSkill === skill.name}
-                    onMenuOpenChange={(open) => setOpenMenuSkill(open ? skill.name : null)}
-                  />
-                ))}
+                {groupedProjectSkills.ungrouped.map(renderSkill)}
               </>
             )}
 
@@ -322,44 +302,10 @@ export const SkillsSidebar: React.FC<SkillsSidebarProps> = ({ onItemSelect }) =>
                     count={groupSkills.length}
                     storageKey="user-skills"
                   >
-                    {groupSkills.map((skill) => (
-                      <SkillListItem
-                        key={skill.name}
-                        skill={skill}
-                        off={offReason(skill)}
-                        isSelected={selectedSkillName === skill.name}
-                        onSelect={() => {
-                          setSelectedSkill(skill.name);
-                          onItemSelect?.();
-
-                        }}
-                        onRename={() => handleOpenRenameDialog(skill)}
-                        onDelete={() => handleDeleteSkill(skill)}
-                        onDuplicate={() => handleDuplicateSkill(skill)}
-                        isMenuOpen={openMenuSkill === skill.name}
-                        onMenuOpenChange={(open) => setOpenMenuSkill(open ? skill.name : null)}
-                      />
-                    ))}
+                    {groupSkills.map(renderSkill)}
                   </SidebarGroup>
                 ))}
-                {groupedUserSkills.ungrouped.map((skill) => (
-                  <SkillListItem
-                    key={skill.name}
-                    skill={skill}
-                    off={offReason(skill)}
-                    isSelected={selectedSkillName === skill.name}
-                    onSelect={() => {
-                      setSelectedSkill(skill.name);
-                      onItemSelect?.();
-
-                    }}
-                    onRename={() => handleOpenRenameDialog(skill)}
-                    onDelete={() => handleDeleteSkill(skill)}
-                    onDuplicate={() => handleDuplicateSkill(skill)}
-                    isMenuOpen={openMenuSkill === skill.name}
-                    onMenuOpenChange={(open) => setOpenMenuSkill(open ? skill.name : null)}
-                  />
-                ))}
+                {groupedUserSkills.ungrouped.map(renderSkill)}
               </>
             )}
           </>
@@ -383,16 +329,14 @@ export const SkillsSidebar: React.FC<SkillsSidebarProps> = ({ onItemSelect }) =>
           </DialogHeader>
           <DialogFooter>
             <Button
-              size="sm"
-              className="text-foreground hover:bg-interactive-hover hover:text-foreground"
               variant="ghost"
               onClick={() => setDeleteDialogSkill(null)}
               disabled={isDeletePending}
             >
               {t('settings.common.actions.cancel')}
             </Button>
-            <Button size="sm" onClick={handleConfirmDeleteSkill} disabled={isDeletePending}>
-              {t('settings.common.actions.delete')}
+            <Button variant="destructive-confirm" onClick={handleConfirmDeleteSkill} aria-busy={isDeletePending} disabled={isDeletePending}>
+              <ButtonFeedback state={isDeletePending ? 'pending' : null}>{t('settings.common.actions.delete')}</ButtonFeedback>
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -410,7 +354,6 @@ export const SkillsSidebar: React.FC<SkillsSidebarProps> = ({ onItemSelect }) =>
             value={renameNewName}
             onChange={(e) => setRenameNewName(e.target.value)}
             placeholder={t('settings.skills.sidebar.renameDialog.placeholder')}
-            className="text-foreground placeholder:text-muted-foreground"
             onKeyDown={(e) => {
               if (e.key === 'Enter') {
                 handleRenameSkill();
@@ -419,14 +362,12 @@ export const SkillsSidebar: React.FC<SkillsSidebarProps> = ({ onItemSelect }) =>
           />
           <DialogFooter>
             <Button
-              size="sm"
-              className="text-foreground hover:bg-interactive-hover hover:text-foreground"
               variant="ghost"
               onClick={() => setRenameDialogSkill(null)}
             >
               {t('settings.common.actions.cancel')}
             </Button>
-            <Button size="sm" onClick={handleRenameSkill}>
+            <Button onClick={handleRenameSkill}>
               {t('settings.common.actions.rename')}
             </Button>
           </DialogFooter>
@@ -490,7 +431,7 @@ const SkillListItem: React.FC<SkillListItemProps> = ({
       <div className="flex min-w-0 flex-1 items-center">
         <button
           onClick={onSelect}
-          className="flex min-w-0 flex-1 flex-col gap-0 rounded-sm text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="flex min-w-0 flex-1 flex-col gap-0 rounded-sm text-start oc-control-focus outline-none"
           tabIndex={0}
         >
           <div className="flex items-center gap-1.5">
@@ -515,9 +456,9 @@ const SkillListItem: React.FC<SkillListItemProps> = ({
 
         {!isBuiltIn ? <DropdownMenu open={isMenuOpen} onOpenChange={(open) => { if (open) setIsContextMenuOpen(false); onMenuOpenChange(open); }}>
           <DropdownMenuTrigger asChild>
-            <Button size="sm"
+            <Button size="icon"
               variant="ghost"
-              className="h-6 w-6 px-0 flex-shrink-0 -me-1 opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100 pointer-fine:hidden"
+              className="size-6 flex-shrink-0 -me-1 opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100 pointer-fine:hidden"
             >
               <Icon name="more" className="h-3.5 w-3.5" />
             </Button>

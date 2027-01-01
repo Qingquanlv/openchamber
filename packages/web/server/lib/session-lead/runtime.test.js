@@ -97,7 +97,7 @@ describe('lead digest input', () => {
 });
 
 describe('lead actions', () => {
-  const setup = async (metadata = LEAD, stored = metadata) => {
+  const setup = async (metadata = LEAD, stored = metadata, hasAvailableIcon = async () => false) => {
     const briefs = createLeadBriefStore({ dataDir: await dataDir() });
     const writes = [];
     const state = { stored };
@@ -113,6 +113,7 @@ describe('lead actions', () => {
     const actions = createLeadActions({
       getSession: async (id) => ({ id, directory: '/repo', metadata: state.stored === stored ? metadata : state.stored }),
       updateMetadata,
+      hasAvailableIcon,
       briefs,
       handOver,
       createError,
@@ -126,6 +127,22 @@ describe('lead actions', () => {
     await expect(actions.execute('lead.digest', { news: ['x'] }, 'ses_plain')).rejects.toMatchObject({ status: 409 });
     await expect(actions.execute('lead.brief', { brief: '# Goal' }, 'ses_plain')).rejects.toMatchObject({ status: 409 });
     expect(updateMetadata).not.toHaveBeenCalled();
+  });
+
+  it('reads only the current lead document for the user, including strands without the storage marker', async () => {
+    const { actions } = await setup();
+    const read = () => actions.execute('lead.readBrief', { sessionId: 'ses_lead' }, null);
+    await expect(actions.execute('lead.readBrief', { sessionId: 'ses_lead' }, 'ses_plain')).rejects.toMatchObject({ status: 403 });
+    const plain = await setup({});
+    await expect(plain.actions.execute('lead.readBrief', { sessionId: 'ses_plain' }, null)).rejects.toMatchObject({ status: 409 });
+    expect(await read()).toEqual({ sessionId: 'ses_lead', brief: null });
+    await actions.execute('lead.brief', { brief: '# Goal', strands: [{ id: 'review', text: 'Check **mobile**' }] }, 'ses_lead');
+    const { brief } = await read();
+    expect(brief).toContain('# Goal');
+    expect(brief).toContain('### review\n\nCheck **mobile**');
+    expect(brief).not.toContain('<!--');
+    await actions.execute('lead.brief', { brief: '# Updated', strands: [{ id: 'review', close: true }] }, 'ses_lead');
+    expect((await read()).brief.trim()).toBe('# Updated');
   });
 
   it('keeps the brief in its file, within the limit', async () => {
@@ -271,6 +288,15 @@ describe('lead actions', () => {
     expect(updateMetadata.mock.calls.length).toBe(writes);
   });
 
+  it('keeps squad links under the stored key earlier versions read and shows them to the lead as squadIds', async () => {
+    const { actions, briefs, state } = await setup();
+    await briefs.write('ses_lead', '# Goal\n');
+    const track = { id: 'ship', title: 'Release', line: 'Building' };
+    await actions.execute('lead.digest', { tracks: [{ ...track, squadIds: ['squad_1'] }] }, 'ses_lead');
+    expect(digestOf(state).tracks).toEqual([{ ...track, poolIds: ['pool_1'] }]);
+    expect((await actions.execute('lead.digest', {}, 'ses_lead')).digest.tracks).toEqual([{ ...track, squadIds: ['squad_1'] }]);
+  });
+
   it('keeps the time a question was first asked when it is replaced', async () => {
     let clock = 10;
     const { briefs, state } = await setup();
@@ -398,6 +424,38 @@ describe('lead actions', () => {
     expect(updateMetadata).not.toHaveBeenCalled();
   });
 
+  it('saves an available extension icon and keeps the choice when the pack becomes unavailable', async () => {
+    let enabled = true;
+    const { actions, state, writes } = await setup(LEAD, LEAD, async (extensionId, packId, iconId) =>
+      enabled && extensionId === 'pokechamber' && packId === 'color' && iconId === 'Pikachu');
+    const pick = (icon, at = 1) => actions.execute('lead.avatar', { sessionId: 'ses_lead', at, icon, color: null }, null);
+    const icon = 'pokechamber:color:Pikachu';
+
+    await expect(pick(icon, 2)).rejects.toMatchObject({ status: 409 });
+    await expect(pick('pokechamber:color:Other')).rejects.toMatchObject({ status: 400 });
+    await expect(pick('pokechamber:color:../Pikachu')).rejects.toMatchObject({ status: 400 });
+    expect(writes).toHaveLength(0);
+    await expect(pick(icon)).resolves.toEqual({ sessionId: 'ses_lead', avatar: { icon, color: null } });
+    expect(readLead(state.stored).avatar).toEqual({ icon, color: 'none' });
+
+    enabled = false;
+    await expect(pick(icon)).rejects.toMatchObject({ status: 400 });
+    expect(writes).toHaveLength(1);
+    expect(readLead(state.stored).avatar).toEqual({ icon, color: 'none' });
+  });
+
+  it('keeps the saved avatar if the extension catalog cannot be read', async () => {
+    const avatar = { icon: 'pokechamber:color:Pikachu', color: 'none' };
+    const marked = { openchamber: { lead: { at: 1, avatar } } };
+    const { actions, state, writes } = await setup(marked, marked, async () => { throw new Error('unreadable catalog'); });
+    const pick = (icon) => actions.execute('lead.avatar', { sessionId: 'ses_lead', at: 1, icon, color: null }, null);
+
+    await expect(pick('pokechamber:mono:Squirtle')).rejects.toMatchObject({ status: 503 });
+    expect(writes).toHaveLength(0);
+    expect(readLead(state.stored).avatar).toEqual(avatar);
+    await expect(pick('cat')).resolves.toMatchObject({ avatar: { icon: 'cat' } });
+  });
+
   it('offers the same bots and colors as the UI, and stores no color the way the UI reads it', () => {
     expect([...LEAD_BOT_KEYS]).toEqual([...UI_LEAD_BOT_KEYS]);
     expect([...LEAD_COLOR_KEYS]).toEqual([...UI_LEAD_COLOR_KEYS]);
@@ -486,6 +544,10 @@ describe('sleep compaction', () => {
       listChildren: async () => [{ id: 'ses_child', title: 'Migrate git', status: { type: 'busy' } }],
       listLeads,
       readArchiveOverlay: overlay,
+      inboxEmpty: async () => {
+        if (failing.inbox) throw new Error('Inbox unavailable');
+        return !live.waiting;
+      },
       runInArchiveQueue: archiveQueue,
       quiet,
       clearInherited,
@@ -497,7 +559,7 @@ describe('sleep compaction', () => {
     });
     const idle = async () => {
       runtime.processPayload({ type: 'session.idle', properties: { sessionID: 'ses_lead' } }, '/repo');
-      await vi.waitFor(() => expect(timers.length).toBeGreaterThan(0));
+      await vi.waitFor(() => expect(timers.length).toBeGreaterThan(0), { interval: 1 });
     };
     const fire = async () => {
       clock += 90_000;
@@ -505,7 +567,7 @@ describe('sleep compaction', () => {
     };
     const resume = async () => {
       await runtime.resumeSleep();
-      await vi.waitFor(() => expect(timers.length).toBeGreaterThan(0));
+      await vi.waitFor(() => expect(timers.length).toBeGreaterThan(0), { interval: 1 });
     };
     return { runtime, requests, briefs, timers, idle, resume, fire, tick: (ms) => { clock += ms; }, now: () => clock, clearInherited, quiet, metadataReads: () => reads };
   };
@@ -573,7 +635,7 @@ describe('sleep compaction', () => {
     expect(requests).toEqual([]);
     expect(timers).toHaveLength(1);
     await timers[0].run();
-    await vi.waitFor(() => expect(timers).toHaveLength(2));
+    await vi.waitFor(() => expect(timers).toHaveLength(2), { interval: 1 });
     expect(listLeads).toHaveBeenCalledTimes(2);
     expect(requests).toEqual([{ route: '/api/session/ses_lead/context', method: 'GET' }]);
   });
@@ -632,7 +694,7 @@ describe('sleep compaction', () => {
     await run.fire();
     expect(run.requests).toEqual([{ route: '/api/session/ses_lead/context', method: 'GET' }]);
     run.runtime.processPayload({ type: 'session.idle', properties: { sessionID: 'ses_lead' } }, '/repo');
-    await vi.waitFor(() => expect(run.timers).toHaveLength(2));
+    await vi.waitFor(() => expect(run.timers).toHaveLength(2), { interval: 1 });
     await run.fire();
     expect(run.requests).toContainEqual({ route: '/api/session/ses_lead/compact', method: 'POST' });
   });
@@ -642,14 +704,14 @@ describe('sleep compaction', () => {
     await seen.idle();
     seen.tick(30_000);
     await seen.runtime.resumeSleep();
-    await vi.waitFor(() => expect(seen.timers).toHaveLength(2));
+    await vi.waitFor(() => expect(seen.timers).toHaveLength(2), { interval: 1 });
     expect(seen.timers[1].delay).toBe(60_000);
 
     const missed = setup({ turnEndedAt: 31_000 });
     await missed.idle();
     missed.tick(30_000);
     await missed.runtime.resumeSleep();
-    await vi.waitFor(() => expect(missed.timers).toHaveLength(2));
+    await vi.waitFor(() => expect(missed.timers).toHaveLength(2), { interval: 1 });
     expect(missed.timers[1].delay).toBe(90_000);
 
     const failedStep = setup({ turnEndedAt: 1, trailing: [{ type: 'assistant', time: { created: 900, completed: 1_000 } }] });
@@ -664,7 +726,7 @@ describe('sleep compaction', () => {
     run.tick(30_000);
     failing.metadata = true;
     await run.runtime.resumeSleep();
-    await vi.waitFor(() => expect(run.metadataReads()).toBe(2));
+    await vi.waitFor(() => expect(run.metadataReads()).toBe(2), { interval: 1 });
     failing.metadata = false;
     expect(run.timers).toHaveLength(1);
     await run.fire();
@@ -674,7 +736,7 @@ describe('sleep compaction', () => {
     await unreadable.idle();
     unreadable.tick(30_000);
     await unreadable.runtime.resumeSleep();
-    await vi.waitFor(() => expect(unreadable.timers).toHaveLength(2));
+    await vi.waitFor(() => expect(unreadable.timers).toHaveLength(2), { interval: 1 });
     expect(unreadable.timers[1].delay).toBe(90_000);
   });
 
@@ -725,7 +787,7 @@ describe('sleep compaction', () => {
     }
     const plain = setup({ metadata: {} });
     plain.runtime.processPayload({ type: 'session.idle', properties: { sessionID: 'ses_lead' } }, '/repo');
-    await vi.waitFor(() => expect(plain.metadataReads()).toBe(1));
+    await vi.waitFor(() => expect(plain.metadataReads()).toBe(1), { interval: 1 });
     await Promise.resolve();
     expect(plain.timers).toEqual([]);
   });
@@ -770,7 +832,7 @@ describe('sleep compaction', () => {
     await otherServer.idle();
     await otherServer.fire();
     expect(otherServer.requests.some((request) => request.route.endsWith('/compact'))).toBe(false);
-    await vi.waitFor(() => expect(otherServer.timers).toHaveLength(2));
+    await vi.waitFor(() => expect(otherServer.timers).toHaveLength(2), { interval: 1 });
     expect(otherServer.timers[1].delay).toBe(49_000);
 
     let model = { id: 'fable', providerID: 'claude-agent', cacheLifetimeMs: null, window: null };
@@ -781,7 +843,7 @@ describe('sleep compaction', () => {
     listLoading.tick(330_000);
     await listLoading.timers[0].run();
     expect(listLoading.requests.some((request) => request.route.endsWith('/compact'))).toBe(false);
-    await vi.waitFor(() => expect(listLoading.timers).toHaveLength(2));
+    await vi.waitFor(() => expect(listLoading.timers).toHaveLength(2), { interval: 1 });
     expect(listLoading.timers[1].delay).toBe(60 * 60_000 + 30_000 - 330_000);
   });
 
@@ -796,7 +858,22 @@ describe('sleep compaction', () => {
     expect(await run.runtime.sleepSummary('ses_lead', '/repo')).toBeNull();
   });
 
-  it('stands down when the lead is archived, also by dropping its legacy restore entry, or starts a turn during its last checks, or its record or archive file cannot be read, and leaves it unmarked', async () => {
+  it('leaves a quiet report for the next turn and compacts once that turn clears the inbox', async () => {
+    const live = { waiting: true };
+    const run = setup({ live });
+    await run.idle();
+    await run.fire();
+    expect(run.requests.some(({ method }) => method === 'POST')).toBe(false);
+    expect(run.quiet.unmark).toHaveBeenCalledWith('ses_lead');
+    live.waiting = false;
+    const previous = run.timers.length;
+    await run.idle();
+    await vi.waitFor(() => expect(run.timers.length).toBeGreaterThan(previous), { interval: 1 });
+    await run.fire();
+    expect(run.requests).toContainEqual({ route: '/api/session/ses_lead/compact', method: 'POST' });
+  });
+
+  it('stands down when the lead is archived, also by dropping its legacy restore entry, or starts a turn during its last checks, or its record, inbox or archive file cannot be read, and leaves it unmarked', async () => {
     const archive = { type: 'session.archived', properties: { sessionID: 'ses_lead' } };
     const legacyFile = { ses_lead: null };
     const legacyRestore = { live: { archived: 50_000 }, overlay: async () => ({ ...legacyFile }) };
@@ -826,7 +903,7 @@ describe('sleep compaction', () => {
       runs.push(run);
     }
 
-    for (const options of [{ failing: { session: true } }, { overlay: async () => { throw new Error('Could not read the legacy session archive overlay'); } }]) {
+    for (const options of [{ failing: { session: true } }, { failing: { inbox: true } }, { overlay: async () => { throw new Error('Could not read the legacy session archive overlay'); } }]) {
       const run = setup(options);
       await run.idle();
       await run.fire();
@@ -864,7 +941,7 @@ describe('sleep compaction', () => {
         run.runtime.processPayload(archive, '/repo');
         read.resolve(model);
       }
-      await vi.waitFor(() => expect(run.timers.length).toBeGreaterThan(0));
+      await vi.waitFor(() => expect(run.timers.length).toBeGreaterThan(0), { interval: 1 });
       if (archivedWhile === 'waiting') run.runtime.processPayload(archive, '/repo');
       await run.fire();
       expect(run.requests).toContainEqual({ route: '/api/session/ses_lead/compact', method: 'POST' });
@@ -888,7 +965,7 @@ describe('sleep compaction', () => {
     run.runtime.processPayload({ type: 'session.archived', properties: { sessionID: 'ses_lead' } }, '/repo');
     live.archived = undefined;
     reconnectModel.read.resolve(model);
-    await vi.waitFor(() => expect(run.timers).toHaveLength(2));
+    await vi.waitFor(() => expect(run.timers).toHaveLength(2), { interval: 1 });
     mark.read.resolve();
     await attempt;
     expect(run.requests.some((request) => request.route.endsWith('/compact'))).toBe(false);
@@ -1046,7 +1123,7 @@ describe('sleep compaction', () => {
     const first = run.fire();
     await posted[0].promise;
     void run.runtime.resumeSleep();
-    await vi.waitFor(() => expect(run.timers).toHaveLength(2));
+    await vi.waitFor(() => expect(run.timers).toHaveLength(2), { interval: 1 });
     const second = run.fire();
     await posted[1].promise;
     run.runtime.processPayload({ type: 'session.archived', properties: { sessionID: 'ses_lead' } }, '/repo');

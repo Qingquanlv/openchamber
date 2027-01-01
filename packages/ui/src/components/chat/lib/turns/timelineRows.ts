@@ -33,6 +33,8 @@ export type TimelineRow =
         key: string;
         messageId: string;
         slice: MessageSlice | null;
+        previewGroup?: string;
+        rollingPreview?: boolean;
     } & TurnRowFields);
 
 type TurnRowFields = {
@@ -40,6 +42,7 @@ type TurnRowFields = {
     gapBelow: boolean;
     sessionPrompt: boolean;
     depth: number;
+    lineKeys?: readonly string[];
 };
 
 export type SupersededTurns = {
@@ -74,7 +77,7 @@ const messageCuts = (message: ChatMessageEntry, showReasoningTraces: boolean): T
         }
         partsInRow += 1;
         if (!completed || part.type !== 'text' || part.time?.end === undefined) continue;
-        const textCuts = answerChunkCuts(part.text);
+        const textCuts = answerChunkCuts(part);
         for (const offset of textCuts) cuts.push({ partId: part.id, offset });
         if (textCuts.length > 0) partsInRow = 1;
     }
@@ -140,8 +143,7 @@ const groupedRows = (entry: TurnEntry, options: TimelineRowsOptions, fields: Tur
     const segments = segmentActivity(assistantMessages, options.showReasoningTraces, live);
     const segmentByPart = new Map(segments.flatMap((segment) => segment.parts.map((part) => [part.id, segment] as const)));
     const lastSegment = live ? liveSegmentOf(segments) : undefined;
-    const doneMessageIds = new Set(assistantMessages.filter(isMessageCompleted).map((message) => message.info.id));
-    const liveRows = lastSegment?.parts.filter((part) => isActivityRowDrawn(part, doneMessageIds.has(part.messageID))) ?? [];
+    const liveRows = lastSegment?.parts.filter(isActivityRowDrawn) ?? [];
     const livePartIds = new Set(liveRows.slice(-LIVE_GROUP_ROWS).map((part) => part.id));
     const hiddenLiveRows = Math.max(0, liveRows.length - LIVE_GROUP_ROWS);
     const started = new Set<string>();
@@ -170,10 +172,15 @@ const groupedRows = (entry: TurnEntry, options: TimelineRowsOptions, fields: Tur
                 kind: 'turn-message',
                 ...fields,
                 depth: segment?.grouped && (open || running) ? 1 : 0,
+                lineKeys: segment?.grouped && (open || running) ? [segment.key] : undefined,
                 key: `step:${messageId}`,
                 messageId,
                 slice: null,
             };
+            if (running && segment) {
+                row.previewGroup = segment.key;
+                row.rollingPreview = hiddenLiveRows > 0;
+            }
             const shownFrom = firstLive > 0 ? { partId: piece.partIds[firstLive], offset: 0 } : piece.from;
             emitted.push(open || running ? { row, piece: { from: shownFrom, to: piece.to }, keyFrom: piece.from } : { row, piece: { from: AFTER_LAST_PART }, keyFrom: AFTER_LAST_PART });
             partIdsByRow.set(row, piece.partIds);
@@ -249,6 +256,32 @@ const turnRows = (entry: TurnEntry, options: TimelineRowsOptions, heldKeys: read
     return rows;
 };
 
+type SettledRows = {
+    rows: TimelineRow[];
+    expandedTurns: ReadonlyMap<string, boolean>;
+    showReasoningTraces: boolean;
+    keepNotes: boolean;
+    sessionPrompt: boolean;
+    nextIsSessionPrompt: boolean;
+};
+
+const settledRows = new WeakMap<TurnEntry, SettledRows>();
+
+const turnRowsOnce = (entry: TurnEntry, options: TimelineRowsOptions, heldKeys: readonly string[]): TimelineRow[] => {
+    if (heldKeys.length > 0 || isWorkInView(entry)) return turnRows(entry, options, heldKeys);
+    const { expandedTurns, showReasoningTraces, keepNotes = false } = options;
+    const sessionPrompts = options.superseded?.plan.sessionPrompts;
+    const sessionPrompt = sessionPrompts?.has(entry.turn.turnId) === true;
+    const next = entry.nextEntryFirstMessage;
+    const nextIsSessionPrompt = next !== undefined && sessionPrompts?.has(next.info.id) === true;
+    const known = settledRows.get(entry);
+    if (known && known.expandedTurns === expandedTurns && known.showReasoningTraces === showReasoningTraces && known.keepNotes === keepNotes
+        && known.sessionPrompt === sessionPrompt && known.nextIsSessionPrompt === nextIsSessionPrompt) return known.rows;
+    const rows = turnRows(entry, options, heldKeys);
+    settledRows.set(entry, { rows, expandedTurns, showReasoningTraces, keepNotes, sessionPrompt, nextIsSessionPrompt });
+    return rows;
+};
+
 const isSameSlice = (previous: MessageSlice | null, next: MessageSlice | null): boolean => (
     previous?.from?.partId === next?.from?.partId && previous?.from?.offset === next?.from?.offset
     && previous?.to?.partId === next?.to?.partId && previous?.to?.offset === next?.to?.offset
@@ -262,9 +295,11 @@ const sameItems = <T,>(previous: readonly T[], next: readonly T[]): boolean => (
 const isSameRow = (previous: TimelineRow, next: TimelineRow): boolean => {
     if (previous.kind !== next.kind || previous.entry !== next.entry) return false;
     if (previous.kind === 'ungrouped' || next.kind === 'ungrouped') return true;
-    if (previous.depth !== next.depth || previous.gapBelow !== next.gapBelow || previous.sessionPrompt !== next.sessionPrompt) return false;
+    if (previous.depth !== next.depth || previous.gapBelow !== next.gapBelow || previous.sessionPrompt !== next.sessionPrompt
+        || !sameItems(previous.lineKeys ?? [], next.lineKeys ?? [])) return false;
     if (previous.kind === 'turn-message' && next.kind === 'turn-message') {
-        return previous.messageId === next.messageId && isSameSlice(previous.slice, next.slice);
+        return previous.messageId === next.messageId && previous.previewGroup === next.previewGroup
+            && previous.rollingPreview === next.rollingPreview && isSameSlice(previous.slice, next.slice);
     }
     if (previous.kind === 'turn-line' && next.kind === 'turn-line') {
         return previous.open === next.open && previous.unread === next.unread && previous.wake === next.wake;
@@ -322,7 +357,9 @@ const lineRows = (entry: TurnEntry, rows: TimelineRow[], options: TimelineRowsOp
     const unread = superseded.unreadSince !== undefined && (line.answeredAt ?? 0) > superseded.unreadSince;
     built.push({ kind: 'turn-line', ...fields, key: lineKey(turnId), open, unread, wake, groups });
     if (open) {
-        for (const row of wake ? rows : rows.slice(1)) built.push(row.kind === 'ungrouped' ? row : { ...row, depth: row.depth + 1 });
+        for (const row of wake ? rows : rows.slice(1)) built.push(row.kind === 'ungrouped' ? row : {
+            ...row, depth: row.depth + 1, lineKeys: [lineKey(turnId), ...(row.lineKeys ?? [])],
+        });
     }
     return built;
 };
@@ -344,11 +381,11 @@ export const buildTimelineRows = (
         return previous.flatMap((row) => (row.kind !== 'ungrouped' && row.kind !== 'turn-head' && row.kind !== 'turn-fold' && row.entry.turn.turnId === turnId ? [row.key] : []));
     };
     for (const entry of entries) {
-        let built: TimelineRow[] = entry.kind === 'turn' ? turnRows(entry, options, heldKeys(entry)) : [{ kind: 'ungrouped', key: entry.key, entry }];
+        let built: TimelineRow[] = entry.kind === 'turn' ? turnRowsOnce(entry, options, heldKeys(entry)) : [{ kind: 'ungrouped', key: entry.key, entry }];
         if (superseded && entry.kind === 'turn' && superseded.folded.has(entry.turn.turnId)) built = lineRows(entry, built, options, superseded, hidden, hiddenGroups);
         for (const row of built) {
             const reusable = previousByKey.get(row.key);
-            rows.push(reusable && isSameRow(reusable, row) ? reusable : row);
+            rows.push(reusable && (reusable === row || isSameRow(reusable, row)) ? reusable : row);
         }
     }
     const unchanged = rows.length === previous.length && rows.every((row, index) => row === previous[index]);

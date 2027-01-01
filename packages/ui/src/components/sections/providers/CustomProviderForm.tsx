@@ -13,8 +13,9 @@ import {
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { SettingsInfoHint } from '@/components/sections/shared/SettingsInfoHint';
 import { ProviderLogo } from '@/components/ui/ProviderLogo';
-import { useProviderLogo } from '@/hooks/useProviderLogo';
-import { Button } from '@/components/ui/button';
+import { providerLogoSources } from '@/hooks/useProviderLogo';
+import { Button, ButtonFeedback } from '@/components/ui/button';
+import { BusyButton } from '@/components/sections/BusyButton';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Icon } from '@/components/icon/Icon';
@@ -26,7 +27,6 @@ import { useUIStore } from '@/stores/useUIStore';
 import { ProviderLogoImageControl } from './ProviderLogoImageControl';
 import { cn } from '@/lib/utils';
 import {
-  CUSTOM_PROVIDER_PROTOCOLS,
   EMPTY_CLIENT_CERTIFICATE,
   createEmptyCustomProviderForm,
   createHeaderRow,
@@ -48,6 +48,8 @@ import {
 import { CanonicalProviderPicker } from './CanonicalProviderPicker';
 import { providerCreationAttempt } from './provider-creation-attempt';
 import { CustomProviderModelDiscovery } from './CustomProviderModelDiscovery';
+import { ProviderDiscoveryMode } from './ProviderDiscoveryMode';
+import { useProviderDiscovery } from '@/hooks/useProviderDiscovery';
 import type { ConnectableProvider } from './connectableProviders';
 import { CustomProviderModelRow, type ModelCapabilityList, type ModelTextField } from './CustomProviderModelRow';
 
@@ -61,13 +63,12 @@ type CustomProviderFormProps = {
   directory?: string | null;
   existingProviderIDs: ReadonlySet<string>;
   catalogProviders: CatalogProviders;
-  disabledProviders?: readonly string[];
   busy?: boolean;
   mode?: 'create' | 'edit';
   initialValues?: CustomProviderFormState;
   allowExistingAuth?: boolean;
   authFailureHint?: string | null;
-  onSubmit: (plan: CustomProviderPersistPlan) => void | Promise<void>;
+  onSubmit: (plan: CustomProviderPersistPlan, onConfigWritten: () => void) => void | Promise<void>;
   onCancel?: () => void;
   onDisconnect?: () => void | Promise<void>;
   onOpenSavedProvider?: (id: string) => void;
@@ -77,7 +78,6 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
   directory,
   existingProviderIDs,
   catalogProviders,
-  disabledProviders = [],
   busy = false,
   mode = 'create',
   initialValues,
@@ -94,6 +94,12 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
   const [form, setForm] = React.useState<CustomProviderFormState>(
     () => initialValues ?? createEmptyCustomProviderForm(),
   );
+  const supportsDiscovery = useProviderDiscovery(directory ?? null, form.providerID);
+  const discovery = supportsDiscovery && !isEdit && form.discovery === undefined
+    ? { format: 'openai' as const } : supportsDiscovery || isEdit ? form.discovery : undefined;
+  const [placeholderRow, setPlaceholderRow] = React.useState(() => isEdit ? undefined : form.models[0]?.row);
+  const automaticPlaceholder = Boolean(discovery && placeholderRow && form.models.length === 1
+    && form.models[0].row === placeholderRow && !form.models[0].id && !form.models[0].name);
   const [err, setErr] = React.useState<FieldErrors>({});
   const unsupportedReference = remote && [form.apiKey, ...form.headers.flatMap(({ key, value }) => [key, value])].some((field) => /\{(?:env|file):/i.test(field));
   const [modelErrors, setModelErrors] = React.useState<ModelFieldErrors[]>([]);
@@ -105,11 +111,10 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
     new Set(initialValues ? [] : form.models.map((model) => model.row))
   ));
   const [certificateOpen, setCertificateOpen] = React.useState(() => hasClientCertificate(initialValues));
-  const seededEditProviderIdRef = React.useRef<string | null>(null);
   const logoProviderId = form.providerID.trim() || 'custom';
   const savedId = form.providerID.trim();
   const canOpenSaved = remote && directory && existingProviderIDs.has(savedId) && providerCreationAttempt(directory, savedId).pending();
-  const logo = useProviderLogo(remote ? '' : logoProviderId);
+  const { localLogoSrc, remoteLogoSrc } = providerLogoSources(logoProviderId);
   const storedLogo = useUIStore((state) => !remote && state.customProviderLogos[logoProviderId]);
   const pickedLogoFile = form.logo instanceof File ? form.logo : null;
   const [pickedLogoUrl, setPickedLogoUrl] = React.useState<string | null>(null);
@@ -122,23 +127,6 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
     setPickedLogoUrl(url);
     return () => URL.revokeObjectURL(url);
   }, [pickedLogoFile]);
-
-  React.useEffect(() => {
-    if (!initialValues) {
-      return;
-    }
-    if (isEdit && seededEditProviderIdRef.current === initialValues.providerID) {
-      return;
-    }
-    seededEditProviderIdRef.current = isEdit ? initialValues.providerID : null;
-    setForm(initialValues);
-    setErr({});
-    setModelErrors([]);
-    setHeaderErrors([]);
-    setExpandedRows(new Set());
-    setCertificateOpen(hasClientCertificate(initialValues));
-    setDiscoveredModels(null);
-  }, [initialValues, isEdit]);
 
   const inheritedCanonical = form.inheritedCanonical;
   const editedProviderID = form.providerID.trim();
@@ -263,10 +251,9 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
     }
 
     const output = validateCustomProvider({
-      form,
+      form: { ...form, discovery: isEdit ? discovery : discovery ?? undefined, models: automaticPlaceholder ? [] : form.models },
       t,
       existingProviderIDs,
-      disabledProviders,
       editingProviderID: isEdit || (remote && directory && providerCreationAttempt(directory, form.providerID.trim()).pending()) ? form.providerID.trim() : undefined,
       allowExistingAuth: isEdit && allowExistingAuth,
     });
@@ -283,7 +270,11 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
     if (!output.result) {
       return;
     }
-    await onSubmit(output.result);
+    const writtenIDs = new Map(form.models.map((model) => [model.row, model.id.trim()]));
+    await onSubmit(output.result, () => setForm((previous) => ({
+      ...previous,
+      models: previous.models.map((model) => ({ ...model, savedID: writtenIDs.get(model.row) ?? model.savedID })),
+    })));
   };
 
   return (
@@ -295,7 +286,7 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
       >
         <p className={SETTINGS_HELPER_CLASS}>{t('settings.providers.page.custom.description')}</p>
         {canOpenSaved && onOpenSavedProvider && (
-          <Button type="button" size="xs" variant="outline" onClick={() => onOpenSavedProvider(savedId)}>
+          <Button type="button" size="sm" variant="outline" onClick={() => onOpenSavedProvider(savedId)}>
             {t('settings.sourceControl.actions.openProvider', { provider: savedId })}
           </Button>
         )}
@@ -314,7 +305,7 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
             value={form.providerID}
             onChange={(event) => setField('providerID', event.target.value)}
             placeholder={t('settings.providers.page.custom.field.providerID.placeholder')}
-            className="h-8 rounded-md px-3 font-mono text-xs"
+            className="font-mono text-xs"
             autoFocus={!isEdit}
             disabled={isEdit || busy}
             aria-invalid={Boolean(err.providerID)}
@@ -329,12 +320,7 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
         >
           <Select
             value={form.protocol}
-            onValueChange={(protocol) => {
-              if (!(protocol in CUSTOM_PROVIDER_PROTOCOLS)) {
-                return;
-              }
-              setForm((prev) => withPickedProtocol(prev, protocol));
-            }}
+            onValueChange={(protocol) => setForm((prev) => withPickedProtocol(prev, protocol))}
             disabled={busy}
           >
             <SelectTrigger aria-label={t('settings.providers.page.custom.field.protocol.label')} className="w-full">
@@ -362,7 +348,6 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
             value={form.name}
             onChange={(event) => setField('name', event.target.value)}
             placeholder={t('settings.providers.page.custom.field.name.placeholder')}
-            className="h-8 rounded-md px-3"
             aria-invalid={Boolean(err.name)}
             aria-label={t('settings.providers.page.custom.field.name.label')}
           />
@@ -376,15 +361,14 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
           <div className="flex flex-wrap gap-1.5" role="group" aria-label={t('settings.providers.page.custom.field.icon.label')}>
             <Button
               type="button"
-              variant={form.icon === null ? 'chip' : 'ghost'}
+              variant="chip"
               size="icon"
-              className={cn(SETTINGS_ICON_BUTTON_CLASS, form.icon === null && 'text-foreground')}
-              aria-label={t('settings.providers.page.custom.field.icon.option.default')}
+                            aria-label={t('settings.providers.page.custom.field.icon.option.default')}
               title={t('settings.providers.page.custom.field.icon.option.default')}
               aria-pressed={form.icon === null}
               onClick={() => setForm((previous) => ({ ...previous, icon: null }))}
             >
-              {!remote && logo.hasLogo
+              {!remote && (localLogoSrc || remoteLogoSrc)
                 ? <ProviderLogo providerId={logoProviderId} className="size-4" ignoreCustomIcon />
                 : <Icon name="checkbox-blank-circle" className="size-4 text-muted-foreground" />}
             </Button>
@@ -392,10 +376,9 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
               <Button
                 key={entry.id}
                 type="button"
-                variant={form.icon === entry.id ? 'chip' : 'ghost'}
+                variant="chip"
                 size="icon"
-                className={cn(SETTINGS_ICON_BUTTON_CLASS, form.icon === entry.id && 'text-foreground')}
-                aria-label={t(`settings.providers.page.custom.field.icon.option.${entry.id}`)}
+                                aria-label={t(`settings.providers.page.custom.field.icon.option.${entry.id}`)}
                 title={t(`settings.providers.page.custom.field.icon.option.${entry.id}`)}
                 aria-pressed={form.icon === entry.id}
                 onClick={() => setForm((previous) => ({ ...previous, icon: entry.id }))}
@@ -431,7 +414,7 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
             value={form.baseURL}
             onChange={(event) => setField('baseURL', event.target.value)}
             placeholder={t('settings.providers.page.custom.field.baseURL.placeholder')}
-            className="h-8 rounded-md px-3 font-mono text-xs"
+            className="font-mono text-xs"
             aria-invalid={Boolean(err.baseURL)}
             aria-label={t('settings.providers.page.custom.field.baseURL.label')}
           />
@@ -455,7 +438,7 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
                 ? t('settings.providers.page.custom.field.apiKey.editPlaceholder')
                 : t('settings.providers.page.custom.field.apiKey.placeholder')
             }
-            className="h-8 rounded-md px-3 font-mono text-xs"
+            className="font-mono text-xs"
             aria-invalid={Boolean(err.apiKey)}
             aria-label={t('settings.providers.page.custom.field.apiKey.label')}
           />
@@ -468,6 +451,23 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
         title={t('settings.providers.page.custom.models.title')}
         contentClassName={SETTINGS_FIELDS_STACK_CLASS}
       >
+        {supportsDiscovery && <ProviderDiscoveryMode
+          discovery={discovery}
+          disabled={busy}
+          onChange={(value) => {
+            const blank = !value && !form.models.length ? createModelRow() : null;
+            if (blank) {
+              setPlaceholderRow(blank.row);
+              setExpandedRows(new Set([blank.row]));
+            }
+            setForm((previous) => ({
+              ...previous,
+              discovery: value ? { ...initialValues?.discovery, ...value } : null,
+              models: blank ? [blank] : previous.models,
+            }));
+            setModelErrors([]);
+          }}
+        />}
         {!remote && <SettingsStackedField
           label={t('settings.providers.page.custom.field.canonical.label')}
           info={t('settings.providers.page.custom.field.canonical.info')}
@@ -486,20 +486,20 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
           />
         </SettingsStackedField>}
 
-        <div className={`${SETTINGS_CONTROL_CLUSTER_CLASS} space-y-2`}>
+        {!discovery && <div className={`${SETTINGS_CONTROL_CLUSTER_CLASS} space-y-2`}>
           <div className="flex items-center gap-1.5">
             <Button
               type="button"
               variant="outline"
-              size="xs"
-              className="!font-normal"
+              size="sm"
               onClick={() => void discoverModels()}
               disabled={busy || discovering || unsupportedReference || !form.baseURL.trim()}
+              aria-busy={discovering}
             >
-              <Icon name="search" className="size-3.5" />
-              {discovering
-                ? t('settings.providers.page.custom.discovery.fetching')
-                : t('settings.providers.page.custom.discovery.fetch')}
+              <ButtonFeedback state={discovering ? 'pending' : null}>
+                <Icon name="search" className="size-3.5" />
+                {t('settings.providers.page.custom.discovery.fetch')}
+              </ButtonFeedback>
             </Button>
             <SettingsInfoHint>{t('settings.providers.page.custom.discovery.info')}</SettingsInfoHint>
           </div>
@@ -512,10 +512,10 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
               onCancel={() => setDiscoveredModels(null)}
             />
           ) : null}
-        </div>
+        </div>}
 
         <div className={SETTINGS_CONTROL_CLUSTER_CLASS}>
-          {form.models.map((model, index) => (
+          {!automaticPlaceholder && form.models.map((model, index) => (
             <CustomProviderModelRow
               key={model.row}
               model={model}
@@ -532,7 +532,7 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
                 ...previous,
                 models: previous.models.map((entry, rowIndex) => rowIndex === index ? { ...entry, type: imageGeneration ? 'image' : 'chat' } : entry),
               }))}
-              onRemove={form.models.length > 1 ? () => {
+              onRemove={discovery || form.models.length > 1 ? () => {
                 setForm((prev) => ({
                   ...prev,
                   models: prev.models.filter((_, rowIndex) => rowIndex !== index),
@@ -545,11 +545,10 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
         <Button
           type="button"
           variant="outline"
-          size="xs"
-          className="!font-normal"
+          size="sm"
           onClick={() => {
             const row = createModelRow();
-            setForm((prev) => ({ ...prev, models: [...prev.models, row] }));
+            setForm((prev) => ({ ...prev, models: automaticPlaceholder ? [row] : [...prev.models, row] }));
             setModelErrors((prev) => [...prev, {}]);
             setExpandedRows((previous) => new Set([...previous, row.row]));
           }}
@@ -575,7 +574,7 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
                     value={header.key}
                     onChange={(event) => setHeader(index, 'key', event.target.value)}
                     placeholder={t('settings.providers.page.custom.headers.keyPlaceholder')}
-                    className="mt-1 h-8 rounded-md px-3 font-mono text-xs"
+                    className="mt-1 font-mono text-xs"
                     aria-label={t('settings.providers.page.custom.headers.keyLabel')}
                   />
                   {headerErrors[index]?.key ? (
@@ -590,7 +589,7 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
                     value={header.value}
                     onChange={(event) => setHeader(index, 'value', event.target.value)}
                     placeholder={t('settings.providers.page.custom.headers.valuePlaceholder')}
-                    className="mt-1 h-8 rounded-md px-3 font-mono text-xs"
+                    className="mt-1 font-mono text-xs"
                     aria-label={t('settings.providers.page.custom.headers.valueLabel')}
                   />
                   {headerErrors[index]?.value ? (
@@ -605,7 +604,6 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
                 className={SETTINGS_ICON_BUTTON_CLASS}
                 disabled={form.headers.length <= 1}
                 onClick={() => {
-                  if (form.headers.length <= 1) return;
                   setForm((prev) => ({
                     ...prev,
                     headers: prev.headers.filter((_, rowIndex) => rowIndex !== index),
@@ -622,8 +620,7 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
         <Button
           type="button"
           variant="outline"
-          size="xs"
-          className="!font-normal"
+          size="sm"
           onClick={() => {
             setForm((prev) => ({ ...prev, headers: [...prev.headers, createHeaderRow()] }));
             setHeaderErrors((prev) => [...prev, {}]);
@@ -634,9 +631,9 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
       </SettingsSection>
 
       {!remote && <Collapsible open={certificateOpen} onOpenChange={setCertificateOpen}>
-        <CollapsibleTrigger className="-mx-2 mt-8 w-auto justify-start gap-1.5">
+        <CollapsibleTrigger className="oc-control-focus focus-visible:ring-0 hover:bg-transparent [&_svg]:hover:text-foreground -mx-2 mt-8 w-auto justify-start gap-1.5">
           <span className={SETTINGS_SECTION_TITLE_CLASS}>{t('settings.providers.page.custom.tls.title')}</span>
-          <Icon name={certificateOpen ? 'arrow-up-s' : 'arrow-down-s'} className="h-4 w-4 text-muted-foreground" />
+          <Icon name="arrow-down-s" className={cn('size-4 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none', !certificateOpen && '-rotate-90 rtl:rotate-90')} />
         </CollapsibleTrigger>
         <CollapsibleContent className={`${SETTINGS_FIELDS_STACK_CLASS} pt-3`}>
           <p className={SETTINGS_HELPER_CLASS}>{t('settings.providers.page.custom.tls.description')}</p>
@@ -648,7 +645,7 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
               value={form.tls?.cert ?? ''}
               onChange={(event) => setTls('cert', event.target.value)}
               placeholder={t('settings.providers.page.custom.tls.cert.placeholder')}
-              className="h-8 rounded-md px-3 font-mono text-xs"
+              className="font-mono text-xs"
               aria-invalid={Boolean(err.tlsCert)}
               aria-label={t('settings.providers.page.custom.tls.cert.label')}
             />
@@ -662,7 +659,7 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
               value={form.tls?.key ?? ''}
               onChange={(event) => setTls('key', event.target.value)}
               placeholder={t('settings.providers.page.custom.tls.key.placeholder')}
-              className="h-8 rounded-md px-3 font-mono text-xs"
+              className="font-mono text-xs"
               aria-invalid={Boolean(err.tlsKey)}
               aria-label={t('settings.providers.page.custom.tls.key.label')}
             />
@@ -677,7 +674,7 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
               value={form.tls?.passphrase ?? ''}
               onChange={(event) => setTls('passphrase', event.target.value)}
               placeholder={t('settings.providers.page.custom.tls.passphrase.placeholder')}
-              className="h-8 rounded-md px-3 font-mono text-xs"
+              className="font-mono text-xs"
               aria-label={t('settings.providers.page.custom.tls.passphrase.label')}
             />
           </SettingsStackedField>
@@ -686,29 +683,25 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
 
       <div className="flex flex-wrap items-center gap-2 py-4">
         {onCancel ? (
-          <Button type="button" variant="outline" size="xs" className="!font-normal" onClick={onCancel} disabled={busy}>
+          <Button type="button" variant="ghost" onClick={onCancel} disabled={busy}>
             {t('settings.providers.page.custom.actions.back')}
           </Button>
         ) : null}
         {onDisconnect ? (
-          <Button
+          <BusyButton
             type="button"
             variant="destructive"
-            size="xs"
-            className="!font-normal"
             onClick={() => void onDisconnect()}
-            disabled={busy}
+            busy={busy}
           >
             {t('settings.providers.page.actions.disconnect')}
-          </Button>
+          </BusyButton>
         ) : null}
-        <Button type="submit" size="xs" className="!font-normal" disabled={busy || unsupportedReference}>
-          {busy
-            ? t('settings.providers.page.actions.saving')
-            : isEdit
+        <BusyButton type="submit" busy={busy} pending={busy} disabled={unsupportedReference}>
+          {isEdit
               ? t('settings.providers.page.custom.actions.update')
               : t('settings.providers.page.custom.actions.save')}
-        </Button>
+        </BusyButton>
       </div>
     </form>
   );

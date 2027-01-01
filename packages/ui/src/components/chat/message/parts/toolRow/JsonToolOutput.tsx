@@ -2,6 +2,7 @@ import React from 'react';
 import { cn } from '@/lib/utils';
 import { HighlightedCode } from '@/components/code/HighlightedCode';
 import { useUIStore } from '@/stores/useUIStore';
+import { PRESSED_CLASS } from '@/components/ui/action-toolbar';
 import { Button } from '@/components/ui/button';
 import { tryParseJsonOutput, unwrapTextBlocks } from '../../toolRenderers';
 import { JsonTreeViewer } from '@/components/ui/JsonTreeViewer';
@@ -30,13 +31,14 @@ export const JsonToolOutput: React.FC<{
     const textOutput = jsonViewMode === 'summary' ? unwrapTextBlocks(jsonResult.data) : null;
 
     return (
-        <div className="relative w-full min-w-0">
+        <div className="relative w-full min-w-0 min-h-6">
             <div className="absolute inset-e-0 top-0 z-10 flex items-center gap-1">
                 <HoverTooltip label={t('chat.toolPart.showNavigableJson')}>
                     <Button
                         variant="ghost"
                         size="icon"
-                        className={cn('h-6 w-6 rounded-md text-muted-foreground hover:text-foreground', jsonViewMode === 'summary' && 'bg-[var(--interactive-selection)] text-[var(--interactive-selection-foreground)]')}
+                        className={cn('h-6 w-6', jsonViewMode === 'summary' && PRESSED_CLASS)}
+                        aria-pressed={jsonViewMode === 'summary'}
                         onClick={(event) => handleJsonViewChange('summary', event)}
                         onPointerDown={(event) => event.stopPropagation()}
                         aria-label={t('chat.toolPart.showNavigableJson')}
@@ -48,7 +50,8 @@ export const JsonToolOutput: React.FC<{
                     <Button
                         variant="ghost"
                         size="icon"
-                        className={cn('h-6 w-6 rounded-md text-muted-foreground hover:text-foreground', jsonViewMode === 'formatted' && 'bg-[var(--interactive-selection)] text-[var(--interactive-selection-foreground)]')}
+                        className={cn('h-6 w-6', jsonViewMode === 'formatted' && PRESSED_CLASS)}
+                        aria-pressed={jsonViewMode === 'formatted'}
                         onClick={(event) => handleJsonViewChange('formatted', event)}
                         onPointerDown={(event) => event.stopPropagation()}
                         aria-label={t('chat.toolPart.showFormattedJson')}
@@ -60,7 +63,8 @@ export const JsonToolOutput: React.FC<{
                     <Button
                         variant="ghost"
                         size="icon"
-                        className={cn('h-6 w-6 rounded-md text-muted-foreground hover:text-foreground', jsonViewMode === 'raw' && 'bg-[var(--interactive-selection)] text-[var(--interactive-selection-foreground)]')}
+                        className={cn('h-6 w-6', jsonViewMode === 'raw' && PRESSED_CLASS)}
+                        aria-pressed={jsonViewMode === 'raw'}
                         onClick={(event) => handleJsonViewChange('raw', event)}
                         onPointerDown={(event) => event.stopPropagation()}
                         aria-label={t('chat.toolPart.showRawJson')}
@@ -72,13 +76,12 @@ export const JsonToolOutput: React.FC<{
             </div>
             {jsonViewMode === 'summary' ? (
                 textOutput !== null ? (
-                    <div className="typography-code pe-12 text-muted-foreground">
+                    <div className="typography-code pe-28 text-muted-foreground">
                         <HighlightedCode
                             language="text"
                             code={textOutput}
                             style={TOOL_COLLAPSED_CUSTOM_STYLE}
                             codeStyle={CODE_TAG_PROPS.style}
-                            wrap
                         />
                     </div>
                 ) : (
@@ -91,13 +94,12 @@ export const JsonToolOutput: React.FC<{
                     maxHeight="400px"
                 />
             ) : (
-                <div className="typography-code pe-12 text-muted-foreground">
+                <div className="typography-code pe-28 text-muted-foreground">
                     <HighlightedCode
                         language="json"
                         code={renderedOutput}
                         style={TOOL_COLLAPSED_CUSTOM_STYLE}
                         codeStyle={CODE_TAG_PROPS.style}
-                        wrap
                     />
                 </div>
             )}

@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 
 import { dict as enDict } from './messages/en';
+import { studioQualityI18n } from './messages/studio-quality.i18n';
+import { LOCALES } from './runtime';
 import { getCustomizableShortcutActions } from '@/lib/shortcuts';
 import { dict as esDict } from './messages/es';
 import { dict as deDict } from './messages/de';
@@ -195,6 +197,16 @@ describe('i18n dictionaries', () => {
     }
   });
 
+  // The work panel wraps the cost split only at this separator; without it the line cannot break.
+  test('the session cost split has one separator between its two amounts in every locale', () => {
+    for (const [locale, dictionary] of Object.entries(localeDictionaries)) {
+      const amounts = dictionary['chat.workStatus.cost.breakdown']
+        .split(' · ')
+        .map((part) => part.match(/\{\w+\}/g));
+      expect({ locale, amounts }).toEqual({ locale, amounts: [['{session}'], ['{subagents}']] });
+    }
+  });
+
   test('telemetry translations retain the numeric token placeholders', () => {
     for (const dictionary of Object.values(localeDictionaries)) {
       expect(dictionary['chat.workStatus.telemetry.tokens.inOut']).toContain('{input}');
@@ -218,6 +230,25 @@ describe('i18n dictionaries', () => {
     }
   });
 
+  test('a draft change and running checks have distinct labels in every locale', () => {
+    for (const [locale, dictionary] of Object.entries(localeDictionaries)) {
+      const draft = dictionary['sessions.sidebar.group.change.status.draft'].trim();
+      const running = dictionary['sessions.sidebar.group.pr.status.checksRunning'].trim();
+      expect(draft).toBeTruthy();
+      expect(running).toBeTruthy();
+      expect(draft.toLocaleLowerCase(locale)).not.toBe(running.toLocaleLowerCase(locale));
+    }
+  });
+
+  test('chat quote jump action is translated in every locale', () => {
+    const key = 'chat.message.context.jumpToUserMessage';
+    expect(enDict[key]).toBe('Jump to the user message');
+    for (const [locale, dictionary] of Object.entries(localeDictionaries)) {
+      expect(dictionary[key]).toBeTruthy();
+      if (locale !== 'en') expect(dictionary[key]).not.toBe(enDict[key]);
+    }
+  });
+
   test('steered message waiting label is translated without ellipses in every locale', () => {
     const key = 'chat.messageBody.status.waitingForAgent';
     expect(enDict[key]).toBe('Waiting for the agent');
@@ -230,9 +261,23 @@ describe('i18n dictionaries', () => {
     }
   });
 
+  test('studioQualityI18n covers all locales in key parity and has zero intersection with upstream en.ts', () => {
+    const upstreamKeys = new Set(Object.keys(enDict));
+    const studioEnKeys = Object.keys(studioQualityI18n.en).sort();
+
+    expect(Object.keys(studioQualityI18n).sort()).toEqual([...LOCALES].sort());
+    for (const [locale, dictionary] of Object.entries(studioQualityI18n)) {
+      expect(Object.keys(dictionary).sort()).toEqual(studioEnKeys);
+      expect(locale in localeDictionaries).toBe(true);
+    }
+
+    const overlapping = studioEnKeys.filter((key) => upstreamKeys.has(key));
+    expect(overlapping).toEqual([]);
+  });
+
   test('app management keys are translated with matching placeholders in all 17 locales', () => {
-    expect(enDict['studio.stage.data']).toBe('App management');
-    expect(zhCnDict['studio.stage.data']).toBe('应用管理');
+    expect(studioQualityI18n.en['studio.stage.data']).toBe('App management');
+    expect(studioQualityI18n['zh-CN']['studio.stage.data']).toBe('应用管理');
 
     const translatableKeys = [
       'studio.stage.data',
@@ -305,12 +350,12 @@ describe('i18n dictionaries', () => {
     const extractPlaceholders = (text: string): string[] =>
       [...(text.match(/\{\w+\}/g) ?? [])].sort();
 
-    for (const [locale, dictionary] of Object.entries(localeDictionaries)) {
+    for (const [locale, dictionary] of Object.entries(studioQualityI18n)) {
       for (const key of translatableKeys) {
         expect(`${locale} ${key} present: ${Boolean(dictionary[key])}`).toBe(`${locale} ${key} present: true`);
-        expect(extractPlaceholders(dictionary[key])).toEqual(extractPlaceholders(enDict[key]));
+        expect(extractPlaceholders(dictionary[key])).toEqual(extractPlaceholders(studioQualityI18n.en[key]));
         if (locale !== 'en') {
-          expect(`${locale} ${key} translated: ${dictionary[key] !== enDict[key]}`).toBe(`${locale} ${key} translated: true`);
+          expect(`${locale} ${key} translated: ${dictionary[key] !== studioQualityI18n.en[key]}`).toBe(`${locale} ${key} translated: true`);
         }
       }
       expect(dictionary['studio.appMgmt.dbEngine.postgresql']).toBe('PostgreSQL');

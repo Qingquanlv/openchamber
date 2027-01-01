@@ -49,7 +49,6 @@ const { useConsumeHostedInitialPrompt } = await import('@/hooks/useHostedInitial
 const { usePreviewIframeNavigation } = await import('@/hooks/useAppStudioPreviewBridge');
 const { useAppStudioStore } = await import('@/stores/useAppStudioStore');
 const { HostedAppSwitcher, HostedSidebarFooterNav, HostedStudioTitlebarControls } = await import('./HostedAppSwitcher');
-const { SessionSwitcherDropdown } = await import('@/components/session/SessionSwitcherDropdown');
 const { useGlobalSessionsStore } = await import('@/stores/useGlobalSessionsStore');
 const { useProjectsStore } = await import('@/stores/useProjectsStore');
 const { HostedNewView } = await import('./HostedNewView');
@@ -191,7 +190,7 @@ describe('HostCapabilities & Hosted Studio', () => {
     const { useAccountStoreConnection } = await import('@/hooks/useAccountStoreConnection');
     const { useAccountConsentRequest } = await import('@/hooks/useAccountConsentRequest');
     const { useReceivedPagesStore } = await import('@/components/chat/sharePages/received/receivedPagesStore');
-    const { useWaitingAnswersStore } = await import('@/components/chat/sharePages/waitingAnswersStore');
+    const { useSentPagesStore } = await import('@/components/chat/sharePages/sentPagesStore');
     const disabled = document.createElement('meta');
     disabled.name = 'app-studio-disabled-services';
     disabled.content = 'accounts shared-pages';
@@ -218,7 +217,7 @@ describe('HostCapabilities & Hosted Studio', () => {
       await flushUi();
       expect(paths.filter((path) => services.has(path))).toEqual([]);
       expect(useReceivedPagesStore.getState().turnedOff).toBe(true);
-      expect(useWaitingAnswersStore.getState().turnedOff).toBe(true);
+      expect(useSentPagesStore.getState().turnedOff).toBe(true);
     } finally {
       disabled.remove();
     }
@@ -578,54 +577,6 @@ describe('HostCapabilities & Hosted Studio', () => {
       menu?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     });
     expect(shortcutRegistry.isSuspended()).toBe(false);
-  });
-
-  test('Studio history searches beyond the ten recent sessions and clears the filter on close', async () => {
-    const previousSessions = useGlobalSessionsStore.getState();
-    const previousProjects = useProjectsStore.getState();
-    const sessions = Array.from({ length: 13 }, (_, index) => ({
-      id: 'ses_' + index,
-      title: index === 12 ? 'Review inventory' : index === 11 ? 'Coupon rules' : 'Order ' + index,
-      parentID: index === 12 ? 'ses_1' : undefined,
-      directory: '/workspace', projectID: 'project', cost: 0,
-      tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
-      time: { created: 20 - index, updated: 20 - index },
-    }));
-    const open = async (value: boolean) => act(async () => useUIStore.getState().setSessionDropdownOpen(value));
-    try {
-      useProjectsStore.setState({ projects: [{ id: 'project', path: '/workspace' }] });
-      useGlobalSessionsStore.getState().applySnapshot(sessions, []);
-      useGlobalSessionsStore.setState({ loadSessions: async () => ({ activeSessions: sessions, archivedSessions: [] }) });
-      await act(async () => {
-        root?.render(
-          <I18nProvider>
-            <SessionSwitcherDropdown variant="studio"><button type="button">History</button></SessionSwitcherDropdown>
-          </I18nProvider>,
-        );
-      });
-      await open(true);
-      const results = () => document.querySelectorAll('[data-switcher-item-id]');
-      expect(results().length).toBe(10);
-      expect(document.querySelector('[cmdk-list]')?.textContent).not.toContain('Coupon rules');
-      const input = document.querySelector<HTMLInputElement>('[cmdk-input]');
-      const search = async (text: string) => act(async () => {
-        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, text);
-        input?.dispatchEvent(new Event('input', { bubbles: true }));
-      });
-      await search('COUPON');
-      expect(results().length).toBe(1);
-      expect(results()[0]?.textContent).toContain('Coupon rules');
-      await search('inventory');
-      expect(results().length).toBe(1);
-      expect(results()[0]?.getAttribute('data-switcher-item-id')).toBe('ses_12');
-      await open(false);
-      await open(true);
-      expect(results().length).toBe(10);
-    } finally {
-      await open(false);
-      useGlobalSessionsStore.setState(previousSessions, true);
-      useProjectsStore.setState(previousProjects, true);
-    }
   });
 
   test('HostedNewView project picker switches between existing projects and New Project creation', async () => {

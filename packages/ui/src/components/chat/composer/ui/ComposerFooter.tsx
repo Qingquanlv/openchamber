@@ -2,9 +2,7 @@
 import type { SourceControlProvider } from '@/lib/api/types';
 import React from 'react';
 
-import { MobileStudioChatContext } from '@/components/app-studio/host/mobileStudio';
 import { SessionGoalButton, SessionGoalObjectiveCounter } from '@/components/chat/SessionGoalButton';
-import { SessionGoalDialog } from '@/components/chat/SessionGoalDialog';
 import { ComposerDictation } from '@/components/dictation/ComposerDictation';
 import { Icon } from '@/components/icon/Icon';
 import type { GuestAttachItem } from '@/hooks/useGuestSurfaces';
@@ -30,8 +28,6 @@ const MemoComposerDictation = React.memo(ComposerDictation);
 
 interface ComposerFooterProps {
     isMobile: boolean;
-    foldTools: boolean;
-    goalArmed: boolean;
     isVSCode: boolean;
     sessionId: string | null;
     directory?: string;
@@ -99,13 +95,10 @@ function OpenCodeStartupNote({ className }: { className?: string }) {
 }
 
 function ComposerFooterView(props: ComposerFooterProps) {
-    const mobileStudio = React.useContext(MobileStudioChatContext);
     const { t } = useI18n();
     const shortcutOverrides = useUIStore((state) => state.shortcutOverrides);
     const {
         isMobile,
-        foldTools,
-        goalArmed,
         isVSCode,
         sessionId: currentSessionId,
         directory,
@@ -159,42 +152,13 @@ function ComposerFooterView(props: ComposerFooterProps) {
     const dictationEnabled = useConfigStore((state) => state.dictationEnabled);
     const [dictationSupported] = React.useState(() => !isVSCodeRuntime() && isDictationCaptureSupported());
     const showDictation = dictationEnabled && dictationSupported;
-    const [goalSessionId, setGoalSessionId] = React.useState<string | null>(null);
-    const toolStatus = foldTools ? [
-        permissionMode !== 'ask' ? t(`chat.chatInput.permissionMode.${permissionMode}`) : null,
-        goalArmed ? t('studio.composer.goalReady') : null,
-    ].filter(Boolean).join(' · ') || undefined : undefined;
-
-    const secondaryActions = (
-        <>
-            <PermissionAutoAcceptButton
-                footerIconButtonClass={footerIconButtonClass}
-                iconSizeClass={iconSizeClass}
-                isInteractive={isPermissionAutoAcceptInteractive}
-                modesLock={permissionModesLock}
-                permissionMode={permissionMode}
-                handlePermissionModeCycle={onCyclePermissionMode}
-                inMenu={foldTools}
-                withTooltip={!isMobile}
-            />
-            {!isBtw ? <SessionGoalButton
-                sessionId={currentSessionId}
-                directory={directory}
-                draftOpen={newSessionDraftOpen}
-                footerIconButtonClass={footerIconButtonClass}
-                iconSizeClass={iconSizeClass}
-                onManageFromMenu={foldTools ? () => setGoalSessionId(currentSessionId) : undefined}
-                withTooltip={!isMobile}
-            /> : null}
-        </>
-    );
 
     return (
         <div
             className={cn(
                 'bg-transparent flex-shrink-0',
                 footerPaddingClass,
-                !isMobile && !isVSCode && 'pe-2',
+                !isMobile && !isVSCode && 'pe-[9px]',
                 isMobile && 'h-12 pe-3.5',
                 isMobile ? 'flex items-center gap-x-1.5' : cn('flex items-center justify-between', footerGapClass)
             )}
@@ -203,7 +167,6 @@ function ComposerFooterView(props: ComposerFooterProps) {
                 borderBottomRightRadius: chatInputRadius,
             }}
             data-chat-input-footer="true"
-            data-studio-tools={foldTools || undefined}
             data-dictation-chain={isMobile ? undefined : 'true'}
         >
             {isMobile ? (
@@ -224,8 +187,22 @@ function ComposerFooterView(props: ComposerFooterProps) {
                                 onOpenGuestAttach={onOpenGuestAttach}
                                 filesOnly={isBtw}
                             />
-                            {!mobileStudio && secondaryActions}
-                            {!mobileStudio && !isBtw ? <SessionGoalObjectiveCounter length={messageLength} /> : null}
+                            <PermissionAutoAcceptButton
+                                footerIconButtonClass={footerIconButtonClass}
+                                iconSizeClass={iconSizeClass}
+                                isInteractive={isPermissionAutoAcceptInteractive}
+                                modesLock={permissionModesLock}
+                                permissionMode={permissionMode}
+                                handlePermissionModeCycle={onCyclePermissionMode}
+                            />
+                            {!isBtw ? <SessionGoalButton
+                                sessionId={currentSessionId}
+                                directory={directory}
+                                draftOpen={newSessionDraftOpen}
+                                footerIconButtonClass={footerIconButtonClass}
+                                iconSizeClass={iconSizeClass}
+                            /> : null}
+                            {!isBtw ? <SessionGoalObjectiveCounter length={messageLength} /> : null}
                         </div>
                         <div className="flex items-center min-w-0 gap-x-1 justify-end">
                             {waitingForOpenCode ? <OpenCodeStartupNote /> : null}
@@ -279,16 +256,27 @@ function ComposerFooterView(props: ComposerFooterProps) {
                             attachGuests={attachGuests}
                             onOpenGuestAttach={onOpenGuestAttach}
                             filesOnly={isBtw}
-                            menuTools={foldTools ? secondaryActions : undefined}
-                            toolStatus={toolStatus}
                         />
-                        {!foldTools ? secondaryActions : null}
-                        {foldTools && currentSessionId && currentSessionId === goalSessionId ? (
-                            <SessionGoalDialog open onOpenChange={(open) => { if (!open) setGoalSessionId(null); }} sessionId={currentSessionId} directory={directory} />
-                        ) : null}
+                        <PermissionAutoAcceptButton
+                            footerIconButtonClass={footerIconButtonClass}
+                            iconSizeClass={iconSizeClass}
+                            isInteractive={isPermissionAutoAcceptInteractive}
+                                modesLock={permissionModesLock}
+                            permissionMode={permissionMode}
+                            handlePermissionModeCycle={onCyclePermissionMode}
+                            withTooltip
+                        />
+                        {!isBtw ? <SessionGoalButton
+                            sessionId={currentSessionId}
+                            directory={directory}
+                            draftOpen={newSessionDraftOpen}
+                            footerIconButtonClass={footerIconButtonClass}
+                            iconSizeClass={iconSizeClass}
+                            withTooltip
+                        /> : null}
                         {!isBtw ? <SessionGoalObjectiveCounter length={messageLength} /> : null}
                     </div>
-                    <div className={cn('flex items-center flex-1 justify-end', foldTools && 'min-w-0', isVSCode ? cn(footerGapClass, 'md:gap-x-3') : 'gap-x-2')} data-dictation-chain="true">
+                    <div className={cn('flex items-center flex-1 justify-end', isVSCode ? cn(footerGapClass, 'md:gap-x-3') : 'gap-x-2')} data-dictation-chain="true">
                         {waitingForOpenCode ? <OpenCodeStartupNote className="flex-shrink-0" /> : null}
                         {parallelRun ? <MemoModelControls className={cn('flex-1 min-w-0')} agentOnly /> : isBtw ? <ModelControls className={cn('flex-1 min-w-0 justify-end')} sessionId={modelSessionId ?? null} selection={btwSelection} rememberVariantPicks={false} modelSelectorOpen={btwModelSelectorOpen} onModelSelectorOpenChange={onBtwModelSelectorOpenChange} /> : pinnedSelection ? <ModelControls className={cn('flex-1 min-w-0 justify-end')} sessionId={currentSessionId} selection={pinnedSelection} rememberVariantPicks /> : <MemoModelControls className={cn('flex-1 min-w-0 justify-end')} onRunInParallel={onRunInParallel} />}
                         {!isBtw ? <MemoComposerDictation

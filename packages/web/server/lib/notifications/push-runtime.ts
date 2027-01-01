@@ -1,5 +1,6 @@
+import { isMissingFileError } from '../shared/file-errors.js';
 import { sessionKeyFor, withHashedSessionKeys } from './session-key.js';
-import { hasStatusCode, isJsonObject, isMissingFile, isNumber, isSessionRecords, isString } from './inputs.js';
+import { hasStatusCode, isJsonObject, isNumber, isSessionRecords, isString } from './inputs.js';
 import type { JsonValue, PushSettings, SessionRecords } from './contracts.js';
 import type { UpdateSettingsFromDisk } from '../settings/settings-write-queue.js';
 import { beforePushDeadline } from './push-deadline.js';
@@ -20,6 +21,7 @@ interface PushSubscription {
 
 interface UiVisibility {
   visible: boolean;
+  desktopActive: boolean;
   updatedAt: number;
   platform: string | undefined;
 }
@@ -113,7 +115,7 @@ export const createPushRuntime = (deps: PushDependencies) => {
 
       return { version: PUSH_SUBSCRIPTIONS_VERSION, subscriptionsBySession };
     } catch (error) {
-      if (isMissingFile(error)) {
+      if (isMissingFileError(error)) {
         return { version: PUSH_SUBSCRIPTIONS_VERSION, subscriptionsBySession: {} };
       }
       console.warn('Failed to read push subscriptions file:', error);
@@ -130,10 +132,7 @@ export const createPushRuntime = (deps: PushDependencies) => {
     const result = persistPushSubscriptionsLock.then(async () => {
       await fsPromises.mkdir(path.dirname(PUSH_SUBSCRIPTIONS_FILE_PATH), { recursive: true });
       const current = await readPushSubscriptionsFromDisk();
-      const next = mutate({
-        version: PUSH_SUBSCRIPTIONS_VERSION,
-        subscriptionsBySession: current.subscriptionsBySession || {},
-      });
+      const next = mutate(current);
       await writePushSubscriptionsToDisk(next);
       return next;
     });
@@ -198,7 +197,7 @@ export const createPushRuntime = (deps: PushDependencies) => {
     const now = Date.now();
 
     await persistPushSubscriptionUpdate((current) => {
-      const subsBySession = { ...(current.subscriptionsBySession || {}) };
+      const subsBySession = { ...current.subscriptionsBySession };
       const record = subsBySession[sessionKey];
       const existing = Array.isArray(record) ? record : [];
 
@@ -233,7 +232,7 @@ export const createPushRuntime = (deps: PushDependencies) => {
     await ensurePushInitialized();
 
     await persistPushSubscriptionUpdate((current) => {
-      const subsBySession = { ...(current.subscriptionsBySession || {}) };
+      const subsBySession = { ...current.subscriptionsBySession };
       const record = subsBySession[sessionKey];
       const existing = Array.isArray(record) ? record : [];
       const filtered = existing.filter((entry) => isJsonObject(entry) && isString(entry.endpoint) && entry.endpoint !== endpoint);
@@ -252,7 +251,7 @@ export const createPushRuntime = (deps: PushDependencies) => {
     await ensurePushInitialized();
 
     await persistPushSubscriptionUpdate((current) => {
-      const subsBySession = { ...(current.subscriptionsBySession || {}) };
+      const subsBySession = { ...current.subscriptionsBySession };
       for (const [token, entries] of Object.entries(subsBySession)) {
         if (!Array.isArray(entries)) continue;
         const filtered = entries.filter((entry) => isJsonObject(entry) && isString(entry.endpoint) && entry.endpoint !== endpoint);
@@ -268,7 +267,7 @@ export const createPushRuntime = (deps: PushDependencies) => {
 
   const removePushDevicesOfSessions = async (sessionKeys: string[], keep: Set<string>) => {
     await persistPushSubscriptionUpdate((current) => {
-      const subsBySession = { ...(current.subscriptionsBySession || {}) };
+      const subsBySession = { ...current.subscriptionsBySession };
       const endpoints = new Set<string | undefined>(
         sessionKeys.flatMap((key) => normalizePushSubscriptions(subsBySession[key]).map((entry) => entry.endpoint)),
       );
@@ -313,11 +312,11 @@ export const createPushRuntime = (deps: PushDependencies) => {
     }
   };
 
-  const sendPushToAllUiSessions = async <Payload>(payload: Payload, options: { requireNoSse?: boolean } & PushDeadline = {}) => {
+  const sendPushToAllUiSessions = async <Payload>(payload: Payload, options: { requireNoSse?: boolean; suppressMobilePushWhileDesktopActive?: boolean } & PushDeadline = {}) => {
     const requireNoSse = options.requireNoSse === true;
     const store = await readPushSubscriptionsFromDisk();
     const invalidSessionKeys = await getInvalidSessionKeys();
-    const sessions = store.subscriptionsBySession || {};
+    const sessions = store.subscriptionsBySession;
     const subscriptionsByEndpoint = new Map<string, PushSubscription>();
 
     for (const [sessionKey, record] of Object.entries(sessions)) {
@@ -334,7 +333,9 @@ export const createPushRuntime = (deps: PushDependencies) => {
 
     const sent = await Promise.all(Array.from(subscriptionsByEndpoint.values()).map(async (sub) => {
       if (requireNoSse) {
-        const suppressed = isMobilePlatform(sub.platform) ? isAnyInteractiveClientVisible() : isAnyUiVisible();
+        const suppressed = isMobilePlatform(sub.platform)
+          ? isAnyInteractiveClientVisible(options.suppressMobilePushWhileDesktopActive)
+          : isAnyUiVisible();
         if (suppressed) return false;
       }
       return sendPushToSubscription(sub, payload, options);
@@ -345,7 +346,7 @@ export const createPushRuntime = (deps: PushDependencies) => {
   const MOBILE_PLATFORMS = new Set(['ios', 'android']);
   const isMobilePlatform = (platform: string | undefined) => platform !== undefined && MOBILE_PLATFORMS.has(platform);
 
-  const updateUiVisibility = (token: string, visible: boolean, platform?: string, clientId?: string) => {
+  const updateUiVisibility = (token: string, visible: boolean, platform?: string, clientId?: string, desktopActive?: boolean) => {
     if (!token) return;
     const now = Date.now();
     const clientKey = clientId ?? '';
@@ -357,7 +358,7 @@ export const createPushRuntime = (deps: PushDependencies) => {
     const existing = clients.get(clientKey);
     const nextPlatform = platform ? platform : existing?.platform;
     clients.delete(clientKey);
-    clients.set(clientKey, { visible: Boolean(visible), updatedAt: now, platform: nextPlatform });
+    clients.set(clientKey, { visible: Boolean(visible), desktopActive: desktopActive === true, updatedAt: now, platform: nextPlatform });
     if (clients.size > MAX_VISIBILITY_CLIENTS_PER_TOKEN) {
       const oldest = clients.keys().next().value;
       if (oldest !== undefined) clients.delete(oldest);
@@ -376,13 +377,12 @@ export const createPushRuntime = (deps: PushDependencies) => {
     return false;
   };
 
-  const isAnyInteractiveClientVisible = () => {
+  const isAnyInteractiveClientVisible = (includeDesktopActivity = false) => {
     pruneUiVisibility();
     for (const clients of uiVisibilityByToken.values()) {
       for (const state of clients.values()) {
-        if (state.visible === true && !isMobilePlatform(state.platform)) {
-          return true;
-        }
+        if (state.visible && !isMobilePlatform(state.platform)) return true;
+        if (includeDesktopActivity && state.platform === 'desktop' && state.desktopActive) return true;
       }
     }
     return false;

@@ -11,6 +11,7 @@ import express from 'express';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 
 import { SpaceError } from './errors.js';
+import { registerOpenChamberControlRoutes } from '../openchamber-control/routes.js';
 import { registerCommonRequestMiddleware, registerServerStatusRoutes } from '../server-frame/core-routes.js';
 import {
   classifySpacePath,
@@ -42,7 +43,7 @@ const startInside = async ({ password = TOKEN } = {}) => {
   const { createUiAuth } = await import('../ui-auth/ui-auth.js');
   const auth = createUiAuth({ password, readSettingsFromDiskMigrated: async () => ({}) });
   const seen = [];
-  const state = { logins: 0, refuseNext: 0, sseClosed: 0, sseRequests: [], sseResponses: [] };
+  const state = { logins: 0, refuseNext: 0, sseClosed: 0, sseRequests: [], sseResponses: [], secretAnswers: [] };
   const app = express();
   app.post('/auth/session', express.json(), (req, res) => {
     state.logins += 1;
@@ -70,6 +71,15 @@ const startInside = async ({ password = TOKEN } = {}) => {
     const chunks = [];
     req.on('data', (chunk) => chunks.push(chunk));
     req.on('end', () => res.json({ raw: Buffer.concat(chunks).toString('utf8') }));
+  });
+  registerOpenChamberControlRoutes(app, {
+    controlService: {
+      execute: async (action, input) => ({ action, input }),
+      answerSecret: async (input) => {
+        state.secretAnswers.push({ callId: input.callId, keys: Object.keys(input).sort() });
+        return { status: 'answered' };
+      },
+    },
   });
   app.get('/api/event', (req, res) => {
     state.sseRequests.push(req);
@@ -100,6 +110,7 @@ const startInside = async ({ password = TOKEN } = {}) => {
     res.setHeader('set-cookie', 'planted=1; Path=/');
     res.json({ ok: true });
   });
+  app.get('/api/version', (_req, res) => res.json({ status: 'ok', runtime: 'space', compatibility: { apiVersion: 1, minClientApiVersion: 1, capabilities: ['api.session-revert-conversation-only.v1'] } }));
   app.get('/api/session/:id', (req, res) => res.json({ id: req.params.id }));
   app.all('/api/redirect', (_req, res) => {
     res.setHeader('location', '/api/session/host-session');
@@ -156,7 +167,7 @@ const startHost = async (dispatcher, { commonMiddleware = false, preserveDirecto
     });
   }
   app.use(dispatcher.validateDirectoryHeaders);
-  registerServerStatusRoutes(app, { express, process, openchamberVersion: 'test', runtimeName: 'web', getHealthSnapshot: () => ({}) });
+  registerServerStatusRoutes(app, { process, openchamberVersion: 'test', runtimeName: 'web', getHealthSnapshot: () => ({}) });
   if (commonMiddleware) {
     registerCommonRequestMiddleware(app, { express, skipBodyParsing: isSpaceRequest });
   }
@@ -246,6 +257,9 @@ describe('space routes and directories', () => {
 
   it('sorts the paths inside by rule', () => {
     expect(classifySpacePath('/api/config/settings')).toBe('host_only');
+    // Settings' environment variables and saved secrets are the host's, never a space's.
+    expect(classifySpacePath('/api/environment')).toBe('host_only');
+    expect(classifySpacePath('/api/Environment/projects/path_repo')).toBe('host_only');
     expect(classifySpacePath('/api/provider')).toBe('host_only');
     expect(classifySpacePath('/api/projects/abc/icon')).toBe('host_only');
     // Tracker routes read with the host's tracker tokens, under either name.
@@ -494,6 +508,80 @@ describe('space dispatcher', () => {
     expect(inside.seen).toHaveLength(6);
   });
 
+  it('delivers lead control requests and their JSON body to the space named by the UI', async () => {
+    await start({ host: { commonMiddleware: true } });
+    const directory = `/spaces/${ID}/repo`;
+    for (const body of [
+      { action: 'lead.overview', input: { sessionId: 'ses_lead' } },
+      { action: 'lead.readBrief', input: { sessionId: 'ses_lead' } },
+      { action: 'lead.answer', input: { sessionId: 'ses_lead', messageId: 'msg_reply', add: ['q@1'] } },
+    ]) {
+      const response = await fetch(host.url('/api/openchamber/control'), {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-opencode-directory': encodeURIComponent(directory),
+          'x-opencode-directory-encoding': 'uri',
+        },
+        body: JSON.stringify(body),
+      });
+      expect(response.status, body.action).toBe(200);
+      expect(await response.json()).toEqual(body);
+    }
+  });
+
+  describe('secret card answers', () => {
+    const spaceHeaders = { 'content-type': 'application/json', 'x-opencode-directory': encodeURIComponent(`/spaces/${ID}/repo`), 'x-opencode-directory-encoding': 'uri' };
+    const plainHttp = { 'x-forwarded-proto': 'http' };
+    const typedAnswers = [
+      { sessionId: 'ses_space', callId: 'call_value', value: 'fixture-not-a-secret' },
+      { sessionId: 'ses_space', callId: 'call_values', values: { API_TOKEN: 'fixture-not-a-secret' }, remember: [], save: [], saveGlobally: [], saved: [] },
+    ];
+
+    it('refuses a typed answer for a space over plain HTTP from another computer, without asking the space', async () => {
+      await start({ host: { commonMiddleware: true } });
+      const routes = [
+        [host.url('/api/openchamber/secret/answer'), spaceHeaders],
+        [host.url(`/api/spaces/${ID}/openchamber/secret/answer`), { 'content-type': 'application/json' }],
+        [host.url('/api/OpenChamber/Secret/Answer/'), spaceHeaders],
+      ];
+      for (const [url, headers] of routes) {
+        for (const body of typedAnswers) {
+          const response = await fetch(url, { method: 'POST', headers: { ...headers, ...plainHttp }, body: JSON.stringify(body) });
+          expect(response.status, `${url} ${body.callId}`).toBe(403);
+          expect(await response.json()).toMatchObject({ code: 'insecure_connection' });
+        }
+      }
+      const unreadable = await fetch(host.url('/api/openchamber/secret/answer'), { method: 'POST', headers: { ...spaceHeaders, ...plainHttp }, body: '{"value":' });
+      expect(unreadable.status).toBe(400);
+      expect(inside.seen).toHaveLength(0);
+      expect(inside.state.secretAnswers).toHaveLength(0);
+    });
+
+    it('carries an answer without a value into the space over plain HTTP, and a typed one over a local connection or through an HTTPS proxy', async () => {
+      await start({ host: { commonMiddleware: true } });
+      const send = (body, extra = {}) => fetch(host.url('/api/openchamber/secret/answer'), { method: 'POST', headers: { ...spaceHeaders, ...extra }, body: JSON.stringify(body) });
+      const httpsProxy = {
+        'x-real-ip': '192.168.1.20',
+        'x-forwarded-for': '192.168.1.20',
+        'x-forwarded-proto': 'https',
+        'x-forwarded-host': 'openchamber.example',
+        'cf-connecting-ip': '192.168.1.20',
+        'true-client-ip': '192.168.1.20',
+      };
+      expect((await send({ sessionId: 'ses_space', callId: 'call_decline', declined: true }, plainHttp)).status).toBe(200);
+      expect((await send({ sessionId: 'ses_space', callId: 'call_saved', values: {}, remember: [], save: [], saveGlobally: [], saved: ['API_TOKEN'] }, plainHttp)).status).toBe(200);
+      expect((await send(typedAnswers[0])).status).toBe(200);
+      expect((await send({ ...typedAnswers[0], callId: 'call_proxied' }, httpsProxy)).status).toBe(200);
+      expect(inside.state.secretAnswers).toEqual([
+        { callId: 'call_decline', keys: ['callId', 'declined', 'sessionId'] },
+        { callId: 'call_saved', keys: ['callId', 'remember', 'save', 'saveGlobally', 'saved', 'sessionId', 'values'] },
+        { callId: 'call_value', keys: ['callId', 'sessionId', 'value'] },
+        { callId: 'call_proxied', keys: ['callId', 'sessionId', 'value'] },
+      ]);
+    });
+  });
+
   it('applies the route rules to a request addressed by its directory', async () => {
     await start();
     const directory = encodeURIComponent(`/spaces/${ID}/repo`);
@@ -596,7 +684,8 @@ describe('space dispatcher', () => {
   });
 
   it('answers 404 for a space the runtime does not list, and finds one that appears', async () => {
-    await start();
+    let clock = Date.now();
+    await start({ now: () => clock });
     for (const spaceId of [OTHER, 'not-an-id', 'A1B2C3D4E5F6']) {
       const response = await fetch(host.url(`/api/spaces/${spaceId}/echo`));
       expect(response.status, spaceId).toBe(404);
@@ -605,13 +694,14 @@ describe('space dispatcher', () => {
     expect(transport.calls.connect).toBe(0);
 
     transport.ids.push(OTHER);
-    await new Promise((resolve) => { setTimeout(resolve, 600); });
+    clock += 600;
     const found = await fetch(host.url(`/api/spaces/${OTHER}/echo`));
     expect(found.status).toBe(200);
   });
 
   it('never calls a space gone while a place could not be asked, and serves the ones it lists', async () => {
-    await start();
+    let clock = Date.now();
+    await start({ now: () => clock });
     transport.failure = new SpaceError('docker_command_failed', 'Cannot connect to the Docker daemon');
     const unknown = await fetch(host.url(`/api/spaces/${OTHER}/echo`));
     expect(unknown.status).toBe(502);
@@ -620,7 +710,7 @@ describe('space dispatcher', () => {
     expect((await fetch(host.url(`/api/spaces/${ID}/echo`))).status).toBe(200);
 
     transport.failure = null;
-    await new Promise((resolve) => { setTimeout(resolve, 600); });
+    clock += 600;
     const gone = await fetch(host.url(`/api/spaces/${OTHER}/echo`));
     expect(gone.status).toBe(404);
     expect(await gone.json()).toMatchObject({ code: 'space_not_found' });
@@ -793,6 +883,21 @@ describe('space dispatcher', () => {
     const again = await fetch(host.url(`/api/spaces/${ID}/echo?again=1`));
     expect(again.status).toBe(200);
     expect(await again.json()).toMatchObject({ url: '/api/echo?again=1' });
+  });
+
+  it('forwards /api/spaces/<id>/version to the space server rather than answering from the host', async () => {
+    await start({ host: { commonMiddleware: true } });
+    const hostVersion = await fetch(host.url('/api/version'));
+    expect(hostVersion.status).toBe(200);
+    expect((await hostVersion.json()).compatibility.capabilities).not.toContain('api.session-revert-conversation-only.v1');
+
+    const spaceVersion = await fetch(host.url(`/api/spaces/${ID}/version`));
+    expect(spaceVersion.status).toBe(200);
+    expect(await spaceVersion.json()).toMatchObject({
+      runtime: 'space',
+      compatibility: { capabilities: ['api.session-revert-conversation-only.v1'] },
+    });
+    expect(inside.seen.map((entry) => entry.url)).toContain('/version');
   });
 
   it('keeps the space token out of every answer and every log line when the login fails', async () => {

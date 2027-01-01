@@ -6,11 +6,12 @@ import { containedMkdirPath, containedRenamePaths, isPathWithinRoot } from './wo
 import { redactGitText } from '../git/redaction.js';
 import { resolveByteRange } from './byte-range.js';
 import { registerTextFileRoutes } from './text-file-routes.js';
-import { registerRemovalRoutes } from './removal-routes.js';
+import { registerRemovalRoutes, type RemovalRouteDependencies } from './removal-routes.js';
 import { readTextFile } from './text-read.js';
 import { injectPreviewBridge } from './preview-bridge.js';
+import { setPreviewHeaders, setRawFileHeaders } from './file-response-headers.js';
 import { registerRevealRoutes } from './reveal-routes.js';
-import { createWorkspaceFileNameIndex } from './workspace-file-names.js';
+import { registerFindByNameRoute } from './find-by-name-route.js';
 import { runCommandInDirectory, type CapturedCommandResult, type CommandOptions } from './exec-command.js';
 import { createFsSearchRuntime, createGitCheckIgnoreTimeoutMs, listGitIgnoredNames, listUntrackedFolders, readIgnoredFoldersWithin } from './search.js';
 import { createExecJobStore, type CommandResult } from './exec-jobs.js';
@@ -60,7 +61,6 @@ const isOptionalFileMiss = (value: unknown): value is { code: string } => {
 };
 const isErrorObject = (value: unknown): value is { code?: unknown; uploadTooLarge?: unknown } =>
   Boolean(value && typeof value === 'object');
-const isCallable = (value: unknown): value is (...args: never[]) => void => typeof value === 'function';
 
 interface DirectoryNormalizer {
   (value: string): string;
@@ -69,7 +69,7 @@ interface DirectoryNormalizer {
 const isBoxedString = (value: unknown): value is { trim(): string } =>
   Object.prototype.toString.call(value) === '[object String]';
 
-export interface FsRouteDependencies {
+export interface FsRouteDependencies extends Pick<RemovalRouteDependencies, 'resolveProjectDirectory' | 'openCodeSharesFilesystem'> {
   os: Pick<typeof nodeOs, 'homedir'>;
   path: typeof nodePath;
   fsPromises: typeof nodeFsPromises;
@@ -78,11 +78,6 @@ export interface FsRouteDependencies {
   platform?: NodeJS.Platform;
   crypto: Pick<Crypto, 'randomUUID'>;
   normalizeDirectoryPath: DirectoryNormalizer;
-  resolveProjectDirectory: (req: Request) => Promise<{
-    directory: string | null;
-    requestedDirectory?: string | null;
-    error?: string | null;
-  }>;
   buildAugmentedPath: () => string;
   resolveGitBinaryForSpawn: () => string;
   resolveRipgrepBinary?: () => Promise<string | null>;
@@ -112,30 +107,11 @@ interface WorkspaceContextOptions extends Omit<WorkspacePathOptions, 'baseDirect
 }
 
 interface PreviewRoot { base: string; readRoot: string }
-interface DirectoryStatResult { path: string; isDirectory: boolean; realPath?: string }
-interface OutsideFileGrant {
-  canonicalPath: string;
-  base: string;
-  scopes: Set<string>;
-  expiresAt: number;
-}
-
+interface DirectoryStatResult { path: string; isDirectory: boolean; realPath?: string; fileId?: string }
 const OUTSIDE_FILE_GRANT_TTL_MS = 10 * 60 * 1000;
-
-const outsideFileGrants = new Map<string, OutsideFileGrant>();
-
-const pruneOutsideFileGrants = () => {
-  const now = Date.now();
-  for (const [token, grant] of outsideFileGrants.entries()) {
-    if (!grant || grant.expiresAt <= now) {
-      outsideFileGrants.delete(token);
-    }
-  }
-};
 
 const PREVIEW_GRANT_IDLE_TTL_MS = 10 * 60 * 1000;
 const PREVIEW_GRANT_MAX_ENTRIES = 256;
-const PREVIEW_SANDBOX_POLICY = 'sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads';
 
 const createPreviewGrants = ({ crypto = globalThis.crypto, now = () => Date.now() }: {
   crypto?: Pick<Crypto, 'randomUUID'>; now?: () => number;
@@ -187,17 +163,13 @@ const sendOsPermissionDenied = (res: Response, message: string) => (
 );
 
 export const mintOutsideFileGrant = async (targetPath: string, {
-  scopes = ['stat', 'read', 'raw'],
   fsPromises = nodeFsPromises,
-  path = nodePath,
   crypto = globalThis.crypto,
 }: {
-  scopes?: string[];
   fsPromises?: Pick<typeof nodeFsPromises, 'realpath' | 'stat'>;
-  path?: typeof nodePath;
   crypto?: Pick<Crypto, 'randomUUID'>;
 } = {}) => {
-  const raw = isStringInput(targetPath) ? targetPath.trim() : '';
+  const raw = targetPath.trim();
   if (!raw) {
     throw new Error('Path is required');
   }
@@ -206,31 +178,14 @@ export const mintOutsideFileGrant = async (targetPath: string, {
   if (!stats.isFile()) {
     throw new Error('Outside file grants require a file path');
   }
-  pruneOutsideFileGrants();
-  const token = isCallable(crypto?.randomUUID)
-    ? crypto.randomUUID()
-    : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-  const normalizedScopes = new Set(
-    (Array.isArray(scopes) ? scopes : [])
-      .filter((scope) => isStringInput(scope) && scope.trim())
-      .map((scope) => scope.trim())
-  );
-  if (normalizedScopes.size === 0) {
-    normalizedScopes.add('read');
-  }
-  const grant = {
-    canonicalPath,
-    base: path.dirname(canonicalPath),
-    scopes: normalizedScopes,
-    expiresAt: Date.now() + OUTSIDE_FILE_GRANT_TTL_MS,
-  };
-  outsideFileGrants.set(token, grant);
   return {
     path: canonicalPath,
-    outsideFileGrant: token,
-    expiresAt: grant.expiresAt,
+    outsideFileGrant: crypto.randomUUID(),
+    expiresAt: Date.now() + OUTSIDE_FILE_GRANT_TTL_MS,
   };
 };
+
+const foldedPath = (value: string) => value.normalize('NFC').toLowerCase();
 
 const createCommandTimeoutMs = () => {
   const raw = Number(process.env.OPENCHAMBER_FS_EXEC_TIMEOUT_MS);
@@ -465,12 +420,14 @@ const deriveCloneDirectoryName = (remoteUrl: string) => {
   return match?.[1]?.trim() || '';
 };
 
+const keepTargetPath = (targetPath: WorkspaceContextOptions['targetPath'], path: WorkspaceContextOptions['path'], normalizeDirectoryPath: DirectoryNormalizer): DirectoryNormalizer => <Value>(value: Value) => (
+  value === targetPath && isStringInput(value) && path.isAbsolute(value)
+    ? value
+    : normalizeDirectoryPath(value)
+);
+
 const resolveReadPathFromContext = async ({ req, targetPath, resolveProjectDirectory, path, os, fsPromises, normalizeDirectoryPath, managedRoots, chatsRoots }: WorkspaceContextOptions): Promise<WorkspacePathResult> => {
-  const normalizeReadPath: DirectoryNormalizer = <Value>(value: Value) => (
-    value === targetPath && isStringInput(value) && path.isAbsolute(value)
-      ? value
-      : normalizeDirectoryPath(value)
-  );
+  const normalizeReadPath = keepTargetPath(targetPath, path, normalizeDirectoryPath);
   if (req.query?.allowOutsideWorkspace === 'true') {
     const normalized = normalizeReadPath(targetPath);
     if (!normalized || !isStringInput(normalized)) {
@@ -520,7 +477,7 @@ export const registerFsRoutes = (app: Application, dependencies: FsRouteDependen
   const chatsRoots = [...new Set([chatsRoot, path.join(openchamberUserConfigRoot, 'chats')])];
   const previewGrants = createPreviewGrants({ crypto });
   const realpathCache = createRealpathCache({ realpath: fsPromises.realpath.bind(fsPromises) });
-  const resolveWorkspaceTarget = (req: Request, targetPath: string) => resolveWorkspacePathFromContext({ fsPromises, req, targetPath, resolveProjectDirectory, path, os, normalizeDirectoryPath, managedRoots, chatsRoots });
+  const resolveWorkspaceTarget = (req: Request, targetPath: string) => resolveWorkspacePathFromContext({ fsPromises, req, targetPath, resolveProjectDirectory, path, os, normalizeDirectoryPath: keepTargetPath(targetPath, path, normalizeDirectoryPath), managedRoots, chatsRoots });
 
   const execJobs = createExecJobStore();
   const commandTimeoutMs = createCommandTimeoutMs();
@@ -820,18 +777,7 @@ export const registerFsRoutes = (app: Application, dependencies: FsRouteDependen
     }
   });
 
-  const workspaceFileNames = createWorkspaceFileNameIndex({ spawn: startGit, resolveGitBinary: resolveGitBinaryForSpawn });
-  app.get('/api/fs/find-by-name', async (req, res) => {
-    const name = isStringInput(req.query.name) ? req.query.name.trim() : '';
-    if (!name || name.length > 255 || name === '.' || name === '..' || /[/\\*?[\]:]/.test(name)) {
-      return res.status(400).json({ error: 'A plain file name is required' });
-    }
-    const project = await resolveProjectDirectory(req);
-    if (!project.directory) {
-      return res.status(400).json({ error: project.error || 'Active workspace is required' });
-    }
-    return res.json({ paths: await workspaceFileNames.find(project.directory, name) });
-  });
+  registerFindByNameRoute(app, { startGit, resolveGitBinaryForSpawn, resolveProjectDirectory });
 
   app.get('/api/fs/search', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -964,13 +910,14 @@ export const registerFsRoutes = (app: Application, dependencies: FsRouteDependen
     const results = await Promise.all(directoryPaths.map(async (directoryPath) => {
       try {
         const resolvedPath = path.resolve(normalizeDirectoryPath(directoryPath));
-        const stats = await whileReachable(resolvedPath, () => fsPromises.stat(resolvedPath));
+        const stats = await whileReachable(resolvedPath, () => fsPromises.stat(resolvedPath, { bigint: true }));
         if (!stats.isDirectory()) {
           return { path: directoryPath, isDirectory: false, reason: 'not-directory' };
         }
         const realPath = await whileReachable(resolvedPath, () => projectRealpath(resolvedPath)).catch(() => null);
         const result: DirectoryStatResult = { path: directoryPath, isDirectory: true };
         if (realPath) result.realPath = realPath;
+        if (stats.ino) result.fileId = `${stats.dev}:${stats.ino}`;
         return result;
       } catch (error) {
         if (errorFields(error)?.code === 'ENOENT' || errorFields(error)?.code === 'ENOTDIR') {
@@ -1098,6 +1045,41 @@ export const registerFsRoutes = (app: Application, dependencies: FsRouteDependen
     }
   });
 
+  const streamFile = async (req: Request, res: Response, canonicalPath: string, size: number, mimeType: string) => {
+    const range = resolveByteRange(req.headers?.range, size);
+    if (range.kind === 'unsatisfiable') {
+      res.setHeader('Content-Range', `bytes */${size}`);
+      return res.status(416).end();
+    }
+    res.type(mimeType);
+    if (size === 0) {
+      res.setHeader('Content-Length', '0');
+      return res.end();
+    }
+    const handle = await fsPromises.open(canonicalPath, 'r');
+    try {
+      const span = range.kind === 'range' ? range : { start: 0, end: size - 1 };
+      if (range.kind === 'range') {
+        res.status(206);
+        res.setHeader('Content-Range', `bytes ${span.start}-${span.end}/${size}`);
+      }
+      res.setHeader('Content-Length', String(span.end - span.start + 1));
+      const stream = handle.createReadStream({ start: span.start, end: span.end });
+      const onResponseClose = () => stream.destroy();
+      res.once('close', onResponseClose);
+      stream.once('close', () => res.removeListener('close', onResponseClose));
+      stream.on('error', (error) => {
+        console.error('Failed to stream file:', error);
+        res.destroy(error);
+      });
+      if (res.destroyed) stream.destroy();
+      else stream.pipe(res);
+    } catch (error) {
+      await handle.close();
+      throw error;
+    }
+  };
+
   app.get('/api/fs/raw', async (req, res) => {
     const filePath = isStringInput(req.query.path) ? req.query.path : '';
     if (!filePath) {
@@ -1132,57 +1114,9 @@ export const registerFsRoutes = (app: Application, dependencies: FsRouteDependen
       }
 
       const ext = path.extname(canonicalPath).toLowerCase();
-      const mimeType = FILE_MIME_MAP[ext] || 'application/octet-stream';
-
-      const download = req.query.download === 'true';
-      if (download) {
-        const fileName = path.basename(canonicalPath);
-        const asciiOnly = fileName.replace(/[^\p{ASCII}]/gu, '');
-        const fallback = asciiOnly || 'file';
-        const encoded = encodeURIComponent(fileName);
-        res.setHeader('Content-Disposition', `attachment; filename="${fallback}"; filename*=UTF-8''${encoded}`);
-      }
-
-      res.setHeader('Cache-Control', 'no-store');
-      res.setHeader('Referrer-Policy', 'no-referrer');
-      res.setHeader('Accept-Ranges', 'bytes');
-
-      const range = resolveByteRange(req.headers?.range, stats.size);
-      if (range.kind === 'unsatisfiable') {
-        res.setHeader('Content-Range', `bytes */${stats.size}`);
-        return res.status(416).end();
-      }
-      res.type(mimeType);
-      if (stats.size === 0) {
-        res.setHeader('Content-Length', '0');
-        return res.end();
-      }
-      const handle = await fsPromises.open(canonicalPath, 'r');
-      const span = range.kind === 'range' ? range : { start: 0, end: stats.size - 1 };
-      if (range.kind === 'range') {
-        res.status(206);
-        res.setHeader('Content-Range', `bytes ${span.start}-${span.end}/${stats.size}`);
-      }
-      res.setHeader('Content-Length', String(span.end - span.start + 1));
-      try {
-        const stream = handle.createReadStream({ start: span.start, end: span.end });
-        const onResponseClose = () => stream.destroy();
-        res.once('close', onResponseClose);
-        stream.once('close', () => res.removeListener('close', onResponseClose));
-        stream.on('error', (error) => {
-          console.error('Failed to stream raw file:', error);
-          res.destroy(error);
-        });
-        if (res.destroyed) {
-          stream.destroy();
-        } else {
-          stream.pipe(res);
-        }
-      } catch (error) {
-        await handle.close();
-        throw error;
-      }
-      return undefined;
+      const mimeType = ext === '.xhtml' ? 'application/xhtml+xml' : FILE_MIME_MAP[ext] || 'application/octet-stream';
+      setRawFileHeaders(res, mimeType, path.basename(canonicalPath), req.query.download === 'true');
+      return await streamFile(req, res, canonicalPath, stats.size, mimeType);
     } catch (error) {
       const err = error;
       if (isErrorObject(err) && err.code === 'ENOENT') {
@@ -1247,13 +1181,16 @@ export const registerFsRoutes = (app: Application, dependencies: FsRouteDependen
         path,
         os,
         normalizeDirectoryPath,
-        managedRoots,
+        managedRoots: [],
       });
       if (!resolved.ok) {
-        return res.status(400).json({ error: resolved.error });
+        return res.status(403).json({ error: 'File is outside preview read root' });
       }
 
       const canonicalPath = await fsPromises.realpath(resolved.resolved);
+      if (!isPathWithinRoot(canonicalPath, grant.readRoot, path, os)) {
+        return res.status(403).json({ error: 'File is outside preview read root' });
+      }
 
       const stats = await fsPromises.stat(canonicalPath);
       if (!stats.isFile()) {
@@ -1263,17 +1200,13 @@ export const registerFsRoutes = (app: Application, dependencies: FsRouteDependen
         return res.status(413).json({ error: 'File too large to serve' });
       }
 
-      const withinReadRoot = isPathWithinRoot(canonicalPath, grant.readRoot, path, os);
-      if (req.query?.inline === '1' && !withinReadRoot) return res.status(403).json({ error: 'File is outside preview read root' });
-      const ext = path.extname(canonicalPath).toLowerCase();
-      const mimeType = FILE_MIME_MAP[ext] || 'application/octet-stream';
-      const bytes = await fsPromises.readFile(canonicalPath);
-      const content = mimeType === 'text/html' ? injectPreviewBridge(bytes) : bytes;
-      res.setHeader('Cache-Control', 'no-store');
-      res.setHeader('X-Content-Type-Options', 'nosniff');
-      res.setHeader('Content-Security-Policy', PREVIEW_SANDBOX_POLICY);
-      if (withinReadRoot && !res.getHeader('Access-Control-Allow-Origin')) res.setHeader('Access-Control-Allow-Origin', 'null');
-      return res.type(mimeType).send(content);
+      const mimeType = FILE_MIME_MAP[path.extname(canonicalPath).toLowerCase()] || 'application/octet-stream';
+      setPreviewHeaders(res);
+      if (mimeType === 'text/html') {
+        return res.type(mimeType).send(injectPreviewBridge(await fsPromises.readFile(canonicalPath)));
+      }
+      res.setHeader('Accept-Ranges', 'bytes');
+      return await streamFile(req, res, canonicalPath, stats.size, mimeType);
     } catch (error) {
       const err = error;
       if (isErrorObject(err) && err.code === 'ENOENT') {
@@ -1288,12 +1221,12 @@ export const registerFsRoutes = (app: Application, dependencies: FsRouteDependen
   });
 
   registerTextFileRoutes(app, { fsPromises, path, os, resolveWorkspaceTarget, isOsPermissionError, sendOsPermissionDenied });
-  registerRemovalRoutes(app, { fsPromises, path, os, chatsRoots, resolveWorkspaceTarget, resolveProjectDirectory, isOsPermissionError, sendOsPermissionDenied, listUntrackedFolders: (directory) => listUntrackedFolders(startGit, resolveGitBinaryForSpawn(), directory, gitCheckIgnoreTimeoutMs) });
+  registerRemovalRoutes(app, { fsPromises, path, os, chatsRoots, resolveWorkspaceTarget, resolveProjectDirectory, openCodeSharesFilesystem: dependencies.openCodeSharesFilesystem, isOsPermissionError, sendOsPermissionDenied, listUntrackedFolders: (directory) => listUntrackedFolders(startGit, resolveGitBinaryForSpawn(), directory, gitCheckIgnoreTimeoutMs) });
 
   app.post('/api/fs/upload', async (req, res) => {
-    const filePath = isStringInput(req.query?.path) ? req.query.path.trim() : '';
+    const filePath = isStringInput(req.query?.path) ? req.query.path : '';
     const overwrite = req.query?.overwrite === 'true';
-    if (!filePath) {
+    if (!filePath.trim()) {
       return res.status(400).json({ error: 'Path is required' });
     }
     if (!String(req.headers?.['content-type'] || '').toLowerCase().startsWith('application/octet-stream')) {
@@ -1448,7 +1381,9 @@ export const registerFsRoutes = (app: Application, dependencies: FsRouteDependen
           throw error;
         }),
       ]);
-      if (destinationStats && (destinationStats.dev !== sourceStats.dev || destinationStats.ino !== sourceStats.ino)) {
+      const isSameFile = destinationStats && destinationStats.dev === sourceStats.dev && destinationStats.ino === sourceStats.ino
+        && foldedPath(renamePaths.sourcePath) === foldedPath(renamePaths.destinationPath);
+      if (destinationStats && !isSameFile) {
         return res.status(409).json({ error: 'Destination path already exists', reason: 'already-exists' });
       }
 

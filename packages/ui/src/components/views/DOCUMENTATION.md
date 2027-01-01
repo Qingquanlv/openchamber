@@ -92,6 +92,21 @@ stores own durable state and shared caches.
   sent right after the write races the watcher and answers "not found", which
   the catalog used to show as a failed connection.
 
+- Parts of an integration install and uninstall one by one, so the installed state
+  changes midway. The control that started the operation keeps its progress until
+  the whole operation ends. An install with a null `componentKey` covers the
+  whole integration.
+
+### Controls that change in place
+
+- An archive row's date reserves the width of the two actions that replace it, and
+  a folder's delete button takes the place of its count, so titles do not move.
+  A row being restored keeps its spinner visible after the pointer leaves.
+- Find bars reserve the width of the "no matches" text, so the arrows stay under
+  the pointer while the count changes.
+- A plan's load or save error sits on the title's line, so a failed save does not
+  push the document down.
+
 ### Settings navigation and tracker reads
 
 - Mobile Settings seeds deep-link handling from the mount-time slug. Reopening
@@ -257,10 +272,18 @@ wherever the pointer is, and while it is held at the editor's top or bottom
 edge, or past it, the editor scrolls and the range follows. The click that
 ends a drag lands on whatever the pointer ended over, so each view's
 click-outside handler skips it (`isDragReleaseClick`) and the range stays.
+The drag ends on `pointerup` or the left button's `mouseup`, whichever comes first after the
+press: a touch tap sends its `mousedown` only after `pointerup`, and the
+comment field stays closed until the drag ends.
+
+`FilesView` keeps unfinished line, whole-file and selected-code comments per
+file until Attach or Cancel, also after the view closes. Lifetime and chat
+scoping are described in [comments](../comments/DOCUMENTATION.md).
 
 A text selection in the `FilesView` editor gets a Comment action from
 `comments/useCodeSelectionComment.tsx`: `useFileComments` passes the Files
-view's visibility as the scope that closes the action when it changes.
+view's visibility as the scope that closes the action when it changes, and no
+path while the view is hidden, so a waiting comment does not reopen over it.
 `useFileEditorExtensions` adds the stable extension to the editor, so a scope
 change does not reconfigure the editor.
 
@@ -274,7 +297,7 @@ A render that rebuilds the rows or the annotations takes the open comment field 
 
 ### Why a line comment follows its code and not its line number
 
-A pending comment in `FilesView` and `PierreDiffViewer`, the open field and a saved unsent one, is stored with its line numbers, and an agent's write shifts the lines under it. `useInlineCommentController` finds the lines again each time the content changes (`lib/commentAnchor.ts`): by the text of the commented lines, with the line before and after them telling repeated code apart. It writes the new numbers to the draft store, so the card, the composer row and the prompt all show where the comment is now. When the code is gone the comment stays by a neighbour that survived, the draft carries `changedCode`, the card says so, and the prompt quotes both the code the comment was written on and the code there now.
+A pending comment in `FilesView` and `PierreDiffViewer`, the open field and a saved unsent one, is stored with its line numbers, and an agent's write shifts the lines under it. `useInlineCommentController` finds the lines again each time the content changes (`lib/commentAnchor.ts`): by the text of the commented lines, with the line before and after them telling repeated code apart. A blank line is found by those two lines alone. In `FilesView` the comment boxes are placed again once this search is done (`anchoredSource`), so a box always stands under the line its comment is saved for. It writes the new numbers to the draft store, so the card, the composer row and the prompt all show where the comment is now. When the code is gone the comment stays by a neighbour that survived, the draft carries `changedCode`, the card says so, and the prompt quotes both the code the comment was written on and the code there now.
 
 The search needs only what the draft already stores, so it works after a restart and for a file that changed while it was closed. Mapping old line numbers to new ones through a diff of the two versions was rejected for that reason: it needs the old text at the moment of the change, which a closed file or a patch-only diff does not have.
 
@@ -323,9 +346,12 @@ A Changes tab opened without a scope (the context rail, multirun) stores
 `diffScope: null`, and `DiffView` opens it on Branch whenever the Branch scope
 is offered, else on the working tree. The Branch scope is offered whenever the
 checked-out branch has a comparison base (chosen, the open pull request's, the
-one it was created from, or the default branch; never the branch itself), so a
-repository without a remote gets it from the reflog and the default branch
-does not get it at all. The default follows the branch until the person picks a scope,
+one it was created from, or the default branch; automatic bases are never the
+branch itself or its own remote-tracking copy, while an explicit choice may
+name that copy), so a repository without a remote gets it from the reflog and
+the default branch does not get it at all. A tab whose stored scope is Branch
+also offers it while another ref can be chosen by hand, including the branch's
+own remote-tracking copy. The default follows the branch until the person picks a scope,
 which is persisted on the tab; coercing a default Branch view back to the
 working tree is not persisted either. Such a tab starts on Branch and shows
 the base being resolved until the base is known; it moves to the working tree
@@ -336,7 +362,10 @@ view take the same base for a new pull request, for updates and for the
 target Re-integrate commits starts on (`useBranchPullRequestBase`): a base
 chosen for the branch, its open pull request's target, or the parent the
 server recorded or detected (a lower layer of a stack, the branch a restack
-landed on), and the worktree's own guess only when none of those answers. The Git view,
+landed on), and the worktree's own guess only when none of those answers. A
+chosen base naming the branch itself, such as its own remote-tracking copy,
+is skipped when choosing a pull request target, so the open pull request's
+target or detected parent still wins. The Git view,
 Changes, mobile Changes and Walkthrough each ask for the branch's pull request
 themselves (`hooks/useBranchPullRequestRequest.ts`) while shown: the base
 prefers its target, and the Git header's pull request chip reads the same
@@ -444,8 +473,9 @@ Changes and the walkthrough search their whole changeset from one bar
 (`diffFind/`). Cmd/Ctrl+F opens it through the `find_in_file` registration,
 which declines while the surface is hidden, while another surface's text field
 holds focus, and for a key pressed inside another element marked
-`data-find-surface` (Files carries it too); Files, the Markdown preview and the
-chat composer then keep the key. A Cmd/Ctrl-click on a word opens the bar on
+`data-find-surface` (Files carries it too) or anywhere in another context panel,
+whose tabs and header sit outside its surface; Files, the Markdown preview and
+the chat composer then keep the key, whichever registered first. A Cmd/Ctrl-click on a word opens the bar on
 that word and lands on the next occurrence after the clicked one, told apart by
 side, since a deletion and an addition row can share a line number and offset.
 
@@ -462,8 +492,15 @@ one at a time while the bar is open, but on the local scopes the first one asks
 answer while their revision holds; a failed batch, a path it leaves out, or a
 runtime without `getGitDiffs` (VS Code) falls back to the file's own read. The
 batch reader forgets a rejected request so the next read can retry it. The
-range and turn scopes already hold their diffs and read nothing new. While
-files are still being read the total reads `12+`. The active match is followed by what it
+range and turn scopes already hold their diffs and read nothing new.
+
+Find keeps the fetched context when ignoring whitespace in an expanded file.
+It searches whitespace-only pairs as context, using each side's own line and
+character positions. A file revision or context-mode change removes stale
+matches immediately, and a read invalidated by that change cannot publish
+results even if the same context mode is selected again.
+
+While files are still being read the total reads `12+`. The active match is followed by what it
 points at, so a file landing or re-read ahead of it does not move the view. A read that fails is counted in the bar
 and read again the next time the bar opens, so one unreadable file never turns
 into a silent zero. A file Git no longer has, or a folder it keeps as one row,
@@ -594,9 +631,14 @@ re-renders every row.
 The Files editor's row (`renderFileToolbar`, an `ActionToolbar`) has the actions
 the open file's type allows, the same in every mode. The row itself keeps save
 state, the mode toggle (and HTML annotation), find and comment on the file;
-go to line, symbols, line wrap, read aloud, the file's own actions
-(open in app, copy contents, copy path, download) and auto-save live in "More
-actions". With every action on the row it ran to a dozen icons, most of them
+go to line, symbols, line wrap, read aloud, the exports and auto-save live in
+"More actions". The menu has two parts separated by a line: what depends on the
+file's type (go to line, symbols, line wrap, read aloud, the exports, auto
+save), then what every file has (open in desktop app, reveal in the file
+manager, copy path, copy file contents, save file, rename, delete).
+Rename and delete open the same dialogs as the file tree, because a file the
+tree does not list, such as a gitignored one, has only this menu. With every
+action on the row it ran to a dozen icons, most of them
 rarely used (maintainer, 2026-10-28). A tool the current mode cannot run opens
 the source editor first: go to line from a preview switches to the editor and
 opens the field there. Find in a Markdown preview searches the preview. A
@@ -727,8 +769,9 @@ On desktop, a file missing from the turn diff opens Changed if the fresh
 status from its repository still lists it. If that status succeeds and
 omits the file, the chip opens the file in the editor. A file inside a project
 that is not a repository also opens in the editor after discovery finds no
-repository holding it. Unknown or failed discovery, a failed status read and
-a file outside the project keep the Changed path. Both editor paths use
+repository holding it. A file outside the project (another folder, a temporary
+script) has no repository to ask and opens read-only at once. Unknown or failed
+discovery and a failed status read keep the Changed path. All editor paths use
 `files/openChangedFileWithoutRepository.ts`. The open checks the file with a stat first, since the
 optional read answers a deleted file with an empty success: a deleted file
 shows the not-found toast, an empty one opens. The read belongs to the click
@@ -741,12 +784,11 @@ Picking Last turn by hand clears the historical selection and shows the newest
 turn, empty or not. The phone's Changes surface (`apps/MobileChangesSurface.tsx`)
 opens the selected turn's file diff when a repository holds it. When the status
 read for the directory succeeds and the working list still has no entry, the
-phone opens a file inside the chip's session folder itself, scoped to that
-folder, and brings the Files surface forward: a project that is no repository
-and a repository-owned file the working list misses (a committed file) land
-there. A failed status read, failed repository discovery in a project that is no
-repository (its Retry stays reachable), a file outside the session folder and a file the
-open refuses end on the working-tree Changes list. The status answer and the
+phone opens the file itself, scoped to the chip's session folder, and brings
+the Files surface forward: a project that is no repository, a repository-owned
+file the working list misses (a committed file) and a file outside the project
+land there. A failed status read, failed repository discovery in a project that is no
+repository (its Retry stays reachable) and a file the open refuses end on the working-tree Changes list. The status answer and the
 file read belong to the tap that started them: a newer tap, hiding or leaving
 Changes, or picking a scope or repository drops them without a tab, toast or
 switch to Files; an iPad side panel counts as hidden once it starts closing.
@@ -1006,6 +1048,14 @@ group picked while browsing does not carry into it. Group counts during a
 search come from the search, and are absent without an exact total. The phone
 keeps its group chips while searching, for the same narrowing.
 
+### Why group counts keep their owner lookup between answers
+
+Every search answer brings a new count map. `archive/bucketCounts.ts` builds
+the folder-to-project lookup from all sessions, projects and worktrees once,
+on the first match it has to place, and keeps it while those stay the same.
+An empty answer is zero in every group without that scan; an answer without an
+exact total is unknown, not zero.
+
 ### Why the group column narrows a search and not a filter in the field
 
 The column is already on screen and already means "this group". A second
@@ -1114,7 +1164,24 @@ ask for the two versions apart from their patches: `useGitComparison.fetchVersio
 reads them from `GET /api/git/range-file-versions` or from the change request
 route with `binary=true`. A provider that ignores the flag, as an extension
 provider may, answers text that is no data URL, and the diff keeps the binary
-placeholder.
+placeholder. A changed image in a branch, commit or pull request comparison takes
+the same route: its patch only says the files differ, so `useDiffViewComparisons`
+asks `fetchVersions` for it and shows both versions, as the working tree does
+through `getFileDiff`. An image keeps its patch when the read fails or a side is
+missing that its status (`A`, `D`) does not explain; an office document without a
+`data:` URL keeps the placeholder. The routes that label
+stored bytes `application/octet-stream` get the image's media type back in the
+app, which an SVG needs to draw.
+
+### Why a pull request's images are matched by blob id and not by head SHA
+
+The patch and the versions are two reads, and the pull request can move between
+them. Not every provider names the head its patch was cut from, but a Git patch
+names both blobs on its `index` line, and `/api/walkthrough/pr-file` answers the
+blob ids of the bytes it read. `fetchVersions` refuses an image whose ids differ,
+and the diff keeps the patch. GitLab's rebuilt patch has no `index` line, so its
+images stay on the patch. An SVG left on its text patch refuses to expand collapsed
+context in a pull request: the full text is a later read nothing ties to that patch.
 
 ## What a surface does while its zone animates
 
@@ -1125,7 +1192,7 @@ frames, so the heavy part waits for the end or is spread over frames.
 ### Why the stacked diff list mounts entries in batches or near the viewport
 
 An 88-file change took a 100 to 120 ms frame when all entries mounted together.
-Smaller lists spread that one-time cost over frames. At 1,000 files and above,
+Smaller lists spread that one-time cost over frames. At 40 files and above,
 mounting every full entry can exhaust renderer memory even if every file is
 collapsed. The list keeps lightweight rows for scroll and keyboard navigation
 and mounts full entries near the viewport or while their state is in use.

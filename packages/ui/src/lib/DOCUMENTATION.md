@@ -43,7 +43,8 @@ Tailwind puts every `hover:` style behind `@media (hover: hover)`, and Chromium 
 
 - Desktop and relay streams use `runtimeFetch`, preserving instance headers and aborting on unsubscribe or runtime change.
 - Web and hosted mobile retain EventSource. Capacitor retains its header-aware fetch path. VS Code does not open the server-only stream.
-- The stream asks the server for a heartbeat interval in `heartbeat` (milliseconds): 25 s, or 30 s on a mobile surface (`isMobileSurfaceRuntime`), and treats it as dead after two silent intervals (50 s, 60 s on a phone).
+- A terminal lifecycle notice identifies the host with empty properties or a single upstream with its host-assigned `spaceId` or `nodeId`. The observer uses it only to request an authoritative listing.
+- The stream asks the server for a heartbeat interval in `heartbeat` (milliseconds): 25 s, or 30 s on a mobile surface (`isMobileSurfaceRuntime`) and over the relay, where a heartbeat is a billed message, and treats it as dead after two silent intervals (50 s or 60 s).
 
 ## Decisions
 
@@ -131,7 +132,7 @@ It is already a dependency, but importing it into the chat's eager graph adds 87
 
 ## Ownership
 
-`nativeNotifications.ts` removes the Android and iOS apps' delivered banners for sessions the user has seen, without waiting for the server's clearing push. The desktop shell clears its own through Electron IPC (`desktop.ts`); a browser has no delivered list. `notification-store.ts` checks `nativeSessionBannersAvailable` before it computes any session ids, so web, desktop, VS Code and hosted mobile do no native-only work.
+`nativeNotifications.ts` removes the Android and iOS apps' delivered banners for sessions the user has seen, without waiting for the server's clearing push. The desktop shell clears its own through Electron IPC (`macDesktop.ts`); a browser has no delivered list. `notification-store.ts` checks `nativeSessionBannersAvailable` before it computes any session ids, so web, desktop, VS Code and hosted mobile do no native-only work.
 
 ## Invariants
 
@@ -180,6 +181,10 @@ The drag's own `pointerdown` handlers have run by the window's bubble phase, so 
 
 WSLg reports a press and release as `mouse` and the motion between them as a primary `pen` with another `pointerId`. Pointer capture is per id, so the pen motion never reaches a grip that captured the mouse, and a per-drag fix would also need window listeners in every handler, about fifteen of them including the terminal. The relay fixes all of them and any drag added later.
 
+# Focus outline of large areas
+
+`pointerFocus.ts` is installed once per window by each app entry, like the pen relay. An area that takes focus as a whole (a transcript, a panel, a diff) spreads `FOCUS_REGION`, and its outline then shows only when the focus did not start with a press inside it. Controls stay out: after a click their outline shows which one the keys will act on. For the reasons see `components/chat/column/DOCUMENTATION.md`.
+
 # Shared library contracts
 
 ## Ownership
@@ -214,11 +219,13 @@ The library owns shared session metadata readers, runtime transport and credenti
 ### Runtime transport and credentials
 
 - Active-server routes use `runtimeFetch`; explicit candidate probes, app-bundled assets, external origins and data/blob reads use `fetchBypassingRuntimeBridge`. Candidate probes keep their supplied URL and credentials even when another runtime or relay is active.
+- Git mutations pass a visit guard with a server-relative route. The transport checks the guard after preparing credentials, and resolves the route again if the same server changed transport. It sends direct requests past the generic fetch bridge so a second header preparation cannot retarget them. Ordinary startup reads keep their existing routing.
 - An HTTP 401 requires a debounced `/auth/session` confirmation before session expiry is announced because provider credentials can fail through the same proxy. Login and pairing refusals are excluded. Live streams wait for restored authentication, and focus revalidation shares one throttle without periodic polling.
 - Runtime URL resolution retains the configured subpath and drops saved address query and fragment data. Repeated `URLSearchParams` keys remain repeated; plain-object query values override by key.
 - `authenticatedAsset` and `assetWithUrlToken` attach a URL auth token only to a URL the active runtime owns: its API origin, its realtime or local proxy origin, and the page origin. An absolute asset URL on any other origin is returned unchanged, because that host must not learn the token.
 - A space directory travels in query or directory headers, including when a caller otherwise names it only in the body. Caller headers remain intact, and the server rejects conflicting directory identities. Header normalization waits until non-Latin-1 values can be encoded; encoded directory hints carry an explicit marker.
 - Custom credentials never follow redirects outside their configured address. Relay requests use the same routing and auth as direct requests, while external URLs use the network. Forwarding an existing `Request` preserves stream bodies without reconstructing a request that needs a duplex option.
+- Direct HTTP uploads that request progress pass the `Blob` to `XMLHttpRequest`. The browser reads the file and reports bytes sent. XHR follows redirects automatically, so requests with custom runtime headers stay on fetch with `redirect: 'error'`. VS Code keeps its fetch bridge. Relay reports bytes as it sends chunks.
 - In-flight coalescing shares only overlapping allowlisted GETs and returns independent response clones. Its key includes directory headers; streams and requests with signals stay independent so cancellation cannot affect another reader. Entries disappear on settlement, and direct and relay transports share this policy.
 - Fetches captured for a retired runtime use their captured transport and never resolve through the active runtime's replacement bridge. Read ownership survives a transport change within one instance, but not an instance switch away and back.
 - Runtime keys use normalized bare-origin spelling and cache only against unchanged raw inputs. Disconnected keys own no persisted client state; VS Code's bridge-only `url:default` is its connected identity. Relay activation precedes token minting because the mint itself needs the tunnel.
@@ -228,6 +235,7 @@ The library owns shared session metadata readers, runtime transport and credenti
 - Rollback remains assigned to its creating runtime. Disconnected owners retain failed cleanup for their next connection without polling.
 - Pairing redeems one one-time secret over the first working transport. Relay trust pins a public P-256 key, retains no private JWK members, preserves endpoint paths, and never persists the one-time infrastructure grant.
 - Desktop host probes check an unauthenticated server identity before sending credentials to a learned LAN address because DHCP can assign it to another machine. HTTPS addresses remain unchanged by LAN discovery; empty discovery cannot erase the stored address.
+- `switchRuntimeEndpoint` closes the relay tunnel unless the call carries a relay descriptor. `keepRelay` is the one exception, for a call that only replaces the credential: the tunnel stays when the address and runtime key are both unchanged, and closes as usual otherwise. A relay runtime's address is the page's own origin, so without its tunnel every request lands on the desktop shell, which answers 503. Callers must ask for it; an address-and-key match alone does not keep the tunnel, because a deliberate move from relay to a direct address may keep both.
 - Relay-capable desktop hosts boot the local UI and race a short direct head start against relay fallback. A late identity-checked direct success changes transport under the same runtime key; an explicit target wins over the default host.
 - Relay probes span transient tunnel reconnects within one total deadline and stop on terminal refusal. Successful callers may take ownership of the live tunnel; other results close it. Displayed latency measures a request on the established tunnel, excluding handshake cost.
 - Host status outlives the switcher and publishes immutable snapshots. Per-host generations and explicit switch results supersede older probes, each answer publishes independently, and only an authoritative configured-host list removes statuses. Snapshots carry which hosts have a probe in flight; a background recheck marks its hosts pending without counting as probing and without marking the cached result stale for a switch, so a periodic recheck neither locks the Refresh control nor turns an instant switch into a check dialog.
@@ -263,6 +271,13 @@ The library owns shared session metadata readers, runtime transport and credenti
 - Memory badges compare entry timestamps against per-scope device marks. Viewing one project's memory cannot acknowledge another's, and newly learned and rewritten entries retain distinct badges.
 
 ### Files, Git and interaction
+
+- Video poster extraction samples the opening frame and up to four later
+  frames when the opening is dark. It stops after a seek to 90% of a short
+  clip and keeps the last frame if all samples are dark. A timeout or decode
+  failure leaves the file tile. Thumbnails are at most 256 px per side. The cache
+  drops a generation after 32 entries and keys each result by the source
+  object, runtime, directory and path or inline URL.
 
 - A registered runtime's omitted Git operation is unsupported; HTTP fallback would call a server it does not run. Successful mutations announce status invalidation once at the owning dispatch or HTTP boundary after payload acceptance, and stale-runtime completions never invalidate the current instance.
 - Git batches keep field, runtime and space routing context separate. Cheap checks cannot wait behind expensive status reads, worktree routes retain their space boundary, overflow is chunked, and a switch between admission and flush rejects the batch. Forced reads advance the cache version so older responses cannot refill it.
@@ -302,6 +317,7 @@ The library owns shared session metadata readers, runtime transport and credenti
 - `noopener` can produce a null window handle after a successful open, so it cannot prove popup failure. Dangerous and internal URL schemes stay excluded from application links; confirmed custom schemes remain separate from native communication handlers.
 - Invisible-text detection applies only to whole text parts so zero-width model output disappears without stripping joiners from emoji or Persian words. JSON tree closing-row keys remain separate from node identities, and only expanded containers with children have closing rows.
 - Disabled model providers are read from configuration because they disappear from OpenCode's live catalog. Project legacy theme-key colors keep rendering until the user selects hex; uploaded logos use the server's MIME contract and remain unavailable in VS Code, which has no OpenChamber asset server.
+- Provider brand logos keep one successful response per URL as a data URL in memory (200 entries), served immediately on the next mount while a stale entry revalidates in the background; a failed refresh keeps the stored logo, and a failed image load still uses the retry and fallback path.
 - Plan saves serialize per logical document and revision so debounce and close-time flush preserve edit order without duplicate writes. Reopen waits for outstanding writes and resets the watermark; failure permits retry of the same revision without poisoning later writes or blocking another document.
 - Native close-tab routing follows the last-used innermost context zone, with covering surfaces taking priority, because the native menu owns the shortcut. Focus capture includes embedded webviews that emit no pointer event or `focusin`; registration itself counts as use until another surface is selected.
 - Exported transcripts include conversation roles and user-attached context while excluding server plumbing, so extensions receive the same content as Markdown export. A default effort sentinel is not a user-selected level and stays unnamed.
@@ -314,6 +330,34 @@ The library owns shared session metadata readers, runtime transport and credenti
 - The common send guard reports a folder-trust refusal separately from model failure and lets callers suppress only their intended fallback statuses or duplicate notifications. Restart refuses to manage an externally owned OpenCode process. On a shared-service connection it names the terminal command and sends no reload, because a restart would cut off other clients; the connection comes from `/health`, since the saved shared-service setting stays on while `OPENCODE_HOST` overrides it. A failed `/health` read sends no reload, since the connection may be shared, and an instance switch during the read drops the action. Open settings re-read the connection on every `server.connected` (`sync/server-connect.ts`): moving between managed and shared rebinds the server's event stream without a client stream gap, so `sync/stream-gap.ts` misses it. Updater classification preserves unknown installer text so actionable failures remain visible.
 
 ## Transport decisions
+
+### Why video posters and playback open separate media sources
+
+A poster needs the file only until it captures a frame. Releasing the decoder
+and object URL then keeps the transcript from holding open a player per tile.
+The viewer opens a fresh source and can renew a raw URL after a failed seek.
+VS Code accepts data URLs for media but excludes blob URLs, so the webview
+reads through its file bridge and converts the bytes for the media element.
+
+Temp uploads belong to the session's server. A desktop file picked from
+outside the project belongs to the local desktop, even in a machine chat.
+Playback, Share and Download follow the same rule. A restored disk note
+without a known owner cannot select a file on a different machine. Rewind
+creates an empty placeholder `File`, which carries no desktop ownership.
+In a chat on the connected server, a video outside the project is read with
+`allowOutsideWorkspace`, as file links in a message are.
+The VS Code bridge reads only inside the workspace folder and up to its own
+size limit, so a video it cannot read opens in an editor tab instead.
+
+Where assets must be fetched whole, over the relay for example, the player
+accepts files up to the saved attachment limit. Posters keep the file viewer's
+smaller limit so a visible tile never downloads a large clip.
+
+### Why provider logos keep a last-known-good copy
+
+models.dev requires the browser to revalidate its stored image, so a failed request used to clear a logo that had already drawn. Native and React rows subscribe to `providerLogoCache` by the same public URL. One fetch streams up to 256 KiB within an 8 s deadline and decodes its data URL before publishing it. Rows render those same bytes. An unreadable response leaves the last decoded bytes intact.
+
+A subscriber paints the renderer's memory copy immediately. A new subscription refreshes a copy older than five minutes in the background. On failure, two short retries and one delayed recovery attempt serve all the current subscribers. After those attempts a browser `online` event or a new subscriber after a 30 s cooldown can restart the batch. The cooldown does not schedule a request. The last unsubscribe cancels the flight or wait. The cache trims to 200 entries and 8 Mi data URL characters, keeping entries in use until their rows leave. Bundled logos stay on the browser asset path, including speculative preloads.
 
 ### Why candidate and asset reads bypass the runtime bridge
 
@@ -332,3 +376,7 @@ A connect link may carry request headers for an instance behind an auth proxy (`
 `desktopRuntime.ts` reads Electron shell identity and the native alpha-channel
 capability from the preload globals. Shared theme rendering uses that capability
 without importing desktop settings or transport code.
+
+`macDesktop.ts` owns the calls only the macOS shell answers: clearing a
+session's delivered notifications and the check behind the titlebar height
+report.

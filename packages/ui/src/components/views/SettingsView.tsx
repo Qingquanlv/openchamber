@@ -1,6 +1,5 @@
 import { SETTINGS_DETAIL_HISTORY_KEY, getSettingsDetailHistoryEntry, getCurrentHistoryState } from './settings-detail-history';
 import React from 'react';
-import { useShallow } from 'zustand/react/shallow';
 import { cn } from '@/lib/utils';
 import {
   formatShortcutForDisplay,
@@ -21,8 +20,8 @@ import { useMcpConfigStore } from '@/stores/useMcpConfigStore';
 import { openMcpSearchResult } from './settingsMcpSearchResult';
 import { getSettingsSnippetsStore } from '@/stores/useSnippetsStore';
 import { projectSettingsTabForSearchTarget, useProjectSettingsTabStore } from '@/components/sections/projects/projectSettingsTabs';
-import { chatSettingsTabForSearchTarget, useChatSettingsTabStore } from '@/components/sections/openchamber/chatSettingsTabs';
-import { themeVariantForSearchTarget, useThemeVariantTabStore } from '@/components/sections/openchamber/themeVariantTab';
+import { openSettingsTabFor } from './openSettingsTabFor';
+import { useVoiceDetail, useVoiceTab } from '@/components/sections/openchamber/voiceSettingsTabs';
 import { useSkillsStore } from '@/stores/useSkillsStore';
 import { Tooltip, TooltipTrigger } from '@/components/ui/tooltip';
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
@@ -57,7 +56,7 @@ import { RoutingPage } from '@/components/sections/routing/RoutingPage';
 import { ExtensionsPage } from '@/components/sections/extensions/ExtensionsPage';
 import type { OpenChamberSection } from '@/components/sections/openchamber/types';
 import { OpenChamberPage } from '@/components/sections/openchamber/OpenChamberPage';
-import { useOutboundProxyAvailability } from '@/hooks/useOutboundProxySetting';
+import { useSettingsSearchAvailability } from '@/lib/settings/search-availability';
 import { AboutSettings } from '@/components/sections/openchamber/AboutSettings';
 import { SettingsPageLayout } from '@/components/sections/shared/SettingsPageLayout';
 import { SettingsScrollbarTopClearanceContext } from '@/components/sections/shared/settingsScrollbarClearance';
@@ -67,7 +66,7 @@ import {
   SettingsBadge,
 } from '@/components/sections/shared/SettingsSection';
 import { useDeviceInfo } from '@/lib/device';
-import { isDesktopLocalOriginActive, isDesktopShell } from '@/lib/desktop';
+import { isDesktopShell } from '@/lib/desktop';
 import { useI18n } from '@/lib/i18n';
 import { Icon } from "@/components/icon/Icon";
 import { McpIcon } from '@/components/icons/McpIcon';
@@ -90,12 +89,6 @@ import { MOBILE_HEADER_BUTTON_CLASS, MOBILE_HEADER_CLASS, MOBILE_HEADER_TITLE_CL
 
 const SETTINGS_SPLIT_SIDEBAR_WIDTH = 280;
 const SETTINGS_CLOSE_BUTTON_CLEARANCE = 32;
-const openSettingsTabFor = (itemId: string): void => {
-  const chatTab = chatSettingsTabForSearchTarget(itemId);
-  if (chatTab) useChatSettingsTabStore.getState().setTab(chatTab);
-  const themeVariant = themeVariantForSearchTarget(itemId);
-  if (themeVariant) useThemeVariantTabStore.getState().setVariant(themeVariant);
-};
 
 const PENDING_ITEM_MAX_FRAMES = 30;
 
@@ -195,20 +188,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
   const isDesktopApp = React.useMemo(() => {
     return isDesktopShell();
   }, []);
-  const isDesktopLocalOrigin = React.useMemo(() => {
-    return isDesktopShell() && isDesktopLocalOriginActive();
-  }, []);
-  const isMac = React.useMemo(() => {
-    return isDesktopShell() && window.__OPENCHAMBER_PLATFORM__ === 'darwin';
-  }, []);
-  const isWindows = React.useMemo(() => {
-    return isDesktopShell() && window.__OPENCHAMBER_PLATFORM__ === 'win32';
-  }, []);
-  const isLinux = React.useMemo(() => {
-    return isDesktopShell() && window.__OPENCHAMBER_PLATFORM__ === 'linux';
-  }, []);
-
-  const overviewFeatureAvailable = useUIStore((state) => state.overviewFeatureAvailable);
   const runtimeCtx = useSettingsRuntimeContext(isDesktopApp, isMobile);
 
   const visiblePages = React.useMemo(() => {
@@ -228,18 +207,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
       .sort((a, b) => (rank.get(a.slug) ?? 999) - (rank.get(b.slug) ?? 999));
   }, [visiblePages]);
 
-  const voiceSettings = useConfigStore(useShallow((state) => ({
-    showMessageTTSButtons: state.showMessageTTSButtons,
-    autoReadAloudEnabled: state.autoReadAloudEnabled,
-    voiceProvider: state.voiceProvider,
-    dictationEnabled: state.dictationEnabled,
-    sttProvider: state.sttProvider,
-  })));
-  const outboundProxySupported = useOutboundProxyAvailability();
-  const searchAvailabilityCtx = React.useMemo(
-    () => ({ ...runtimeCtx, isDesktopLocalOrigin, isMac, isWindows, isLinux, voiceSettings, overviewFeatureAvailable, outboundProxySupported }),
-    [runtimeCtx, isDesktopLocalOrigin, isMac, isWindows, isLinux, voiceSettings, overviewFeatureAvailable, outboundProxySupported],
-  );
+  const searchAvailabilityCtx = useSettingsSearchAvailability(runtimeCtx, isSettingsDialogOpen || isWindowed === true);
   const newSettingPages = getNewSettingPages(searchAvailabilityCtx);
   const hasNewSettings = newSettingPages.some((page) => visiblePages.some((visible) => visible.slug === page));
   React.useEffect(() => {
@@ -371,7 +339,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
       useUIStore.getState().setSettingsProvidersConnectRequested(true);
     }
 
-    if (result.id === 'providers.classification' || result.id === 'providers.classification.format') {
+    if (result.id === 'providers.classification' || result.id.startsWith('providers.classification.')) {
       useUIStore.getState().setSettingsProvidersClassificationRequested(true);
     }
 
@@ -655,10 +623,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
   }, [isMobile, mobileStage, settingsSlug]);
 
   const showBackButton = isMobile && mobileStage !== 'nav';
-  const backButtonTargetsPageSidebar = isMobile
-    && mobileStage === 'page-content'
-    && activePageMeta?.kind === 'split';
-  const mobileBackButtonLabel = backButtonTargetsPageSidebar
+  const voiceDetail = useVoiceDetail(isMobile && mobileStage === 'page-content' && settingsSlug === 'voice');
+  const backButtonTargetsPageSidebar = isMobile && mobileStage === 'page-content' && activePageMeta?.kind === 'split';
+  const mobileBackButtonLabel = backButtonTargetsPageSidebar || voiceDetail
     ? t('settings.view.actions.back')
     : showBackButton
       ? t('settings.view.actions.backToSettings')
@@ -717,6 +684,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
   }, [isMobile, mobileStage, settingsSlug]);
 
   const handleBack = React.useCallback(() => {
+    if (voiceDetail) return useVoiceTab.getState().setTab('voice');
     if (backButtonTargetsPageSidebar) {
       const currentDetail = getSettingsDetailHistoryEntry(window.history.state);
       if (currentDetail?.page === settingsSlug && !runtimeCtx.isVSCode) {
@@ -728,7 +696,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
     }
 
     setMobileStage('nav');
-  }, [backButtonTargetsPageSidebar, runtimeCtx.isVSCode, settingsSlug]);
+  }, [backButtonTargetsPageSidebar, runtimeCtx.isVSCode, settingsSlug, voiceDetail]);
 
   React.useEffect(() => {
     if (!registerBackHandler) {
@@ -794,7 +762,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
                 type="button"
                 onClick={() => setSettingsSearchQuery('')}
                 aria-label={t('settings.view.search.clear')}
-                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-interactive-hover hover:text-foreground sm:h-5 sm:w-5"
+                className="oc-control-focus inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[calc(5px*var(--oc-corners,1))] text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground sm:h-5 sm:w-5"
               >
                 <Icon name="close" className="h-3.5 w-3.5" />
               </button>
@@ -830,7 +798,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
                           }}
                           onClick={() => openSearchResult(result)}
                           className={cn(
-                            'flex w-full flex-col rounded-md px-2 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                            'oc-control-focus flex w-full flex-col rounded-md px-2 text-start outline-none',
                             hasDescription ? 'min-h-11 py-1.5' : 'py-2',
                             active ? 'bg-interactive-selection' : 'hover:bg-interactive-hover'
                           )}
@@ -866,7 +834,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
                 .filter((entry) => entry.pages.length > 0);
 
               return visibleGroups.map(({ group, pages }, groupIndex) => (
-                <SettingsNavGroup key={group} group={group} first={groupIndex === 0} mobile={isMobile}>
+                <SettingsNavGroup key={group} group={group} first={groupIndex === 0}>
                   {pages.map((page) => {
                     const selected = settingsSlug === page.slug && !(isMobile && mobileStage === 'nav');
                     const iconName = getSettingsNavIcon(page.slug);
@@ -880,7 +848,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
                             onClick={() => openPage(page.slug)}
                             aria-current={selected ? 'page' : undefined}
                             className={cn(
-                              'flex h-11 w-full items-center gap-2.5 rounded-md px-3 overflow-hidden sm:h-8 sm:gap-2 sm:px-2',
+                              'oc-control-focus flex h-11 w-full items-center gap-2.5 rounded-md px-3 overflow-hidden outline-none sm:h-8 sm:gap-2 sm:px-2',
                               selected
                                 ? 'oc-selected text-foreground'
                                 : 'text-foreground hover:bg-interactive-hover'
@@ -1008,9 +976,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
 
           <div className={cn('flex min-w-0 flex-1 items-center gap-2 truncate px-1', MOBILE_HEADER_TITLE_CLASS)}>
             <span className="truncate">
-              {mobileStage === 'nav'
-                ? t('settings.view.home.title')
-                : (activePageMeta ? getPageTitle(activePageMeta.slug) : t('settings.view.home.title'))}
+              {voiceDetail ? t(voiceDetail) : mobileStage !== 'nav' && activePageMeta
+                ? getPageTitle(activePageMeta.slug) : t('settings.view.home.title')}
             </span>
             {mobileStage !== 'nav' && targeted && target.machine && <SettingsMachineMark machine={target.machine} />}
             {(mobileStage === 'nav' && hasNewSettings) && (
@@ -1038,7 +1005,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
                 type="button"
                 onClick={handleBack}
                 aria-label={t('settings.view.actions.back')}
-                className="inline-flex h-9 w-9 items-center justify-center rounded-lg p-2 text-muted-foreground hover:text-foreground hover:bg-interactive-hover/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="oc-control-focus inline-flex h-9 w-9 items-center justify-center rounded-md p-2 text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground"
               >
                 <Icon name="arrow-left-s" className="h-5 w-5" />
               </button>
@@ -1052,7 +1019,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onClose, forceMobile
             onClick={onClose}
             aria-label={t('settings.view.actions.closeSettings')}
             title={closeSettingsTitle}
-            className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-interactive-hover/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="oc-control-focus inline-flex size-7 items-center justify-center rounded-md text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground"
           >
             <Icon name="close" className="size-4" />
           </button>

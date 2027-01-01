@@ -1,6 +1,7 @@
 
 import React from 'react';
 
+import { useCommentSnippetTriggers } from '@/components/comments/commentSnippets';
 import { useCommentEnterSubmit } from '@/components/comments/useCommentEnterSubmit';
 import { useCommentFieldPicker } from '@/components/comments/useCommentFieldPicker';
 import { ComposerDictation } from '@/components/dictation/ComposerDictation';
@@ -9,8 +10,6 @@ import { Icon } from '@/components/icon/Icon';
 import { useI18n } from '@/lib/i18n';
 import { isIMECompositionEvent } from '@/lib/ime';
 import { cn } from '@/lib/utils';
-import { useSnippetsStore } from '@/stores/useSnippetsStore';
-import type { Theme } from '@/types/theme';
 import { composerAutoCorrect } from '../editor/autocorrect';
 import { ComposerEditor, type ComposerEditorHandle } from '../editor/ComposerEditor';
 import type { ComposerLanguageContext } from '../language/tokenize';
@@ -29,7 +28,7 @@ const commentLanguageContext = (knownSnippetTriggers: ReadonlySet<string>): Comp
 
 const MOBILE_COMMENT_RADIUS = '1.25rem';
 const MOBILE_COMMENT_MAX_LINES = 6;
-const FOOTER_ICON_BUTTON_CLASS = 'flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center text-foreground outline-none focus:outline-none';
+const FOOTER_ICON_BUTTON_CLASS = 'oc-control-focus flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-[var(--oc-text-intermediate)] outline-none enabled:hover:text-foreground';
 const FOOTER_PADDING_CLASS = 'px-1.5 py-1.5';
 const ICON_SIZE_CLASS = 'h-[18px] w-[18px]';
 const SEND_ICON_SIZE_CLASS = 'h-4 w-4';
@@ -53,23 +52,15 @@ export interface MobileCommentComposerHandlers {
 
 export interface MobileCommentComposerProps {
     draft: Extract<MobileCommentDraft, { status: 'open' }>;
-    theme: Theme;
     handlers: MobileCommentComposerHandlers;
 }
 
-export function MobileCommentComposer({ draft, theme: currentTheme, handlers }: MobileCommentComposerProps) {
+export function MobileCommentComposer({ draft, handlers }: MobileCommentComposerProps) {
     const { t } = useI18n();
     const editorRef = React.useRef<ComposerEditorHandle>(null);
-    const snippets = useSnippetsStore((state) => state.snippets);
+    const snippetTriggers = useCommentSnippetTriggers();
     const commentKeys = useCommentEnterSubmit();
-    const languageContext = React.useMemo(() => {
-        const triggers = new Set<string>();
-        for (const snippet of snippets) {
-            triggers.add(snippet.name.toLowerCase());
-            for (const alias of snippet.aliases ?? []) triggers.add(alias.toLowerCase());
-        }
-        return commentLanguageContext(triggers);
-    }, [snippets]);
+    const languageContext = React.useMemo(() => commentLanguageContext(snippetTriggers), [snippetTriggers]);
     const getCaret = React.useCallback(() => editorRef.current?.getSelection().start ?? 0, []);
     const replaceRange = React.useCallback((from: number, to: number, insert: string) => {
         editorRef.current?.replaceRange(from, to, insert);
@@ -104,8 +95,7 @@ export function MobileCommentComposer({ draft, theme: currentTheme, handlers }: 
         <div
             data-mobile-comment-composer="true"
             data-composer-transient=""
-            className="relative flex flex-col rounded-[calc(1.25rem*var(--oc-corners,1))] border border-edge shadow-[0_4px_16px_-4px_rgb(0_0_0_/_0.12)]"
-            style={{ backgroundColor: currentTheme?.colors?.surface?.subtle }}
+            className="relative flex flex-col rounded-[calc(1.25rem*var(--oc-corners,1))] oc-surface-floating oc-composer-surface oc-glass-floating oc-composer-sheen"
         >
             <div className="flex items-center gap-2 ps-3.5 pe-1.5 pt-2">
                 <Icon name="double-quotes-l" className={cn(ICON_SIZE_CLASS, 'shrink-0 text-muted-foreground')} />
@@ -170,8 +160,7 @@ export function MobileCommentComposer({ draft, theme: currentTheme, handlers }: 
                 <Button
                     variant="default"
                     size="icon"
-                    className="mb-1 shrink-0 rounded-full border-0 [corner-shape:round] transition-opacity hover:opacity-90 active:opacity-80"
-                    style={{ backgroundColor: 'var(--primary-base)', color: 'var(--primary-foreground)' }}
+                    className="mb-1 shrink-0 rounded-full [corner-shape:round]"
                     onClick={handlers.onAttach}
                     title={primaryLabel}
                     aria-label={primaryLabel}

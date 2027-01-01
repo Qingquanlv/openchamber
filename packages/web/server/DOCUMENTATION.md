@@ -31,6 +31,13 @@ it imports.
 - Runtime dependencies declared later in startup are resolved when called.
   Capturing them during composition reads an uninitialized binding or retains
   a null runtime after startup or a live feature switch.
+- Background runtimes (`autoReviewRuntime`, `messageQueueRuntime`,
+  `dispatchResultsRuntime`, `prWatchRuntime`, `extensionWaitsRuntime`,
+  `laterPagesRuntime`, and `workflowRuntime`) start inside `main()` after
+  `beginGuestServiceHost`, `prWatchRuntime.attach`, and
+  `configureGuestOpenCodeProvider` complete, and before the global event hub
+  connects. Each gates OpenCode-dependent work on hub readiness (`isConnected`)
+  and resets transient retry backoff on hub `connect`.
 - OpenCode process state survives HMR and stays synchronized with the
   module-local bindings, so a reload cannot orphan a managed child.
 - OpenChamber events use one control-stream broadcaster and the WebSocket
@@ -40,7 +47,8 @@ it imports.
   recover after missing a patch.
 - Metadata writes arm the goal loop directly, independently of event-stream
   connectivity. A restored connection also settles goals whose idle event was
-  missed. Hidden session ids are learned before their events reach clients.
+  missed. A disconnect cancels the session-list recovery for that connection.
+  Hidden session ids are learned before their events reach clients.
 - The event hub translates the upstream wire vocabulary once. Browser bridges
   forward raw wire payloads and derive synthetic client frames from the
   translated event, using the event's turn start if it precedes local state.
@@ -85,7 +93,7 @@ it imports.
   runs no Docker commands. Archived space chats remain read-only with either
   switch value.
 - While isolated spaces are enabled, duplicate-directory-header validation runs after the CORS headers, so an allowed cross-origin client can read the refusal, and before body parsers and base API handlers. It rejects malformed input only; authenticated forwarding stays at the normal dispatcher boundary. The header contract belongs to [spaces](lib/spaces/DOCUMENTATION.md).
-- Only a managed OpenCode exposes a process id and port to the desktop killer.
+- Only a managed OpenCode exposes a process id to the desktop killer.
   An external endpoint supplies no kill target even if a caller misreads the
   managed flag.
 - Every OpenChamber-owned user folder follows the selected data root. Legacy
@@ -122,6 +130,25 @@ it imports.
   nothing shows that it is at a prompt. An open tunnel changes the reason
   only when a read did not finish: clients on that tunnel use this server,
   and a finished read already includes them.
+
+## Start and idle cost
+
+- `build:server` joins the runtime into `bundle*.js` beside the emitted modules
+  (`scripts/bundle-server-runtime.mjs`) and points the built `index.js` at it.
+  Loaded one by one, the server's 1570 modules cost about a third of its start
+  in resolving and compiling. The separate modules stay in the build: workers,
+  helper programs, the CLI and Electron import them, and Electron bundles again
+  from them so that modules its main process shares stay outside the bundle.
+- Under plain Node the entry compiles from V8's on-disk cache, kept per release
+  in `$XDG_CACHE_HOME/openchamber/v8-compile-cache/server` (`%LOCALAPPDATA%` on
+  Windows). Five seconds after start it is written and other releases' folders
+  are removed. `NODE_COMPILE_CACHE` never reaches child processes. Electron's
+  main process has its own cache, Bun has none, and a source checkout skips it.
+- An idle server should sleep. A stream with its own stall timer uses
+  `withoutBodyTimeout`: undici's body timeout ticks twice a second for as long
+  as any body is open, and the OpenCode event stream is open for the life of the
+  server. The minutely relay check reads settings without the migrated read,
+  which also resolves every project's path on disk.
 
 ## Enterprise policy invariants
 
@@ -258,6 +285,7 @@ The launch audit groups callers by their actual process target:
   through `helper-launch.js`, with `ELECTRON_RUN_AS_NODE` retained for desktop.
 - Dictation's worker: `fork` of `worker-process.js`, with the existing IPC,
   serialization and native-addon boundary unchanged.
+- `package-manager-worker.js`: worker thread for the first update check.
 - Build extensions, release mirror, tool-use bench and dev-server watcher:
   Node scripts register the hook before their server imports. Electron's dev
   launcher already preloads the hook and passes it to Electron; packaged
@@ -341,12 +369,6 @@ focused test command; the coordinator runs the two all-folder checks.
 
 Run these once on the combined wave, after workers stop editing.
 
-Knip 5.80 applies `.gitignore` patterns to absolute package-export globs.
-A checkout below a directory named `.local` can therefore lose TypeScript
-importers through the `*.local` ignore pattern and report live JavaScript
-exports as unused. Validate the identical diff in a checkout outside `.local`;
-keep those exports and the dead-code rules intact.
-
 ```sh
 bun run --cwd packages/web test
 bun run --cwd packages/vscode type-check
@@ -394,6 +416,12 @@ imports its typed runtime. The list is `JAVASCRIPT_ENTRIES` in
 gatekeeper's `.cjs` program are outside the rule.
 
 ## Decisions
+
+### Why the desktop watches runnable work separately from update readiness
+
+An update must protect open terminals and unanswered questions. The power setting lets an idle laptop sleep while a question waits. `/api/desktop/work` sends the local desktop a byte when the answer changes. 1 means local work can advance, 0 means idle and 2 means unknown. Byte 3 is a heartbeat sent every 5 seconds without reading OpenCode. A known running job suffices to report work even when session status is unknown. Confirmed idle requires both sources. The desktop client token gates the packaged route. The development server uses its normal authorization on direct loopback. A standalone web server has no route.
+
+The work feed follows the live local workflow engine through admission, handoffs and cleanup, even when there is no active session. Subagents count through their own sessions because a job can remain open while its child waits for input. On attachment and reconnect, the work feed reads the active sessions, then reconciles their pending requests before using their activity. Job changes trigger a fresh read; only a running job or a failed job read schedules a fallback. Overlapping job events share an in-flight read and invalidate its result with one follow-up. The last subscriber leaving cancels retries and invalidates outstanding reads.
 
 ### Why the entry loads the runtime dynamically
 

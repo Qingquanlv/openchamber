@@ -45,6 +45,7 @@ export const useMiniChatKeyboardShortcuts = () => {
       providers,
       currentProviderId,
       currentModelId,
+      activeDirectoryKey,
       setProvider,
       setModel,
     } = useConfigStore.getState();
@@ -67,7 +68,7 @@ export const useMiniChatKeyboardShortcuts = () => {
       selection.pickSessionModel(sessionId, next.providerID, next.modelID);
     }
     addRecentModel(next.providerID, next.modelID);
-    setLastSelectedModel(next.providerID, next.modelID);
+    setLastSelectedModel(next.providerID, next.modelID, activeDirectoryKey);
   };
 
   useKeybinds({
@@ -128,7 +129,7 @@ export const useMiniChatKeyboardShortcuts = () => {
       if (dispatcher.consumeCapturedPrefixEvent(event)) return;
       if (dispatcher.dispatch(event)) event.preventDefault();
     };
-    const handleBlur = () => dispatcher.handleBlur();
+    const handleBlur = () => dispatcher.clear();
 
     window.addEventListener('keydown', handleActivePrefixKeyDownCapture, true);
     window.addEventListener('pointerdown', handlePrefixPress, true);

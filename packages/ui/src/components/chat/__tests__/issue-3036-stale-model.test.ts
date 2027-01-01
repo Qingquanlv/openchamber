@@ -40,8 +40,12 @@ describe('issue #3036 stale persisted models', () => {
     const sessionBefore = useSessionUIStore.getState();
     const contextBefore = useContextStore.getState();
     const sessionId = 'ses_stale_model';
-    const agents = ['plan', 'review', 'build'].map((name) => ({
-      id: name, name, displayName: name, mode: 'primary' as const, hidden: false,
+    const agents = [
+      { name: 'plan', displayName: 'Plan', native: true },
+      { name: 'review', displayName: 'review', native: false },
+      { name: 'build', displayName: 'Build', native: true },
+    ].map((agent) => ({
+      ...agent, id: agent.name, mode: 'primary' as const, hidden: false,
       request: { settings: {}, headers: {}, body: {} }, permissions: [],
     }));
     const currentModel = {
@@ -59,7 +63,7 @@ describe('issue #3036 stale persisted models', () => {
     const themeContext: ThemeContextValue = {
       currentTheme: theme, availableThemes: [theme], customThemeIds: [], customThemesLoading: false,
       reloadCustomThemes: async () => {}, importTheme: async () => theme, deleteImportedTheme: async () => {},
-      setTheme: () => {}, isSystemPreference: false, setSystemPreference: () => {},
+      setTheme: () => {},
       themeMode: 'light', setThemeMode: () => {}, lightThemeId: theme.metadata.id, darkThemeId: theme.metadata.id,
       setLightThemePreference: () => {}, setDarkThemePreference: () => {},
     };

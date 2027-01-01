@@ -26,7 +26,7 @@ export function useWorkflowLabels() {
   const labels = {
     failed: t('studio.quality.failed'), blocked: t('chat.goal.status.blocked'),
     running: t('studio.quality.running'), passed: t('studio.quality.passed'),
-    pending: t('chat.todo.pending'), skipped: t('studio.quality.skipped'),
+    pending: t('studio.quality.pending'), skipped: t('studio.quality.skipped'),
     stale: t('studio.workflow.stale'), waiting: t('studio.workflow.waiting'),
   };
   function stageLabel(step: WorkflowStepView) {

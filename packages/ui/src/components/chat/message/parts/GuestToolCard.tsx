@@ -11,8 +11,8 @@ import { useChatColumnDirectory } from '@/hooks/useEffectiveDirectory';
 import { openGuestWithItem } from '@/lib/guests/dialog-store';
 import { useGuestScopeStore } from '@/lib/guests/folders';
 import { guestPackageIconSrc, resolveGuestIconName } from '@/lib/guests/icon';
+import { machineIconSrc, useGuestInWindow } from '@/lib/guests/machine-store';
 import { guestPanelOpensHere } from '@/lib/guests/phone';
-import { useGuestsStore } from '@/lib/guests/store';
 import { useGuestIconSource } from '@/lib/guests/useGuestIconSource';
 import { useI18n } from '@/lib/i18n';
 import type { GuestToolCardResult, GuestToolCardView } from '@/lib/guests/tool-presentation';
@@ -40,14 +40,14 @@ const latestOpenByGuest = new Map<string, number>();
 
 const useCardOpener = (guestId: string, tool: string, wanted: boolean): CardOpener | null => {
     const { t } = useI18n();
-    const guest = useGuestsStore((state) => state.guests.find((entry) => entry.id === guestId));
+    const guest = useGuestInWindow(guestId);
     const scopePaths = useGuestScopeStore((state) => state.paths);
     const directory = useChatColumnDirectory() ?? '';
     const inView = useFrameSurfaceInView(pluginModeFromId(guestId), directory || null);
     const dialog = guest !== undefined && resolveAttachMode(guest.attach) === 'dialog';
     const reachable = wanted && guest !== undefined && guestPanelOpensHere(guest) && guestPanelHiddenHere(guest, scopePaths) === null
         && (dialog || (directory !== '' && inView));
-    const iconSrc = reachable ? guestPackageIconSrc(guest.id, guest.icon, getRuntimeUrlResolver().authenticatedAsset) : undefined;
+    const iconSrc = reachable ? machineIconSrc(guest, guest.icon) ?? guestPackageIconSrc(guest.id, guest.icon, getRuntimeUrlResolver().authenticatedAsset) : undefined;
     const mask = useGuestIconSource(iconSrc ?? '');
     return React.useMemo(() => {
         if (!reachable) return null;
@@ -179,7 +179,7 @@ const ListRow: React.FC<{ row: GuestToolCardView; last: boolean; opener: CardOpe
                     <button
                         type="button"
                         aria-label={`${open.label}: ${row.label ?? row.title ?? field?.value ?? open.value}`}
-                        className="-my-1 inline-flex h-6 min-w-6 max-w-[40%] shrink-0 items-center justify-center gap-1 rounded text-muted-foreground hover:bg-interactive-hover hover:text-foreground pointer-coarse:my-0 pointer-coarse:ms-auto pointer-coarse:h-9 pointer-coarse:min-w-9 pointer-coarse:px-2"
+                        className="-my-1 inline-flex h-6 min-w-6 max-w-[40%] shrink-0 items-center justify-center gap-1 rounded text-muted-foreground transition-colors hover:text-foreground focus-visible:text-foreground pointer-coarse:my-0 pointer-coarse:ms-auto pointer-coarse:h-9 pointer-coarse:min-w-9 pointer-coarse:px-2"
                         onPointerDown={stopPointer}
                         onClick={(event) => {
                             event.stopPropagation();

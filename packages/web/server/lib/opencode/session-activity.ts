@@ -1,7 +1,7 @@
 
 import { z } from 'zod';
 
-import { sessionWalkParentId } from '../session-lineage.js';
+import { sessionWalkLink, type SessionWalkLink } from '../session-lineage.js';
 import { unwrapOpenCodeResponse } from './response-envelope.js';
 import type { JsonValue } from '../shared/json-values.js';
 import { isRecord, isString } from '../shared/object-guards.js';
@@ -14,6 +14,7 @@ export interface SessionActivityOptions {
   timeoutMs?: number;
   fetchImpl?: SessionReadFetch;
   signal?: AbortSignal | undefined;
+  knownWalkLink?: ((sessionId: string) => SessionWalkLink | undefined) | undefined;
 }
 
 export interface RunningSessionShell {
@@ -36,18 +37,21 @@ export interface SessionJob extends RunningSessionJob {
   title?: string | undefined;
 }
 
+export interface SubagentLink {
+  parentID: string | null;
+  title: string;
+  directory?: string | undefined;
+}
+
 export type SessionActivityProbe = ReturnType<typeof createSessionActivityProbe>;
+export type ActiveSessionStatuses = NonNullable<Awaited<ReturnType<SessionActivityProbe['fetchActiveSessionStatuses']>>>;
 
 const hasTag = (value: unknown): value is { _tag?: unknown } => value != null;
 const isSubagentJob = (job: RunningSessionJob): job is RunningSessionJob & { childSessionID: string } => job.kind === 'subagent' && Boolean(job.childSessionID);
 
 const IMAGE_JOB_LIFETIME_MS = 31 * 60 * 1000;
 const MAX_SUBAGENT_DEPTH = 8;
-const sessionLineageSchema = z.object({
-  id: z.string().min(1),
-  parentID: z.string().min(1).nullish(),
-  metadata: z.unknown().optional(),
-});
+const subagentLinkSchema = z.object({ parentID: z.string().min(1).nullish(), title: z.string().nullish(), location: z.object({ directory: z.string() }).nullish() });
 const runningShellsSchema = z.array(z.object({
   status: z.string(),
   command: z.string(),
@@ -68,7 +72,7 @@ const backgroundJobsSchema = z.array(z.object({
 export const isRunningJob = (job: Pick<SessionJob, 'kind' | 'status' | 'startedAt'>, now: number) =>
   job.status === 'running' && (job.kind !== 'image' || now - job.startedAt <= IMAGE_JOB_LIFETIME_MS);
 
-export const createSessionActivityProbe = ({ buildOpenCodeUrl, getOpenCodeAuthHeaders, timeoutMs = 10_000, fetchImpl = fetch, signal: parentSignal }: SessionActivityOptions) => {
+export const createSessionActivityProbe = ({ buildOpenCodeUrl, getOpenCodeAuthHeaders, timeoutMs = 10_000, fetchImpl = fetch, signal: parentSignal, knownWalkLink }: SessionActivityOptions) => {
   const requestSignal = () => {
     const timeout = AbortSignal.timeout(timeoutMs);
     return parentSignal ? AbortSignal.any([parentSignal, timeout]) : timeout;
@@ -94,7 +98,7 @@ export const createSessionActivityProbe = ({ buildOpenCodeUrl, getOpenCodeAuthHe
   };
 
   const hasWorkingWithinDepth = async (sessionId: string, statuses: NonNullable<Awaited<ReturnType<typeof fetchActiveSessionStatuses>>>, maxDepth: number, directOnly = false) => {
-    const parents = new Map<string, { id: string | null; viaWorkflowLink: boolean } | undefined>();
+    const parents = new Map<string, SessionWalkLink | undefined>();
     const signal = requestSignal();
     let unknown = false;
     for (const activeId of Object.keys(statuses)) {
@@ -109,11 +113,8 @@ export const createSessionActivityProbe = ({ buildOpenCodeUrl, getOpenCodeAuthHe
         }
         visited.add(current);
         if (!parents.has(current)) {
-          const body = await openCodeGet(`/api/session/${encodeURIComponent(current)}`, undefined, signal).catch(() => null);
-          const parsed = sessionLineageSchema.safeParse(body);
-          parents.set(current, parsed.success && parsed.data.id === current
-            ? { id: sessionWalkParentId(parsed.data), viaWorkflowLink: !parsed.data.parentID && sessionWalkParentId(parsed.data) !== null }
-            : undefined);
+          parents.set(current, knownWalkLink?.(current)
+            ?? sessionWalkLink(await openCodeGet(`/api/session/${encodeURIComponent(current)}`, undefined, signal).catch(() => null), current));
         }
         const parent = parents.get(current);
         if (parent === undefined) {
@@ -185,8 +186,22 @@ export const createSessionActivityProbe = ({ buildOpenCodeUrl, getOpenCodeAuthHe
   const fetchBackgroundJobs = (sessionId: string): Promise<SessionJob[] | null | undefined> =>
     fetchBackgroundJobsByQuery(new URLSearchParams({ sessionID: sessionId, descendants: 'true' }));
 
-  const fetchAllRunningBackgroundJobs = async (): Promise<RunningSessionJob[] | null | undefined> =>
-    await runningOnly(await fetchBackgroundJobsByQuery(new URLSearchParams({ status: 'running' })));
+  const fetchSubagentLink = async (sessionId: string): Promise<SubagentLink | null | undefined> => {
+    const response = await fetchImpl(buildOpenCodeUrl(`/api/session/${encodeURIComponent(sessionId)}`, ''), {
+      method: 'GET',
+      headers: { Accept: 'application/json', ...getOpenCodeAuthHeaders() },
+      signal: requestSignal(),
+    }).catch(() => null);
+    if (response?.status === 404) return undefined;
+    if (!response?.ok) return null;
+    const parsed = subagentLinkSchema.safeParse(unwrapOpenCodeResponse(await response.json().catch(() => null)));
+    return parsed.success ? { parentID: parsed.data.parentID ?? null, title: parsed.data.title ?? '', directory: parsed.data.location?.directory } : null;
+  };
+
+  const fetchAllRunningBackgroundJobs = async ({ includeSubagents = true } = {}): Promise<RunningSessionJob[] | null | undefined> => {
+    const jobs = await fetchBackgroundJobsByQuery(new URLSearchParams({ status: 'running' }));
+    return runningOnly(includeSubagents ? jobs : jobs?.filter(({ kind }) => kind !== 'subagent') ?? jobs);
+  };
 
   return {
     fetchActiveSessionStatuses,
@@ -195,6 +210,7 @@ export const createSessionActivityProbe = ({ buildOpenCodeUrl, getOpenCodeAuthHe
     fetchRunningShells,
     fetchRunningBackgroundJobs,
     fetchBackgroundJobs,
+    fetchSubagentLink,
     fetchAllRunningBackgroundJobs,
   };
 };

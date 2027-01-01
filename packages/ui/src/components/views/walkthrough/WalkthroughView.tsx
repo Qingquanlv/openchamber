@@ -69,7 +69,7 @@ import { ContextPanelHeaderToolbar } from '@/components/layout/contextPanelHeade
 import { useInContextPanelHeader } from '@/components/layout/contextPanelHeaderSlotContext';
 import { diffCommentOriginFromTarget } from '@/lib/diffCommentOrigin';
 
-interface WalkthroughViewProps {
+export interface WalkthroughViewProps {
   directory: string;
   visible?: boolean;
 }
@@ -222,7 +222,7 @@ export const WalkthroughView = ({ directory: rootDirectory, visible = true }: Wa
     [branchSource, isCommitScope, isPrScope, readContext, readsChangeRequests, requestedTarget, scope, selectedCommitHash, selectedPr]
   );
   const source = target.source;
-  const commentOrigin = useMemo(() => diffCommentOriginFromTarget(target), [target]);
+  const commentOrigin = useMemo(() => diffCommentOriginFromTarget(target, directory), [directory, target]);
   const { review: changeRequestReview, provider: reviewProvider } = useComparisonReview(prComparison, directory, visible && isPrScope);
   const choosingBranchBase = pendingSourceSelection?.directory === directory
     && pendingSourceSelection.kind === 'branch' && !requestedTarget;
@@ -559,7 +559,7 @@ export const WalkthroughView = ({ directory: rootDirectory, visible = true }: Wa
                       type="button"
                       variant="ghost"
                       size="sm"
-                      className="walkthrough-header__more data-[popup-open]:bg-interactive-hover"
+                      className="walkthrough-header__more"
                       aria-label={t('walkthrough.options.moreAria')}
                     />
                   }
@@ -623,6 +623,7 @@ export const WalkthroughView = ({ directory: rootDirectory, visible = true }: Wa
           <WalkthroughBlocker
             reason={review.blocked.reason}
             model={review.blocked.model}
+            directory={review.blocked.directory}
             requiredChars={review.blocked.requiredChars}
             availableChars={review.blocked.availableChars}
             onRetry={review.retry}
@@ -655,7 +656,7 @@ export const WalkthroughView = ({ directory: rootDirectory, visible = true }: Wa
                   className={cn(
                     'group relative w-1 shrink-0 cursor-col-resize',
                     'before:absolute before:inset-y-0 before:-inset-s-1 before:-inset-e-1 before:content-[\'\']',
-                    'hover:bg-interactive-selection focus-visible:bg-interactive-selection focus-visible:outline-none',
+                    'hover:bg-interactive-selection focus-visible:bg-[var(--oc-focus-ring)] outline-none',
                     draggingToc && 'bg-interactive-selection'
                   )}
                 />
@@ -687,6 +688,7 @@ export const WalkthroughView = ({ directory: rootDirectory, visible = true }: Wa
                 renderSideBySide={renderSideBySide}
                 wrapLines={wrapLines}
                 commentOrigin={commentOrigin}
+                commentDirectory={directory}
                 summary={showToc ? undefined : view.walkthrough.focus}
                 revealRequest={findInWalkthrough.revealRequest}
                 reviewedPaths={walkthroughState.reviewedPaths}

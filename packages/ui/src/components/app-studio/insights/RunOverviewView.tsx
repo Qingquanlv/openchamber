@@ -177,7 +177,7 @@ export function RunOverviewView(props: OverviewProps): React.ReactElement {
   const names = {
     ...labels, pending: t('multirun.overview.status.notStarted'), stale: t('studio.flow.outdated'), review: t('studio.flow.review'), lock: t('studio.flow.lock'),
     handoff: t('studio.flow.handoff'), missing: t('studio.flow.missing'), notRun: t('studio.flow.notRun'),
-    confirmation: t('studio.flow.confirmation'), decisions: t('chat.todo.pending'), awaiting: t('studio.flow.awaiting'),
+    confirmation: t('studio.flow.confirmation'), decisions: t('studio.quality.pending'), awaiting: t('studio.flow.awaiting'),
   } satisfies Record<State, string>;
   const { sections, focus, quality, ending } = useRunGroups(props);
   const [selection, setSelection] = React.useState<{ focus: number | null; open: number[] }>();

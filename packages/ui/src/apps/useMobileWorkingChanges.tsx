@@ -2,7 +2,10 @@ import React from 'react';
 
 import { toast } from '@/components/ui';
 import type { ChangesPanelExtraRow } from '@/components/views/git/ChangesPanel';
+import { captureGitActionRuntime } from '@/components/views/git/gitActionRuntime';
 import { useRepositoryChangeGroups } from '@/components/views/git/useRepositoryChangeGroups';
+import { stillChanged } from '@/components/views/diffView/changedFiles';
+import { useRepositoriesWithKept } from '@/components/views/diffView/keptDiffs';
 import type { WorkingChangesGroup } from '@/components/views/git/workingChangeGroups';
 import { pathsOf, withPaths, withoutPaths, type RepositoryPaths } from '@/components/views/git/workingEntry';
 import type { useNestedGitDirectory } from '@/hooks/useNestedGitDirectory';
@@ -11,10 +14,10 @@ import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import type { GitStatus } from '@/lib/api/types';
 import { stageGitFile, stageGitFiles, unstageGitFile, unstageGitFiles } from '@/lib/gitApi';
 import { useI18n } from '@/lib/i18n';
+import { isAmbiguousTransportFailure } from '@/lib/relay/transport-error';
 import { awaitsAutoNestedRepo, repositoryLabel } from '@/lib/nestedRepositories';
 import { activatesRepository, type ProjectRepository, type RepositoryFileAction } from '@/lib/projectRepositories';
-import { captureRuntimeInstance } from '@/lib/runtime-switch';
-import { useGitStore, useStaleClearedSelections } from '@/stores/useGitStore';
+import { useAutoNestedRepoExclusions, useGitStore } from '@/stores/useGitStore';
 import { settleGitFileReverts } from './mobileChangesOperations';
 import { MobileRepositoryListEnd, MobileRepositoryRow } from './MobileRepositoryRows';
 
@@ -55,9 +58,9 @@ export function useMobileWorkingChanges(options: {
     () => (repository.repositories ?? NO_REPOSITORIES).filter((entry) => entry.read.kind !== 'not-repository'),
     [repository.repositories],
   );
-  const staleCleared = useStaleClearedSelections(rootDirectory || null);
+  const excluded = useAutoNestedRepoExclusions(rootDirectory || null);
   const picksByHand = listed.length > 0 && repository.rootIsGitRepo === false && !listed.some((entry) => entry.directory === activeDirectory)
-    && !awaitsAutoNestedRepo({ root: rootDirectory, rootIsGitRepo: repository.rootIsGitRepo, nestedRepos: repository.nestedRepos, nestedRepoSelection: repository.nestedRepoSelection, staleCleared });
+    && !awaitsAutoNestedRepo({ root: rootDirectory, rootIsGitRepo: repository.rootIsGitRepo, nestedRepos: repository.nestedRepos, nestedRepoSelection: repository.nestedRepoSelection, excluded });
   const lists = listed.length > 1 || picksByHand || (repository.discovery?.kind === 'failed' && listed.length > 0);
   const single = React.useMemo<ProjectRepository[]>(() => (activeDirectory && activeStatus ? [{
     directory: activeDirectory,
@@ -71,7 +74,8 @@ export function useMobileWorkingChanges(options: {
     files: activeStatus.files,
     diffStats: activeStatus.diffStats,
   }] : NO_REPOSITORIES), [activeDirectory, activeStatus, rootDirectory]);
-  const shown = lists ? repository.withFiles ?? NO_REPOSITORIES : single;
+  const { withFiles, withoutChanges } = useRepositoriesWithKept(listed, { withFiles: repository.withFiles ?? NO_REPOSITORIES, withoutChanges: repository.withoutChanges ?? NO_REPOSITORIES });
+  const shown = lists ? withFiles : single;
 
   const describeResult = React.useCallback((directory: string, message: string): string => {
     const name = lists && activeRef.current !== directory ? listed.find((entry) => entry.directory === directory)?.label : undefined;
@@ -128,16 +132,25 @@ export function useMobileWorkingChanges(options: {
     const directory = activeDirectory;
     if (!directory || paths.length === 0 || revertingRef.current.has(directory)) return;
     const uniquePaths = Array.from(new Set(paths));
-    const isCurrentRuntime = captureRuntimeInstance();
+    const { isCurrentVisit, reconcileIfReturned } = captureGitActionRuntime(directory, git);
+    let reverted = false;
     setRevertingEverything((previous) => new Set([...previous, directory]));
     setRevertingPaths((previous) => withPaths(previous, directory, uniquePaths));
     try {
       const result = await settleGitFileReverts(uniquePaths, async (path) => {
-        if (isCurrentRuntime()) await git.revertGitFile(directory, path);
+        if (!isCurrentVisit()) return;
+        await git.revertGitFile(directory, path);
+        reverted = true;
       }, REVERT_PATHS_CONCURRENCY);
-      if (!isCurrentRuntime()) return;
+      if (!isCurrentVisit()) {
+        if (reverted || result.failures.some(({ error }) => isAmbiguousTransportFailure(error))) reconcileIfReturned();
+        return;
+      }
       await refresh(directory);
-      if (!isCurrentRuntime()) return;
+      if (!isCurrentVisit()) {
+        if (reverted) reconcileIfReturned();
+        return;
+      }
       const succeeded = uniquePaths.length - result.failures.length;
       if (result.failures.length === 0) {
         toast.success(describeResult(directory, succeeded === 1
@@ -151,7 +164,7 @@ export function useMobileWorkingChanges(options: {
           : t('gitView.toast.revertedSomePlural', { success: succeeded, failed: result.failures.length })));
       }
     } catch (error) {
-      toast.error(describeResult(directory, error instanceof Error ? error.message : t('gitView.toast.revertFailed')));
+      if (isCurrentVisit()) toast.error(describeResult(directory, error instanceof Error ? error.message : t('gitView.toast.revertFailed')));
     } finally {
       setRevertingPaths((previous) => withoutPaths(previous, directory, uniquePaths));
       setRevertingEverything((previous) => new Set([...previous].filter((entry) => entry !== directory)));
@@ -171,14 +184,14 @@ export function useMobileWorkingChanges(options: {
     repositories: shown, named: lists, revertingOf, t, onMove: move, onRevertFile: revertFile, onViewDiff: openDiff,
   });
 
-  const { withoutChanges, withoutCleanRead, discovery, refresh: retryRead, retryDiscovery } = repository;
+  const { withoutCleanRead, discovery, refresh: retryRead, retryDiscovery } = repository;
   const rowsFor = React.useCallback((listedGroups: readonly WorkingChangesGroup[], note: React.ReactNode) => {
     if (!lists) return null;
     const before = new Map<string, ChangesPanelExtraRow[]>();
     let waiting: ChangesPanelExtraRow[] = [];
     for (const entry of shown) {
       const under = listedGroups.filter((group) => group.repository === entry.directory);
-      const shownCount = new Set(under.flatMap((group) => group.entries.map((file) => file.path))).size;
+      const shownCount = new Set(under.flatMap((group) => stillChanged(group.entries).map((file) => file.path))).size;
       waiting.push({
         key: `repository:${entry.directory}`,
         node: <MobileRepositoryRow repository={entry} shownCount={shownCount} active={entry.directory === activeDirectory} onActivate={onActivate} />,
@@ -191,7 +204,7 @@ export function useMobileWorkingChanges(options: {
     const unread = (withoutCleanRead ?? NO_REPOSITORIES).filter((entry) => entry.read.kind !== 'pending');
     const end = (
       <MobileRepositoryListEnd
-        clean={withoutChanges ?? NO_REPOSITORIES}
+        clean={withoutChanges}
         unread={unread}
         incomplete={discovery?.kind === 'listed' && discovery.completeness === 'incomplete'}
         discoveryFailed={discovery?.kind === 'failed'}

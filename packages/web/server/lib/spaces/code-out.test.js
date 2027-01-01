@@ -8,7 +8,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { blob, createLocalPlace, createTestHost, forConfig, hostState, makeBait, removeTestHosts, unexpectedChanges } from './code-in-bait.js';
 import { createCodeOut, firstRedirectedFolder, nameNotAllowedHere } from './code-out.js';
@@ -821,14 +821,40 @@ describe('applyAsChanges after round four', () => {
 
   it('says so when a file the user keeps out of git is in the way, and still closes the route', async () => {
     const host = createTestHost();
-    const { repo, g } = await hostResult(host, { edit: (scratch) => fs.writeFileSync(path.join(scratch, 'generated.txt'), 'from the space\n') });
-    fs.appendFileSync(path.join(repo, '.git', 'info', 'exclude'), 'generated.txt\n');
-    fs.writeFileSync(path.join(repo, 'generated.txt'), 'the user\'s own\n');
+    const { repo, g } = await hostResult(host, { edit: (scratch) => fs.writeFileSync(path.join(scratch, 'generated[1].txt'), 'from the space\n') });
+    fs.appendFileSync(path.join(repo, '.git', 'info', 'exclude'), 'generated*.txt\n');
+    fs.writeFileSync(path.join(repo, 'generated[1].txt'), 'the user\'s own\n');
+    fs.writeFileSync(path.join(repo, 'generated1.txt'), 'tracked\n');
+    g(['add', '-f', 'generated1.txt']);
     const failure = await host.codeOut().applyAsChanges({ repository: repo, spaceId: SPACE_ID }).catch((error) => error);
-    expect(failure).toMatchObject({ code: 'changes_do_not_apply', details: { ignoredInTheWay: { count: 1, paths: ['generated.txt'] } } });
-    expect(failure.message).toMatch(/^Your project already has generated.txt, which git ignores here, and the work of the space adds a file of the same name, so nothing was changed\./);
-    expect(fs.readFileSync(path.join(repo, 'generated.txt'), 'utf8')).toBe('the user\'s own\n');
+    expect(failure).toMatchObject({ code: 'changes_do_not_apply', details: { ignoredInTheWay: { count: 1, paths: ['generated[1].txt'] } } });
+    expect(failure.message).toMatch(/^Your project already has generated\[1\]\.txt, which git ignores here, and the work of the space adds a file of the same name, so nothing was changed\./);
+    expect(fs.readFileSync(path.join(repo, 'generated[1].txt'), 'utf8')).toBe('the user\'s own\n');
     expect(g(['for-each-ref', CLOSED])).not.toBe('');
+  });
+
+  it('names a file in the way that a rule only the index holds ignores', async () => {
+    const host = createTestHost();
+    const { repo, g } = await hostResult(host, {
+      prepare: ({ repo: bait, g: b }) => {
+        fs.mkdirSync(path.join(bait, 'out/hidden'), { recursive: true });
+        fs.writeFileSync(path.join(bait, 'out/.gitignore'), 'hidden/\n');
+        fs.writeFileSync(path.join(bait, 'out/hidden/file1.env'), 'tracked\n');
+        b(['add', '-f', 'out']);
+        b(['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '--quiet', '-m', 'out']);
+      },
+      edit: (scratch, s) => {
+        fs.writeFileSync(path.join(scratch, 'out/hidden/file[1].env'), 'from the space\n');
+        s(['add', '-f', 'out/hidden/file[1].env']);
+      },
+    });
+    g(['sparse-checkout', 'set', '--no-cone', '/*', '!/out/']);
+    fs.mkdirSync(path.join(repo, 'out/hidden'), { recursive: true });
+    fs.writeFileSync(path.join(repo, 'out/hidden/file1.env'), 'tracked\n');
+    fs.writeFileSync(path.join(repo, 'out/hidden/file[1].env'), 'the user\'s own\n');
+    const failure = await host.codeOut().applyAsChanges({ repository: repo, spaceId: SPACE_ID }).catch((error) => error);
+    expect(failure).toMatchObject({ code: 'changes_do_not_apply', details: { ignoredInTheWay: { count: 1, paths: ['out/hidden/file[1].env'] } } });
+    expect(fs.readFileSync(path.join(repo, 'out/hidden/file[1].env'), 'utf8')).toBe('the user\'s own\n');
   });
 
   describe('an apply the host did not live to record', () => {
@@ -2997,17 +3023,24 @@ describe('applyAsBranch', () => {
     expect(anyChangeSince(before, repo)).toEqual([]);
   });
 
-  it.each([
-    [''], ['-starts-with-dash'], ['has space'], ['a..b'], ['ends.lock'], ['HEAD'], ['@{-1}'], ['tab\tinside'], ['line\nbreak'], ['trailing/'], [42], [null],
-  ])('refuses the branch name %j and changes nothing', async (branch) => {
+  describe('with a name git does not take', () => {
     const host = createTestHost();
-    const { repo, g } = await hostResult(host, { edit: ordinaryEdit });
-    // A previous branch, so that `@{-1}` would expand to a real name.
-    g(['checkout', '--quiet', '-b', 'previous']);
-    g(['checkout', '--quiet', 'main']);
-    const before = hostState(repo);
-    await expect(host.codeOut().applyAsBranch({ repository: repo, spaceId: SPACE_ID, branch })).rejects.toMatchObject({ code: 'invalid_branch_name' });
-    expect(anyChangeSince(before, repo)).toEqual([]);
+    let repo;
+    beforeAll(async () => {
+      const made = await hostResult(host, { edit: ordinaryEdit });
+      repo = made.repo;
+      // A previous branch, so that `@{-1}` would expand to a real name.
+      made.g(['checkout', '--quiet', '-b', 'previous']);
+      made.g(['checkout', '--quiet', 'main']);
+    });
+
+    it.each([
+      [''], ['-starts-with-dash'], ['has space'], ['a..b'], ['ends.lock'], ['HEAD'], ['@{-1}'], ['tab\tinside'], ['line\nbreak'], ['trailing/'], [42], [null],
+    ])('refuses the branch name %j and changes nothing', async (branch) => {
+      const before = hostState(repo);
+      await expect(host.codeOut().applyAsBranch({ repository: repo, spaceId: SPACE_ID, branch })).rejects.toMatchObject({ code: 'invalid_branch_name' });
+      expect(anyChangeSince(before, repo)).toEqual([]);
+    });
   });
 
   it('refuses without a result', async () => {
@@ -3172,28 +3205,37 @@ describe.skipIf(WIN)('bringCodeOut from a local stand-in for a space', () => {
     expect(space.g(['for-each-ref', 'refs/openchamber/'])).toBe('');
   });
 
-  // Git's object checks on the quarantine fetch refuse each of these. The test asks for the refusal
-  // at the quarantine: the promote checks the same objects, and a test that let it catch them there
-  // would pass with the quarantine's checks gone.
-  it.each(['.git', '.GIT', '.Git', 'git~1', '.git ', '.git.', '..', '.', 'a/../../x', '.git/hooks/x'])('refuses a tree entry named %j at the quarantine, and nothing reaches the repository', async (name) => {
+  describe('with a planted tree entry', () => {
     const host = createTestHost();
-    const space = await spaceWithCode(host);
-    commitLiteralTree(space, name);
-    const before = hostState(space.repo);
-    const failure = await space.out().catch((error) => error);
-    expect(failure).toMatchObject({ code: 'code_out_failed', details: { step: 'fetch into the quarantine' } });
-    expect(space.g(['for-each-ref', RESULT])).toBe('');
-    expect(anyChangeSince(before, space.repo)).toEqual([]);
-    expect(leftFolders(host)).toEqual([]);
-  });
+    let space;
+    let head;
+    beforeAll(async () => {
+      space = await spaceWithCode(host);
+      head = space.gi(['rev-parse', 'HEAD']).trim();
+    });
 
-  // The positive control of the test above: a tree built the same way with an ordinary name comes out.
-  it('brings a tree built the same way with an ordinary name out', async () => {
-    const host = createTestHost();
-    const space = await spaceWithCode(host);
-    commitLiteralTree(space, 'ordinary.txt');
-    const out = await space.out();
-    expect(blob(space.g, `${out.result}^`, 'ordinary.txt')).toBe('planted\n');
+    // Git's object checks on the quarantine fetch refuse each of these. The test asks for the refusal
+    // at the quarantine: the promote checks the same objects, and a test that let it catch them there
+    // would pass with the quarantine's checks gone.
+    it.each(['.git', '.GIT', '.Git', 'git~1', '.git ', '.git.', '..', '.', 'a/../../x', '.git/hooks/x'])('refuses a tree entry named %j at the quarantine, and nothing reaches the repository', async (name) => {
+      space.gi(['update-ref', 'HEAD', head]);
+      commitLiteralTree(space, name);
+      const before = hostState(space.repo);
+      const failure = await space.out().catch((error) => error);
+      expect(failure).toMatchObject({ code: 'code_out_failed', details: { step: 'fetch into the quarantine' } });
+      expect(space.g(['for-each-ref', RESULT])).toBe('');
+      expect(anyChangeSince(before, space.repo)).toEqual([]);
+      expect(leftFolders(host)).toEqual([]);
+    });
+
+    // The positive control of the test above: a tree built the same way with an ordinary name comes
+    // out of the same space after every refusal.
+    it('brings a tree built the same way with an ordinary name out', async () => {
+      space.gi(['update-ref', 'HEAD', head]);
+      commitLiteralTree(space, 'ordinary.txt');
+      const out = await space.out();
+      expect(blob(space.g, `${out.result}^`, 'ordinary.txt')).toBe('planted\n');
+    });
   });
 
   it('takes no tag and no ref of the space but its result', async () => {
@@ -3487,6 +3529,20 @@ describe.skipIf(WIN)('bringCodeOut from a local stand-in for a space', () => {
       nestedRepositories: { count: 1, paths: ['made-by-the-agent'] },
       conflicted: { count: 1, paths: ['README.md'] },
     });
+  });
+
+  // Git quotes a name with a character outside ASCII in the patch and puts a tab
+  // after a name with a space; a line of content that reads like a file header,
+  // also after a bare carriage return, names no file.
+  it('reports conflict markers in a file whose name git quotes or follows with a tab by its real name', async () => {
+    const host = createTestHost();
+    const space = await spaceWithCode(host);
+    const markers = '<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> side\n';
+    space.write('crème brûlée.md', `++ "b/decoy.md"\n${markers}`);
+    space.write('two words.md', `++ b/decoy.md\nx\rdiff --git a/decoy.md b/decoy.md\r+++ b/decoy.md\n${markers}`);
+    await space.out();
+    const applied = await space.codeOut.applyAsChanges({ repository: space.repo, spaceId: SPACE_ID });
+    expect(applied.conflicted).toEqual({ count: 2, paths: ['crème brûlée.md', 'two words.md'] });
   });
 
   it.each([

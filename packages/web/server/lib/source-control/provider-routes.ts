@@ -374,11 +374,11 @@ export function registerProviderRoutes(app: Router, {
       const context = await validateReadContext?.({
         directory,
         repositoryId: req.query?.repositoryId,
-        provider: id,
-        instance,
+        provider: id, instance,
         accountId: req.query?.accountId,
         bindingRevision: Number(req.query?.bindingRevision),
         primaryRemote: req.query?.primaryRemote,
+        linked: req.query?.linked === '1' || undefined,
       });
       return context && req.query?.linked === '1' ? { ...context, linked: true } : context;
     };
@@ -421,7 +421,7 @@ export function registerProviderRoutes(app: Router, {
       try {
         impl = await loadImplementation(id);
         const instance = requestInstance(req);
-        const dynamic = await impl.auth.capabilities({ instance });
+        const dynamic = await impl.auth.capabilities({ instance, noDeviceGrant: req.query?.noDeviceGrant === '1' });
         const { capabilities } = descriptor;
         const published = {
           identity: { provider: id, instance },
@@ -592,8 +592,6 @@ export function registerProviderRoutes(app: Router, {
       } catch (error) {
         const lockResponse = sendAuthStorageError(res, error);
         if (lockResponse) return lockResponse;
-        const answered = sendProviderResponse(res, error);
-        if (answered) return answered;
         const kind = impl ? impl.classifyFailure(error) : 'provider-error';
         return res.status(errorStatus(kind)).json({ error: routeError(error)?.message || `Failed to save ${label} SSH URL` });
       }

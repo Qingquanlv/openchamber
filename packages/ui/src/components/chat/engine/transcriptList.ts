@@ -4,18 +4,18 @@ import { readColumnWidth, readToolLineHeight } from '../timeline/timelineMetrics
 import { readRememberedRowHeight, rememberRowHeight } from './rowHeightMemory';
 import { RowWindow } from './transcriptWindow';
 import { IdleBuilds } from './transcriptIdleBuild';
-import { anchorAtEdge, nearestKeptAnchor, type RowAnchor } from './transcriptAnchor';
+import { anchorAtEdge, nearestKeptAnchor, slotOfNode, type RowAnchor } from './transcriptAnchor';
 import { afterDelay } from '@/lib/timing/afterDelay';
 import { onEachFrame } from '@/lib/timing/onEachFrame';
-import { placeChildren } from './placeChildren';
-import { RowMotions, type RowsMotionIntent } from './rowMotion';
+import { placeChildren, setStyleHeight } from './placeChildren';
+import { promptPartsChanged, RowMotions, type RowsMotionIntent } from './rowMotion';
 
 const DEFAULT_ROW_ESTIMATE_PX = 320;
-const BUILD_VIEWPORTS = 3;
-const KEEP_VIEWPORTS = 6;
+const BUILD_VIEWPORTS = 1.5;
+const KEEP_VIEWPORTS = 3;
 const WINDOW_SLACK_VIEWPORTS = 0.25;
-const INITIAL_BUILD_VIEWPORTS = 3;
-const INSERT_BUILD_VIEWPORTS = 2;
+const INITIAL_BUILD_VIEWPORTS = 1.25;
+const INSERT_BUILD_VIEWPORTS = 1.5;
 const AT_END_BAND_PX = 40;
 const TOUCH_SCROLL_REST_MS = 150;
 const TOUCH_IMMEDIATE_VIEWPORTS = 2;
@@ -80,10 +80,6 @@ export type TranscriptListState = {
 type Anchor = RowAnchor<Slot>;
 
 const turnIdOf = (row: TimelineRow): string | null => (row.kind === 'ungrouped' ? null : row.entry.turn.turnId);
-
-const setStyleHeight = (carrier: HTMLElement, height: number | null): void => {
-    carrier.style.height = height === null ? '' : `${height}px`;
-};
 
 export class TranscriptList {
     private readonly options: TranscriptListOptions;
@@ -190,6 +186,7 @@ export class TranscriptList {
         const fresh = new Set<Slot>();
         const seen = new Set<string>();
         const renderer = this.options.renderer;
+        const live = this.initialized && this.connected, promptHeights = new Map<Slot, number>();
         rows.forEach((row, index) => {
             seen.add(row.key);
             let slot = this.slotByKey.get(row.key);
@@ -197,9 +194,11 @@ export class TranscriptList {
                 slot = this.createSlot(row);
                 fresh.add(slot);
             } else if (slot.row !== row) {
+                const from = live && slot.built && promptPartsChanged(slot.row, row) ? slot.node.offsetHeight : null;
                 slot.row = row;
                 this.refreshShellHeight(slot);
                 if (slot.built) renderer.update(slot);
+                if (from !== null) promptHeights.set(slot, from);
             }
             const shouldStick = sticky.has(index);
             if (slot.sticky !== shouldStick) {
@@ -215,19 +214,18 @@ export class TranscriptList {
         this.slots = next;
         this.rowList = rows;
         this.placeSlots();
-        const live = this.initialized && this.connected;
         if (!this.initialized && next.length > 0) {
             this.initialized = true;
             this.buildFromEnd();
         } else if (fresh.size > 0) {
             this.buildBesideBuilt(fresh);
         }
-        const leaving = this.motions.plan({ previous, next, fresh, removed, live });
+        const leaving = this.motions.plan({ previous, next, fresh, removed, live }, promptHeights);
         for (const slot of removed) if (!leaving.has(slot)) this.destroySlot(slot);
         if (this.motions.moving()) this.placeSlots();
         renderer.commit();
         this.layoutPending = true;
-        this.requestWindow();
+        if (this.window.needsWindowOnRows(this.slots.length, this.scrollerSize, KEEP_VIEWPORTS)) this.requestWindow();
     }
 
     ensureBuilt(index: number): HTMLDivElement | null {
@@ -275,13 +273,7 @@ export class TranscriptList {
     }
 
     rowKeyOfNode(node: Node | null): string | null {
-        let element: Element | null = node instanceof Element ? node : node?.parentElement ?? null;
-        while (element && element !== this.options.list) {
-            const slot = this.slotByCarrier.get(element);
-            if (slot) return slot.key;
-            element = element.parentElement;
-        }
-        return null;
+        return slotOfNode(node, this.options.list, this.slotByCarrier)?.key ?? null;
     }
 
     indexOfKey(key: string): number {
@@ -332,6 +324,15 @@ export class TranscriptList {
 
     takeAnchor(): void {
         if (this.connected) this.captureAnchor();
+    }
+
+    anchorNode(node: Node): void {
+        const slot = slotOfNode(node, this.options.list, this.slotByCarrier);
+        if (!slot || !this.connected || !this.options.sizeAnchoring()) return;
+        const { scrollTop } = this.options.scroller;
+        if (this.ownScrollTop !== null) this.ownScrollTop = scrollTop;
+        this.lastScrollTop = scrollTop;
+        this.anchor = { slot, offset: this.carrierTop(slot) - scrollTop - this.deferredShift };
     }
 
     readMetrics(): ListMetrics {
@@ -618,12 +619,10 @@ export class TranscriptList {
         return list.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop + this.deferredShift;
     }
 
-    private carrierTop(slot: Slot): number {
+    private carrierTop(slot: Slot, scrollerOrigin?: number): number {
         const { scroller } = this.options;
-        const element = slot.sticky && slot.carrier.parentElement && slot.carrier.parentElement !== this.options.list
-            ? slot.carrier.parentElement
-            : slot.carrier;
-        return element.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop + this.deferredShift;
+        const element = slot.sticky && slot.carrier.parentElement && slot.carrier.parentElement !== this.options.list ? slot.carrier.parentElement : slot.carrier;
+        return element.getBoundingClientRect().top + (scrollerOrigin ?? scroller.scrollTop + this.deferredShift - scroller.getBoundingClientRect().top);
     }
 
     private captureAnchor(): void {
@@ -679,8 +678,9 @@ export class TranscriptList {
         }
         if (changed) {
             this.keepAnchor();
-            this.requestWindow();
+            if (this.slots.length > 0 && !this.window.skipResize(this.slots.length, Math.max(1, this.options.scroller.clientHeight), this.options.scroller.scrollHeight, KEEP_VIEWPORTS, WINDOW_SLACK_VIEWPORTS)) this.requestWindow();
         }
+        if (!this.options.sizeAnchoring() && this.options.scroller.scrollHeight - this.options.scroller.clientHeight - this.options.scroller.scrollTop > 1) this.options.onTotalSize();
     }
 
     private onFrameResized(entries: readonly ResizeObserverEntry[]): void {
@@ -711,7 +711,7 @@ export class TranscriptList {
             }
         }
         if (totalChanged) this.keepAnchor();
-        if (totalChanged || metricsChanged || windowChanged) this.requestWindow();
+        if (metricsChanged || windowChanged || (totalChanged && this.slots.length > 0 && !this.window.skipResize(this.slots.length, Math.max(1, scroller.clientHeight), scroller.scrollHeight, KEEP_VIEWPORTS, WINDOW_SLACK_VIEWPORTS))) this.requestWindow();
         if (metricsChanged) this.options.onMetricsChange(this.readMetrics());
         if (totalChanged || metricsChanged) {
             const total = scroller.scrollHeight;
@@ -740,14 +740,14 @@ export class TranscriptList {
         });
     }
 
-    private indexAtOffset(offset: number): number {
+    private indexAtOffset(offset: number, scrollerOrigin?: number): number {
         const slots = this.slots;
         let low = 0;
         let high = slots.length - 1;
         while (low < high) {
             const middle = (low + high) >> 1;
             const slot = slots[middle];
-            if (this.carrierTop(slot) + slot.carrier.offsetHeight <= offset) low = middle + 1;
+            if (this.carrierTop(slot, scrollerOrigin) + slot.carrier.offsetHeight <= offset) low = middle + 1;
             else high = middle;
         }
         return low;
@@ -758,11 +758,13 @@ export class TranscriptList {
         const { scroller } = this.options;
         const viewport = Math.max(1, scroller.clientHeight);
         const top = scroller.scrollTop + this.deferredShift;
+        const scrollerOrigin = top - scroller.getBoundingClientRect().top;
+        this.window.recordScrollHeight(scroller.scrollHeight);
         const result = this.window.update(this.slots, {
-            nearStart: this.indexAtOffset(top - viewport * BUILD_VIEWPORTS),
-            nearEnd: this.indexAtOffset(top + viewport * (1 + BUILD_VIEWPORTS)),
-            keepStart: this.indexAtOffset(top - viewport * KEEP_VIEWPORTS),
-            keepEnd: this.indexAtOffset(top + viewport * (1 + KEEP_VIEWPORTS)),
+            nearStart: this.indexAtOffset(top - viewport * BUILD_VIEWPORTS, scrollerOrigin),
+            nearEnd: this.indexAtOffset(top + viewport * (1 + BUILD_VIEWPORTS), scrollerOrigin),
+            keepStart: this.indexAtOffset(top - viewport * KEEP_VIEWPORTS, scrollerOrigin),
+            keepEnd: this.indexAtOffset(top + viewport * (1 + KEEP_VIEWPORTS), scrollerOrigin),
         });
         this.windowTop = top;
         this.idleBuilds.take(result.build);

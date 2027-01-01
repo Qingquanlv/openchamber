@@ -102,11 +102,8 @@ const readInstallError = async (
     if (!parsed.success) {
       return { code: 'failed' };
     }
-    if (parsed.data.error === 'host-too-old' && parsed.data.required && parsed.data.id) {
-      return { code: 'host-too-old', required: parsed.data.required, id: parsed.data.id };
-    }
     if (parsed.data.error === 'host-too-old' && parsed.data.required) {
-      return { code: 'host-too-old', required: parsed.data.required };
+      return { code: 'host-too-old', required: parsed.data.required, id: parsed.data.id };
     }
     if (parsed.data.id) {
       return { code: parsed.data.error, id: parsed.data.id };
@@ -212,6 +209,19 @@ export const uninstallGuest = async (id: string): Promise<UninstallGuestResult> 
 export const setGuestEnabled = async (id: string, enabled: boolean): Promise<boolean> => {
   try {
     const response = await runtimeFetch(`/api/guests/${id}/enabled`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled }),
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
+};
+
+export const setGuestNotifyEnabled = async (id: string, enabled: boolean): Promise<boolean> => {
+  try {
+    const response = await runtimeFetch(`/api/guests/${encodeURIComponent(id)}/notify-enabled`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ enabled }),

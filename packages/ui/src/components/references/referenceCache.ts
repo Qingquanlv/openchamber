@@ -127,7 +127,7 @@ export type ListCache<T> = {
     loadMore: (key: string) => void;
     read: (key: string) => CachedList<T> | null;
     subscribe: (key: string, listener: Listener) => () => void;
-    clear: () => void;
+    forget: (picked: (key: string) => boolean) => void;
 };
 
 type ItemKey<T> = (item: T) => string;
@@ -154,6 +154,7 @@ const mergeFirstPage = <T,>(
 
 export function createListCache<T>(keyOf: ItemKey<T>, limit = 40, now: () => number = Date.now): ListCache<T> {
     const store = new KeyedStore<ListRecord<T>>(limit);
+    let lastGeneration = 0;
 
     const update = (key: string, record: ListRecord<T>, patch: Partial<ListRecord<T>>) => {
         store.set(key, { ...record, ...patch });
@@ -166,7 +167,7 @@ export function createListCache<T>(keyOf: ItemKey<T>, limit = 40, now: () => num
             return Promise.resolve();
         }
         const keepsPages = !options?.force && existing?.status === 'ready' && existing.pageReads.length > 1;
-        const generation = (existing?.generation ?? 0) + (keepsPages ? 0 : 1);
+        const generation = keepsPages ? existing.generation : (lastGeneration += 1);
         store.set(key, existing
             ? { ...existing, refreshing: true, loadingMore: keepsPages && existing.loadingMore, generation, fetchPage }
             : {
@@ -272,7 +273,7 @@ export function createListCache<T>(keyOf: ItemKey<T>, limit = 40, now: () => num
         loadMore,
         read: (key) => store.get(key) ?? null,
         subscribe: (key, listener) => store.subscribe(key, listener),
-        clear: () => store.clear(),
+        forget: (picked) => store.forget(picked),
     };
 }
 
@@ -385,6 +386,19 @@ export function createValueCache<T>(limit = 40, now: () => number = Date.now, wa
 
 const noSubscription = () => () => undefined;
 
+const UNREAD_LIST: CachedList<never> = {
+    status: 'loading',
+    unavailable: null,
+    items: [],
+    hasMore: false,
+    refreshing: false,
+    loadingMore: false,
+    error: null,
+    skipped: [],
+    pageReads: [],
+};
+const UNREAD_VALUE: CachedValue<never> = { status: 'idle' };
+
 let revalidation = 0;
 const revalidationListeners = new Set<Listener>();
 
@@ -429,7 +443,7 @@ export function useCachedList<T>(
     );
 
     return {
-        ...(snapshot ?? { status: 'loading', unavailable: null, items: [], hasMore: false, refreshing: false, loadingMore: false, error: null, skipped: [], pageReads: [] }),
+        ...(snapshot ?? UNREAD_LIST),
         loadMore,
         retry,
     };
@@ -452,5 +466,5 @@ export function useCachedValue<T>(
         if (key && fetchNow) cache.ensure(key, fetch).catch(() => undefined);
     }, [cache, fetch, fetchNow, key, revalidation]);
 
-    return snapshot ?? { status: 'idle' };
+    return snapshot ?? UNREAD_VALUE;
 }

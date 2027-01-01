@@ -31,8 +31,6 @@ export const isTimestamp = (value: unknown): value is number => typeof value ===
 export const hasErrorCode = (cause: unknown): cause is { code: unknown } => cause !== null
   && (typeof cause === 'object' || typeof cause === 'function') && 'code' in cause;
 export const isNoteSource = (value: unknown): value is NoteSource => value === 'manual' || value === 'selection' || value === 'agent';
-export const hasRandomUuid = (value: Crypto | undefined): value is Crypto => value !== undefined
-  && typeof value.randomUUID === 'function';
 
 export type NoteSource = 'manual' | 'selection' | 'agent';
 
@@ -188,7 +186,7 @@ export interface StorageSwitch {
 }
 
 export interface ProjectContextDependencies {
-  fsPromises: Pick<typeof fs, 'readFile' | 'writeFile' | 'mkdir' | 'rename' | 'rm' | 'readdir' | 'stat' | 'access' | 'copyFile' | 'open' | 'lstat'>;
+  fsPromises: Pick<typeof fs, 'readFile' | 'writeFile' | 'mkdir' | 'rename' | 'rm' | 'readdir' | 'stat' | 'access' | 'copyFile' | 'open' | 'lstat' | 'realpath' | 'readlink' | 'chmod'>;
   path: Pick<typeof path, 'join' | 'dirname' | 'basename'>;
   projectsDirPath: string;
   createId?: () => string;

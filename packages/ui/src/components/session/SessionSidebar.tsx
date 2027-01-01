@@ -14,6 +14,7 @@ import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useUIStore } from '@/stores/useUIStore';
+import { guardGuestPageLeave } from '@/lib/guests/page-dirty';
 import { getDeferredSafeStorage } from '@/stores/utils/safeStorage';
 import { useGitStore, useGitAllBranches, useGitRepoStatusMap } from '@/stores/useGitStore';
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -52,7 +53,6 @@ import { recordWorktreesSeen } from './sidebar/projects/worktreeFirstSeen';
 import { useWorktreeTopologyEvents } from '@/hooks/useWorktreeTopologyEvents';
 import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
 import { streamPerfCount, streamPerfMark } from '@/stores/utils/streamDebug';
-import { runBackgroundNetworkTask } from '@/lib/background-network';
 import { buildKnownSessionDirectories } from './sidebar/list/sessionListDirectories';
 import { sortProjectsByOrder } from './sidebar/list/projectSort';
 import { z } from 'zod';
@@ -73,8 +73,7 @@ import type { ContentSearchStatus } from '@/hooks/useConversationSearch';
 import { useMachineProjects, useOwnWorktreesByProject } from './sidebar/list/useMachineProjects';
 import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
 import { sidebarOpensVSCodeSessionTabs } from '@/lib/vscodeBootstrap';
-import { AppStudioSidebarSlot, useActiveProjectLayoutMode } from '@/components/app-studio/host';
-import { useHostCapabilities } from '@/lib/app-studio/hostCapabilities';
+
 
 const PROJECT_ACTIVE_SESSION_STORAGE_KEY = 'oc.sessions.activeSessionByProject';
 const activeSessionByProjectSchema = z.record(z.string(), z.string().min(1).catch(''));
@@ -113,9 +112,6 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
   streamPerfCount(`ui.session_sidebar.render.${mobileVariant ? 'mobile' : 'desktop'}`);
   streamPerfCount(`ui.session_sidebar.render.${isVisible ? 'visible' : 'hidden'}`);
   const { t } = useI18n();
-  const { allowDirectoryControls } = useHostCapabilities();
-  const effectiveHideDirectoryControls = hideDirectoryControls || !allowDirectoryControls;
-  const { isAppStudioMode } = useActiveProjectLayoutMode();
   const { sessionSearchText, sessionSearchScope, setSessionSearchScope, resetSessionSearch, applySessionSearchText } = useSidebarSearchState(phone?.clearSearch);
   const [searchMatchCount, setSearchMatchCount] = React.useState<number | null>(0);
   const [searchStatus, setSearchStatus] = React.useState<ContentSearchStatus>(IDLE_SEARCH_STATUS);
@@ -196,11 +192,13 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
       });
       return;
     }
-    useUIStore.getState().closeMainSurfaces();
-    openNewSessionDraft(options);
-    if (isVSCode) {
-      window.dispatchEvent(new CustomEvent('openchamber:navigate', { detail: { view: 'chat' } }));
-    }
+    guardGuestPageLeave(() => {
+      useUIStore.getState().closeMainSurfaces();
+      openNewSessionDraft(options);
+      if (isVSCode) {
+        window.dispatchEvent(new CustomEvent('openchamber:navigate', { detail: { view: 'chat' } }));
+      }
+    });
   }, [isVSCode, openNewSessionDraft, vscodeApi]);
   const updateStore = useUpdateStore(useShallow((s) => ({
     checkForUpdates: s.checkForUpdates,
@@ -281,7 +279,7 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
         isGitRepository: async (projectPath) => useGitStore.getState().directories.get(projectPath)?.isGitRepo
           ?? checkIsGitRepository(projectPath),
         listWorktrees: listProjectWorktrees,
-        runTask: runBackgroundNetworkTask,
+        runTask: (task) => task(),
       });
 
       if (cancelled || !isCurrent() || getRuntimeKey() !== runtimeKey) return;
@@ -349,7 +347,7 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
   const hasNoProjects = projects.length === 0;
   const emptyState = React.useMemo(() => (hasNoProjects ? (
     <div className="flex flex-col items-center py-6 text-center text-muted-foreground">
-      <p className="typography-ui-label font-semibold">{t('sessions.sidebar.empty.noProjects.title')}</p>
+      <p className="typography-ui-label font-medium">{t('sessions.sidebar.empty.noProjects.title')}</p>
       <p className="typography-meta mt-1">{t('sessions.sidebar.empty.noProjects.description')}</p>
       <Button variant="outline" size="sm" className="mt-3" onClick={() => sessionEvents.requestDirectoryDialog()}>
         <Icon name="folder-add" className="size-4" />
@@ -358,7 +356,7 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
     </div>
   ) : (
     <div className="py-6 text-center text-muted-foreground">
-      <p className="typography-ui-label font-semibold">{t('sessions.sidebar.empty.noSessions.title')}</p>
+      <p className="typography-ui-label font-medium">{t('sessions.sidebar.empty.noSessions.title')}</p>
       <p className="typography-meta mt-1">{t('sessions.sidebar.empty.noSessions.description')}</p>
     </div>
   )), [t, hasNoProjects]);
@@ -380,15 +378,7 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
     if (!editingProjectDialogId) {
       return;
     }
-    updateProjectMeta(editingProjectDialogId, {
-      label: data.label,
-      icon: data.icon,
-      color: data.color,
-      iconBackground: data.iconBackground,
-      defaultAgent: data.defaultAgent ?? null,
-      defaultModel: data.defaultModel ?? null,
-      defaultVariant: data.defaultVariant ?? null,
-    });
+    updateProjectMeta(editingProjectDialogId, data);
   }, [editingProjectDialogId, updateProjectMeta]);
 
   const openNewWorktreeDialog = React.useCallback((project: { id: string; path: string }) => {
@@ -480,7 +470,7 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
     mobileVariant,
     onSessionSelected,
     allowReselect,
-    hideDirectoryControls: effectiveHideDirectoryControls,
+    hideDirectoryControls,
     showOnlyMainWorkspace,
     t,
     isTablet,
@@ -602,9 +592,9 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
   const showInlineArchived = isVSCode && showArchivedSessions;
   const useGroupedSections = !isVSCode;
   const desktopHeaderActionButtonClass =
-    'inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md leading-none text-foreground hover:bg-interactive-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed';
+    'inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md leading-none text-muted-foreground hover:text-foreground oc-control-focus outline-none disabled:cursor-not-allowed';
   const mobileHeaderActionButtonClass =
-    'inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md leading-none text-muted-foreground hover:text-foreground hover:bg-interactive-hover/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed';
+    'inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md leading-none text-muted-foreground hover:text-foreground oc-control-focus outline-none disabled:cursor-not-allowed';
   const headerActionButtonClass = mobileVariant ? mobileHeaderActionButtonClass : desktopHeaderActionButtonClass;
   const headerActionIconClass = 'h-4 w-4';
 
@@ -648,7 +638,7 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
     setUnresolvedProjectPaths: setUnresolvedWorktreeProjectPaths,
   });
 
-  const collection = isAppStudioMode && !isVSCode && !phone ? null : (
+  const collection = (
     <SessionProjectCollection
       topology={{
         projects: sortedProjects,
@@ -671,7 +661,7 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
         useGroupedSections,
         homeDirectory,
         mobileVariant,
-        hideDirectoryControls: effectiveHideDirectoryControls,
+        hideDirectoryControls,
         showOnlyMainWorkspace,
         isDesktopShellRuntime,
         projectSortOrder,
@@ -719,33 +709,34 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
         mobileVariant ? '' : 'bg-transparent',
       )}
     >
-      {isAppStudioMode && !isVSCode ? (
-        <AppStudioSidebarSlot isVisible={isVisible} mobileVariant={mobileVariant} hideDirectoryControls={effectiveHideDirectoryControls} listControlsSlot={listControlsSlot} onSessionSelected={onSessionSelected} onOpenSettings={handleOpenSettings} onOpenUpdate={handleOpenUpdateDialog} showRuntimeButtons={!isVSCode} showUpdateButton={showSidebarUpdateButton} />
-      ) : (
-        <>
-          <SidebarHeader
-            hideDirectoryControls={effectiveHideDirectoryControls}
-            showProjectDisplayControls={!isVSCode}
-            showSectionControls={!isVSCode}
-            showPagesSection={!mobileVariant && !isVSCode}
-            headerActionIconClass={headerActionIconClass}
-            headerActionButtonClass={headerActionButtonClass}
-            listControlsSlot={listControlsSlot}
-            closeSessionSearch={resetSessionSearch}
-            sessionSearchInputRef={sessionSearchInputRef}
-            sessionSearchQuery={sessionSearchText}
-            setSessionSearchQuery={applySessionSearchText}
-            searchScope={sessionSearchScope}
-            setSearchScope={setSessionSearchScope}
-            searchStatus={hasSessionSearchQuery ? searchStatus : IDLE_SEARCH_STATUS}
-            searchMatchCount={hasSessionSearchQuery ? searchMatchCount : null}
-            collapseAll={projectView.actions.collapseAll}
-            expandAll={projectView.actions.expandAll}
-          />
-          {collection}
-          <SidebarFooter onOpenSettings={handleOpenSettings} onOpenUpdate={handleOpenUpdateDialog} showRuntimeButtons={!isVSCode} showUpdateButton={showSidebarUpdateButton} />
-        </>
-      )}
+      <SidebarHeader
+        hideDirectoryControls={hideDirectoryControls}
+        showProjectDisplayControls={!isVSCode}
+        showSectionControls={!isVSCode}
+        showPagesSection={!mobileVariant && !isVSCode}
+        headerActionIconClass={headerActionIconClass}
+        headerActionButtonClass={headerActionButtonClass}
+        listControlsSlot={listControlsSlot}
+        closeSessionSearch={resetSessionSearch}
+        sessionSearchInputRef={sessionSearchInputRef}
+        sessionSearchQuery={sessionSearchText}
+        setSessionSearchQuery={applySessionSearchText}
+        searchScope={sessionSearchScope}
+        setSearchScope={setSessionSearchScope}
+        searchStatus={hasSessionSearchQuery ? searchStatus : IDLE_SEARCH_STATUS}
+        searchMatchCount={hasSessionSearchQuery ? searchMatchCount : null}
+        collapseAll={projectView.actions.collapseAll}
+        expandAll={projectView.actions.expandAll}
+      />
+
+      {collection}
+
+      <SidebarFooter
+        onOpenSettings={handleOpenSettings}
+        onOpenUpdate={handleOpenUpdateDialog}
+        showRuntimeButtons={!isVSCode}
+        showUpdateButton={showSidebarUpdateButton}
+      />
 
       <UpdateDialog
         open={updateDialogOpen}
@@ -776,6 +767,7 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
         open={newWorktreeDialogOpen}
         onOpenChange={setNewWorktreeDialogOpen}
         project={newWorktreeProject ?? undefined}
+        guardDraftOpen={guardGuestPageLeave}
         onWorktreeCreated={(worktreePath) => {
           useUIStore.getState().closeMainSurfaces();
           if (mobileVariant) {
