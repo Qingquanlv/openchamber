@@ -608,11 +608,11 @@ export const useAppStudioStageStore = create<AppStudioStageState>()((set, get) =
 
   promoteBlockedEditToRequirement: async (projectId, projectDirectory) => {
     const blocked = get().blockedGlobalEdit;
-    if (!blocked) return false;
+    if (!blocked || blocked.projectId !== projectId) return false;
     const node = await useAppStudioStore.getState().createRequirementFromMessage({
-      projectId,
-      projectDirectory,
+      projectId, projectDirectory,
       firstMessage: blocked.prompt,
+      sourceSessionId: blocked.sourceSessionId,
     });
     if (node) {
       useInputStore.getState().setPendingInputText(null);

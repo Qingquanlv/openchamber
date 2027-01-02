@@ -6,7 +6,9 @@ import {
   appStudioApi,
   type ProjectRequirementTreeV1,
   type RequirementStatus,
+  type TrackKind,
 } from '@/lib/app-studio/apiClient';
+import { classifyRequirement } from '@/lib/app-studio/requirementTrack';
 import {
   normalizeStudioDirectory,
   type ActiveStageTab,
@@ -83,6 +85,8 @@ interface AppStudioState {
     projectId: string;
     projectDirectory: string;
     firstMessage: string;
+    track?: TrackKind;
+    sourceSessionId?: string;
   }) => Promise<RequirementRowNode | null>;
   toggleProjectCollapsed: (projectId: string) => void;
   toggleArchivedExpanded: (projectId: string) => void;
@@ -487,7 +491,7 @@ export const useAppStudioStore = create<AppStudioState>()(
           applyGlobalScope(null, dir);
         },
 
-        createRequirementFromMessage: async ({ projectId, projectDirectory, firstMessage }) => {
+        createRequirementFromMessage: async ({ projectId, projectDirectory, firstMessage, track, sourceSessionId }) => {
           const dir = normalizeStudioDirectory(projectDirectory) || projectDirectory;
           const trimmed = firstMessage.trim();
           if (!dir || !trimmed) return null;
@@ -495,7 +499,15 @@ export const useAppStudioStore = create<AppStudioState>()(
           const current = captureRuntimeInstance();
           set({ creatingRequirement: true, createRequirementError: null });
           try {
+            if (track === undefined) {
+              const history = await get().loadProjectRequirements(dir);
+              if (!current()) return null;
+              if (!history) throw new Error(get().requirementsErrorByProject[dir] || '无法读取项目需求，请重试。');
+              track = await classifyRequirement(dir, history, trimmed, sourceSessionId);
+              if (!current()) return null;
+            }
             const intake = await appStudioApi.intakeSlice({
+              track,
               projectDir: dir,
               firstMessage: trimmed,
             });

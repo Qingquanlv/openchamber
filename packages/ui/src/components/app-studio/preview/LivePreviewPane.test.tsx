@@ -426,6 +426,7 @@ async function handleMockFetch(input: RequestInfo | URL, init?: RequestInit): Pr
     });
   }
 
+  if (url.pathname === '/api/small-model/generate') return Response.json({ text: 'feature' });
   if (url.pathname === '/api/fda/studio/slices/intake') {
     stateRecord.intakeRequests += 1;
     return Response.json({
@@ -1786,6 +1787,10 @@ describe('AppStudioStage, LivePreviewPane, CodeWalkthroughDrawer & AppStudioChat
     });
     expect(allowed).toBe(false);
     expect(stateRecord.guardRequests.length).toBe(1);
+    const stage = useAppStudioStageStore.getState();
+    expect(stage.blockedGlobalEdit?.projectId).toBe(testProjectId);
+    expect(await stage.promoteBlockedEditToRequirement('other', '/workspace/other')).toBe(false);
+    expect(stateRecord.intakeRequests).toBe(0);
     expect(useAppStudioStageStore.getState().blockedGlobalEdit?.blockedPaths).toEqual([
       'backend/app/models.py',
     ]);

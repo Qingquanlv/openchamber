@@ -24,11 +24,14 @@ export const AppStudioChatCards: React.FC<{ sessionBusy?: boolean }> = ({ sessio
   const contractDriftBySlice = useAppStudioStageStore((state) => state.contractDriftBySlice);
   const confirmAndStartBuild = useAppStudioStageStore((state) => state.confirmAndStartBuild);
   const settingsByDir = useAppStudioStageStore((state) => state.settingsByDir);
-  const blockedGlobalEdit = useAppStudioStageStore((state) => state.blockedGlobalEdit);
+  const blockedGlobalEdit = useAppStudioStageStore((state) =>
+    state.blockedGlobalEdit?.projectId === activeProject?.id ? state.blockedGlobalEdit : null,
+  );
   const setBlockedGlobalEdit = useAppStudioStageStore((state) => state.setBlockedGlobalEdit);
   const promoteBlockedEditToRequirement = useAppStudioStageStore(
     (state) => state.promoteBlockedEditToRequirement,
   );
+  const createError = useAppStudioStore((state) => state.createRequirementError);
   const creatingRequirement = useAppStudioStore((state) => state.creatingRequirement);
 
   useAppStudioRuntimeBootstrap({
@@ -81,6 +84,7 @@ export const AppStudioChatCards: React.FC<{ sessionBusy?: boolean }> = ({ sessio
               <Icon name="close" className="size-3.5" />
             </button>
           </div>
+          {createError && <p role="alert" className="text-destructive">{createError}</p>}
           <div className="mt-2.5 flex items-center gap-2">
             <Button
               type="button"

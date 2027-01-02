@@ -214,7 +214,7 @@ export const appStudioApi = {
     projectDir: string;
     firstMessage: string;
     sliceId?: string;
-    track?: TrackKind;
+    track: TrackKind;
     scope?: ScopeKind;
     mainSessionId?: string;
   }) =>

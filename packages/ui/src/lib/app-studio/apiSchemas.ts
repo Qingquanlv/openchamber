@@ -11,7 +11,7 @@ const requirementStatusSchema = z.enum([
 
 export type RequirementStatus = z.infer<typeof requirementStatusSchema>;
 
-const trackKindSchema = z.enum(['feature', 'bugfix', 'refactor']);
+export const trackKindSchema = z.enum(['feature', 'bugfix', 'refactor']);
 export type TrackKind = z.infer<typeof trackKindSchema>;
 
 const scopeKindSchema = z.enum(['frontend', 'backend', 'fullstack']);
