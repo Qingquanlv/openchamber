@@ -1,4 +1,6 @@
 import React from 'react';
+import { toast } from 'sonner';
+import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import { notifyAppStudioComposerSubmitted } from '@/components/app-studio/host/composerSubmitHooks';
 import { useHostedNewViewStore } from '@/components/app-studio/portal/hostedNewViewState';
 import { studioHostApi } from '@/lib/app-studio/studioHostApi';
@@ -23,12 +25,13 @@ export function useConsumeHostedInitialPrompt(
       return;
     }
 
+    const current = captureRuntimeInstance();
     let cancelled = false;
     inFlightPromptAppIdRef.current = hostedAppId;
     void studioHostApi
       .getApp(hostedAppId)
       .then(async (app) => {
-        if (cancelled) return;
+        if (cancelled || !current()) return;
         const promptText = app.initial_prompt?.trim() ?? '';
         if (!promptText || app.initial_prompt_consumed) {
           completedPromptAppIdRef.current = hostedAppId;
@@ -38,7 +41,7 @@ export function useConsumeHostedInitialPrompt(
         await studioHostApi.consumeInitialPrompt(hostedAppId);
         completedPromptAppIdRef.current = hostedAppId;
         inFlightPromptAppIdRef.current = null;
-        if (cancelled) return;
+        if (cancelled || !current()) return;
         useHostedNewViewStore.getState().closeHostedNewView();
         notifyAppStudioComposerSubmitted();
         useUIStore.getState().setSidebarOpen(false);
@@ -47,9 +50,16 @@ export function useConsumeHostedInitialPrompt(
           projectDirectory: activeProject.path,
           firstMessage: promptText,
         });
-        if (!createdReq) {
-          const sessionUi = useSessionUIStore.getState();
-          sessionUi.openNewSessionDraft({ directoryOverride: activeProject.path });
+        if (!createdReq && !cancelled && current()) {
+          const error = useAppStudioStore.getState().createRequirementError;
+          useSessionUIStore.getState().openNewSessionDraft({
+            directoryOverride: activeProject.path,
+            initialPrompt: error ? promptText : undefined,
+          });
+          if (error) {
+            toast.error(error);
+            return;
+          }
           const draftId = useSessionUIStore.getState().newSessionDraft.draftId;
           useInputStore.getState().setPendingInputText(null);
           useInputStore.getState().requestDraftSubmit(draftId, promptText);

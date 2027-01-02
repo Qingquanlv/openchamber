@@ -336,6 +336,31 @@ describe('HostCapabilities & Hosted Studio', () => {
     useInputStore.setState({ pendingDraftSubmit: null });
   });
 
+  test('a failed hosted classification leaves the initial prompt unsent and editable', async () => {
+    const app = SAMPLE_APPS[1];
+    spies.push(
+      spyOn(studioHostApi, 'getApp').mockResolvedValue(app),
+      spyOn(studioHostApi, 'consumeInitialPrompt').mockResolvedValue({ ...app, initial_prompt_consumed: true }),
+      spyOn(useAppStudioStore.getState(), 'createRequirementFromMessage').mockImplementation(async () => {
+        useAppStudioStore.setState({ createRequirementError: '模型返回的需求类型无效，请重试。' });
+        return null;
+      }),
+    );
+    const Probe = () => {
+      useConsumeHostedInitialPrompt(app.id, { id: 'proj-1', path: '/workspace' });
+      return null;
+    };
+    try {
+      await act(async () => root?.render(<Probe />));
+      await flushUi();
+      expect(useInputStore.getState().pendingInputText).toBe(app.initial_prompt);
+      expect(useInputStore.getState().pendingDraftSubmit).toBeNull();
+    } finally {
+      useAppStudioStore.setState({ createRequirementError: null });
+      useInputStore.getState().setPendingInputText(null);
+    }
+  });
+
   test('usePreviewIframeNavigation mints preview ticket under StrictMode without unticketed flash', async () => {
     const mintSpy = spyOn(studioHostApi, 'mintTicket').mockResolvedValue({
       ticket: 'preview-ticket-xyz',

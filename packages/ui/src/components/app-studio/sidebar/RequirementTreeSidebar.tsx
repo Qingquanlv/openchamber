@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { useAppStudioSync, useProjectRequirementGroups } from '@/hooks/useAppStudioSync';
+import { trackKindSchema, type TrackKind } from '@/lib/app-studio/apiSchemas';
 import type { RequirementStatus } from '@/lib/app-studio/apiClient';
 import { useHostCapabilities } from '@/lib/app-studio/hostCapabilities';
 import { sessionEvents } from '@/lib/sessionEvents';
@@ -180,7 +181,7 @@ function ProjectRequirementSection({
   onToggleArchived: () => void;
   onOpenNewRequirement: () => void;
   onCancelNewRequirement: () => void;
-  onSubmitNewRequirement: () => void;
+  onSubmitNewRequirement: (track?: TrackKind) => void;
   onSelectGlobalChat: () => void;
   onSelectRequirement: (req: RequirementRowNode) => void;
   activeTargetDirectory: string | null;
@@ -283,7 +284,8 @@ function ProjectRequirementSection({
                 <form
                   onSubmit={(event) => {
                     event.preventDefault();
-                    onSubmitNewRequirement();
+                    const track = event.currentTarget.querySelector<HTMLSelectElement>('select[name="track"]')?.value;
+                    onSubmitNewRequirement(track ? trackKindSchema.parse(track) : undefined);
                   }}
                   className="space-y-1.5 rounded-md border border-border bg-muted/30 p-2"
                 >
@@ -306,6 +308,17 @@ function ProjectRequirementSection({
                     <p className="typography-micro text-[var(--status-error-text)]">{createRequirementError}</p>
                   ) : null}
                   <div className="flex items-center justify-end gap-1.5">
+                    <select
+                      name="track"
+                      aria-label="需求类型"
+                      disabled={creatingRequirement}
+                      className="me-auto min-w-0 rounded border border-border/70 bg-background py-1 text-xs"
+                    >
+                      <option value="">AI 判断</option>
+                      <option value="feature">新功能</option>
+                      <option value="bugfix">修复故障</option>
+                      <option value="refactor">重构</option>
+                    </select>
                     <Button
                       type="button"
                       size="xs"
@@ -630,13 +643,14 @@ export const RequirementTreeSidebar: React.FC<RequirementTreeSidebarProps> = ({
                     setDraftInputText('');
                     setNewRequirementProjectDir(null);
                   }}
-                  onSubmitNewRequirement={() => {
+                  onSubmitNewRequirement={(track) => {
                     const text = draftInputText.trim();
                     if (!text) return;
                     void createRequirementFromMessage({
                       projectId: group.projectId,
                       projectDirectory: group.directory,
                       firstMessage: text,
+                      track,
                     }).then((created) => {
                       if (created) {
                         setDraftInputText('');

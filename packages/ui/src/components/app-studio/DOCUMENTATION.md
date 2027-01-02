@@ -4,6 +4,8 @@
 
 FDA supplies role declarations, account bindings, database metadata, and case evidence. Architecture filters the diagram and the case tree together. The preview frame owns the running app's login. App management reads live diagnostics from `useAppStudioDiagnosticsStore`, fixed-path dev logs from `GET /api/app-studio/backend-logs`, and read-only preview API probes from `POST /api/app-studio/preview/proxy-read`.
 
+For a new requirement, App Studio passes an explicit track through unchanged. Otherwise the configured Small Model selects `feature`, `bugfix` or `refactor` from the first message and recent active and archived requirements. Promoting a global chat edit also includes recent text from that conversation in the project. Only a valid decision can start intake.
+
 ## Hosted desktop
 
 The web host opts in by setting `<meta name="app-studio-desktop" content="1">` and supplying the matching layout CSS. The split activates desktop controls only for a hosted app with a visible stage at 900 CSS pixels or wider. Layout changes preserve mounted editors and frames. The split owns focus, resizing and tab navigation. Preview and test panes derive their status from the actual frame and current results.

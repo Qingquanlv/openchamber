@@ -42,6 +42,11 @@ let handler: FetchHandler = () => Response.json({ ok: true });
 const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
   const rawUrl = input instanceof Request ? input.url : String(input);
   const url = new URL(rawUrl, 'https://local.test/');
+  // Runtime startup requests must not be counted as Studio API calls.
+  if (url.pathname === '/auth/url-token') return Response.json({}, { status: 404 });
+  if (url.pathname === '/api/fs/home') return Response.json({ home: '/workspace' });
+  if (url.pathname === '/api/config/settings') return Response.json({});
+  if (url.pathname === '/api/session') return Response.json([]);
   return handler(url, init);
 });
 
@@ -145,8 +150,10 @@ describe('appStudioApi', () => {
     const intake = await appStudioApi.intakeSlice({
       projectDir: '/repo/shop',
       firstMessage: '增加商品收藏夹',
+      track: 'feature',
     });
     expect(intake.slice_id).toBe('wishlist');
+    expect(JSON.parse(String(requests[0].body))).toMatchObject({ track: 'feature' });
 
     const guard = await appStudioApi.guardGlobalEdit({ paths: ['backend/app/models.py'] });
     expect(guard.allowed).toBe(false);

@@ -1,19 +1,36 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
+import { z } from 'zod';
+import { opencodeClient } from '@/lib/opencode/client';
+import { getRuntimeApiBaseUrl, getRuntimeKey, switchRuntimeEndpoint } from '@/lib/runtime-switch';
+import { ChildStoreManager } from '@/sync/child-store';
+import { setSyncRefs } from '@/sync/sync-refs';
 import { directoryEnvironment } from './test-support/directoryEnvironment';
 import { buildProjectRequirementTree } from '@/components/app-studio/sidebar/projectRequirementModel';
 import { useProjectsStore } from './useProjectsStore';
 import { useDirectoryStore } from './useDirectoryStore';
 import { useInputStore } from '@/sync/input-store';
 import { useSessionUIStore } from '@/sync/session-ui-store';
-import { useAppStudioStore } from './useAppStudioStore';
 
 const env = directoryEnvironment();
+// Register runtime change listeners against the test window.
+const { useAppStudioStore } = await import('./useAppStudioStore');
 
 describe('useAppStudioStore', () => {
+  const project = { projectId: 'proj-shop', projectDirectory: '/workspace/shop-app' };
+  const prompts: string[] = [];
+  const intakes: unknown[] = [];
+  let modelText: string;
+  let modelStatus: number;
+  let archivedTitle: string;
+
   beforeEach(() => {
+    prompts.length = intakes.length = 0;
+    modelText = 'feature';
+    modelStatus = 200;
+    archivedTitle = '';
     useAppStudioStore.getState().resetStudioStateForTests();
     env.storage.clear();
-    env.respond(async (url) => {
+    env.respond(async (url, init) => {
       if (url.pathname === '/api/git/toplevel') return Response.json({ root: '/workspace/shop-app', prefix: '' });
       if (url.pathname === '/api/fs/home') {
         return Response.json({ home: '/workspace', chatsRoot: '/workspace/chats' });
@@ -46,16 +63,27 @@ describe('useAppStudioStore', () => {
               archived: false,
             },
           ],
-          archived: [],
+          archived: archivedTitle ? [{
+            slice_id: 'login', title: archivedTitle, scope: 'fullstack', status: 'finalized',
+            lifecycle: 'finalized', worktree_dir: '/private/login', branch: 'slice/login', archived: true,
+          }] : [],
         });
       }
+      if (url.pathname === '/api/small-model/generate') {
+        const request = z.object({ prompt: z.string(), directory: z.string() }).parse(JSON.parse(String(init?.body)));
+        expect(request.directory).toBe(project.projectDirectory);
+        prompts.push(request.prompt);
+        return Response.json({ text: modelText }, { status: modelStatus });
+      }
       if (url.pathname === '/api/fda/studio/slices/intake') {
+        const body = z.object({ track: z.string(), first_message: z.string() }).parse(JSON.parse(String(init?.body)));
+        intakes.push(body);
         return Response.json({
           ok: true,
           slice_id: 'wishlist',
           title: '增加商品收藏夹',
           scope: 'fullstack',
-          track: 'feature',
+          track: body.track,
           worktree_dir: '/workspace/.worktrees/shop-app/wishlist',
           draft_intent_path: '.fda/drafts/wishlist/intent.json',
           draft_c4_path: '.fda/drafts/wishlist/intent.c4',
@@ -178,6 +206,114 @@ describe('useAppStudioStore', () => {
     store.syncScopeFromDirectory('/workspace/shop-app', groups);
     expect(useAppStudioStore.getState().activeSliceId).toBeNull();
     expect(useAppStudioStore.getState().activeChatScopeKind).toBe('global-chat');
+  });
+
+  for (const [firstMessage, history, track] of [
+    ['验收条件：金额非法时返回 HTTP 422', '', 'feature'],
+    ['新增的登录页打开后返回 HTTP 500', '登录页已上线', 'bugfix'],
+  ]) {
+    test(`passes the host decision for ${firstMessage} to intake`, async () => {
+      archivedTitle = history;
+      modelText = track + '\n';
+      const result = await useAppStudioStore.getState().createRequirementFromMessage({ ...project, firstMessage });
+      expect(prompts).toHaveLength(1);
+      expect(prompts[0]).toContain(firstMessage);
+      expect(prompts[0]).toContain('购物车优惠券');
+      if (history) expect(prompts[0]).toContain(history);
+      expect(prompts[0]).not.toContain('/private/');
+      expect(prompts[0]).not.toContain('ses-cart-main');
+      expect(intakes).toEqual([{ track, first_message: firstMessage }]);
+      expect(result?.track).toBe(track);
+    });
+  }
+
+  test('includes only visible text from the promoted conversation in this project', async () => {
+    const stores = new ChildStoreManager();
+    const sdk = opencodeClient.getSdkClient();
+    setSyncRefs(sdk, stores, '/other');
+    try {
+      const sessionID = 'chat';
+      const messageID = 'msg';
+      const base = { sessionID, messageID };
+      for (const directory of [project.projectDirectory, '/other']) {
+        stores.ensureChild(directory, { bootstrap: false }).setState({
+          message: { chat: [{ id: messageID, sessionID, role: 'user', time: { created: 1 } }] },
+          part: { msg: [
+            { ...base, id: 'text', type: 'text', text: directory === '/other' ? 'unrelated' : '正在定义金额校验规则' },
+            { ...base, id: 'reason', type: 'reasoning', text: 'hidden', time: { start: 1 } },
+          ] },
+        });
+      }
+      await useAppStudioStore.getState().createRequirementFromMessage({
+        ...project, firstMessage: '验收条件：金额非法时返回 HTTP 422', sourceSessionId: sessionID,
+      });
+      expect(prompts[0]).toContain('正在定义金额校验规则');
+      expect(prompts[0]).not.toContain('unrelated');
+      expect(prompts[0]).not.toContain('hidden');
+      expect(intakes).toHaveLength(1);
+    } finally {
+      stores.disposeAll();
+      setSyncRefs(sdk, new ChildStoreManager(), '');
+    }
+  });
+
+  test('an explicit track bypasses the model', async () => {
+    const firstMessage = '修复登录页 500';
+    const result = await useAppStudioStore.getState().createRequirementFromMessage({
+      ...project, firstMessage, track: 'refactor',
+    });
+    expect(prompts).toHaveLength(0);
+    expect(intakes).toEqual([{ track: 'refactor', first_message: firstMessage }]);
+    expect(result?.track).toBe('refactor');
+  });
+
+  for (const [status, text] of [[200, 'probably bugfix'], [503, 'feature']] as const) {
+    test(`does not start a workflow for an unusable model response (${status})`, async () => {
+      modelStatus = status;
+      modelText = text;
+      const result = await useAppStudioStore.getState().createRequirementFromMessage({
+        ...project, firstMessage: 'GET /orders always returns HTTP 500',
+      });
+      expect(result).toBeNull();
+      expect(prompts).toHaveLength(1);
+      expect(intakes).toEqual([]);
+      expect(useAppStudioStore.getState().createRequirementError).toBeTruthy();
+      expect(useAppStudioStore.getState().creatingRequirement).toBe(false);
+    });
+  }
+
+  test('does not treat a failed history read as an empty project', async () => {
+    const requests: string[] = [];
+    env.respond(async (url) => {
+      requests.push(url.pathname);
+      return Response.json({ error: 'offline' }, { status: 503 });
+    });
+    const node = await useAppStudioStore.getState().createRequirementFromMessage({ ...project, firstMessage: '新需求' });
+    expect(node).toBeNull();
+    expect(requests).toEqual(['/api/fda/projects/requirements']);
+    expect(useAppStudioStore.getState().createRequirementError).toBeTruthy();
+  });
+
+  test('discards a classification after switching runtimes', async () => {
+    const previous = { apiBaseUrl: getRuntimeApiBaseUrl(), runtimeKey: getRuntimeKey() };
+    await useAppStudioStore.getState().loadProjectRequirements(project.projectDirectory);
+    const requests: string[] = [];
+    env.respond(async (url) => {
+      requests.push(url.pathname);
+      if (url.pathname === '/api/small-model/generate') {
+        switchRuntimeEndpoint({ apiBaseUrl: 'https://other.test', runtimeKey: 'other' });
+      }
+      return Response.json({ text: 'bugfix' });
+    });
+    try {
+      const node = await useAppStudioStore.getState().createRequirementFromMessage({ ...project, firstMessage: '登录失败' });
+      expect(node).toBeNull();
+      expect(requests).toContain('/api/small-model/generate');
+      expect(requests).not.toContain('/api/fda/studio/slices/intake');
+      expect(useAppStudioStore.getState().creatingRequirement).toBe(false);
+    } finally {
+      switchRuntimeEndpoint(previous);
+    }
   });
 
   test('createRequirementFromMessage calls intake endpoint and opens new requirement scope', async () => {

@@ -45,6 +45,7 @@ for (const prop of ['offsetHeight', 'offsetWidth', 'clientHeight', 'clientWidth'
 const intakeBodySchema = z.object({
   project_dir: z.string(),
   first_message: z.string(),
+  track: z.string(),
   main_session_id: z.string().optional(),
 });
 
@@ -140,6 +141,7 @@ const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input, ini
     return Response.json({ ok: true, status: 'ready', project_dir: '/workspace/shop-app' });
   }
 
+  if (url.pathname === '/api/small-model/generate') return Response.json({ text: 'feature' });
   if (url.pathname === '/api/fda/studio/slices/intake') {
     const body = intakeBodySchema.parse(JSON.parse(String(init?.body ?? '{}')));
     intakeCalls.push(body);
@@ -148,7 +150,7 @@ const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(async (input, ini
       slice_id: 'wishlist',
       title: '增加商品收藏夹',
       scope: 'fullstack',
-      track: 'feature',
+      track: body.track,
       worktree_dir: '/workspace/.worktrees/shop-app/wishlist',
       draft_intent_path: '.fda/drafts/wishlist/intent.json',
       draft_c4_path: '.fda/drafts/wishlist/intent.c4',
@@ -287,6 +289,9 @@ describe('RequirementTreeSidebar & AppStudioHeaderControls', () => {
     const draftInput = queryInput(container, 'input[placeholder*="一句话描述新需求"]');
     expect(draftInput).not.toBeNull();
     const form = draftInput?.closest('form');
+    const select = form?.querySelector<HTMLSelectElement>('select[name="track"]');
+    expect(select?.value).toBe('');
+    if (select) select.value = 'refactor';
     const submitBtn = queryButton(form, 'button[type="submit"]');
     expect(form).not.toBeNull();
     expect(submitBtn).not.toBeNull();
@@ -304,7 +309,7 @@ describe('RequirementTreeSidebar & AppStudioHeaderControls', () => {
     await flushMicrotasks();
 
     expect(intakeCalls).toEqual([
-      { project_dir: '/workspace/shop-app', first_message: '增加商品收藏夹' },
+      { project_dir: '/workspace/shop-app', first_message: '增加商品收藏夹', track: 'refactor' },
     ]);
     expect(useAppStudioStore.getState().activeSliceId).toBe('wishlist');
     expect(useAppStudioStore.getState().activeTargetDirectory).toBe('/workspace/.worktrees/shop-app/wishlist');

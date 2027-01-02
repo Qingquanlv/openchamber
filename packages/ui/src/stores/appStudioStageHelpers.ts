@@ -111,6 +111,8 @@ export interface DeepAcceptanceProgressState {
 }
 
 export interface BlockedGlobalEditState {
+  projectId: string;
+  sourceSessionId?: string;
   prompt: string;
   blockedPaths: string[];
   suggestedSliceTitle: string;

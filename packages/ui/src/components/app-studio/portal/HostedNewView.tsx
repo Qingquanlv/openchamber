@@ -10,6 +10,7 @@ import {
   studioHostApi,
   type StudioAppSummary,
 } from '@/lib/app-studio/studioHostApi';
+import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import { cn } from '@/lib/utils';
 import { useAppStudioStore } from '@/stores/useAppStudioStore';
 import { useUIStore } from '@/stores/useUIStore';
@@ -117,23 +118,19 @@ export const HostedNewView: React.FC<HostedNewViewProps> = ({
         return;
       }
 
-      // Target is the current project: enter split chat + preview mode and start generating
-      closeHostedNewView();
-      notifyAppStudioComposerSubmitted();
-      useUIStore.getState().setSidebarOpen(false);
-
-      const studio = useAppStudioStore.getState();
-      let handledByRequirement = false;
       if (activeProject?.id && activeProject.path) {
-        const createdReq = await studio.createRequirementFromMessage({
+        const current = captureRuntimeInstance();
+        const created = await useAppStudioStore.getState().createRequirementFromMessage({
           projectId: activeProject.id,
           projectDirectory: activeProject.path,
           firstMessage: trimmed,
         });
-        handledByRequirement = Boolean(createdReq);
-      }
-
-      if (!handledByRequirement) {
+        if (!current()) return;
+        if (!created) {
+          setErrorMessage(useAppStudioStore.getState().createRequirementError || '创建需求失败，请重试。');
+          return;
+        }
+      } else {
         const sessionUi = useSessionUIStore.getState();
         sessionUi.openNewSessionDraft({
           directoryOverride: activeProject?.path ?? null,
@@ -142,6 +139,9 @@ export const HostedNewView: React.FC<HostedNewViewProps> = ({
         useInputStore.getState().setPendingInputText(null);
         useInputStore.getState().requestDraftSubmit(draftId, trimmed);
       }
+      closeHostedNewView();
+      notifyAppStudioComposerSubmitted();
+      useUIStore.getState().setSidebarOpen(false);
       setPrompt('');
     } catch (error) {
       setErrorMessage(
